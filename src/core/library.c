@@ -1,0 +1,969 @@
+#include "library.h"
+
+#include <ctype.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#include "sqlite3.h"
+#include "tcfile.h"
+
+#define SCHEMA_VERSION 3
+
+struct lib {
+    sqlite3 *db;
+    char *root;
+};
+
+/* The columns of table tape, for a new library and for the version 3 migration. */
+#define TAPE_COLUMNS \
+    "(id INTEGER PRIMARY KEY," \
+    " name TEXT NOT NULL," \
+    " cassette TEXT NOT NULL CHECK(cassette IN ('MC-30','MC-60','MC-90'))," \
+    " created_at INTEGER NOT NULL);"
+
+static const char *SCHEMA_SQL =
+    "CREATE TABLE schema_version(version INTEGER NOT NULL);"
+    "CREATE TABLE tape" TAPE_COLUMNS
+    "CREATE TABLE side("
+    " id INTEGER PRIMARY KEY,"
+    " tape_id INTEGER NOT NULL REFERENCES tape(id) ON DELETE CASCADE,"
+    " side TEXT NOT NULL CHECK(side IN ('A','B')),"
+    " speed_cms REAL NOT NULL,"
+    " sample_rate INTEGER NOT NULL,"
+    " frames INTEGER NOT NULL,"
+    " original_path TEXT NOT NULL,"
+    " digitized_at INTEGER NOT NULL,"
+    " clean_hiss_on INTEGER NOT NULL, clean_hiss_strength INTEGER NOT NULL,"
+    " clean_hum_on INTEGER NOT NULL, clean_hum_f0 INTEGER NOT NULL,"
+    " clean_level_on INTEGER NOT NULL,"
+    " clean_speed_on INTEGER NOT NULL, clean_speed_coarse REAL NOT NULL,"
+    " clean_speed_fine_pct REAL NOT NULL,"
+    " clean_trim_on INTEGER NOT NULL);"
+    "CREATE INDEX side_tape ON side(tape_id);"
+    "CREATE TABLE note("
+    " id INTEGER PRIMARY KEY,"
+    " side_id INTEGER NOT NULL REFERENCES side(id) ON DELETE CASCADE,"
+    " idx INTEGER NOT NULL,"
+    " title TEXT NOT NULL DEFAULT '',"
+    " start_frame INTEGER NOT NULL,"
+    " end_frame INTEGER NOT NULL,"
+    " cleaned_path TEXT,"
+    " recorded_text TEXT NOT NULL DEFAULT '',"
+    " notes_text TEXT NOT NULL DEFAULT '',"
+    " has_transcript INTEGER NOT NULL DEFAULT 0,"
+    " created_at INTEGER NOT NULL,"
+    " transcript_model TEXT NOT NULL DEFAULT '',"
+    " transcript_lang TEXT NOT NULL DEFAULT '',"
+    " transcript_at INTEGER NOT NULL DEFAULT 0);"
+    "CREATE INDEX note_side ON note(side_id, idx);"
+    "CREATE TABLE tag(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE);"
+    "CREATE TABLE note_tag("
+    " note_id INTEGER NOT NULL REFERENCES note(id) ON DELETE CASCADE,"
+    " tag_id INTEGER NOT NULL REFERENCES tag(id) ON DELETE CASCADE,"
+    " PRIMARY KEY(note_id, tag_id));"
+    "CREATE INDEX note_tag_tag ON note_tag(tag_id);"
+    "CREATE TABLE transcript_segment("
+    " note_id INTEGER NOT NULL REFERENCES note(id) ON DELETE CASCADE,"
+    " t0_ms INTEGER NOT NULL, t1_ms INTEGER NOT NULL, text TEXT NOT NULL);"
+    "CREATE INDEX transcript_note ON transcript_segment(note_id, t0_ms);"
+    "CREATE VIRTUAL TABLE note_fts USING fts5("
+    " title, notes_text, tags, transcript, tokenize='unicode61 remove_diacritics 2');";
+
+/* Version 1 -> 2: who made a note's transcript (the model file), in which
+ * language, and when (0: not made here, e.g. the demo). */
+static const char *MIGRATE_2_SQL =
+    "ALTER TABLE note ADD COLUMN transcript_model TEXT NOT NULL DEFAULT '';"
+    "ALTER TABLE note ADD COLUMN transcript_lang TEXT NOT NULL DEFAULT '';"
+    "ALTER TABLE note ADD COLUMN transcript_at INTEGER NOT NULL DEFAULT 0;"
+    "INSERT INTO schema_version VALUES(2);";
+
+/* Version 2 -> 3: the 30-minute cassette (MC-30) in tape's CHECK. SQLite cannot
+ * change a CHECK in place, so the table is made again under its own name (the
+ * "generalized ALTER TABLE" of the SQLite manual): a copy with every row and
+ * id, the old table dropped, the copy renamed. It runs in one transaction with
+ * the foreign keys off, so dropping the old table deletes no side; side and
+ * pending name the table, not its storage, and refer to the copy afterwards.
+ * tape has no index, trigger or view to make again. */
+static const char *MIGRATE_3_SQL =
+    "CREATE TABLE tape_v3" TAPE_COLUMNS
+    "INSERT INTO tape_v3(id, name, cassette, created_at) SELECT id, name, cassette, created_at FROM tape;"
+    "DROP TABLE tape;"
+    "ALTER TABLE tape_v3 RENAME TO tape;"
+    "INSERT INTO schema_version VALUES(3);";
+
+/* Added after version 1; older programs simply ignore it. */
+static const char *PENDING_SQL =
+    "CREATE TABLE IF NOT EXISTS pending("
+    " id INTEGER PRIMARY KEY CHECK(id=1),"
+    " tape_id INTEGER NOT NULL REFERENCES tape(id) ON DELETE CASCADE,"
+    " side TEXT NOT NULL CHECK(side IN ('A','B')),"
+    " speed_cms REAL NOT NULL,"
+    " path TEXT NOT NULL,"
+    " sample_rate INTEGER NOT NULL,"
+    " created_at INTEGER NOT NULL);";
+
+/* ---- small helpers ---- */
+
+static char *dup_str(const char *s)
+{
+    size_t n = strlen(s) + 1;
+    char *p = malloc(n);
+    if (p) memcpy(p, s, n);
+    return p;
+}
+
+static int run(lib *l, const char *sql)
+{
+    return sqlite3_exec(l->db, sql, NULL, NULL, NULL) == SQLITE_OK ? TC_OK : TC_E_DB;
+}
+
+/* Binds by format: i = int64, d = double, t = text (NULL binds SQL NULL). */
+static int bind_args(sqlite3_stmt *st, const char *fmt, va_list ap)
+{
+    for (int i = 1; *fmt; fmt++, i++) {
+        int rc;
+        if (*fmt == 'i') rc = sqlite3_bind_int64(st, i, va_arg(ap, int64_t));
+        else if (*fmt == 'd') rc = sqlite3_bind_double(st, i, va_arg(ap, double));
+        else {
+            const char *s = va_arg(ap, const char *);
+            rc = s ? sqlite3_bind_text(st, i, s, -1, SQLITE_TRANSIENT) : sqlite3_bind_null(st, i);
+        }
+        if (rc != SQLITE_OK) return TC_E_DB;
+    }
+    return TC_OK;
+}
+
+static int prepare(lib *l, sqlite3_stmt **st, const char *sql, const char *fmt, ...)
+{
+    va_list ap;
+    if (sqlite3_prepare_v2(l->db, sql, -1, st, NULL) != SQLITE_OK) return TC_E_DB;
+    va_start(ap, fmt);
+    int rc = bind_args(*st, fmt, ap);
+    va_end(ap);
+    if (rc != TC_OK) { sqlite3_finalize(*st); *st = NULL; }
+    return rc;
+}
+
+/* Runs a statement that returns no rows. */
+static int execf(lib *l, const char *sql, const char *fmt, ...)
+{
+    sqlite3_stmt *st;
+    va_list ap;
+    if (sqlite3_prepare_v2(l->db, sql, -1, &st, NULL) != SQLITE_OK) return TC_E_DB;
+    va_start(ap, fmt);
+    int rc = bind_args(st, fmt, ap);
+    va_end(ap);
+    if (rc == TC_OK && sqlite3_step(st) != SQLITE_DONE) rc = TC_E_DB;
+    sqlite3_finalize(st);
+    return rc;
+}
+
+static int tx_begin(lib *l) { return run(l, "BEGIN IMMEDIATE"); }
+
+static int tx_end(lib *l, int rc)
+{
+    if (rc == TC_OK) rc = run(l, "COMMIT");
+    if (rc != TC_OK) sqlite3_exec(l->db, "ROLLBACK", NULL, NULL, NULL);
+    return rc;
+}
+
+static int note_exists(lib *l, int64_t id)
+{
+    sqlite3_stmt *st;
+    if (prepare(l, &st, "SELECT 1 FROM note WHERE id=?1", "i", id) != TC_OK) return TC_E_DB;
+    int rc = sqlite3_step(st);
+    sqlite3_finalize(st);
+    return rc == SQLITE_ROW ? TC_OK : (rc == SQLITE_DONE ? TC_E_NOTFOUND : TC_E_DB);
+}
+
+static const char *nz(const char *s) { return s ? s : ""; }
+static char *col_dup(sqlite3_stmt *st, int i);
+
+/* mkdir that accepts an existing directory (UTF-8 path on every platform). */
+static int ensure_dir(const char *path)
+{
+    return tc_mkdir(path) == 0 ? TC_OK : TC_E_IO;
+}
+
+/* The first column of the first row of sql as an int (-1: no row). */
+static int query_int(lib *l, const char *sql, int *out)
+{
+    sqlite3_stmt *st;
+    int rc = prepare(l, &st, sql, "");
+    if (rc != TC_OK) return rc;
+    int s = sqlite3_step(st);
+    *out = s == SQLITE_ROW ? sqlite3_column_int(st, 0) : -1;
+    sqlite3_finalize(st);
+    return s == SQLITE_ROW || s == SQLITE_DONE ? TC_OK : TC_E_DB;
+}
+
+/* After a migration, inside its transaction: no broken link between the
+ * tables (foreign_key_check returns none) and integrity_check says just "ok". */
+static int check_database(lib *l)
+{
+    sqlite3_stmt *st;
+    int rc = prepare(l, &st, "PRAGMA foreign_key_check", "");
+    if (rc != TC_OK) return rc;
+    int s = sqlite3_step(st);
+    sqlite3_finalize(st);
+    if (s != SQLITE_DONE) return TC_E_DB;
+    rc = prepare(l, &st, "PRAGMA integrity_check", "");
+    if (rc != TC_OK) return rc;
+    const unsigned char *v = sqlite3_step(st) == SQLITE_ROW ? sqlite3_column_text(st, 0) : NULL;
+    int ok = v && !strcmp((const char *)v, "ok") && sqlite3_step(st) == SQLITE_DONE;
+    sqlite3_finalize(st);
+    return ok ? TC_OK : TC_E_DB;
+}
+
+/* Brings a library of an older version up to SCHEMA_VERSION in one
+ * transaction: all of it or, on any failure, nothing (the file stays as it
+ * was). The foreign keys are off meanwhile (SQLite ignores that pragma inside
+ * a transaction, hence before it) and checked before the commit. */
+static int migrate(lib *l, int version)
+{
+    int fk = -1;
+    int rc = run(l, "PRAGMA foreign_keys=OFF");
+    if (rc == TC_OK) rc = query_int(l, "PRAGMA foreign_keys", &fk);
+    if (rc == TC_OK && fk != 0) rc = TC_E_DB;           /* else dropping tape would delete its sides */
+    if (rc == TC_OK) {
+        rc = tx_begin(l);
+        if (rc == TC_OK) {
+            if (version < 2) rc = run(l, MIGRATE_2_SQL);
+            if (rc == TC_OK) rc = run(l, MIGRATE_3_SQL);
+            if (rc == TC_OK) rc = check_database(l);
+            rc = tx_end(l, rc);
+        }
+    }
+    if (run(l, "PRAGMA foreign_keys=ON") != TC_OK) rc = TC_E_DB;
+    return rc;
+}
+
+int lib_open(const char *root, lib **out)
+{
+    if (!root || !out) return TC_E_ARG;
+    lib *l = calloc(1, sizeof *l);
+    if (!l) return TC_E_NOMEM;
+    size_t rl = strlen(root);
+    l->root = malloc(rl + 16);
+    char *sub = malloc(rl + 16);
+    if (!l->root || !sub) { free(sub); lib_close(l); return TC_E_NOMEM; }
+    memcpy(l->root, root, rl + 1);
+
+    int rc = ensure_dir(root);
+    if (rc == TC_OK) { snprintf(sub, rl + 16, "%s/audio", root); rc = ensure_dir(sub); }
+    if (rc == TC_OK) {
+        snprintf(sub, rl + 16, "%s/tapes.db", root);
+        if (sqlite3_open(sub, &l->db) != SQLITE_OK) rc = TC_E_DB;
+    }
+    free(sub);
+    if (rc == TC_OK) rc = run(l, "PRAGMA foreign_keys=ON; PRAGMA journal_mode=DELETE;");
+
+    /* create the schema on first use, refuse databases from the future */
+    if (rc == TC_OK) {
+        sqlite3_stmt *st;
+        rc = prepare(l, &st, "SELECT 1 FROM sqlite_master WHERE name='schema_version'", "");
+        if (rc == TC_OK) {
+            int found = sqlite3_step(st) == SQLITE_ROW;
+            sqlite3_finalize(st);
+            if (!found) {
+                char ins[64];
+                snprintf(ins, sizeof ins, "INSERT INTO schema_version VALUES(%d);", SCHEMA_VERSION);
+                rc = tx_begin(l);
+                if (rc == TC_OK) rc = run(l, SCHEMA_SQL);
+                if (rc == TC_OK) rc = run(l, ins);
+                rc = tx_end(l, rc);
+            } else {
+                int version = 0;
+                rc = prepare(l, &st, "SELECT max(version) FROM schema_version", "");
+                if (rc == TC_OK) {
+                    if (sqlite3_step(st) != SQLITE_ROW) rc = TC_E_DB;
+                    else version = sqlite3_column_int(st, 0);
+                    sqlite3_finalize(st);
+                }
+                if (rc == TC_OK && (version < 1 || version > SCHEMA_VERSION)) rc = TC_E_DB;
+                if (rc == TC_OK && version < SCHEMA_VERSION) rc = migrate(l, version);
+            }
+        }
+    }
+    if (rc == TC_OK) rc = run(l, PENDING_SQL);
+    if (rc != TC_OK) { lib_close(l); return rc; }
+    *out = l;
+    return TC_OK;
+}
+
+void lib_close(lib *l)
+{
+    if (!l) return;
+    if (l->db) sqlite3_close(l->db);
+    free(l->root);
+    free(l);
+}
+
+const char *lib_root(const lib *l) { return l->root; }
+const char *lib_errmsg(const lib *l) { return sqlite3_errmsg(l->db); }
+
+/* ---- index maintenance ---- */
+
+/* Rebuilds the FTS row of a note from the tables. */
+static int reindex_note(lib *l, int64_t id)
+{
+    int rc = execf(l, "DELETE FROM note_fts WHERE rowid=?1", "i", id);
+    if (rc != TC_OK) return rc;
+    return execf(l,
+        "INSERT INTO note_fts(rowid, title, notes_text, tags, transcript) "
+        "SELECT n.id, n.title, n.notes_text,"
+        " COALESCE((SELECT group_concat(t.name, ' ') FROM note_tag nt JOIN tag t ON t.id=nt.tag_id"
+        "           WHERE nt.note_id=n.id), ''),"
+        " COALESCE((SELECT group_concat(text, ' ') FROM"
+        "           (SELECT text FROM transcript_segment WHERE note_id=n.id ORDER BY t0_ms)), '')"
+        " FROM note n WHERE n.id=?1", "i", id);
+}
+
+static int drop_orphan_tags(lib *l)
+{
+    return run(l, "DELETE FROM tag WHERE id NOT IN (SELECT tag_id FROM note_tag)");
+}
+
+/* ---- tapes ---- */
+
+int lib_cassette_minutes(const char *cassette)
+{
+    static const struct { const char *name; int minutes; } known[] = {
+        { "MC-30", 15 }, { "MC-60", 30 }, { "MC-90", 45 },
+    };
+    for (size_t i = 0; cassette && i < sizeof known / sizeof *known; i++)
+        if (!strcmp(cassette, known[i].name)) return known[i].minutes;
+    return 0;
+}
+
+int lib_tape_create(lib *l, const char *name, const char *cassette, int64_t *id)
+{
+    if (!l || !name || !lib_cassette_minutes(cassette)) return TC_E_ARG;
+    int rc = execf(l, "INSERT INTO tape(name, cassette, created_at) VALUES(?1,?2,?3)",
+                   "tti", name, cassette, (int64_t)time(NULL));
+    if (rc == TC_OK && id) *id = sqlite3_last_insert_rowid(l->db);
+    return rc;
+}
+
+int lib_tape_rename(lib *l, int64_t id, const char *name)
+{
+    if (!l || !name) return TC_E_ARG;
+    int rc = execf(l, "UPDATE tape SET name=?2 WHERE id=?1", "it", id, name);
+    if (rc == TC_OK && sqlite3_changes(l->db) == 0) rc = TC_E_NOTFOUND;
+    return rc;
+}
+
+int lib_tape_set_cassette(lib *l, int64_t id, const char *cassette)
+{
+    if (!l || !lib_cassette_minutes(cassette)) return TC_E_ARG;
+    int rc = execf(l, "UPDATE tape SET cassette=?2 WHERE id=?1", "it", id, cassette);
+    if (rc == TC_OK && sqlite3_changes(l->db) == 0) rc = TC_E_NOTFOUND;
+    return rc;
+}
+
+int lib_tapes_list(lib *l, lib_tape **out, size_t *n)
+{
+    sqlite3_stmt *st;
+    if (!l || !out || !n) return TC_E_ARG;
+    int rc = prepare(l, &st,
+        "SELECT t.id, t.name, t.cassette, t.created_at,"
+        " (SELECT count(*) FROM note nn JOIN side s ON s.id=nn.side_id WHERE s.tape_id=t.id)"
+        " FROM tape t ORDER BY t.id", "");
+    if (rc != TC_OK) return rc;
+    lib_tape *v = NULL;
+    size_t cnt = 0, cap = 0;
+    int step;
+    while ((step = sqlite3_step(st)) == SQLITE_ROW) {
+        if (cnt == cap) {
+            size_t nc = cap ? cap * 2 : 16;
+            lib_tape *nv = realloc(v, nc * sizeof *v);
+            if (!nv) { rc = TC_E_NOMEM; break; }
+            v = nv; cap = nc;
+        }
+        lib_tape *t = &v[cnt];
+        t->id = sqlite3_column_int64(st, 0);
+        t->name = dup_str(nz((const char *)sqlite3_column_text(st, 1)));
+        snprintf(t->cassette, sizeof t->cassette, "%s", nz((const char *)sqlite3_column_text(st, 2)));
+        t->created_at = sqlite3_column_int64(st, 3);
+        t->note_count = sqlite3_column_int64(st, 4);
+        cnt++;
+        if (!t->name) { rc = TC_E_NOMEM; break; }
+    }
+    if (rc == TC_OK && step != SQLITE_DONE) rc = TC_E_DB;
+    sqlite3_finalize(st);
+    if (rc != TC_OK) { lib_tapes_free(v, cnt); return rc; }
+    *out = v;
+    *n = cnt;
+    return TC_OK;
+}
+
+void lib_tapes_free(lib_tape *v, size_t n)
+{
+    for (size_t i = 0; i < n; i++) free(v[i].name);
+    free(v);
+}
+
+/* ---- sides and notes ---- */
+
+static int side_add(lib *l, const lib_side_new *s, const lib_note_new *notes, size_t n_notes,
+                    int64_t *side_id, int64_t *note_ids, int clear_pending)
+{
+    if (!l || !s || !s->original_path || (n_notes && !notes)) return TC_E_ARG;
+    if ((s->side != 'A' && s->side != 'B') || s->sample_rate <= 0 || s->frames < 0) return TC_E_ARG;
+
+    int64_t now = (int64_t)time(NULL);
+    const clean_settings *c = &s->clean;
+    int rc = tx_begin(l);
+    if (rc != TC_OK) return rc;
+    if (clear_pending) rc = run(l, "DELETE FROM pending");
+    char side_str[2] = { s->side, 0 };
+    if (rc == TC_OK) rc = execf(l,
+        "INSERT INTO side(tape_id, side, speed_cms, sample_rate, frames, original_path, digitized_at,"
+        " clean_hiss_on, clean_hiss_strength, clean_hum_on, clean_hum_f0, clean_level_on,"
+        " clean_speed_on, clean_speed_coarse, clean_speed_fine_pct, clean_trim_on)"
+        " VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
+        "itdiitiiiiiiiddi", s->tape_id, side_str, s->speed_cms, (int64_t)s->sample_rate, s->frames,
+        s->original_path, s->digitized_at ? s->digitized_at : now,
+        (int64_t)c->hiss_on, (int64_t)c->hiss_strength, (int64_t)c->hum_on, (int64_t)c->hum_f0,
+        (int64_t)c->level_on, (int64_t)c->speed_on, c->speed_coarse, c->speed_fine_pct,
+        (int64_t)c->trim_on);
+    int64_t sid = rc == TC_OK ? sqlite3_last_insert_rowid(l->db) : 0;
+
+    for (size_t i = 0; rc == TC_OK && i < n_notes; i++) {
+        const lib_note_new *nn = &notes[i];
+        rc = execf(l,
+            "INSERT INTO note(side_id, idx, title, start_frame, end_frame, cleaned_path,"
+            " recorded_text, notes_text, created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            "iitiittti", sid, (int64_t)(i + 1), nz(nn->title), nn->start_frame, nn->end_frame,
+            nn->cleaned_path, nz(nn->recorded_text), nz(nn->notes_text), now);
+        if (rc != TC_OK) break;
+        int64_t nid = sqlite3_last_insert_rowid(l->db);
+        if (note_ids) note_ids[i] = nid;
+        rc = reindex_note(l, nid);
+    }
+    rc = tx_end(l, rc);
+    if (rc == TC_OK && side_id) *side_id = sid;
+    return rc;
+}
+
+int lib_side_add(lib *l, const lib_side_new *s, const lib_note_new *notes, size_t n_notes,
+                 int64_t *side_id, int64_t *note_ids)
+{
+    return side_add(l, s, notes, n_notes, side_id, note_ids, 0);
+}
+
+int lib_side_add_pending(lib *l, const lib_side_new *s, const lib_note_new *notes, size_t n_notes,
+                         int64_t *side_id, int64_t *note_ids)
+{
+    return side_add(l, s, notes, n_notes, side_id, note_ids, 1);
+}
+
+/* ---- pending side ---- */
+
+int lib_pending_set(lib *l, const lib_pending *p)
+{
+    if (!l || !p || !p->path || (p->side != 'A' && p->side != 'B') || p->sample_rate <= 0) return TC_E_ARG;
+    char side_str[2] = { p->side, 0 };
+    return execf(l,
+        "INSERT OR REPLACE INTO pending(id, tape_id, side, speed_cms, path, sample_rate, created_at)"
+        " VALUES(1,?1,?2,?3,?4,?5,?6)", "itdtii", p->tape_id, side_str, p->speed_cms, p->path,
+        (int64_t)p->sample_rate, p->created_at ? p->created_at : (int64_t)time(NULL));
+}
+
+int lib_pending_get(lib *l, lib_pending *out)
+{
+    sqlite3_stmt *st;
+    if (!l || !out) return TC_E_ARG;
+    memset(out, 0, sizeof *out);
+    int rc = prepare(l, &st, "SELECT tape_id, side, speed_cms, path, sample_rate, created_at"
+                             " FROM pending WHERE id=1", "");
+    if (rc != TC_OK) return rc;
+    int step = sqlite3_step(st);
+    if (step == SQLITE_ROW) {
+        const char *side = (const char *)sqlite3_column_text(st, 1);
+        out->tape_id = sqlite3_column_int64(st, 0);
+        out->side = side ? side[0] : 'A';
+        out->speed_cms = sqlite3_column_double(st, 2);
+        out->path = col_dup(st, 3);
+        out->sample_rate = sqlite3_column_int(st, 4);
+        out->created_at = sqlite3_column_int64(st, 5);
+        rc = out->path ? TC_OK : TC_E_NOMEM;
+    } else {
+        rc = step == SQLITE_DONE ? TC_E_NOTFOUND : TC_E_DB;
+    }
+    sqlite3_finalize(st);
+    return rc;
+}
+
+int lib_pending_clear(lib *l)
+{
+    return l ? run(l, "DELETE FROM pending") : TC_E_ARG;
+}
+
+void lib_pending_free(lib_pending *p)
+{
+    if (!p) return;
+    free(p->path);
+    p->path = NULL;
+}
+
+#define NOTE_SELECT \
+    "SELECT n.id, n.side_id, s.tape_id, s.side, n.idx, n.title, n.start_frame, n.end_frame," \
+    " s.sample_rate, s.original_path, n.cleaned_path, n.recorded_text, n.notes_text," \
+    " n.has_transcript, n.created_at, s.speed_cms, s.digitized_at," \
+    " n.transcript_model, n.transcript_lang, n.transcript_at" \
+    " FROM note n JOIN side s ON s.id=n.side_id "
+
+static char *col_dup(sqlite3_stmt *st, int i)
+{
+    const char *t = (const char *)sqlite3_column_text(st, i);
+    return t ? dup_str(t) : NULL;
+}
+
+/* Fills a note from a NOTE_SELECT row. */
+static int note_from_row(sqlite3_stmt *st, lib_note *n)
+{
+    const char *side = (const char *)sqlite3_column_text(st, 3);
+    n->id = sqlite3_column_int64(st, 0);
+    n->side_id = sqlite3_column_int64(st, 1);
+    n->tape_id = sqlite3_column_int64(st, 2);
+    n->side = side ? side[0] : '?';
+    n->idx = sqlite3_column_int(st, 4);
+    n->title = col_dup(st, 5);
+    n->start_frame = sqlite3_column_int64(st, 6);
+    n->end_frame = sqlite3_column_int64(st, 7);
+    n->sample_rate = sqlite3_column_int(st, 8);
+    n->original_path = col_dup(st, 9);
+    n->cleaned_path = col_dup(st, 10);
+    n->recorded_text = col_dup(st, 11);
+    n->notes_text = col_dup(st, 12);
+    n->has_transcript = sqlite3_column_int(st, 13);
+    n->created_at = sqlite3_column_int64(st, 14);
+    n->speed_cms = sqlite3_column_double(st, 15);
+    n->digitized_at = sqlite3_column_int64(st, 16);
+    snprintf(n->transcript_model, sizeof n->transcript_model, "%s", nz((const char *)sqlite3_column_text(st, 17)));
+    snprintf(n->transcript_lang, sizeof n->transcript_lang, "%s", nz((const char *)sqlite3_column_text(st, 18)));
+    n->transcript_at = sqlite3_column_int64(st, 19);
+    int ok = n->title && n->original_path && n->recorded_text && n->notes_text &&
+             (n->cleaned_path || sqlite3_column_type(st, 10) == SQLITE_NULL);
+    if (!ok) { lib_note_clear(n); return TC_E_NOMEM; }
+    return TC_OK;
+}
+
+void lib_note_clear(lib_note *n)
+{
+    if (!n) return;
+    free(n->title); free(n->original_path); free(n->cleaned_path);
+    free(n->recorded_text); free(n->notes_text);
+    n->title = n->original_path = n->cleaned_path = n->recorded_text = n->notes_text = NULL;
+}
+
+void lib_notes_free(lib_note *v, size_t n)
+{
+    for (size_t i = 0; i < n; i++) lib_note_clear(&v[i]);
+    free(v);
+}
+
+/* Runs NOTE_SELECT + tail into an array; fmt/args bind like prepare(). */
+static int notes_query(lib *l, const char *tail, lib_note **out, size_t *n, const char *fmt, ...)
+{
+    sqlite3_stmt *st;
+    char sql[sizeof NOTE_SELECT + 256];
+    va_list ap;
+    if (!l || !out || !n) return TC_E_ARG;
+    snprintf(sql, sizeof sql, "%s%s", NOTE_SELECT, tail);
+    if (sqlite3_prepare_v2(l->db, sql, -1, &st, NULL) != SQLITE_OK) return TC_E_DB;
+    va_start(ap, fmt);
+    int rc = bind_args(st, fmt, ap);
+    va_end(ap);
+    if (rc != TC_OK) { sqlite3_finalize(st); return rc; }
+    if (rc != TC_OK) return rc;
+    lib_note *v = NULL;
+    size_t cnt = 0, cap = 0;
+    int step;
+    while ((step = sqlite3_step(st)) == SQLITE_ROW) {
+        if (cnt == cap) {
+            size_t nc = cap ? cap * 2 : 32;
+            lib_note *nv = realloc(v, nc * sizeof *v);
+            if (!nv) { rc = TC_E_NOMEM; break; }
+            v = nv; cap = nc;
+        }
+        rc = note_from_row(st, &v[cnt]);
+        if (rc != TC_OK) break;
+        cnt++;
+    }
+    if (rc == TC_OK && step != SQLITE_DONE) rc = TC_E_DB;
+    sqlite3_finalize(st);
+    if (rc != TC_OK) { lib_notes_free(v, cnt); return rc; }
+    *out = v;
+    *n = cnt;
+    return TC_OK;
+}
+
+int lib_notes_of_tape(lib *l, int64_t tape_id, lib_note **out, size_t *n)
+{
+    return notes_query(l, "WHERE s.tape_id=?1 ORDER BY s.side, s.id, n.idx", out, n, "i", tape_id);
+}
+
+int lib_notes_all(lib *l, lib_note **out, size_t *n)
+{
+    return notes_query(l, "ORDER BY s.tape_id, s.side, s.id, n.idx", out, n, "");
+}
+
+int lib_notes_with_tag(lib *l, const char *tag, lib_note **out, size_t *n)
+{
+    if (!tag)
+        return notes_query(l, "WHERE n.id NOT IN (SELECT note_id FROM note_tag)"
+                              " ORDER BY s.tape_id, s.side, s.id, n.idx", out, n, "");
+    return notes_query(l, "WHERE n.id IN (SELECT nt.note_id FROM note_tag nt JOIN tag t ON t.id=nt.tag_id"
+                          " WHERE t.name=?1) ORDER BY s.tape_id, s.side, s.id, n.idx", out, n, "t", tag);
+}
+
+int lib_note_get(lib *l, int64_t id, lib_note *out)
+{
+    sqlite3_stmt *st;
+    if (!l || !out) return TC_E_ARG;
+    int rc = prepare(l, &st, NOTE_SELECT "WHERE n.id=?1", "i", id);
+    if (rc != TC_OK) return rc;
+    int step = sqlite3_step(st);
+    if (step == SQLITE_ROW) rc = note_from_row(st, out);
+    else rc = step == SQLITE_DONE ? TC_E_NOTFOUND : TC_E_DB;
+    sqlite3_finalize(st);
+    return rc;
+}
+
+int lib_note_update(lib *l, int64_t id, const char *title, const char *recorded_text,
+                    const char *notes_text)
+{
+    if (!l) return TC_E_ARG;
+    int rc = tx_begin(l);
+    if (rc != TC_OK) return rc;
+    rc = execf(l,
+        "UPDATE note SET title=COALESCE(?2,title), recorded_text=COALESCE(?3,recorded_text),"
+        " notes_text=COALESCE(?4,notes_text) WHERE id=?1", "ittt", id, title, recorded_text, notes_text);
+    if (rc == TC_OK && sqlite3_changes(l->db) == 0) rc = TC_E_NOTFOUND;
+    if (rc == TC_OK) rc = reindex_note(l, id);
+    return tx_end(l, rc);
+}
+
+int lib_note_set_cleaned(lib *l, int64_t id, const char *path)
+{
+    if (!l) return TC_E_ARG;
+    int rc = execf(l, "UPDATE note SET cleaned_path=?2 WHERE id=?1", "it", id, path);
+    if (rc == TC_OK && sqlite3_changes(l->db) == 0) rc = TC_E_NOTFOUND;
+    return rc;
+}
+
+/* ---- tags ---- */
+
+int lib_note_set_tags(lib *l, int64_t id, const char *csv)
+{
+    if (!l || !csv) return TC_E_ARG;
+    int rc = tx_begin(l);
+    if (rc != TC_OK) return rc;
+    rc = note_exists(l, id);
+    if (rc == TC_OK) rc = execf(l, "DELETE FROM note_tag WHERE note_id=?1", "i", id);
+    for (const char *p = csv; rc == TC_OK && *p;) {
+        const char *e = strchr(p, ',');
+        const char *end = e ? e : p + strlen(p);
+        const char *a = p;
+        const char *b = end;
+        while (a < b && isspace((unsigned char)*a)) a++;
+        while (b > a && isspace((unsigned char)b[-1])) b--;
+        if (b > a) {
+            char *name = malloc((size_t)(b - a) + 1);
+            if (!name) { rc = TC_E_NOMEM; break; }
+            memcpy(name, a, (size_t)(b - a));
+            name[b - a] = 0;
+            rc = execf(l, "INSERT OR IGNORE INTO tag(name) VALUES(?1)", "t", name);
+            if (rc == TC_OK)
+                rc = execf(l, "INSERT OR IGNORE INTO note_tag(note_id, tag_id)"
+                              " SELECT ?1, id FROM tag WHERE name=?2", "it", id, name);
+            free(name);
+        }
+        p = e ? e + 1 : end;
+    }
+    if (rc == TC_OK) rc = drop_orphan_tags(l);
+    if (rc == TC_OK) rc = reindex_note(l, id);
+    return tx_end(l, rc);
+}
+
+int lib_note_get_tags(lib *l, int64_t id, char **csv)
+{
+    sqlite3_stmt *st;
+    if (!l || !csv) return TC_E_ARG;
+    int rc = prepare(l, &st,
+        "SELECT COALESCE(group_concat(name, ', '), '') FROM"
+        " (SELECT t.name FROM note_tag nt JOIN tag t ON t.id=nt.tag_id"
+        "  WHERE nt.note_id=?1 ORDER BY t.name COLLATE NOCASE)", "i", id);
+    if (rc != TC_OK) return rc;
+    if (sqlite3_step(st) == SQLITE_ROW) {
+        *csv = col_dup(st, 0);
+        if (!*csv) rc = TC_E_NOMEM;
+    } else {
+        rc = TC_E_DB;
+    }
+    sqlite3_finalize(st);
+    return rc;
+}
+
+int lib_tags_list(lib *l, lib_tag_count **out, size_t *n, int64_t *untagged)
+{
+    sqlite3_stmt *st;
+    if (!l || !out || !n) return TC_E_ARG;
+    int rc = prepare(l, &st,
+        "SELECT t.name, count(*) AS c FROM tag t JOIN note_tag nt ON nt.tag_id=t.id"
+        " GROUP BY t.id ORDER BY c DESC, t.name COLLATE NOCASE", "");
+    if (rc != TC_OK) return rc;
+    lib_tag_count *v = NULL;
+    size_t cnt = 0, cap = 0;
+    int step;
+    while ((step = sqlite3_step(st)) == SQLITE_ROW) {
+        if (cnt == cap) {
+            size_t nc = cap ? cap * 2 : 16;
+            lib_tag_count *nv = realloc(v, nc * sizeof *v);
+            if (!nv) { rc = TC_E_NOMEM; break; }
+            v = nv; cap = nc;
+        }
+        v[cnt].name = col_dup(st, 0);
+        v[cnt].count = sqlite3_column_int64(st, 1);
+        cnt++;
+        if (!v[cnt - 1].name) { rc = TC_E_NOMEM; break; }
+    }
+    if (rc == TC_OK && step != SQLITE_DONE) rc = TC_E_DB;
+    sqlite3_finalize(st);
+    if (rc == TC_OK && untagged) {
+        rc = prepare(l, &st, "SELECT count(*) FROM note WHERE id NOT IN (SELECT note_id FROM note_tag)", "");
+        if (rc == TC_OK) {
+            if (sqlite3_step(st) == SQLITE_ROW) *untagged = sqlite3_column_int64(st, 0);
+            else rc = TC_E_DB;
+            sqlite3_finalize(st);
+        }
+    }
+    if (rc != TC_OK) { lib_tags_free(v, cnt); return rc; }
+    *out = v;
+    *n = cnt;
+    return TC_OK;
+}
+
+void lib_tags_free(lib_tag_count *v, size_t n)
+{
+    for (size_t i = 0; i < n; i++) free(v[i].name);
+    free(v);
+}
+
+/* ---- transcript ---- */
+
+static int transcript_store(lib *l, int64_t note_id, const lib_segment *segs, size_t n,
+                            const char *model, const char *lang, int64_t at)
+{
+    if (!l || (n && !segs)) return TC_E_ARG;
+    int rc = tx_begin(l);
+    if (rc != TC_OK) return rc;
+    rc = note_exists(l, note_id);
+    if (rc == TC_OK) rc = execf(l, "DELETE FROM transcript_segment WHERE note_id=?1", "i", note_id);
+    for (size_t i = 0; rc == TC_OK && i < n; i++)
+        rc = execf(l, "INSERT INTO transcript_segment(note_id, t0_ms, t1_ms, text) VALUES(?1,?2,?3,?4)",
+                   "iiit", note_id, segs[i].t0_ms, segs[i].t1_ms, nz(segs[i].text));
+    if (rc == TC_OK)
+        rc = execf(l, "UPDATE note SET has_transcript=?2, transcript_model=?3, transcript_lang=?4,"
+                      " transcript_at=?5 WHERE id=?1", "iitti",
+                   note_id, (int64_t)(n > 0), nz(model), nz(lang), at);
+    if (rc == TC_OK) rc = reindex_note(l, note_id);
+    return tx_end(l, rc);
+}
+
+int lib_transcript_replace(lib *l, int64_t note_id, const lib_segment *segs, size_t n)
+{
+    return transcript_store(l, note_id, segs, n, "", "", 0);
+}
+
+int lib_transcript_save(lib *l, int64_t note_id, const lib_segment *segs, size_t n,
+                        const char *model, const char *lang)
+{
+    return transcript_store(l, note_id, segs, n, model, lang, (int64_t)time(NULL));
+}
+
+int lib_transcript_set_text(lib *l, int64_t note_id, size_t idx, const char *text)
+{
+    if (!l || !text) return TC_E_ARG;
+    int rc = tx_begin(l);
+    if (rc != TC_OK) return rc;
+    rc = execf(l, "UPDATE transcript_segment SET text=?3 WHERE rowid=(SELECT rowid FROM transcript_segment"
+                  " WHERE note_id=?1 ORDER BY t0_ms, rowid LIMIT 1 OFFSET ?2)",
+               "iit", note_id, (int64_t)idx, text);
+    if (rc == TC_OK && sqlite3_changes(l->db) == 0) rc = TC_E_NOTFOUND;
+    if (rc == TC_OK) rc = reindex_note(l, note_id);
+    return tx_end(l, rc);
+}
+
+int lib_transcript_get(lib *l, int64_t note_id, lib_segment **out, size_t *n)
+{
+    sqlite3_stmt *st;
+    if (!l || !out || !n) return TC_E_ARG;
+    *out = NULL;
+    *n = 0;
+    int rc = prepare(l, &st, "SELECT t0_ms, t1_ms, text FROM transcript_segment WHERE note_id=?1"
+                             " ORDER BY t0_ms, rowid", "i", note_id);
+    if (rc != TC_OK) return rc;
+    lib_segment *v = NULL;
+    size_t cnt = 0, cap = 0;
+    int step;
+    while ((step = sqlite3_step(st)) == SQLITE_ROW) {
+        if (cnt == cap) {
+            size_t nc = cap ? cap * 2 : 16;
+            lib_segment *nv = realloc(v, nc * sizeof *v);
+            if (!nv) { rc = TC_E_NOMEM; break; }
+            v = nv; cap = nc;
+        }
+        v[cnt].t0_ms = sqlite3_column_int64(st, 0);
+        v[cnt].t1_ms = sqlite3_column_int64(st, 1);
+        v[cnt].text = dup_str(nz((const char *)sqlite3_column_text(st, 2)));
+        if (!v[cnt].text) { rc = TC_E_NOMEM; break; }
+        cnt++;
+    }
+    if (rc == TC_OK && step != SQLITE_DONE) rc = TC_E_DB;
+    sqlite3_finalize(st);
+    if (rc != TC_OK) { lib_transcript_free(v, cnt); return rc; }
+    *out = v;
+    *n = cnt;
+    return TC_OK;
+}
+
+void lib_transcript_free(lib_segment *v, size_t n)
+{
+    for (size_t i = 0; i < n; i++) free((char *)v[i].text);
+    free(v);
+}
+
+/* ---- search ---- */
+
+/* Turns arbitrary text into a safe FTS5 query: each word quoted, last word a prefix. */
+static char *fts_query(const char *text)
+{
+    size_t len = strlen(text);
+    char *q = malloc(len * 4 + 8);
+    if (!q) return NULL;
+    size_t o = 0;
+    for (const char *p = text; *p;) {
+        while (*p && !(isalnum((unsigned char)*p) || (unsigned char)*p >= 0x80)) p++;
+        const char *a = p;
+        while (*p && (isalnum((unsigned char)*p) || (unsigned char)*p >= 0x80)) p++;
+        if (p == a) break;
+        if (o) q[o++] = ' ';
+        q[o++] = '"';
+        memcpy(q + o, a, (size_t)(p - a));
+        o += (size_t)(p - a);
+        q[o++] = '"';
+    }
+    if (o) q[o++] = '*';
+    q[o] = 0;
+    return q;
+}
+
+int lib_search(lib *l, const char *query, int64_t **ids, size_t *n)
+{
+    if (!l || !query || !ids || !n) return TC_E_ARG;
+    *ids = NULL;
+    *n = 0;
+    char *q = fts_query(query);
+    if (!q) return TC_E_NOMEM;
+    if (!*q) { free(q); return TC_OK; }
+
+    sqlite3_stmt *st;
+    int rc = prepare(l, &st,
+        "SELECT rowid FROM note_fts WHERE note_fts MATCH ?1"
+        " ORDER BY bm25(note_fts, 10.0, 2.0, 5.0, 1.0), rowid", "t", q);
+    free(q);
+    if (rc != TC_OK) return rc;
+    int64_t *v = NULL;
+    size_t cnt = 0, cap = 0;
+    int step;
+    while ((step = sqlite3_step(st)) == SQLITE_ROW) {
+        if (cnt == cap) {
+            size_t nc = cap ? cap * 2 : 32;
+            int64_t *nv = realloc(v, nc * sizeof *v);
+            if (!nv) { rc = TC_E_NOMEM; break; }
+            v = nv; cap = nc;
+        }
+        v[cnt++] = sqlite3_column_int64(st, 0);
+    }
+    if (rc == TC_OK && step != SQLITE_DONE) rc = TC_E_DB;
+    sqlite3_finalize(st);
+    if (rc != TC_OK) { free(v); return rc; }
+    *ids = v;
+    *n = cnt;
+    return TC_OK;
+}
+
+/* ---- delete ---- */
+
+void lib_paths_free(lib_paths *p)
+{
+    if (!p) return;
+    for (size_t i = 0; i < p->n; i++) free(p->v[i]);
+    free(p->v);
+    p->v = NULL;
+    p->n = 0;
+}
+
+/* Appends every text in column 0 of the query (one int64 argument) to paths. */
+static int collect_paths(lib *l, const char *sql, int64_t id, lib_paths *paths)
+{
+    sqlite3_stmt *st;
+    int rc = prepare(l, &st, sql, "i", id);
+    if (rc != TC_OK) return rc;
+    int step;
+    while ((step = sqlite3_step(st)) == SQLITE_ROW) {
+        char **nv = realloc(paths->v, (paths->n + 1) * sizeof *nv);
+        if (!nv) { rc = TC_E_NOMEM; break; }
+        paths->v = nv;
+        char *s = col_dup(st, 0);
+        if (!s) { rc = TC_E_NOMEM; break; }
+        paths->v[paths->n++] = s;
+    }
+    if (rc == TC_OK && step != SQLITE_DONE) rc = TC_E_DB;
+    sqlite3_finalize(st);
+    return rc;
+}
+
+int lib_note_delete(lib *l, int64_t id, lib_paths *paths)
+{
+    lib_paths got = { NULL, 0 };
+    if (!l) return TC_E_ARG;
+    int rc = tx_begin(l);
+    if (rc != TC_OK) return rc;
+    rc = note_exists(l, id);
+    if (rc == TC_OK)
+        rc = collect_paths(l, "SELECT cleaned_path FROM note WHERE id=?1 AND cleaned_path IS NOT NULL", id, &got);
+    if (rc == TC_OK) rc = execf(l, "DELETE FROM note_fts WHERE rowid=?1", "i", id);
+    if (rc == TC_OK) rc = execf(l, "DELETE FROM note WHERE id=?1", "i", id);
+    if (rc == TC_OK) rc = drop_orphan_tags(l);
+    rc = tx_end(l, rc);
+    if (rc == TC_OK && paths) *paths = got; else lib_paths_free(&got);
+    return rc;
+}
+
+int lib_tape_delete(lib *l, int64_t id, lib_paths *paths)
+{
+    lib_paths got = { NULL, 0 };
+    if (!l) return TC_E_ARG;
+    int rc = tx_begin(l);
+    if (rc != TC_OK) return rc;
+    rc = collect_paths(l, "SELECT original_path FROM side WHERE tape_id=?1", id, &got);
+    if (rc == TC_OK)
+        rc = collect_paths(l, "SELECT n.cleaned_path FROM note n JOIN side s ON s.id=n.side_id"
+                              " WHERE s.tape_id=?1 AND n.cleaned_path IS NOT NULL", id, &got);
+    if (rc == TC_OK)
+        rc = execf(l, "DELETE FROM note_fts WHERE rowid IN"
+                      " (SELECT n.id FROM note n JOIN side s ON s.id=n.side_id WHERE s.tape_id=?1)", "i", id);
+    if (rc == TC_OK) rc = execf(l, "DELETE FROM tape WHERE id=?1", "i", id);
+    if (rc == TC_OK && sqlite3_changes(l->db) == 0) rc = TC_E_NOTFOUND;
+    if (rc == TC_OK) rc = drop_orphan_tags(l);
+    rc = tx_end(l, rc);
+    if (rc == TC_OK && paths) *paths = got; else lib_paths_free(&got);
+    return rc;
+}

@@ -1,0 +1,347 @@
+#include "font.h"
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "stb_truetype.h"
+#include "utf8.h"
+
+/* the embedded font files (cmake/embed.cmake) */
+#define EMBEDDED(name) extern const unsigned char name[]; extern const unsigned int name##_size;
+EMBEDDED(font_inter_regular)
+EMBEDDED(font_inter_semibold)
+EMBEDDED(font_jetbrainsmono_regular)
+EMBEDDED(font_dmsans_regular)
+EMBEDDED(font_dmsans_semibold)
+EMBEDDED(font_dmmono_regular)
+EMBEDDED(font_barlowsemicondensed_regular)
+EMBEDDED(font_barlowsemicondensed_semibold)
+EMBEDDED(font_sharetechmono_regular)
+EMBEDDED(font_ibmplexsans_regular)
+EMBEDDED(font_ibmplexsans_semibold)
+EMBEDDED(font_ibmplexmono_regular)
+EMBEDDED(font_jost_regular)
+EMBEDDED(font_jost_semibold)
+
+static const struct {
+    const unsigned char *data;
+    const unsigned int *size;
+    int fallback;               /* face for missing glyphs, -1 = none */
+} FACES[FACE_COUNT] = {
+    [FACE_INTER] = { font_inter_regular, &font_inter_regular_size, FACE_JBMONO },
+    [FACE_INTER_SEMI] = { font_inter_semibold, &font_inter_semibold_size, FACE_INTER },
+    [FACE_JBMONO] = { font_jetbrainsmono_regular, &font_jetbrainsmono_regular_size, -1 },
+    [FACE_DMSANS] = { font_dmsans_regular, &font_dmsans_regular_size, FACE_INTER },
+    [FACE_DMSANS_SEMI] = { font_dmsans_semibold, &font_dmsans_semibold_size, FACE_INTER_SEMI },
+    [FACE_DMMONO] = { font_dmmono_regular, &font_dmmono_regular_size, FACE_JBMONO },
+    [FACE_BARLOW] = { font_barlowsemicondensed_regular, &font_barlowsemicondensed_regular_size, FACE_INTER },
+    [FACE_BARLOW_SEMI] = { font_barlowsemicondensed_semibold, &font_barlowsemicondensed_semibold_size,
+                           FACE_INTER_SEMI },
+    [FACE_SHARETECH] = { font_sharetechmono_regular, &font_sharetechmono_regular_size, FACE_JBMONO },
+    [FACE_PLEX] = { font_ibmplexsans_regular, &font_ibmplexsans_regular_size, FACE_INTER },
+    [FACE_PLEX_SEMI] = { font_ibmplexsans_semibold, &font_ibmplexsans_semibold_size, FACE_INTER_SEMI },
+    [FACE_PLEXMONO] = { font_ibmplexmono_regular, &font_ibmplexmono_regular_size, FACE_JBMONO },
+    [FACE_JOST] = { font_jost_regular, &font_jost_regular_size, FACE_INTER },
+    [FACE_JOST_SEMI] = { font_jost_semibold, &font_jost_semibold_size, FACE_INTER_SEMI },
+};
+
+#define PAGE 1024             /* atlas page size */
+#define MAX_PAGES 6
+#define MAX_SIZES 96
+#define PAD 1
+
+typedef struct {
+    uint32_t key;             /* codepoint + 1; 0 = empty */
+    int16_t face;             /* face that has it */
+    int16_t page;             /* -1: nothing to draw (space) */
+    int glyph;
+    float adv;
+    int16_t x, y, w, h;       /* atlas rectangle */
+    int16_t xo, yo;           /* bitmap offset from pen and baseline */
+} glyph;
+
+typedef struct {
+    int face;
+    float px;
+    float asc, desc;
+    glyph *tab;
+    int cap, count;
+} size_cache;
+
+struct fonts {
+    SDL_Renderer *r;
+    stbtt_fontinfo info[FACE_COUNT];
+    SDL_Texture *page[MAX_PAGES];
+    int n_pages;
+    int sx, sy, shelf_h;      /* shelf packer on the last page */
+    size_cache sizes[MAX_SIZES];
+    int n_sizes;
+    unsigned char gamma[256];
+    unsigned char *bm;        /* scratch bitmap */
+    int bm_cap;
+};
+
+fonts *fonts_create(SDL_Renderer *r)
+{
+    fonts *f = calloc(1, sizeof *f);
+    if (!f) return NULL;
+    f->r = r;
+    for (int i = 0; i < FACE_COUNT; i++) {
+        const unsigned char *d = FACES[i].data;
+        if (*FACES[i].size < 12 || !stbtt_InitFont(&f->info[i], d, stbtt_GetFontOffsetForIndex(d, 0))) {
+            free(f);
+            return NULL;
+        }
+    }
+    /* a slight lift of the coverage so small light-on-dark text does not look thin */
+    for (int i = 0; i < 256; i++) f->gamma[i] = (unsigned char)lroundf(255.0f * powf(i / 255.0f, 0.85f));
+    return f;
+}
+
+static void clear_sizes(fonts *f)
+{
+    for (int i = 0; i < f->n_sizes; i++) free(f->sizes[i].tab);
+    f->n_sizes = 0;
+}
+
+void fonts_destroy(fonts *f)
+{
+    if (!f) return;
+    clear_sizes(f);
+    for (int i = 0; i < f->n_pages; i++) SDL_DestroyTexture(f->page[i]);
+    free(f->bm);
+    free(f);
+}
+
+static void reset_atlas(fonts *f)
+{
+    clear_sizes(f);
+    for (int i = 0; i < f->n_pages; i++) SDL_DestroyTexture(f->page[i]);
+    f->n_pages = 0;
+}
+
+static int new_page(fonts *f)
+{
+    if (f->n_pages == MAX_PAGES) return 0;
+    SDL_Texture *t = SDL_CreateTexture(f->r, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, PAGE, PAGE);
+    if (!t) return 0;
+    SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
+    SDL_SetTextureScaleMode(t, SDL_SCALEMODE_NEAREST);
+    /* start transparent */
+    uint32_t *zero = calloc((size_t)PAGE * 64, 4);
+    if (zero) {
+        for (int y = 0; y < PAGE; y += 64) SDL_UpdateTexture(t, &(SDL_Rect){ 0, y, PAGE, 64 }, zero, PAGE * 4);
+        free(zero);
+    }
+    f->page[f->n_pages++] = t;
+    f->sx = f->sy = f->shelf_h = 0;
+    return 1;
+}
+
+/* Finds room for w x h; returns the page or -1. */
+static int pack(fonts *f, int w, int h, int *x, int *y)
+{
+    if (w + 2 * PAD > PAGE || h + 2 * PAD > PAGE) return -1;
+    if (!f->n_pages && !new_page(f)) return -1;
+    if (f->sx + w + 2 * PAD > PAGE) {
+        f->sx = 0;
+        f->sy += f->shelf_h;
+        f->shelf_h = 0;
+    }
+    if (f->sy + h + 2 * PAD > PAGE) {
+        if (!new_page(f)) return -1;
+    }
+    *x = f->sx + PAD;
+    *y = f->sy + PAD;
+    f->sx += w + 2 * PAD;
+    if (h + 2 * PAD > f->shelf_h) f->shelf_h = h + 2 * PAD;
+    return f->n_pages - 1;
+}
+
+static size_cache *get_size(fonts *f, int face, float px)
+{
+    px = roundf(px * 2) / 2;
+    if (px < 4) px = 4;
+    for (int i = 0; i < f->n_sizes; i++)
+        if (f->sizes[i].face == face && f->sizes[i].px == px) return &f->sizes[i];
+    if (f->n_sizes == MAX_SIZES) reset_atlas(f);
+    size_cache *c = &f->sizes[f->n_sizes];
+    memset(c, 0, sizeof *c);
+    c->face = face;
+    c->px = px;
+    c->cap = 256;
+    c->tab = calloc((size_t)c->cap, sizeof *c->tab);
+    if (!c->tab) return NULL;
+    const stbtt_fontinfo *in = &f->info[face];
+    int asc, desc, gap;
+    stbtt_GetFontVMetrics(in, &asc, &desc, &gap);
+    float sc = stbtt_ScaleForMappingEmToPixels(in, px);
+    c->asc = asc * sc;
+    c->desc = -desc * sc;
+    f->n_sizes++;
+    return c;
+}
+
+static glyph *slot(size_cache *c, uint32_t cp)
+{
+    uint32_t key = cp + 1, m = (uint32_t)c->cap - 1, i = (cp * 2654435761u) & m;
+    while (c->tab[i].key && c->tab[i].key != key) i = (i + 1) & m;
+    return &c->tab[i];
+}
+
+static int grow(size_cache *c)
+{
+    int cap = c->cap * 2;
+    glyph *old = c->tab, *nt = calloc((size_t)cap, sizeof *nt);
+    if (!nt) return 0;
+    int oc = c->cap;
+    c->tab = nt;
+    c->cap = cap;
+    for (int i = 0; i < oc; i++)
+        if (old[i].key) *slot(c, old[i].key - 1) = old[i];
+    free(old);
+    return 1;
+}
+
+static const glyph *get_glyph(fonts *f, size_cache *c, uint32_t cp)
+{
+    glyph *g = slot(c, cp);
+    if (g->key) return g;
+    if ((c->count + 1) * 2 > c->cap) {
+        if (!grow(c)) return NULL;
+        g = slot(c, cp);
+    }
+    /* find a face with the glyph */
+    int face = c->face, gi = 0;
+    for (int fc = face; fc >= 0; fc = FACES[fc].fallback) {
+        gi = stbtt_FindGlyphIndex(&f->info[fc], (int)cp);
+        if (gi) {
+            face = fc;
+            break;
+        }
+    }
+    if (!gi) {
+        if (cp != 0xFFFD) return get_glyph(f, c, 0xFFFD);
+        face = c->face;
+    }
+    const stbtt_fontinfo *in = &f->info[face];
+    float sc = stbtt_ScaleForMappingEmToPixels(in, c->px);
+    int adv, lsb, x0, y0, x1, y1;
+    stbtt_GetGlyphHMetrics(in, gi, &adv, &lsb);
+    stbtt_GetGlyphBitmapBox(in, gi, sc, sc, &x0, &y0, &x1, &y1);
+    glyph ng = { 0 };
+    ng.key = cp + 1;
+    ng.face = (int16_t)face;
+    ng.glyph = gi;
+    ng.adv = adv * sc;
+    ng.page = -1;
+    int w = x1 - x0, h = y1 - y0;
+    if (w > 0 && h > 0) {
+        int px, py, page = pack(f, w, h, &px, &py);
+        if (page < 0) {
+            /* the atlas is full: start over (rare: many sizes in use) */
+            reset_atlas(f);
+            return NULL;
+        }
+        int off = (w * h + 3) & ~3, need = off + w * h * 4;
+        if (need > f->bm_cap) {
+            unsigned char *b = realloc(f->bm, (size_t)need);
+            if (!b) return NULL;
+            f->bm = b;
+            f->bm_cap = need;
+        }
+        stbtt_MakeGlyphBitmap(in, f->bm, w, h, w, sc, sc, gi);
+        uint32_t *rgba = (uint32_t *)(void *)(f->bm + off);
+        for (int i = 0; i < w * h; i++) rgba[i] = ((uint32_t)f->gamma[f->bm[i]] << 24) | 0xFFFFFFu;
+        SDL_UpdateTexture(f->page[page], &(SDL_Rect){ px, py, w, h }, rgba, w * 4);
+        ng.page = (int16_t)page;
+        ng.x = (int16_t)px;
+        ng.y = (int16_t)py;
+        ng.w = (int16_t)w;
+        ng.h = (int16_t)h;
+        ng.xo = (int16_t)x0;
+        ng.yo = (int16_t)y0;
+    }
+    *g = ng;
+    c->count++;
+    return g;
+}
+
+void fonts_metrics(fonts *f, int face, float px, float *ascent, float *descent)
+{
+    size_cache *c = get_size(f, face, px);
+    if (ascent) *ascent = c ? c->asc : px * 0.8f;
+    if (descent) *descent = c ? c->desc : px * 0.2f;
+}
+
+static float kern(fonts *f, const glyph *a, const glyph *b, float px)
+{
+    if (!a || a->face != b->face) return 0;
+    const stbtt_fontinfo *in = &f->info[b->face];
+    int k = stbtt_GetGlyphKernAdvance(in, a->glyph, b->glyph);
+    return k ? k * stbtt_ScaleForMappingEmToPixels(in, px) : 0;
+}
+
+/* Walks s: calls back per glyph with its pen x. Returns the total advance. */
+static float walk(fonts *f, int face, float px, float ls, const char *s, int n, float x, float y,
+                  SDL_FColor col, int draw, float hit_dx, int *hit)
+{
+    size_cache *c = get_size(f, face, px);
+    if (!c || !s) return 0;
+    if (n < 0) n = (int)strlen(s);
+    float pen = 0;
+    const glyph *prev = NULL;
+    int cur_page = -1, i = 0;
+    while (i < n) {
+        int start = i;
+        uint32_t cp = utf8_decode(s, n, &i);
+        const glyph *g = get_glyph(f, c, cp);
+        if (!g) {
+            /* the atlas was reset under us: the cache pointer is stale */
+            c = get_size(f, face, px);
+            if (!c) return pen;
+            prev = NULL;
+            cur_page = -1;
+            g = get_glyph(f, c, cp);
+            if (!g) continue;
+        }
+        pen += kern(f, prev, g, c->px);
+        float adv = g->adv + ls;
+        if (hit && hit_dx < pen + adv / 2) {
+            *hit = start;
+            return pen;
+        }
+        if (draw && g->page >= 0) {
+            SDL_Texture *t = f->page[g->page];
+            if (g->page != cur_page) {
+                SDL_SetTextureColorModFloat(t, col.r, col.g, col.b);
+                SDL_SetTextureAlphaModFloat(t, col.a);
+                cur_page = g->page;
+            }
+            float gx = roundf(x + pen) + g->xo, gy = roundf(y) + g->yo;
+            SDL_RenderTexture(f->r, t, &(SDL_FRect){ g->x, g->y, g->w, g->h }, &(SDL_FRect){ gx, gy, g->w, g->h });
+        }
+        pen += adv;
+        prev = g;
+    }
+    if (hit) *hit = n;
+    return pen;
+}
+
+float fonts_width(fonts *f, int face, float px, float ls, const char *s, int n)
+{
+    return walk(f, face, px, ls, s, n, 0, 0, (SDL_FColor){ 0 }, 0, 0, NULL);
+}
+
+float fonts_draw(fonts *f, int face, float px, float ls, float x, float y, const char *s, int n, SDL_FColor c)
+{
+    return walk(f, face, px, ls, s, n, x, y, c, 1, 0, NULL);
+}
+
+int fonts_hit(fonts *f, int face, float px, float ls, const char *s, int n, float dx)
+{
+    int at = 0;
+    walk(f, face, px, ls, s, n, 0, 0, (SDL_FColor){ 0 }, 0, dx, &at);
+    return at;
+}

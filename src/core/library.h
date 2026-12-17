@@ -1,0 +1,151 @@
+/* Note library: SQLite database `tapes.db` in a root directory; audio files live
+ * under <root>/audio/. All stored paths are relative to the root. Timestamps are
+ * Unix seconds. Strings returned in structs are malloc'd; use the *_free functions. */
+#ifndef TC_LIBRARY_H
+#define TC_LIBRARY_H
+
+#include <stddef.h>
+#include <stdint.h>
+#include "dsp.h"
+#include "err.h"
+
+typedef struct lib lib;
+
+/* Creates root, root/audio and the database if missing. */
+int lib_open(const char *root, lib **out);
+void lib_close(lib *l);
+const char *lib_root(const lib *l);
+const char *lib_errmsg(const lib *l);   /* last SQLite message */
+
+/* ---- tapes ---- */
+typedef struct {
+    int64_t id;
+    char *name;
+    char cassette[8];       /* "MC-30", "MC-60" or "MC-90" */
+    int64_t created_at;
+    int64_t note_count;
+} lib_tape;
+
+/* Minutes on one side at 2.4 cm/s of a cassette as stored: "MC-30" 15,
+ * "MC-60" 30, "MC-90" 45; 0 for anything else. */
+int lib_cassette_minutes(const char *cassette);
+
+/* cassette: one lib_cassette_minutes knows, else TC_E_ARG. */
+int lib_tape_create(lib *l, const char *name, const char *cassette, int64_t *id);
+int lib_tape_rename(lib *l, int64_t id, const char *name);
+int lib_tape_set_cassette(lib *l, int64_t id, const char *cassette);
+int lib_tapes_list(lib *l, lib_tape **out, size_t *n);
+void lib_tapes_free(lib_tape *v, size_t n);
+
+/* ---- sides and notes ---- */
+typedef struct {
+    int64_t tape_id;
+    char side;                      /* 'A' or 'B' */
+    double speed_cms;               /* 2.4 or 1.2 */
+    int sample_rate;
+    int64_t frames;
+    const char *original_path;      /* relative to root */
+    int64_t digitized_at;           /* 0 = now */
+    clean_settings clean;
+} lib_side_new;
+
+typedef struct {
+    const char *title;              /* NULL = "" */
+    int64_t start_frame, end_frame; /* within the side's original audio */
+    const char *cleaned_path;       /* NULL = not cleaned yet */
+    const char *recorded_text;      /* free text, e.g. "spring 1996 (approx.)" */
+    const char *notes_text;
+} lib_note_new;
+
+/* Saves a side and its notes (idx 1..n in order) in one transaction.
+ * note_ids (optional, n_notes entries) receives the new note ids. */
+int lib_side_add(lib *l, const lib_side_new *side, const lib_note_new *notes, size_t n_notes,
+                 int64_t *side_id, int64_t *note_ids);
+
+/* ---- the pending side: recorded or imported, not reviewed and saved yet ----
+ * At most one exists. It survives restarts, so a recording is never lost. */
+typedef struct {
+    int64_t tape_id;
+    char side;                      /* 'A' or 'B' */
+    double speed_cms;
+    char *path;                     /* original audio, relative to root */
+    int sample_rate;
+    int64_t created_at;
+} lib_pending;
+
+int lib_pending_set(lib *l, const lib_pending *p);      /* replaces any other */
+int lib_pending_get(lib *l, lib_pending *out);          /* TC_E_NOTFOUND if none */
+int lib_pending_clear(lib *l);
+void lib_pending_free(lib_pending *p);
+/* lib_side_add and lib_pending_clear in one transaction. */
+int lib_side_add_pending(lib *l, const lib_side_new *side, const lib_note_new *notes, size_t n_notes,
+                         int64_t *side_id, int64_t *note_ids);
+
+typedef struct {
+    int64_t id, side_id, tape_id;
+    char side;
+    int idx;
+    char *title;
+    int64_t start_frame, end_frame;
+    int sample_rate;
+    char *original_path;            /* of the side */
+    char *cleaned_path;             /* NULL if none */
+    char *recorded_text;
+    char *notes_text;
+    int has_transcript;
+    int64_t created_at;
+    double speed_cms;               /* of the side */
+    int64_t digitized_at;           /* of the side */
+    char transcript_model[96];      /* model file that made the transcript ("" = none / not here) */
+    char transcript_lang[16];       /* its language code ("ru"), "" if unknown */
+    int64_t transcript_at;          /* when it was made here; 0 = never (has_transcript may
+                                       still be set, e.g. by the demo) */
+} lib_note;
+
+int lib_notes_of_tape(lib *l, int64_t tape_id, lib_note **out, size_t *n); /* by side, idx */
+int lib_notes_all(lib *l, lib_note **out, size_t *n);
+/* Notes carrying a tag (case-insensitive); tag NULL = notes without any tag. */
+int lib_notes_with_tag(lib *l, const char *tag, lib_note **out, size_t *n);
+void lib_notes_free(lib_note *v, size_t n);
+int lib_note_get(lib *l, int64_t id, lib_note *out);   /* release with lib_note_clear */
+void lib_note_clear(lib_note *note);
+
+/* NULL arguments leave a field unchanged. */
+int lib_note_update(lib *l, int64_t id, const char *title, const char *recorded_text,
+                    const char *notes_text);
+int lib_note_set_cleaned(lib *l, int64_t id, const char *cleaned_path_or_null);
+
+/* ---- tags ---- */
+int lib_note_set_tags(lib *l, int64_t id, const char *csv);   /* replaces all tags */
+int lib_note_get_tags(lib *l, int64_t id, char **csv);        /* "a, b"; free() */
+
+typedef struct { char *name; int64_t count; } lib_tag_count;
+/* Tags in use, most used first; *untagged = notes without any tag (may be NULL). */
+int lib_tags_list(lib *l, lib_tag_count **out, size_t *n, int64_t *untagged);
+void lib_tags_free(lib_tag_count *v, size_t n);
+
+/* ---- transcript ---- */
+typedef struct { int64_t t0_ms, t1_ms; const char *text; } lib_segment;
+/* has_transcript = (n > 0). replace clears the model and language; save records
+ * the result of a transcription made here (n may be 0: no speech in the note). */
+int lib_transcript_replace(lib *l, int64_t note_id, const lib_segment *segs, size_t n);
+int lib_transcript_save(lib *l, int64_t note_id, const lib_segment *segs, size_t n,
+                        const char *model, const char *lang);
+/* New text for segment idx (lib_transcript_get order); search follows it. */
+int lib_transcript_set_text(lib *l, int64_t note_id, size_t idx, const char *text);
+/* Segments ordered by t0_ms (*out NULL if none); release with lib_transcript_free. */
+int lib_transcript_get(lib *l, int64_t note_id, lib_segment **out, size_t *n);
+void lib_transcript_free(lib_segment *v, size_t n);
+
+/* ---- search ---- */
+/* Note ids ranked by relevance over title, notes, tags and transcript. The last
+ * word matches as a prefix. Any text is accepted. *ids is malloc'd (NULL if none). */
+int lib_search(lib *l, const char *query, int64_t **ids, size_t *n);
+
+/* ---- delete: rows only; returned relative paths are for the caller to remove ---- */
+typedef struct { char **v; size_t n; } lib_paths;
+void lib_paths_free(lib_paths *p);
+int lib_note_delete(lib *l, int64_t id, lib_paths *paths);    /* paths may be NULL */
+int lib_tape_delete(lib *l, int64_t id, lib_paths *paths);
+
+#endif

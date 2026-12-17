@@ -1,0 +1,310 @@
+/* The application: window (or headless surface), renderer, library, player,
+ * recorder, settings and the three views (Library, Record, Review). The app
+ * draws the toolbar (view switch, the one transport, time display, status
+ * chips, Preferences and Help), the level meter docked on the right and the
+ * status bar; each view draws the space between. The interactive main loop, the
+ * screenshot mode and the UI tests all drive it through app_step / app_draw. */
+#ifndef APP_APP_H
+#define APP_APP_H
+
+#include <stddef.h>
+#include <stdint.h>
+#include <SDL3/SDL.h>
+
+#include "jobs.h"
+#include "library.h"
+#include "live.h"
+#include "player.h"
+#include "recorder.h"
+#include "settings.h"
+#include "transcribe.h"
+#include "ui.h"
+
+typedef struct app app;
+
+/* One line of a view's Help: a key (or "click", or a step number) and what it does. */
+typedef struct { const char *key, *what; } help_row;
+
+enum { TP_PREV, TP_PLAY, TP_STOP, TP_NEXT, TP_REC };
+
+/* What the toolbar and the status bar show for a view. */
+typedef struct {
+    int nav_ok, play_ok;        /* previous / next and play do something here */
+    int playing;                /* the play key shows pause */
+    int rec_ready;              /* Record view, ready to record: the record key is lit */
+    char tc_label[16], tc[32], tc_sub[64];
+    char chip[32];
+    int chip_k;                 /* K_* colour of the status LED */
+    char status[200], status_sub[120];
+} view_info;
+
+/* A view. Mouse coordinates in events reach views already in logical pixels.
+ * Optional callbacks may be NULL. */
+typedef struct screen {
+    const char *name;                                         /* "Library" */
+    void *(*create)(app *a);
+    void (*destroy)(app *a, void *st);
+    void (*draw)(app *a, void *st, float x, float y, float w, float h);
+    int (*event)(app *a, void *st, const SDL_Event *e);       /* 1 = consumed */
+    void (*tick)(app *a, void *st);                           /* before each draw, optional */
+    void (*changed)(app *a, void *st);                        /* library data changed, optional */
+    void (*shown)(app *a, void *st, int on);                  /* view entered / left, optional */
+    void (*info)(app *a, void *st, view_info *vi);
+    void (*transport)(app *a, void *st, int action);          /* TP_* from the toolbar or keys */
+    void (*choose)(app *a, void *st, int id, int arg, int index);   /* drop-down menu choice */
+    void (*knob)(app *a, void *st, int id, int arg, float v, int reset);
+    const help_row *help;                                     /* Help for this view */
+    int n_help;
+} screen;
+
+enum { TAB_LIBRARY, TAB_RECORD, TAB_REVIEW, TAB_COUNT };
+
+/* An audio device as SDL lists it. */
+typedef struct {
+    SDL_AudioDeviceID id;
+    char name[256];
+    int is_default;
+} app_input;
+typedef app_input app_output;
+#define APP_MAX_INPUTS 16
+
+/* app hit ids; views use 100 and up */
+enum {
+    HIT_TAB = 1, HIT_TP, HIT_GEAR, HIT_HELP, HIT_GO_RECORD, HIT_GO_REVIEW,
+    HIT_PREF_STYLE, HIT_PREF_SIZE, HIT_DIALOG_CLOSE, HIT_DIALOG,
+    HIT_PREF_LIBRARY,           /* Change folder */
+    HIT_PREF_BITS,              /* arg 0 = 24 bit, 1 = 16 bit */
+    HIT_PREF_MODELS,            /* Open folder (the speech to text files) */
+    HIT_PREF_RESET,             /* arg 0 = split and clean, 1 = all settings */
+    HIT_PREF_INFO               /* a folder shown, for its tooltip: arg 0 library, 1 speech files */
+};
+
+#define APP_TOOLBAR 48
+#define APP_STATUS 24
+#define APP_METER 54
+#define APP_MIN_W 1100
+#define APP_MIN_H 700
+
+typedef struct {
+    const char *library;        /* --library, NULL = settings or <Documents>/Tapes */
+    const char *settings_path;  /* NULL = <pref path>/settings.txt */
+    int headless;               /* software renderer into a surface, no window */
+    int width, height;          /* logical size, 0 = settings or 1440 x 900 */
+    float scale;                /* headless: device pixels per logical pixel (0 = 1) */
+    int style;                  /* -1 = settings */
+    int size;                   /* interface size 0..2, -1 = settings */
+    int save_settings;          /* write settings back on changes and at exit */
+    int virtual_input;          /* never open a capture device: audio only through
+                                   recorder_feed (tests, screenshots) */
+    const char *model;          /* --model: whisper model file, NULL = settings or search */
+} app_options;
+
+typedef struct {
+    int64_t id;
+    int ready;                  /* 0 computing, 1 ready, -1 failed */
+    float mini[24];
+    float full[PLAYER_PEAKS];
+} app_peak_entry;
+
+enum { DLG_NONE, DLG_HELP, DLG_PREFS };
+
+struct app {
+    /* platform */
+    SDL_Window *win;
+    SDL_Renderer *ren;
+    SDL_Surface *surface;       /* headless target */
+    fonts *fonts;
+    ui ui;
+    float base_scale;           /* the display's: device pixels per logical pixel at Normal */
+    float scale;                /* base_scale times the interface size */
+    float lw, lh;               /* logical size of the last frame */
+    Uint32 ev_wake;             /* user event: background work finished */
+    Uint32 ev_folder;           /* user event: folder chosen, data1 = SDL_strdup'd path */
+    Uint32 ev_file;             /* user event: WAV file chosen, data1 = SDL_strdup'd path */
+    Uint32 ev_library;          /* user event: library folder chosen, data1 = SDL_strdup'd path */
+    Uint64 wake_at;             /* views may ask for a redraw at this tick (0 = none) */
+    int text_input;
+    int quit;
+    int dialog;                 /* DLG_*: Help or Preferences over the view */
+    int pref_confirm;           /* Preferences: a Reset key clicked once (1 + its arg), 0 none */
+    Uint64 pref_confirm_until;
+    unsigned notice_gen, dialog_notice_gen;   /* notices so far; at the dialog's opening */
+
+    /* data */
+    lib *lib;
+    char root[1024];
+    settings set;
+    char settings_path[1024];
+    int save_settings;
+    jobs *jobs;
+    app_peak_entry *peaks;
+    size_t n_peaks, cap_peaks;
+    int64_t disk_free;          /* bytes free in the library folder, -1 unknown */
+    Uint64 disk_at;
+
+    /* playback: note ids snapshotted from a list when playback starts */
+    player *pl;
+    int64_t *queue;
+    size_t queue_n, queue_i;
+    lib_note now;               /* the note in the player (valid if has_now) */
+    int has_now;
+    char now_tape[256];
+    int now_cleaned;            /* version in the player */
+    int prefer_cleaned;         /* play the cleaned version when a note has one */
+
+    /* recording devices; the chosen one is inputs[input_sel] (-1 = none). A chosen
+     * device that is not plugged in is input_missing (shown as "not plugged in"). */
+    app_input inputs[APP_MAX_INPUTS];
+    int n_inputs, input_sel;
+    char input_missing[256];
+    char input_name[256];       /* of the chosen device, or "no input" */
+    int input_ok;
+    int virtual_input;
+    /* playback devices, the same way */
+    app_output outputs[APP_MAX_INPUTS];
+    int n_outputs, output_sel;
+    char output_missing[256];
+    char output_name[256];
+    recorder *rec;
+    live *live;                 /* draft speech to text while recording */
+    int quit_armed;             /* Ctrl+Q once while recording: the next one stops and quits */
+
+    /* the side waiting for review (persisted in the library) */
+    lib_pending pending;
+    int has_pending;
+    int pending_gen;            /* bumps whenever it changes */
+
+    /* transcription: the queue and the model it uses (model_path "" = none found) */
+    transcriber *tr;
+    char model_cli[1100];       /* --model */
+    char model_path[1100];
+    char model_dirs[2][1100];   /* where models are looked for: <library>/models, the program's */
+    char vad_path[1100];
+
+    /* one-line message in the status bar */
+    float wheel_x, wheel_y;     /* touchpad scrolling not yet worth a notch */
+    char notice[300];
+    int notice_k;               /* K_* colour */
+    Uint64 notice_until;
+
+    const screen *screens[TAB_COUNT];
+    void *state[TAB_COUNT];
+    int n_screens, cur;
+};
+
+int app_init(app *a, const app_options *o);   /* 0 on success, message on stderr */
+/* Switches views (calls shown); refused while a recording runs. 0 if switched. */
+int app_set_tab(app *a, int tab);
+int app_recording(app *a);                    /* armed, recording or paused */
+void app_refresh_inputs(app *a);
+void app_choose_input(app *a, int index);     /* remembers it in the settings */
+void app_refresh_outputs(app *a);
+void app_choose_output(app *a, int index);    /* playback and play-through; remembered */
+void app_pending_reload(app *a);              /* after the pending side changed */
+void app_notice(app *a, int k, Uint32 ms, const char *fmt, ...);
+const char *app_notice_text(app *a);          /* NULL when none or expired */
+void app_save_settings(app *a);
+void app_shutdown(app *a);
+/* Waits up to timeout_ms for events (-1: as long as nothing needs updating),
+ * handles them, ticks and draws one frame. Returns 0 once the app quits. */
+int app_step(app *a, int timeout_ms);
+void app_handle_event(app *a, SDL_Event *e);
+void app_draw(app *a);
+int app_busy(app *a);                         /* background loads or jobs pending */
+int app_save_bmp(app *a, const char *path);
+/* Preferences: style (STYLE_*) and interface size (0 normal, 1 bigger, 2 biggest);
+ * both apply at once and are kept in the settings. */
+void app_set_style(app *a, int style);
+void app_set_size(app *a, int size);
+/* Preferences: bits per sample (16 or 24) of new original recordings. The
+ * resets put the Split and Clean starting values, or every setting but the
+ * library folder and its recent notes, back to a fresh install's (and apply
+ * them at once). All three are refused while recording (-1, with a notice). */
+int app_set_rec_bits(app *a, int bits);
+int app_reset_split_clean(app *a);
+int app_reset_all(app *a);
+/* Preferences: opens the folder the speech to text files are read from in the
+ * file manager, creating it if needed (not headless). 0 on success. */
+int app_open_models_folder(app *a);
+int app_size_fits(app *a, int size);          /* the window fits the screen at it */
+float app_size_factor(int size);              /* 1, 1.15, 1.3 */
+void app_text_input(app *a, int on);
+void app_wake_in(app *a, Uint32 ms);          /* redraw after ms even without events */
+/* Tests and screenshots: rests the mouse on hit (id, arg) of the last frame and
+ * shows its tooltip at once. 0 if there is no such hit. */
+int app_show_tip(app *a, int id, int arg);
+void app_library_changed(app *a);             /* reload whatever shows library data */
+void app_path(const app *a, const char *rel, char *out, size_t cap);   /* root/rel */
+/* Free bytes in the library folder (cached for a few seconds), -1 if unknown. */
+int64_t app_disk_free(app *a);
+
+/* ---- playback ---- */
+void app_play(app *a, const int64_t *ids, size_t n, size_t index, double start_s);
+/* Plays any audio (review); library playback lets go of the player. */
+void app_play_src(app *a, const player_src *src);
+void app_play_pause(app *a);
+void app_stop(app *a);                        /* pauses and goes back to the start of the note */
+void app_play_step(app *a, int dir);          /* previous / next in the queue */
+void app_seek(app *a, double s);
+void app_set_cleaned(app *a, int cleaned);    /* keeps the position */
+void app_set_volume(app *a, int volume);
+int64_t app_now_id(const app *a);             /* loaded note or 0 */
+int app_now_running(app *a);                  /* playing or loading */
+double app_now_pos(app *a);
+double app_now_len(app *a);
+
+/* Waveform of a note's original audio (24 or PLAYER_PEAKS columns); NULL until the
+ * background job has computed it. */
+const float *app_peaks(app *a, const lib_note *n, int full);
+
+/* ---- library folder ---- */
+void app_choose_library(app *a);              /* folder dialog, then app_set_library (not headless) */
+/* Why the library folder cannot change now ("a recording is running"), NULL if it can. */
+const char *app_library_locked(app *a);
+/* Opens (creating if needed) the library in dir and remembers it. Refused while
+ * something still uses the current one (recording, a side waiting, transcription,
+ * background work). 0 on success; otherwise a notice says why. */
+int app_set_library(app *a, const char *dir);
+
+/* ---- speech to text ---- */
+/* Looks for the model again: --model, the settings' model_path, then
+ * <library>/models and <program dir>/models. */
+void app_model_refresh(app *a);
+int app_has_model(const app *a);
+void app_set_model(app *a, const char *path); /* remembered in the settings */
+/* The models in the search directories, best first, plus the one in use if it is
+ * elsewhere (free(*out)). */
+int app_model_list(app *a, tr_model **out, int *n);
+/* Quality: Quick (base), Balanced (small), Most careful (large). */
+enum { Q_QUICK, Q_BALANCED, Q_CAREFUL, Q_COUNT };
+int app_quality(const app *a);                /* of the model in use, -1 if none */
+/* The best model file of a quality among the found ones; 0 if there is none. */
+int app_quality_model(app *a, int quality, char *out, size_t cap);
+int app_quality_of(const char *file_name);    /* Q_* or -1 */
+/* The size of the file app_quality_model would pick, per quality; -1 = none. */
+void app_quality_sizes(app *a, int64_t size[Q_COUNT]);
+extern const char *const quality_names[Q_COUNT];
+/* Measured speed of a model file (audio seconds per second), 0 if never run. */
+double app_model_speed(app *a, const char *path);
+/* "about 3× real time" / "not measured yet" */
+void fmt_speed(char *out, size_t cap, double speed);
+void app_set_language(app *a, const char *code);
+/* Queues a note (its cleaned version if it has one). 0 if queued. */
+int app_transcribe(app *a, int64_t note_id);
+int app_transcribe_cancel(app *a, int64_t note_id);
+
+/* ---- formatting ---- */
+void fmt_mmss(char *out, size_t cap, double seconds);     /* "03:42" */
+void fmt_date(char *out, size_t cap, int64_t t);          /* "14 dec 2026" */
+void fmt_size(char *out, size_t cap, int64_t bytes);      /* "466 MB", "1.6 GB" */
+/* Shortens a UTF-8 string to at most cols characters with … in the middle. */
+void fmt_middle(char *out, size_t cap, const char *s, int cols);
+/* A folder for people: under the home folder without it ("Music/Tapes"). */
+void fmt_folder(char *out, size_t cap, const char *path);
+/* "14.3 GB free · about 28 hours" (of recording at the chosen quality) for
+ * the library folder's disk, or "free space unknown". */
+void app_free_text(app *a, char *out, size_t cap);
+const char *path_name(const char *path);                  /* after the last separator */
+double note_seconds(const lib_note *n);
+
+#endif

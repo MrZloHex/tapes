@@ -1,0 +1,204 @@
+/* Immediate-mode drawing and widgets in logical pixels (the mockup's units),
+ * painted through the current style (theme.h) at any scale: shapes and text are
+ * drawn in device pixels, so every size stays sharp. Clickable things register
+ * hit rectangles while drawing; input handlers look them up in the last drawn
+ * frame with ui_hit_at (topmost = added last). Drop-down menus, knob dragging and
+ * tooltips are handled here; the owner gets the result through ui_menu_event and
+ * ui_knob_event. */
+#ifndef UI_UI_H
+#define UI_UI_H
+
+#include <stdint.h>
+#include <SDL3/SDL.h>
+
+#include "font.h"
+#include "theme.h"
+
+enum { UI_HIT_CLICK, UI_HIT_KNOB, UI_HIT_TEXT };
+
+typedef struct {
+    float x, y, w, h;
+    int id, arg;
+    int kind;
+    float value, step;      /* knobs: 0..1 and the wheel step */
+    const char *tip;        /* tooltip (static text) */
+} ui_hitbox;
+
+typedef struct { int start, len; } ui_span;   /* byte range of a wrapped line */
+
+/* text styles: role (face from the style), size in logical px, letter spacing in em */
+enum { T_SANS, T_SEMI, T_MONO };
+typedef struct {
+    uint8_t role, upper;
+    float px, ls;
+} ui_font;
+
+#define UI_MENU_MAX 128
+typedef struct {
+    char name[72], info[56];
+} ui_menu_item;
+
+typedef struct {
+    int open, id, arg;
+    float ax, ay, aw, ah;   /* the button it hangs from */
+    int up, right;
+    int n, sel, hover;
+    int top, vis;           /* first row shown, rows that fit */
+    ui_menu_item item[UI_MENU_MAX];
+    float x, y, w, h;       /* where it was drawn */
+} ui_menu;
+
+typedef struct ui {
+    SDL_Renderer *r;
+    fonts *f;
+    const ui_theme *t;
+    const uint32_t *k;      /* t->k */
+    float s;                /* device pixels per logical pixel */
+    float w, h;             /* logical size of the frame */
+    uint64_t now;           /* ms */
+    float mx, my;           /* mouse, logical */
+    int mouse_in;
+    int band;               /* drawing on the toolbar band: keys take its edge colour if it is dark */
+    ui_hitbox *hits;
+    int n_hits, cap_hits;
+    SDL_Rect clip[8];
+    int n_clip;
+    /* tooltips */
+    int tip_id, tip_arg;
+    uint64_t tip_since;
+    int tip_show;           /* tests: show at once */
+    /* drop-down menu */
+    ui_menu menu;
+    /* knob drag */
+    int drag, drag_id, drag_arg;
+    float drag_x, drag_y, drag_v0, drag_step;
+    /* tests: with trace_on, every string drawn in the frame is kept, one per line */
+    int trace_on;
+    char *trace;
+    size_t trace_len, trace_cap;
+} ui;
+
+void ui_init(ui *u, SDL_Renderer *r, fonts *f, int style);
+void ui_free(ui *u);
+void ui_set_style(ui *u, int style);
+/* Starts a frame of w x h logical pixels at scale s; forgets last frame's hits. */
+void ui_begin(ui *u, float s, float w, float h, uint64_t now_ms);
+/* Draws what floats above everything: the open menu and the tooltip. */
+void ui_end(ui *u);
+/* When a tooltip will appear (0: none pending), so the owner can wake up for it. */
+uint64_t ui_tip_due(const ui *u);
+
+/* ---- colours ---- */
+uint32_t ui_mix(uint32_t a, uint32_t b, float t);       /* a..b */
+uint32_t ui_bright(uint32_t c, float f);                /* f > 1 lighter */
+#define UK(u, role) ((u)->k[role])
+
+/* ---- primitives ---- */
+void ui_rect(ui *u, float x, float y, float w, float h, uint32_t rgb);
+void ui_rect_a(ui *u, float x, float y, float w, float h, uint32_t rgb, float a);
+void ui_rrect(ui *u, float x, float y, float w, float h, float r, uint32_t rgb);
+void ui_rrect_a(ui *u, float x, float y, float w, float h, float r, uint32_t rgb, float a);
+void ui_rrect_v(ui *u, float x, float y, float w, float h, float r, uint32_t top, uint32_t bot);
+/* Box with a 1 px border: border colour outside, face inside. */
+void ui_box(ui *u, float x, float y, float w, float h, float r, uint32_t face, uint32_t edge);
+void ui_frame(ui *u, float x, float y, float w, float h, float r, uint32_t edge);   /* border only */
+void ui_shadow(ui *u, float x, float y, float w, float h, float r, const ui_shade *sh);
+void ui_inset(ui *u, float x, float y, float w, float h, float r, const ui_shade *sh);
+void ui_line(ui *u, float x0, float y0, float x1, float y1, float w, uint32_t rgb);
+void ui_line_a(ui *u, float x0, float y0, float x1, float y1, float w, uint32_t rgb, float a);
+void ui_circle(ui *u, float cx, float cy, float r, uint32_t rgb);
+void ui_circle_a(ui *u, float cx, float cy, float r, uint32_t rgb, float a);
+void ui_ring(ui *u, float cx, float cy, float r, float w, uint32_t rgb);
+void ui_hatch(ui *u, float x, float y, float w, float h);
+void ui_clip(ui *u, float x, float y, float w, float h);
+void ui_unclip(ui *u);
+/* device pixel helpers for drawings with their own geometry */
+float ui_px(const ui *u, float v);
+
+/* ---- text (cy is the vertical centre of the line) ---- */
+ui_font ui_f(int role, float px);
+ui_font ui_body(const ui *u);                           /* body text of the style */
+ui_font ui_label_font(const ui *u);                     /* small uppercase label */
+float ui_ascent(ui *u, ui_font f);
+float ui_str_w(ui *u, ui_font f, const char *s);
+float ui_strn_w(ui *u, ui_font f, const char *s, int n);
+float ui_strn(ui *u, ui_font f, float x, float cy, const char *s, int n, uint32_t rgb);
+float ui_str(ui *u, ui_font f, float x, float cy, const char *s, uint32_t rgb);
+void ui_str_r(ui *u, ui_font f, float right, float cy, const char *s, uint32_t rgb);
+void ui_str_c(ui *u, ui_font f, float cx, float cy, const char *s, uint32_t rgb);
+/* Cut to maxw with a trailing "…" when it does not fit; returns the drawn width. */
+float ui_str_fit(ui *u, ui_font f, float x, float cy, float maxw, const char *s, uint32_t rgb);
+/* Lines of at most maxw at spaces ('\n' forces one); returns the total count. */
+int ui_wrap(ui *u, ui_font f, const char *s, float maxw, ui_span *lines, int max);
+int ui_str_hit(ui *u, ui_font f, const char *s, int n, float dx);
+float ui_label(ui *u, float x, float cy, const char *s, uint32_t rgb);   /* .lb */
+float ui_label_w(ui *u, const char *s);
+
+/* ---- hits ---- */
+ui_hitbox *ui_hit(ui *u, float x, float y, float w, float h, int id, int arg);
+void ui_tip(ui *u, const char *tip);                    /* for the last hit */
+const ui_hitbox *ui_hit_at(const ui *u, float x, float y);
+int ui_hover(const ui *u, float x, float y, float w, float h);
+
+/* ---- widgets ---- */
+#define UI_STRIP 24
+/* Panel with a title strip (title NULL: none); returns the content top. */
+float ui_panel(ui *u, float x, float y, float w, float h, const char *title, const char *meta);
+enum { KEY_PLAIN, KEY_GO, KEY_REC, KEY_RECREADY, KEY_PLAYING, KEY_ON };
+float ui_key_w(ui *u, const char *label);
+/* Button (.btn) of height h; returns its width (w <= 0: fits the label). */
+float ui_key(ui *u, float x, float y, float w, float h, const char *label, int kind, int dim, int id, int arg);
+/* Key face only, for icon keys. */
+void ui_key_face(ui *u, float x, float y, float w, float h, int kind, int hover);
+/* Segmented choice: n equal parts across w, hit arg = index; dim: bit i dims
+ * part i (-1 all). */
+/* the pieces of a segmented control, for one with cells of its own widths */
+typedef struct { float x, y, w, h; } ui_segbox;     /* the inside of the frame */
+uint32_t ui_key_edge(const ui *u);                  /* the edge of keys here (the band has its own) */
+void ui_seg_frame(ui *u, float x, float y, float w, float h, ui_segbox *g);
+void ui_seg_cell(const ui *u, const ui_segbox *g, const float *weight, int n, int i, float *cx, float *cw);
+void ui_seg_face(ui *u, const ui_segbox *g, float cx, float cw, uint32_t face);
+void ui_seg(ui *u, float x, float y, float w, float h, const char *const *labels, int n, int sel, int dim,
+            int id);
+float ui_seg_w(ui *u, const char *const *labels, int n, float pad);
+void ui_led(ui *u, float x, float cy, int on, uint32_t on_rgb, int round);
+/* LED toggle (.tg): LED, label and optional dim note; returns its width. */
+float ui_toggle(ui *u, float x, float cy, const char *label, const char *note, int on, int dim, int id, int arg);
+/* Well (.fld/.ddb): face and border. */
+void ui_well(ui *u, float x, float y, float w, float h, float r, int hover);
+/* Drop-down button: a dim label, the value and a chevron on the right (id 0:
+ * not clickable, no hover). */
+void ui_dd(ui *u, float x, float y, float w, float h, const char *label, const char *value, int id, int arg);
+/* Header button (.hb): small text button in a title strip; returns its width. */
+float ui_hb(ui *u, float right, float cy, const char *label, uint32_t rgb, int id, int arg);
+/* Knob (44 x 44 at x, y); value 0..1, steps for the wheel. */
+void ui_knob(ui *u, float x, float y, float value, int steps, int id, int arg);
+/* Block meters: lit of n blocks and the held peak block (-1: none), coloured
+ * green/yellow/red by position. */
+void ui_meter_v(ui *u, float x, float y, float w, float h, int n, int lit, int hold, float gap);
+void ui_meter_h(ui *u, float x, float y, float w, float h, int n, int lit, int hold, float gap);
+/* LCD window (deck, L400) or the dark time display; returns the text colour. */
+uint32_t ui_lcd(ui *u, float x, float y, float w, float h, uint32_t text_rgb);
+/* Waveform bars from v (normalised to its max), centred vertically. */
+void ui_bars(ui *u, float x, float y, float w, float h, const float *v, int n, float gap, int played,
+             uint32_t on, uint32_t off);
+/* Icons (logical size about 14). */
+enum { ICON_PREV, ICON_NEXT, ICON_PLAY, ICON_PAUSE, ICON_STOP, ICON_RECORD, ICON_GEAR, ICON_CHEVRON,
+       ICON_CHECK, ICON_SEARCH, ICON_PLUS, ICON_MARK };
+void ui_icon(ui *u, int icon, float cx, float cy, uint32_t rgb);
+
+/* ---- drop-down menus ---- */
+void ui_menu_open(ui *u, int id, int arg, float ax, float ay, float aw, float ah, int up, int right);
+void ui_menu_add(ui *u, const char *name, const char *info, int selected);
+void ui_menu_close(ui *u);
+int ui_menu_is_open(const ui *u, int id);
+/* Feeds an event to an open menu. Returns 0: not for the menu; 1: used (closed,
+ * moved); 2: an item was chosen (*id, *arg, *index). */
+int ui_menu_event(ui *u, const SDL_Event *e, int *id, int *arg, int *index);
+
+/* ---- knobs ---- */
+/* Feeds mouse events. Returns 0: not a knob event; 1: used, no change; 2: new
+ * value (*v); 3: reset to the starting value (double click). */
+int ui_knob_event(ui *u, const SDL_Event *e, int *id, int *arg, float *v);
+
+#endif

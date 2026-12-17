@@ -1,0 +1,37 @@
+/* The bundled typefaces (see assets/fonts), rasterized with stb_truetype into
+ * antialiased glyph atlases on demand, one cache per face and pixel size. Glyphs
+ * a face lacks (Cyrillic in some of them, arrows, check marks) come from Inter or
+ * JetBrains Mono. Sizes and positions are device pixels; glyphs snap to whole ones. */
+#ifndef UI_FONT_H
+#define UI_FONT_H
+
+#include <stdint.h>
+#include <SDL3/SDL.h>
+
+enum {
+    FACE_INTER, FACE_INTER_SEMI, FACE_JBMONO,
+    FACE_DMSANS, FACE_DMSANS_SEMI, FACE_DMMONO,
+    FACE_BARLOW, FACE_BARLOW_SEMI, FACE_SHARETECH,
+    FACE_PLEX, FACE_PLEX_SEMI, FACE_PLEXMONO,
+    FACE_JOST, FACE_JOST_SEMI,
+    FACE_COUNT
+};
+
+typedef struct fonts fonts;
+
+/* NULL if the renderer cannot make textures or a face does not load. */
+fonts *fonts_create(SDL_Renderer *r);
+void fonts_destroy(fonts *f);
+
+/* Ascent and descent (positive, below the baseline) of a face at px. */
+void fonts_metrics(fonts *f, int face, float px, float *ascent, float *descent);
+/* Advance width of n bytes of UTF-8 (n < 0: to the NUL); ls is added after every
+ * character. */
+float fonts_width(fonts *f, int face, float px, float ls, const char *s, int n);
+/* Draws with the baseline at y; returns the advance. */
+float fonts_draw(fonts *f, int face, float px, float ls, float x, float y, const char *s, int n,
+                 SDL_FColor c);
+/* Byte offset in s of the character boundary nearest to pixel offset dx. */
+int fonts_hit(fonts *f, int face, float px, float ls, const char *s, int n, float dx);
+
+#endif

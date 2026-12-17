@@ -1,0 +1,298 @@
+# Tapes
+
+Tapes copies microcassettes from a dictaphone (made for the Olympus L400) into
+your computer, cleans up the hiss and hum, splits each side into notes and
+writes down what is said in them. You can then search the notes by title, tag
+or any word that was spoken, play them, and export them as WAV and text files.
+Everything stays on your computer: nothing is uploaded, and the transcription
+runs on your own processor.
+
+- [Using Tapes](#using-tapes)
+- [Building from source](#building-from-source)
+- [Known limits](#known-limits)
+
+## Using Tapes
+
+### Connecting the recorder
+
+1. **Cable.** Plug a 3.5 mm audio cable into the recorder's **EAR** socket and
+   the other end into the computer's **line-in** (blue) or **microphone**
+   (pink) socket.
+   Many laptops have only one combined headset socket (headphones and
+   microphone in one, four rings on the plug). An ordinary cable in such a
+   socket often gives silence or a very weak signal. The reliable fix is a
+   small **USB sound adapter with separate microphone (or line-in) and
+   headphone sockets**; they cost a few euros. Choose it under **Record from**
+   in the Record view. The recorder is mono: on a stereo input its cable
+   usually feeds only one side (left on most adapters). **Channel**, beside
+   Record from, set to **Auto** finds that side by itself and the log says
+   which one it uses; Left, Right and Both choose by hand. On a mono input it
+   reads "Mono".
+2. **Volume wheel** on the recorder: about the middle.
+3. **Level.** In Record, play a loud part of the tape. The **Input level**
+   panel should say **GOOD**; turn the wheel down when it says TOO LOUD, up
+   when it says TOO QUIET. NO SOUND means silence or a loose cable: push the
+   plugs in fully at both ends, or choose another input.
+4. **Rewind** the tape, press **record in Tapes first**, then **PLAY** on the
+   recorder. Tapes stops by itself after 30 seconds of silence at the end of
+   the side; **Open in Review** then takes the side to Review. Two more
+   options in Record: start only when the sound begins, and **Listen**, which
+   plays the input through the computer: Off, Recording (the default: only while a
+   side records) or Always.
+
+The L400 has **two tape speeds** (2.4 and 1.2 cm/s), switched on the recorder.
+Play a tape at the speed it was recorded at. If voices sound like chipmunks
+or like slow giants, the switch was in the other position: record the side
+again with the switch changed, or fix it afterwards in Review, **Clean**
+panel, "Tape was played at": **Half** for chipmunks, **Double** for slow
+giants (and the fine − / + for a recorder that runs a little fast or slow).
+In Record, also set the **cassette** length printed on it: 30, 60 or 90 min
+(both sides at 2.4 cm/s). With the speed it sets the counter and the time
+left on the side.
+
+### The window
+
+Three views, chosen at the top left: **Library**, **Record** and **Review**
+("Review · 1" when a recorded side is waiting). The toolbar has the only
+transport keys (previous, play or pause, stop, next, record); they act on the
+view you are in. The tall meter on the right shows the sound coming in and
+going out; the bar at the bottom shows the input, the output, the recording
+format, the free disk space and the version. **?** shows the help and keys of
+the view; hovering over a control says what it does.
+
+| View | What it is for | Main keys |
+| --- | --- | --- |
+| **Library** | Your tapes and notes: browse tapes and tags, search, play, edit titles, tags and text, speech to text, export. | ↑↓ choose, enter play, space pause, / search, e edit, t speech to text, o original or cleaned, c copy the text, x export |
+| **Record** | Choose the tape, the side and the input, check the level, record a side. Live text shows a draft of what is said while it records. | r record, space pause, s stop and review, m play through the speakers |
+| **Review** | The side you just recorded: split it into notes, clean it (hiss, hum, volume, speed), cut, join, name, keep or drop notes, then save them to the library. | enter play, `\` cut at the line, j join, u undo my cuts, x keep or drop, e name, o original or cleaned, w save |
+
+Everywhere: **1**–**3** switch views, **?** or **F1** help, **Ctrl ,**
+Preferences, **Ctrl +** / **Ctrl −** / **Ctrl 0** the interface size, and
+**Ctrl Q** quits (while recording, press it twice; the side is kept for Review).
+
+Most settings sit beside the control they are for and are kept at once: the
+options and Live text in Record, **Language** and **Quality** for speech to
+text, **Record from**, **Channel** and **Play through** for the sound devices.
+In Review, **Keep as starting values** makes the Split and Clean values the
+ones every new side starts with (the button then reads "Starting values ✓").
+Knobs turn by dragging sideways or upwards or with the mouse wheel; a double
+click puts a knob back to its starting value.
+
+**Preferences** (the gear, or Ctrl ,): five styles (Dark studio, Light desk,
+Tape deck, Classic editor and Pearlcorder L400; Tape deck is the default),
+three interface sizes, the **library folder** (**Change folder**), the
+**recording quality** of new recordings (24 bit, or 16 bit for files a third
+smaller), which **speech to text** qualities are installed (**Open folder**
+opens the folder they are read from), and two resets: **Reset split and
+clean** puts the Split and Clean starting values back to the factory ones,
+**Reset all settings** every setting but the library folder. Each reset asks
+for a second click; neither touches tapes, notes or recordings. While a
+recording runs, the library folder, the recording quality and the resets stay
+as they are.
+Screenshots of every view in every style are in
+[`docs/shots/v2`](docs/shots/v2) (`deck-library.png`, `studio-record.png`, …).
+
+### Where your recordings are
+
+The library is a folder named **Tapes** in your **Documents** folder:
+
+- Windows: `Documents\Tapes` (if OneDrive backs up your Documents, it also
+  copies the recordings there: a 45-minute side takes about 390 MB, plus the
+  cleaned notes),
+- macOS: `Documents/Tapes` in your home folder,
+- Linux: `Tapes` in your documents folder (`xdg-user-dir DOCUMENTS`), or in
+  your home folder when there is none.
+
+The Library's browser shows the folder and its free space; **Change folder**
+in Preferences chooses another one. Choosing a folder that already holds a
+Tapes library opens that library.
+
+Each recorded side is kept **untouched** as the original WAV file (24-bit, or
+16-bit if chosen in Preferences; mono, 48 kHz; sides recorded by older
+versions stay 16-bit and work the same).
+Only a constant offset from the input (DC, below 5 Hz) is taken out as it is
+recorded, because it is not sound and would upset the level reading;
+the notes are cleaned copies cut from it (16-bit). So nothing is lost if a
+cleaning setting turns out wrong, and the library can play either version (**Original** /
+**Cleaned** in the player, or **o**).
+
+The settings file lives in `%APPDATA%\tapes` (Windows),
+`~/Library/Application Support/tapes` (macOS) or `~/.local/share/tapes`
+(Linux).
+
+### Speech to text
+
+Tapes writes down what is said with [whisper.cpp](https://github.com/ggml-org/whisper.cpp).
+Every note and every tape has a **Speech to text** button; Review can do it
+for the notes it saves. That needs a **speech model file**
+(`ggml-<name>.bin`). Packages built with a model have one already; otherwise
+download one from the whisper.cpp model page,
+<https://huggingface.co/ggerganov/whisper.cpp/tree/main>, make a folder named
+`models` inside your library folder and put it there (**Open folder** in
+Preferences opens that folder, making it if needed, and shows which qualities
+are installed). Tapes also looks in the
+`models` folder that comes with the program. The **Quality** drop-down chooses
+among the models found: **Quick** (base or tiny), **Balanced** (small or
+medium) and **Most careful** (large). A model file elsewhere can be given
+with `tapes --model <file>`.
+
+Which model? Bigger models write better text but take longer. Speeds measured
+on the test laptop, an AMD Ryzen 5 7530U held at 2.0 GHz (turbo off, "powersave"
+governor), with 6 threads, on continuous speech; "5× real time" means a minute
+of speech takes 12 seconds:
+
+| Model | File size | Speed on that laptop | Good for |
+| --- | --- | --- | --- |
+| `ggml-base.bin` | 148 MB | about 5× real time (4.9× on battery, 5.8× on mains power): 45 minutes of continuous speech in about 9 minutes | slow computers, a first quick pass |
+| `ggml-small-q5_1.bin` | 190 MB | about 2–3× real time (2.0× on a 10-second note, 3.3× on a minute, on battery) | **the default choice**: good text at a speed slow laptops manage |
+| `ggml-large-v3-turbo-q5_0.bin` | 574 MB | about 0.2× real time on battery: 45 minutes of speech take almost 4 hours | fast computers only |
+
+Pauses cost almost nothing (they are skipped), so sides with long silences go
+faster than this. When several models are found, Tapes uses small, then medium,
+large-v3-turbo, base, tiny. After the first note, the estimate of the time
+left is measured on your own computer.
+
+**Language.** Tapes detects the language of each note, but the small models
+guess wrong now and then on short or noisy notes (a Russian note came out in
+Polish once in the tests). If your tapes are in one language, set it with the
+**Language** drop-down.
+
+**Live text.** While a side records, Record shows a rough draft of what is
+said, in short pieces stamped with the tape time. It uses the Quick model
+(base) on two threads at low priority and is never saved as a note's text;
+when the computer falls behind it skips ahead instead of slowing the
+recording. On the test laptop (same 2.0 GHz power-saving mode, on battery) a
+draft took about 0.1–0.2 of the speech's length. Switch it off in the Live
+text panel if the computer is busy.
+
+### Opening the program the first time
+
+The packages are not signed with a paid developer certificate, so the systems
+warn about them once:
+
+- **macOS:** open the disk image and drag Tapes to Applications. The first
+  time, **right-click (or Control-click) Tapes and choose Open**, then Open
+  again in the dialog. If macOS only offers to move it to the bin: open System
+  Settings → Privacy & Security, scroll down to the message about Tapes and
+  click **Open Anyway**. If macOS says Tapes "is damaged", open Terminal and
+  run `xattr -dr com.apple.quarantine /Applications/Tapes.app`, then open it
+  again. macOS then asks once whether Tapes may use the microphone (that is
+  the sound input from the recorder): allow it.
+- **Windows:** unpack the ZIP into a folder of its own and start `tapes.exe`.
+  If a blue "Windows protected your PC" (SmartScreen) window appears, click
+  **More info**, then **Run anyway**.
+- **Linux:** unpack the archive anywhere and start `bin/tapes` in it. To get
+  Tapes into the application menu, copy its `bin` and `share` folders into
+  `~/.local` (in a terminal, inside the unpacked folder:
+  `cp -r bin share ~/.local/`); `~/.local/bin` must be on your `PATH`, as it
+  is on most systems.
+
+## Building from source
+
+You need CMake 3.28 or newer, a C11 compiler and a C++17 compiler (for
+whisper.cpp), and network access at the first configure: CMake downloads
+whisper.cpp 1.9.6 and, where needed, SDL 3.4.22 from their GitHub releases and
+checks them against pinned SHA-256 sums (see `third_party/README.md`).
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+ctest --test-dir build -j
+```
+
+- **Linux:** install SDL 3.2 or newer with its development files (for example
+  `libsdl3-dev`), or configure with `-DTAPES_VENDOR_SDL=ON` to build SDL from
+  its release (then the X11/Wayland/ALSA/PulseAudio development packages are
+  needed, as for any SDL build).
+- **Windows:** Visual Studio 2022 (Desktop development with C++) and its
+  "x64 Native Tools" prompt, or MinGW-w64 (for example from MSYS2). SDL is
+  built from its release and linked in.
+- **macOS:** Xcode command line tools (`xcode-select --install`) and CMake.
+  `cmake --build build` makes `build/Tapes.app`. The app is for macOS 11 or
+  newer (`CMAKE_OSX_DEPLOYMENT_TARGET`).
+
+Useful options:
+
+| Option | Meaning |
+| --- | --- |
+| `TAPES_VENDOR_SDL=ON/OFF` | Build SDL from the pinned release and link it statically (default on Windows and macOS, and on Linux when no system SDL 3.2+ is found). |
+| `TAPES_PORTABLE_CPU=ON` | Build whisper.cpp for a baseline processor (x86-64 with AVX2/FMA/F16C, most PCs from 2015 on) instead of the build machine's. Use it for packages. |
+| `TAPES_STATIC_RUNTIME=ON` | Link the compiler runtime (libstdc++/libgcc, MinGW's winpthread, MSVC's C runtime) into the program. On by default. |
+| `TAPES_WHISPER_DIR=<dir>` | Build whisper.cpp from an unpacked release instead of downloading it. |
+| `TAPES_SANITIZE=address,undefined` | Sanitizers for this project's own code (gcc/clang). |
+| `TAPES_TEST_MODEL=<ggml file>` | Run the tests that need a real speech model (see below). |
+| `TAPES_BUNDLE_MODEL=<ggml file>[;<ggml file>…]` | Put these speech models into the package (one for each Quality you want to offer). |
+
+whisper.cpp is built without OpenMP: on the test laptop its own thread pool
+was at least as fast (base model, 6 threads, 60.8 s of speech: 10.8–10.9 s
+with OpenMP, 10.5 s without, alternating runs at 2.0 GHz, turbo off, power
+saving, on mains power; same text), and the program then needs no `libgomp`,
+`vcomp140.dll` or `libomp`.
+
+### Tests
+
+`ctest --test-dir build` runs the tests of the audio code, the library
+database, the transcription queue, live text and the user interface (driven
+headless with SDL's dummy video and audio drivers). Two tests need a real
+whisper model; they report **Skipped** without one, and the live text test
+then leaves out its part with a model. To run them:
+
+```sh
+cmake -B build -DTAPES_TEST_MODEL=/path/to/ggml-base.bin
+ctest --test-dir build
+# or for one run: TAPES_TEST_MODEL=/path/to/ggml-base.bin ctest --test-dir build
+```
+
+The base model is enough; the tests check the words of whisper.cpp's own
+`jfk.wav` sample, timings, cancelling, the speech to text flow of the Library
+and Review views and the live text draft with its speed.
+
+### Packages
+
+```sh
+cmake -S . -B build-pkg -DCMAKE_BUILD_TYPE=Release -DTAPES_PORTABLE_CPU=ON \
+      -DTAPES_VENDOR_SDL=ON [-DTAPES_BUNDLE_MODEL=/path/to/ggml-small-q5_1.bin]
+cmake --build build-pkg -j
+cd build-pkg && cpack
+```
+
+This makes `tapes-<version>-Linux-<arch>.tar.gz`, `tapes-<version>-Windows-<arch>.zip`
+or `tapes-<version>-macOS-<arch>.dmg`. Every package has the program,
+`tapes-cli` (command line tools: `tapes-cli transcribe <model> <file.wav>` and
+others), the speech detector, a `models` folder (with the bundled model, if any),
+this README and `THIRD-PARTY-NOTICES.txt` with the licences of SDL, SQLite,
+stb_truetype, whisper.cpp/ggml, the Whisper model weights, Silero VAD and the
+typefaces (Inter, JetBrains Mono, DM Sans, DM Mono, Barlow Semi Condensed,
+Share Tech Mono, IBM Plex Sans and Mono, Jost; SIL Open Font License).
+
+With `TAPES_VENDOR_SDL=ON` and the static runtime, the Linux programs need
+only the system's C library (glibc), and of the version they were built
+against or newer: build Linux packages on an old distribution (the workflow
+uses Ubuntu 22.04) so that they run on most.
+
+`.github/workflows/build.yml` builds, tests and packages on Linux, Windows and
+macOS; started by hand, it can download a model from the whisper.cpp Hugging
+Face repository (checked against a pinned SHA-256) and bundle it. It has not
+run yet: expect to fix small things on its first run.
+
+The icon is drawn by `tools/make_icons.py` (Python standard library only); its
+outputs in `assets/icon/` are committed, so a build does not need it.
+
+## Known limits
+
+- **Windows and macOS have never run on a real machine.** The code has
+  Windows and macOS branches; the Windows programs and tests were built with a
+  cross-compiler (Zig, MinGW-style), never with Visual Studio, and never
+  started. For macOS the sources were only compiled, the app was never built.
+  Expect rough edges there.
+- The cleaning (hiss, hum, levelling) and the splitting into notes were tuned
+  on **synthetic test audio**, not on real L400 tapes. Check the first sides
+  in Review and adjust; the untouched original is always kept.
+- The speeds above are from one laptop held at a low clock; your computer may
+  be faster or slower. Large models need a fast processor.
+- Packages need a processor with AVX2 on x86-64 (most PCs from 2015 on; some
+  low-cost Celeron/Pentium Silver laptops lack it). Building from source on
+  such a computer works.
+- The packages are unsigned (see above).
+- Whisper sometimes writes things that were not said, especially in noise; the
+  speech detector removes most of that, but read transcripts with care.

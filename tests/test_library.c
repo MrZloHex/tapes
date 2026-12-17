@@ -1,0 +1,647 @@
+#include <stdlib.h>
+#include <string.h>
+#ifdef _WIN32
+#include <direct.h>
+#define MKDIR(p) _mkdir(p)
+#else
+#include <sys/stat.h>
+#define MKDIR(p) mkdir(p, 0755)
+#endif
+
+#include "library.h"
+#include "sqlite3.h"
+#include "testutil.h"
+
+#define ROOT "test_lib_tmp"
+#define ROOT_V1 "test_lib_v1_tmp"
+
+static void cleanup(void)
+{
+    remove(ROOT "/tapes.db");
+    remove(ROOT "/tapes.db-journal");
+    remove(ROOT "/audio");
+    remove(ROOT);
+}
+
+static size_t search_count(lib *l, const char *q, int64_t *first)
+{
+    int64_t *ids;
+    size_t n;
+    int rc = lib_search(l, q, &ids, &n);
+    if (rc != TC_OK) { printf("search \"%s\" failed: %s\n", q, tc_strerror(rc)); g_failures++; return 0; }
+    if (n && first) *first = ids[0];
+    free(ids);
+    return n;
+}
+
+static int contains(const lib_paths *p, const char *s)
+{
+    for (size_t i = 0; i < p->n; i++) if (!strcmp(p->v[i], s)) return 1;
+    return 0;
+}
+
+/* A library as the first version of the program wrote it (schema 1, no pending
+ * table yet), with one transcribed note. */
+static const char *V1_SQL =
+    "CREATE TABLE schema_version(version INTEGER NOT NULL);"
+    "CREATE TABLE tape( id INTEGER PRIMARY KEY, name TEXT NOT NULL, cassette TEXT NOT NULL CHECK(cassette IN ('MC-60','MC-90')), created_at INTEGER NOT NULL);"
+    "CREATE TABLE side( id INTEGER PRIMARY KEY, tape_id INTEGER NOT NULL REFERENCES tape(id) ON DELETE CASCADE, side TEXT NOT NULL CHECK(side IN ('A','B')), speed_cms REAL NOT NULL, sample_rate INTEGER NOT NULL, frames INTEGER NOT NULL, original_path TEXT NOT NULL, digitized_at INTEGER NOT NULL, clean_hiss_on INTEGER NOT NULL, clean_hiss_strength INTEGER NOT NULL, clean_hum_on INTEGER NOT NULL, clean_hum_f0 INTEGER NOT NULL, clean_level_on INTEGER NOT NULL, clean_speed_on INTEGER NOT NULL, clean_speed_coarse REAL NOT NULL, clean_speed_fine_pct REAL NOT NULL, clean_trim_on INTEGER NOT NULL);"
+    "CREATE INDEX side_tape ON side(tape_id);"
+    "CREATE TABLE note( id INTEGER PRIMARY KEY, side_id INTEGER NOT NULL REFERENCES side(id) ON DELETE CASCADE, idx INTEGER NOT NULL, title TEXT NOT NULL DEFAULT '', start_frame INTEGER NOT NULL, end_frame INTEGER NOT NULL, cleaned_path TEXT, recorded_text TEXT NOT NULL DEFAULT '', notes_text TEXT NOT NULL DEFAULT '', has_transcript INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);"
+    "CREATE INDEX note_side ON note(side_id, idx);"
+    "CREATE TABLE tag(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE);"
+    "CREATE TABLE note_tag( note_id INTEGER NOT NULL REFERENCES note(id) ON DELETE CASCADE, tag_id INTEGER NOT NULL REFERENCES tag(id) ON DELETE CASCADE, PRIMARY KEY(note_id, tag_id));"
+    "CREATE INDEX note_tag_tag ON note_tag(tag_id);"
+    "CREATE TABLE transcript_segment( note_id INTEGER NOT NULL REFERENCES note(id) ON DELETE CASCADE, t0_ms INTEGER NOT NULL, t1_ms INTEGER NOT NULL, text TEXT NOT NULL);"
+    "CREATE INDEX transcript_note ON transcript_segment(note_id, t0_ms);"
+    "CREATE VIRTUAL TABLE note_fts USING fts5( title, notes_text, tags, transcript, tokenize='unicode61 remove_diacritics 2');"
+    "INSERT INTO schema_version VALUES(1);"
+    "INSERT INTO tape VALUES(1, 'Old tape', 'MC-60', 1700000000);"
+    "INSERT INTO side VALUES(1, 1, 'A', 2.4, 48000, 480000, 'audio/old.wav', 1700000000, 1, 60, 1, 50, 1, 0, 1.0, 0.0, 1);"
+    "INSERT INTO note VALUES(1, 1, 0, 'Letter', 0, 240000, NULL, '1995', '', 1, 1700000000);"
+    "INSERT INTO note VALUES(2, 1, 1, 'Second', 240000, 480000, NULL, '', '', 0, 1700000000);"
+    "INSERT INTO transcript_segment VALUES(1, 0, 2000, 'dear grandmother');"
+    "INSERT INTO transcript_segment VALUES(1, 2500, 4000, 'we are well');"
+    "INSERT INTO note_fts(rowid, title, notes_text, tags, transcript) VALUES(1, 'Letter', '', '', 'dear grandmother we are well');"
+    "INSERT INTO note_fts(rowid, title, notes_text, tags, transcript) VALUES(2, 'Second', '', '', '');";
+
+/* A library as version 2 wrote it (with the pending table), ids with gaps:
+ * tapes 3 and 7, sides 5, 6 and 9, notes 11 to 14, tags, text and a pending side. */
+static const char *V2_SQL =
+    "CREATE TABLE schema_version(version INTEGER NOT NULL);"
+    "CREATE TABLE tape( id INTEGER PRIMARY KEY, name TEXT NOT NULL, cassette TEXT NOT NULL CHECK(cassette IN ('MC-60','MC-90')), created_at INTEGER NOT NULL);"
+    "CREATE TABLE side( id INTEGER PRIMARY KEY, tape_id INTEGER NOT NULL REFERENCES tape(id) ON DELETE CASCADE, side TEXT NOT NULL CHECK(side IN ('A','B')), speed_cms REAL NOT NULL, sample_rate INTEGER NOT NULL, frames INTEGER NOT NULL, original_path TEXT NOT NULL, digitized_at INTEGER NOT NULL, clean_hiss_on INTEGER NOT NULL, clean_hiss_strength INTEGER NOT NULL, clean_hum_on INTEGER NOT NULL, clean_hum_f0 INTEGER NOT NULL, clean_level_on INTEGER NOT NULL, clean_speed_on INTEGER NOT NULL, clean_speed_coarse REAL NOT NULL, clean_speed_fine_pct REAL NOT NULL, clean_trim_on INTEGER NOT NULL);"
+    "CREATE INDEX side_tape ON side(tape_id);"
+    "CREATE TABLE note( id INTEGER PRIMARY KEY, side_id INTEGER NOT NULL REFERENCES side(id) ON DELETE CASCADE, idx INTEGER NOT NULL, title TEXT NOT NULL DEFAULT '', start_frame INTEGER NOT NULL, end_frame INTEGER NOT NULL, cleaned_path TEXT, recorded_text TEXT NOT NULL DEFAULT '', notes_text TEXT NOT NULL DEFAULT '', has_transcript INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, transcript_model TEXT NOT NULL DEFAULT '', transcript_lang TEXT NOT NULL DEFAULT '', transcript_at INTEGER NOT NULL DEFAULT 0);"
+    "CREATE INDEX note_side ON note(side_id, idx);"
+    "CREATE TABLE tag(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE);"
+    "CREATE TABLE note_tag( note_id INTEGER NOT NULL REFERENCES note(id) ON DELETE CASCADE, tag_id INTEGER NOT NULL REFERENCES tag(id) ON DELETE CASCADE, PRIMARY KEY(note_id, tag_id));"
+    "CREATE INDEX note_tag_tag ON note_tag(tag_id);"
+    "CREATE TABLE transcript_segment( note_id INTEGER NOT NULL REFERENCES note(id) ON DELETE CASCADE, t0_ms INTEGER NOT NULL, t1_ms INTEGER NOT NULL, text TEXT NOT NULL);"
+    "CREATE INDEX transcript_note ON transcript_segment(note_id, t0_ms);"
+    "CREATE VIRTUAL TABLE note_fts USING fts5( title, notes_text, tags, transcript, tokenize='unicode61 remove_diacritics 2');"
+    "CREATE TABLE pending( id INTEGER PRIMARY KEY CHECK(id=1), tape_id INTEGER NOT NULL REFERENCES tape(id) ON DELETE CASCADE, side TEXT NOT NULL CHECK(side IN ('A','B')), speed_cms REAL NOT NULL, path TEXT NOT NULL, sample_rate INTEGER NOT NULL, created_at INTEGER NOT NULL);"
+    "INSERT INTO schema_version VALUES(1);"
+    "INSERT INTO schema_version VALUES(2);"
+    "INSERT INTO tape VALUES(3, 'Kitchen', 'MC-60', 1700000000);"
+    "INSERT INTO tape VALUES(7, 'Holiday', 'MC-90', 1700000100);"
+    "INSERT INTO side VALUES(5, 3, 'A', 2.4, 48000, 480000, 'audio/k_A.wav', 1700000000, 1, 60, 1, 50, 1, 0, 1.0, 0.0, 1);"
+    "INSERT INTO side VALUES(6, 3, 'B', 2.4, 48000, 480000, 'audio/k_B.wav', 1700000000, 1, 60, 1, 50, 1, 0, 1.0, 0.0, 1);"
+    "INSERT INTO side VALUES(9, 7, 'A', 1.2, 48000, 960000, 'audio/h_A.wav', 1700000100, 1, 60, 1, 50, 1, 0, 1.0, 0.0, 1);"
+    "INSERT INTO note VALUES(11, 5, 1, 'Recipe', 0, 240000, 'audio/n11.wav', '1996', '', 1, 1700000000, 'ggml-base.bin', 'en', 1700000200);"
+    "INSERT INTO note VALUES(12, 5, 2, 'Shopping', 240000, 480000, NULL, '', '', 0, 1700000000, '', '', 0);"
+    "INSERT INTO note VALUES(13, 6, 1, 'Side B', 0, 480000, NULL, '', '', 0, 1700000000, '', '', 0);"
+    "INSERT INTO note VALUES(14, 9, 1, 'Beach', 0, 960000, NULL, '', 'sea', 0, 1700000100, '', '', 0);"
+    "INSERT INTO tag VALUES(2, 'family');"
+    "INSERT INTO note_tag VALUES(11, 2);"
+    "INSERT INTO note_tag VALUES(14, 2);"
+    "INSERT INTO transcript_segment VALUES(11, 0, 2000, 'flour and sugar');"
+    "INSERT INTO note_fts(rowid, title, notes_text, tags, transcript) VALUES(11, 'Recipe', '', 'family', 'flour and sugar');"
+    "INSERT INTO note_fts(rowid, title, notes_text, tags, transcript) VALUES(12, 'Shopping', '', '', '');"
+    "INSERT INTO note_fts(rowid, title, notes_text, tags, transcript) VALUES(13, 'Side B', '', '', '');"
+    "INSERT INTO note_fts(rowid, title, notes_text, tags, transcript) VALUES(14, 'Beach', 'sea', 'family', '');"
+    "INSERT INTO pending VALUES(1, 3, 'A', 2.4, 'audio/tape-3/side-A-1-original.wav', 48000, 1700000300);";
+
+static int raw_sql(const char *sql)
+{
+    sqlite3 *db = NULL;
+    int ok = sqlite3_open(ROOT_V1 "/tapes.db", &db) == SQLITE_OK &&
+             sqlite3_exec(db, sql, NULL, NULL, NULL) == SQLITE_OK;
+    sqlite3_close(db);
+    return ok;
+}
+
+/* The first column of the first row of sql on the test database as an int (-1: none). */
+static int64_t raw_int(const char *sql)
+{
+    sqlite3 *db = NULL;
+    sqlite3_stmt *st = NULL;
+    int64_t v = -1;
+    if (sqlite3_open(ROOT_V1 "/tapes.db", &db) == SQLITE_OK && sqlite3_prepare_v2(db, sql, -1, &st, NULL) == SQLITE_OK &&
+        sqlite3_step(st) == SQLITE_ROW)
+        v = sqlite3_column_int64(st, 0);
+    sqlite3_finalize(st);
+    sqlite3_close(db);
+    return v;
+}
+
+static int raw_version(void) { return (int)raw_int("SELECT max(version) FROM schema_version"); }
+
+/* The database file's change counter (header bytes 24-27), -1 if unreadable. */
+static long file_counter(void)
+{
+    unsigned char h[28];
+    FILE *f = fopen(ROOT_V1 "/tapes.db", "rb");
+    size_t got = f ? fread(h, 1, sizeof h, f) : 0;
+    if (f) fclose(f);
+    return got == sizeof h ? (long)h[24] << 24 | (long)h[25] << 16 | (long)h[26] << 8 | (long)h[27] : -1;
+}
+
+/* The whole schema and every table's rows (with their ids) as one text, to
+ * compare a database before and after something. */
+static char *raw_snapshot(void)
+{
+    static const char *const sql[] = {
+        "SELECT group_concat(type || ' ' || name || ' ' || coalesce(sql, ''), char(10)) FROM"
+        " (SELECT * FROM sqlite_master ORDER BY name)",
+        "SELECT group_concat(version, ',') FROM schema_version",
+        "SELECT group_concat(id || ':' || name || ':' || cassette || ':' || created_at, ',') FROM (SELECT * FROM tape ORDER BY id)",
+        "SELECT group_concat(id || ':' || tape_id || ':' || side || ':' || frames || ':' || original_path, ',') FROM"
+        " (SELECT * FROM side ORDER BY id)",
+        "SELECT group_concat(id || ':' || side_id || ':' || idx || ':' || title || ':' || transcript_model, ',') FROM"
+        " (SELECT * FROM note ORDER BY id)",
+        "SELECT group_concat(note_id || ':' || tag_id, ',') FROM (SELECT * FROM note_tag ORDER BY note_id, tag_id)",
+        "SELECT group_concat(id || ':' || name, ',') FROM (SELECT * FROM tag ORDER BY id)",
+        "SELECT group_concat(note_id || ':' || t0_ms || ':' || text, ',') FROM (SELECT * FROM transcript_segment ORDER BY note_id, t0_ms)",
+        "SELECT group_concat(rowid || ':' || title || ':' || transcript, ',') FROM (SELECT rowid, * FROM note_fts ORDER BY rowid)",
+        "SELECT group_concat(tape_id || ':' || side || ':' || path, ',') FROM pending",
+    };
+    sqlite3 *db = NULL;
+    size_t n = 0, cap = 1;
+    char *out = calloc(1, 1);
+    if (sqlite3_open(ROOT_V1 "/tapes.db", &db) != SQLITE_OK) { sqlite3_close(db); return out; }
+    for (size_t i = 0; out && i < sizeof sql / sizeof *sql; i++) {
+        sqlite3_stmt *st = NULL;
+        const char *v = NULL;
+        if (sqlite3_prepare_v2(db, sql[i], -1, &st, NULL) == SQLITE_OK && sqlite3_step(st) == SQLITE_ROW)
+            v = (const char *)sqlite3_column_text(st, 0);
+        if (!v) v = "(none)";
+        size_t k = strlen(v);
+        char *p = realloc(out, cap + k + 1);
+        if (p) {
+            out = p;
+            memcpy(out + n, v, k);
+            n += k;
+            out[n++] = '\n';
+            out[n] = 0;
+            cap += k + 1;
+        }
+        sqlite3_finalize(st);
+    }
+    sqlite3_close(db);
+    return out;
+}
+
+static void cleanup_v1(void)
+{
+    remove(ROOT_V1 "/tapes.db");
+    remove(ROOT_V1 "/tapes.db-journal");
+    remove(ROOT_V1 "/audio");
+    remove(ROOT_V1);
+}
+
+static void test_migration(void)
+{
+    cleanup_v1();
+    CHECK(MKDIR(ROOT_V1) == 0);
+    CHECK(raw_sql(V1_SQL) && raw_version() == 1);
+    lib *l = NULL;
+    CHECK(lib_open(ROOT_V1, &l) == TC_OK);
+    if (!l) return;
+    CHECK(raw_version() == 3);                                  /* through 2, in one go */
+    CHECK(raw_int("SELECT count(*) FROM schema_version") == 3);
+    CHECK(lib_tape_set_cassette(l, 1, "MC-30") == TC_OK && lib_tape_set_cassette(l, 1, "MC-60") == TC_OK);
+    lib_note n;
+    CHECK(lib_note_get(l, 1, &n) == TC_OK && n.has_transcript && !strcmp(n.title, "Letter") &&
+          !strcmp(n.recorded_text, "1995") && !n.transcript_model[0] && !n.transcript_lang[0] && n.transcript_at == 0);
+    lib_note_clear(&n);
+    lib_segment *got;
+    size_t ngot;
+    CHECK(lib_transcript_get(l, 1, &got, &ngot) == TC_OK && ngot == 2);
+    if (ngot == 2) CHECK(!strcmp(got[0].text, "dear grandmother") && got[1].t0_ms == 2500);
+    lib_transcript_free(got, ngot);
+    int64_t first = 0;
+    CHECK(search_count(l, "grandmother", &first) == 1 && first == 1);
+    lib_note *notes;
+    size_t nn;
+    CHECK(lib_notes_of_tape(l, 1, &notes, &nn) == TC_OK && nn == 2);
+    lib_notes_free(notes, nn);
+    /* the new columns work, and line edits too */
+    lib_segment seg = { 100, 1800, "\xD0\xBF\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82" };   /* привет */
+    CHECK(lib_transcript_save(l, 2, &seg, 1, "ggml-small-q5_1.bin", "ru") == TC_OK);
+    CHECK(lib_transcript_set_text(l, 1, 0, "dear grandfather") == TC_OK);
+    CHECK(search_count(l, "grandmother", NULL) == 0 && search_count(l, "grandfather", NULL) == 1);
+    lib_pending pd = { 1, 'B', 2.4, "audio/new.wav", 48000, 0 }, pg;
+    CHECK(lib_pending_set(l, &pd) == TC_OK);                    /* the table added after version 1 */
+    lib_close(l);
+
+    /* opening again does not migrate twice */
+    CHECK(lib_open(ROOT_V1, &l) == TC_OK);
+    if (!l) return;
+    CHECK(raw_version() == 3 && raw_int("SELECT count(*) FROM schema_version") == 3);
+    CHECK(lib_note_get(l, 2, &n) == TC_OK && n.has_transcript && !strcmp(n.transcript_model, "ggml-small-q5_1.bin") &&
+          !strcmp(n.transcript_lang, "ru") && n.transcript_at > 0);
+    lib_note_clear(&n);
+    CHECK(lib_pending_get(l, &pg) == TC_OK);
+    lib_pending_free(&pg);
+    lib_close(l);
+
+    /* a library from a newer program is refused, not damaged */
+    CHECK(raw_sql("INSERT INTO schema_version VALUES(4);"));
+    l = NULL;
+    CHECK(lib_open(ROOT_V1, &l) == TC_E_DB && l == NULL);
+    CHECK(raw_version() == 4);
+    cleanup_v1();
+}
+
+static int64_t tape_count_of(lib *l)
+{
+    lib_tape *t;
+    size_t n = 0;
+    if (lib_tapes_list(l, &t, &n) != TC_OK) return -1;
+    lib_tapes_free(t, n);
+    return (int64_t)n;
+}
+
+/* Version 2 to 3: every row and id kept, the links intact and checked, MC-30
+ * accepted, a tape's deletion still cascading; reopening changes nothing. A
+ * library with a broken link is refused and left exactly as it was. */
+static void test_migration_v2(void)
+{
+    cleanup_v1();
+    CHECK(MKDIR(ROOT_V1) == 0);
+    CHECK(raw_sql(V2_SQL) && raw_version() == 2);
+    char *before = raw_snapshot();
+    lib *l = NULL;
+    CHECK(lib_open(ROOT_V1, &l) == TC_OK);
+    if (!l) { free(before); return; }
+    CHECK(raw_version() == 3);
+    CHECK(raw_int("SELECT count(*) FROM pragma_foreign_key_check") == 0);
+    CHECK(raw_int("SELECT count(*) FROM sqlite_master WHERE name='tape_v3'") == 0);
+    /* the same rows with the same ids: the snapshots differ only in tape's
+     * CHECK (the schema lines) and the version line */
+    char *after = raw_snapshot();
+    CHECK(before && after && strstr(before, "'MC-60','MC-90'") && strstr(after, "'MC-30','MC-60','MC-90'"));
+    {
+        const char *db = before ? strstr(before, "\n1,2\n") : NULL, *da = after ? strstr(after, "\n1,2,3\n") : NULL;
+        CHECK(db && da && !strcmp(db + 5, da + 7));
+        CHECK(after && strstr(after, "\n3:Kitchen:MC-60:1700000000,7:Holiday:MC-90:1700000100\n"));
+    }
+    CHECK(raw_int("SELECT count(*) FROM tape") == 2 && raw_int("SELECT count(*) FROM side") == 3 &&
+          raw_int("SELECT count(*) FROM note") == 4 && raw_int("SELECT count(*) FROM pending") == 1);
+    /* side and pending still refer to tape */
+    CHECK(raw_int("SELECT count(*) FROM pragma_foreign_key_list('side') WHERE \"table\"='tape'") == 1);
+    CHECK(raw_int("SELECT count(*) FROM pragma_foreign_key_list('pending') WHERE \"table\"='tape'") == 1);
+    free(before);
+    free(after);
+
+    /* the library works as before */
+    lib_note *notes;
+    size_t nn;
+    CHECK(lib_notes_of_tape(l, 3, &notes, &nn) == TC_OK && nn == 3);
+    if (nn == 3) CHECK(notes[0].id == 11 && notes[2].id == 13 && notes[2].side == 'B' && !strcmp(notes[0].transcript_model, "ggml-base.bin"));
+    lib_notes_free(notes, nn);
+    int64_t first = 0;
+    CHECK(search_count(l, "flour", &first) == 1 && first == 11);
+    CHECK(lib_notes_with_tag(l, "family", &notes, &nn) == TC_OK && nn == 2);
+    lib_notes_free(notes, nn);
+    lib_pending pg;
+    CHECK(lib_pending_get(l, &pg) == TC_OK && pg.tape_id == 3 && pg.side == 'A');
+    lib_pending_free(&pg);
+
+    /* the 30-minute cassette now; still nothing else */
+    CHECK(lib_tape_set_cassette(l, 7, "MC-30") == TC_OK);
+    int64_t t30 = 0;
+    CHECK(lib_tape_create(l, "Short", "MC-30", &t30) == TC_OK && t30 == 8);
+    CHECK(lib_tape_create(l, "Bad", "MC-120", NULL) == TC_E_ARG && lib_tape_set_cassette(l, 3, "MC-120") == TC_E_ARG);
+    lib_tape *tapes;
+    size_t nt;
+    CHECK(lib_tapes_list(l, &tapes, &nt) == TC_OK && nt == 3);
+    if (nt == 3) CHECK(tapes[0].id == 3 && !strcmp(tapes[0].cassette, "MC-60") && tapes[1].id == 7 &&
+                       !strcmp(tapes[1].cassette, "MC-30") && tapes[1].note_count == 1 && !strcmp(tapes[2].cassette, "MC-30"));
+    lib_tapes_free(tapes, nt);
+    /* the links hold: no side for a tape that is not there */
+    lib_side_new bad = { 4242, 'A', 2.4, 48000, 1000, "audio/x.wav", 0, { 0 } };
+    clean_settings_default(&bad.clean);
+    CHECK(lib_side_add(l, &bad, NULL, 0, NULL, NULL) == TC_E_DB);
+
+    /* deleting a tape takes its sides, notes, tags, text and the pending side with it */
+    lib_paths paths = { 0 };
+    CHECK(lib_tape_delete(l, 3, &paths) == TC_OK);
+    CHECK(paths.n == 3 && contains(&paths, "audio/k_A.wav") && contains(&paths, "audio/k_B.wav") &&
+          contains(&paths, "audio/n11.wav"));
+    lib_paths_free(&paths);
+    CHECK(raw_int("SELECT count(*) FROM side") == 1 && raw_int("SELECT count(*) FROM note") == 1 &&
+          raw_int("SELECT count(*) FROM transcript_segment") == 0 && raw_int("SELECT count(*) FROM note_tag") == 1 &&
+          raw_int("SELECT count(*) FROM pending") == 0);
+    CHECK(search_count(l, "flour", NULL) == 0 && search_count(l, "beach", NULL) == 1);
+    lib_close(l);
+
+    /* opened again at version 3: nothing changes, not even the file's change counter */
+    before = raw_snapshot();
+    long counter = file_counter();
+    CHECK(lib_open(ROOT_V1, &l) == TC_OK);
+    CHECK(l && tape_count_of(l) == 2);
+    lib_close(l);
+    after = raw_snapshot();
+    CHECK(before && after && !strcmp(before, after));
+    CHECK(counter >= 0 && file_counter() == counter);
+    CHECK(raw_version() == 3 && raw_int("SELECT count(*) FROM schema_version") == 3);
+    free(before);
+    free(after);
+
+    /* a version 2 library with a side whose tape is gone (written with the
+     * foreign keys off): refused, and left as it was */
+    cleanup_v1();
+    CHECK(MKDIR(ROOT_V1) == 0);
+    CHECK(raw_sql(V2_SQL) && raw_sql("INSERT INTO side VALUES(20, 99, 'A', 2.4, 48000, 1, 'audio/lost.wav', 0, 1, 60, 1, 50, 1, 0, 1.0, 0.0, 1);"));
+    before = raw_snapshot();
+    l = NULL;
+    CHECK(lib_open(ROOT_V1, &l) == TC_E_DB && l == NULL);
+    after = raw_snapshot();
+    CHECK(before && after && !strcmp(before, after) && raw_version() == 2);
+    free(before);
+    free(after);
+    cleanup_v1();
+}
+
+int main(void)
+{
+    cleanup();
+    lib *l;
+    CHECK(lib_open(ROOT, &l) == TC_OK);
+    if (!l) return 1;
+
+    /* tapes */
+    int64_t t1, t2;
+    CHECK(lib_tape_create(l, "Family tape", "MC-60", &t1) == TC_OK);
+    CHECK(lib_tape_create(l, "Holiday", "MC-90", &t2) == TC_OK);
+    CHECK(lib_tape_create(l, "Bad", "MC-45", NULL) == TC_E_ARG);
+    /* the three cassettes, and nothing else */
+    {
+        int64_t t3;
+        CHECK(lib_cassette_minutes("MC-30") == 15 && lib_cassette_minutes("MC-60") == 30 &&
+              lib_cassette_minutes("MC-90") == 45 && lib_cassette_minutes("MC-120") == 0 &&
+              lib_cassette_minutes("") == 0 && lib_cassette_minutes(NULL) == 0 && lib_cassette_minutes("mc-30") == 0);
+        CHECK(lib_tape_create(l, "Short", "MC-30", &t3) == TC_OK);
+        CHECK(lib_tape_create(l, "Bad", "MC-120", NULL) == TC_E_ARG && lib_tape_create(l, "Bad", "", NULL) == TC_E_ARG &&
+              lib_tape_create(l, "Bad", NULL, NULL) == TC_E_ARG);
+        CHECK(lib_tape_set_cassette(l, t3, "MC-60") == TC_OK && lib_tape_set_cassette(l, t3, "MC-90") == TC_OK &&
+              lib_tape_set_cassette(l, t3, "MC-30") == TC_OK);
+        CHECK(lib_tape_set_cassette(l, t3, "MC-120") == TC_E_ARG && lib_tape_set_cassette(l, t3, "") == TC_E_ARG);
+        lib_tape *tt;
+        size_t ntt;
+        CHECK(lib_tapes_list(l, &tt, &ntt) == TC_OK && ntt == 3 && !strcmp(tt[2].cassette, "MC-30"));
+        lib_tapes_free(tt, ntt);
+        CHECK(lib_tape_delete(l, t3, NULL) == TC_OK);
+    }
+    CHECK(lib_tape_rename(l, t2, "Holiday 1996") == TC_OK);
+    CHECK(lib_tape_rename(l, 9999, "x") == TC_E_NOTFOUND);
+
+    /* one call saves a side with its notes */
+    lib_side_new sa = { t1, 'A', 2.4, 48000, 480000, "audio/t1_A.wav", 1700000000, { 0 } };
+    clean_settings_default(&sa.clean);
+    sa.clean.hiss_on = 1; sa.clean.hiss_strength = 55;
+    lib_note_new na[3] = {
+        { "Grandmother's recipe", 1000, 100000, "audio/n1.wav", "spring 1996 (approx.)", "apple pie" },
+        { "Birthday song", 120000, 200000, NULL, NULL, NULL },
+        { "Garden", 220000, 300000, NULL, "summer", "roses and tomatoes" },
+    };
+    int64_t side_a, ids[3];
+    CHECK(lib_side_add(l, &sa, na, 3, &side_a, ids) == TC_OK);
+    lib_side_new sb = sa;
+    sb.side = 'B'; sb.original_path = "audio/t1_B.wav";
+    lib_note_new nb[1] = { { "Side B talk", 0, 5000, "audio/n4.wav", NULL, NULL } };
+    int64_t side_b, id_b;
+    CHECK(lib_side_add(l, &sb, nb, 1, &side_b, &id_b) == TC_OK);
+    CHECK(side_a != side_b && ids[0] != ids[1]);
+
+    /* a failing save leaves nothing behind (frames < 0 is rejected, bad side letter too) */
+    lib_side_new bad = sa;
+    bad.side = 'C';
+    CHECK(lib_side_add(l, &bad, na, 3, NULL, NULL) == TC_E_ARG);
+    bad = sa;
+    bad.tape_id = 4242;                       /* foreign key violation after the side insert */
+    CHECK(lib_side_add(l, &bad, na, 3, NULL, NULL) == TC_E_DB);
+
+    lib_tape *tapes;
+    size_t nt;
+    CHECK(lib_tapes_list(l, &tapes, &nt) == TC_OK && nt == 2);
+    if (nt == 2) {
+        CHECK(!strcmp(tapes[0].name, "Family tape") && tapes[0].note_count == 4);
+        CHECK(!strcmp(tapes[1].name, "Holiday 1996") && tapes[1].note_count == 0);
+        CHECK(!strcmp(tapes[1].cassette, "MC-90"));
+    }
+    lib_tapes_free(tapes, nt);
+
+    lib_note *notes;
+    size_t nn;
+    CHECK(lib_notes_of_tape(l, t1, &notes, &nn) == TC_OK && nn == 4);
+    if (nn == 4) {
+        CHECK(notes[0].side == 'A' && notes[0].idx == 1 && notes[2].idx == 3);
+        CHECK(notes[3].side == 'B' && notes[3].idx == 1);
+        CHECK(!strcmp(notes[0].title, "Grandmother's recipe"));
+        CHECK(notes[0].start_frame == 1000 && notes[0].end_frame == 100000);
+        CHECK(notes[0].sample_rate == 48000 && !strcmp(notes[0].original_path, "audio/t1_A.wav"));
+        CHECK(notes[0].cleaned_path && !strcmp(notes[0].cleaned_path, "audio/n1.wav"));
+        CHECK(notes[1].cleaned_path == NULL && !strcmp(notes[1].recorded_text, ""));
+        CHECK(!strcmp(notes[0].recorded_text, "spring 1996 (approx.)"));
+        CHECK(notes[0].speed_cms == 2.4 && notes[0].digitized_at == 1700000000);   /* side fields */
+    }
+    lib_notes_free(notes, nn);
+    CHECK(lib_notes_all(l, &notes, &nn) == TC_OK && nn == 4);
+    lib_notes_free(notes, nn);
+
+    /* update */
+    CHECK(lib_note_update(l, ids[1], "Happy birthday song", NULL, "sung by the kids") == TC_OK);
+    lib_note n;
+    CHECK(lib_note_get(l, ids[1], &n) == TC_OK);
+    CHECK(!strcmp(n.title, "Happy birthday song") && !strcmp(n.notes_text, "sung by the kids"));
+    CHECK(n.has_transcript == 0);
+    lib_note_clear(&n);
+    CHECK(lib_note_set_cleaned(l, ids[1], "audio/n2.wav") == TC_OK);
+    CHECK(lib_note_get(l, ids[1], &n) == TC_OK && n.cleaned_path && !strcmp(n.cleaned_path, "audio/n2.wav"));
+    lib_note_clear(&n);
+    CHECK(lib_note_get(l, 99999, &n) == TC_E_NOTFOUND);
+    CHECK(lib_note_update(l, 99999, "x", NULL, NULL) == TC_E_NOTFOUND);
+
+    /* tags with counts and the untagged count */
+    CHECK(lib_note_set_tags(l, ids[0], "family, recipes ,  Food,, ") == TC_OK);
+    CHECK(lib_note_set_tags(l, ids[1], "family,music") == TC_OK);
+    CHECK(lib_note_set_tags(l, ids[2], "FAMILY") == TC_OK);          /* same tag, other case */
+    lib_tag_count *tags;
+    size_t ntag;
+    int64_t untagged = -1;
+    CHECK(lib_tags_list(l, &tags, &ntag, &untagged) == TC_OK);
+    CHECK(ntag == 4 && untagged == 1);
+    if (ntag == 4) {
+        CHECK(!strcmp(tags[0].name, "family") && tags[0].count == 3);
+    }
+    lib_tags_free(tags, ntag);
+    CHECK(lib_notes_with_tag(l, "Family", &notes, &nn) == TC_OK && nn == 3);       /* any case */
+    if (nn == 3) CHECK(notes[0].id == ids[0] && notes[1].id == ids[1] && notes[2].id == ids[2]);
+    lib_notes_free(notes, nn);
+    CHECK(lib_notes_with_tag(l, "music", &notes, &nn) == TC_OK && nn == 1 && notes[0].id == ids[1]);
+    lib_notes_free(notes, nn);
+    CHECK(lib_notes_with_tag(l, NULL, &notes, &nn) == TC_OK && nn == 1 && notes[0].id == id_b);
+    lib_notes_free(notes, nn);
+    CHECK(lib_notes_with_tag(l, "nosuchtag", &notes, &nn) == TC_OK && nn == 0);
+    lib_notes_free(notes, nn);
+    char *csv;
+    CHECK(lib_note_get_tags(l, ids[0], &csv) == TC_OK && !strcmp(csv, "family, Food, recipes"));
+    free(csv);
+    CHECK(lib_note_set_tags(l, ids[0], "") == TC_OK);               /* replace with nothing */
+    CHECK(lib_tags_list(l, &tags, &ntag, &untagged) == TC_OK && ntag == 2 && untagged == 2);
+    lib_tags_free(tags, ntag);                                       /* orphan tags are gone */
+    CHECK(lib_note_set_tags(l, 99999, "x") == TC_E_NOTFOUND);
+
+    /* transcript */
+    lib_segment segs[2] = { { 0, 2500, "first take the flour" }, { 2500, 5000, "then sugar and cinnamon" } };
+    CHECK(lib_transcript_replace(l, ids[0], segs, 2) == TC_OK);
+    CHECK(lib_note_get(l, ids[0], &n) == TC_OK && n.has_transcript == 1);
+    lib_note_clear(&n);
+    lib_segment *got;
+    size_t ngot;
+    CHECK(lib_transcript_get(l, ids[0], &got, &ngot) == TC_OK && ngot == 2);
+    if (ngot == 2) {
+        CHECK(got[0].t0_ms == 0 && got[0].t1_ms == 2500 && !strcmp(got[0].text, "first take the flour"));
+        CHECK(got[1].t0_ms == 2500 && !strcmp(got[1].text, "then sugar and cinnamon"));
+    }
+    lib_transcript_free(got, ngot);
+    /* out of order input comes back sorted; UTF-8 survives */
+    lib_segment ru[2] = { { 4000, 6000, "\xD0\xBF\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82" }, { 0, 4000, "first" } };
+    CHECK(lib_transcript_replace(l, ids[2], ru, 2) == TC_OK);
+    CHECK(lib_transcript_get(l, ids[2], &got, &ngot) == TC_OK && ngot == 2);
+    if (ngot == 2) CHECK(got[0].t0_ms == 0 && !strcmp(got[1].text, ru[0].text));
+    lib_transcript_free(got, ngot);
+    CHECK(lib_transcript_replace(l, ids[2], NULL, 0) == TC_OK);
+    CHECK(lib_transcript_get(l, ids[2], &got, &ngot) == TC_OK && ngot == 0 && got == NULL);
+    CHECK(lib_transcript_get(l, 99999, &got, &ngot) == TC_OK && ngot == 0);   /* unknown note: empty */
+
+    /* a transcript made here: model and language kept with it */
+    lib_segment made[2] = { { 500, 2000, "the garden in may" }, { 2500, 4000, "roses again" } };
+    CHECK(lib_transcript_save(l, ids[2], made, 2, "ggml-base.bin", "en") == TC_OK);
+    CHECK(lib_note_get(l, ids[2], &n) == TC_OK && n.has_transcript && !strcmp(n.transcript_model, "ggml-base.bin") &&
+          !strcmp(n.transcript_lang, "en") && n.transcript_at > 1700000000);
+    lib_note_clear(&n);
+    /* one line edited: search finds the new word, not the old one */
+    CHECK(search_count(l, "roses", NULL) == 1 && search_count(l, "again", NULL) == 1);
+    CHECK(lib_transcript_set_text(l, ids[2], 1, "\xD0\xBF\xD0\xB8\xD0\xBE\xD0\xBD\xD1\x8B") == TC_OK);   /* пионы */
+    CHECK(search_count(l, "again", NULL) == 0);
+    int64_t hit = 0;
+    CHECK(search_count(l, "\xD0\xBF\xD0\xB8\xD0\xBE\xD0\xBD", &hit) == 1 && hit == ids[2]);
+    CHECK(search_count(l, "roses", NULL) == 1);                              /* still in notes_text */
+    CHECK(lib_transcript_get(l, ids[2], &got, &ngot) == TC_OK && ngot == 2);
+    if (ngot == 2) CHECK(!strcmp(got[0].text, "the garden in may") && got[1].t0_ms == 2500 && got[1].t1_ms == 4000 &&
+                         !strcmp(got[1].text, "\xD0\xBF\xD0\xB8\xD0\xBE\xD0\xBD\xD1\x8B"));
+    lib_transcript_free(got, ngot);
+    CHECK(lib_transcript_set_text(l, ids[2], 2, "x") == TC_E_NOTFOUND);
+    CHECK(lib_transcript_set_text(l, 99999, 0, "x") == TC_E_NOTFOUND);
+    CHECK(lib_note_get(l, ids[2], &n) == TC_OK && !strcmp(n.transcript_model, "ggml-base.bin"));   /* kept */
+    lib_note_clear(&n);
+    /* nothing said: the run is remembered, there is no transcript */
+    CHECK(lib_transcript_save(l, ids[2], NULL, 0, "ggml-base.bin", "") == TC_OK);
+    CHECK(lib_note_get(l, ids[2], &n) == TC_OK && !n.has_transcript && n.transcript_at > 0 && !n.transcript_lang[0]);
+    lib_note_clear(&n);
+    CHECK(search_count(l, "\xD0\xBF\xD0\xB8\xD0\xBE\xD0\xBD", NULL) == 0);
+    /* replaced by other means (tests, imports): no model or language claimed */
+    CHECK(lib_transcript_replace(l, ids[2], made, 1) == TC_OK);
+    CHECK(lib_note_get(l, ids[2], &n) == TC_OK && n.has_transcript && !n.transcript_model[0] && !n.transcript_at);
+    lib_note_clear(&n);
+    CHECK(lib_transcript_replace(l, ids[2], NULL, 0) == TC_OK);
+
+    /* search */
+    int64_t first = 0;
+    CHECK(search_count(l, "recipe", &first) == 1 && first == ids[0]);        /* title word */
+    CHECK(search_count(l, "music", &first) == 1 && first == ids[1]);         /* tag */
+    CHECK(search_count(l, "cinnamon", &first) == 1 && first == ids[0]);      /* transcript */
+    CHECK(search_count(l, "tomat", &first) == 1 && first == ids[2]);         /* prefix, notes_text */
+    CHECK(search_count(l, "flour sug", &first) == 1 && first == ids[0]);     /* AND + prefix on last */
+    CHECK(search_count(l, "FAMILY", NULL) == 2);
+    CHECK(search_count(l, "nothingmatchesthis", NULL) == 0);
+    CHECK(lib_transcript_replace(l, ids[0], NULL, 0) == TC_OK);
+    CHECK(search_count(l, "cinnamon", NULL) == 0);                           /* old segments gone */
+    CHECK(lib_note_get(l, ids[0], &n) == TC_OK && n.has_transcript == 0);
+    lib_note_clear(&n);
+    CHECK(lib_note_update(l, ids[2], "Vegetable patch", NULL, NULL) == TC_OK);
+    CHECK(search_count(l, "garden", NULL) == 0 && search_count(l, "vegetable", NULL) == 1);
+
+    /* arbitrary text never breaks the query */
+    const char *weird[] = { "\"", "\"unbalanced", "*", "tom*", "AND", "recipe AND", "OR NOT NEAR", "(", "((a)",
+                            "a) b(", "title:foo", "-x", "^y", "'; DROP TABLE note; --", "", "   ", "\xF0\x9F\x98\x80",
+                            "caf\xC3\xA9", "a\"b\"c", "{ }", "NEAR(a b)", "col:" };
+    for (size_t i = 0; i < sizeof weird / sizeof *weird; i++) {
+        int64_t *r;
+        size_t rn;
+        CHECK(lib_search(l, weird[i], &r, &rn) == TC_OK);
+        free(r);
+    }
+    CHECK(search_count(l, "roses AND", NULL) == 1);                         /* AND is just a word here */
+
+    /* delete a note: returns its file path, drops tags/fts */
+    lib_paths paths = { 0 };
+    CHECK(lib_note_delete(l, ids[1], &paths) == TC_OK);
+    CHECK(paths.n == 1 && contains(&paths, "audio/n2.wav"));
+    lib_paths_free(&paths);
+    CHECK(search_count(l, "music", NULL) == 0);
+    CHECK(lib_note_delete(l, ids[1], NULL) == TC_E_NOTFOUND);
+
+    /* delete a tape: cascades, returns originals and cleaned files */
+    CHECK(lib_tape_delete(l, t1, &paths) == TC_OK);
+    CHECK(paths.n == 4 && contains(&paths, "audio/n1.wav") && contains(&paths, "audio/t1_A.wav") && contains(&paths, "audio/t1_B.wav") &&
+          contains(&paths, "audio/n4.wav"));
+    lib_paths_free(&paths);
+    CHECK(lib_notes_all(l, &notes, &nn) == TC_OK && nn == 0);
+    lib_notes_free(notes, nn);
+    CHECK(lib_tags_list(l, &tags, &ntag, &untagged) == TC_OK && ntag == 0 && untagged == 0);
+    lib_tags_free(tags, ntag);
+    CHECK(search_count(l, "family", NULL) == 0 && search_count(l, "side", NULL) == 0);
+    CHECK(lib_tapes_list(l, &tapes, &nt) == TC_OK && nt == 1);
+    lib_tapes_free(tapes, nt);
+    CHECK(lib_tape_delete(l, t1, NULL) == TC_E_NOTFOUND);
+
+    /* cassette length of a tape */
+    CHECK(lib_tape_set_cassette(l, t2, "MC-60") == TC_OK);
+    CHECK(lib_tape_set_cassette(l, t2, "MC-45") == TC_E_ARG);
+    CHECK(lib_tape_set_cassette(l, 9999, "MC-90") == TC_E_NOTFOUND);
+    CHECK(lib_tapes_list(l, &tapes, &nt) == TC_OK && nt == 1 && !strcmp(tapes[0].cassette, "MC-60"));
+    lib_tapes_free(tapes, nt);
+
+    /* the pending side: one at a time, replaced by a newer one */
+    lib_pending pd, pgot;
+    CHECK(lib_pending_get(l, &pgot) == TC_E_NOTFOUND);
+    pd = (lib_pending){ t2, 'B', 1.2, "audio/tape-2/side-B-1-original.wav", 44100, 1700000123 };
+    CHECK(lib_pending_set(l, &pd) == TC_OK);
+    pd.side = 'A';
+    pd.path = "audio/tape-2/side-A-2-original.wav";
+    pd.created_at = 0;
+    CHECK(lib_pending_set(l, &pd) == TC_OK);
+    CHECK(lib_pending_get(l, &pgot) == TC_OK);
+    CHECK(pgot.tape_id == t2 && pgot.side == 'A' && pgot.speed_cms == 1.2 && pgot.sample_rate == 44100 &&
+          pgot.path && !strcmp(pgot.path, pd.path) && pgot.created_at > 1700000123);
+    lib_pending_free(&pgot);
+    pd.side = 'X';
+    CHECK(lib_pending_set(l, &pd) == TC_E_ARG);
+
+    /* saving it: a failing save keeps the pending side, a good one clears it atomically */
+    lib_side_new sp = { t2, 'A', 1.2, 44100, 441000, "audio/tape-2/side-A-2-original.wav", 0, { 0 } };
+    clean_settings_default(&sp.clean);
+    lib_note_new np[2] = { { "One", 0, 1000, NULL, "", "" }, { "Two", 2000, 3000, "audio/c.wav", "", "" } };
+    lib_side_new spbad = sp;
+    spbad.tape_id = 4242;
+    CHECK(lib_side_add_pending(l, &spbad, np, 2, NULL, NULL) == TC_E_DB);
+    CHECK(lib_pending_get(l, &pgot) == TC_OK);
+    lib_pending_free(&pgot);
+    int64_t pids[2];
+    CHECK(lib_side_add_pending(l, &sp, np, 2, NULL, pids) == TC_OK);
+    CHECK(lib_pending_get(l, &pgot) == TC_E_NOTFOUND);
+    CHECK(lib_notes_of_tape(l, t2, &notes, &nn) == TC_OK && nn == 2);
+    if (nn == 2) CHECK(notes[1].id == pids[1] && !strcmp(notes[1].cleaned_path, "audio/c.wav"));
+    lib_notes_free(notes, nn);
+    pd.side = 'B';
+    CHECK(lib_pending_set(l, &pd) == TC_OK);
+
+    /* data persists across reopen */
+    lib_close(l);
+    CHECK(lib_open(ROOT, &l) == TC_OK);
+    CHECK(lib_tapes_list(l, &tapes, &nt) == TC_OK && nt == 1 && !strcmp(tapes[0].name, "Holiday 1996"));
+    lib_tapes_free(tapes, nt);
+    CHECK(lib_pending_get(l, &pgot) == TC_OK && pgot.side == 'B');
+    lib_pending_free(&pgot);
+    CHECK(lib_pending_clear(l) == TC_OK && lib_pending_get(l, &pgot) == TC_E_NOTFOUND);
+    lib_close(l);
+    cleanup();
+    test_migration();
+    test_migration_v2();
+    TEST_DONE();
+}

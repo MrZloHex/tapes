@@ -1,0 +1,76 @@
+/* Small key=value text file with the user's settings. Unknown keys are ignored,
+ * so older and newer versions can share the file. */
+#ifndef APP_SETTINGS_H
+#define APP_SETTINGS_H
+
+#include <stdint.h>
+
+#define SETTINGS_RECENT 3
+#define SETTINGS_SPEEDS 8
+
+/* Starting values of the Review view's Split and Clean panels ("Keep as
+ * starting values"); every new side starts with them. */
+typedef struct {
+    double pause_s;             /* pause length that splits notes, 0.5..10 */
+    double quiet_db;            /* quiet below: this far under the speech level, -60..-10 dB */
+    int trim;                   /* trim silence at both ends */
+    int one_note;               /* do not cut: the side stays one note */
+} split_start;
+
+typedef struct {
+    int hiss, strength;         /* tape hiss off/on, 0..100 */
+    int hum, hum_hz;            /* mains hum off/on, 50 or 60 (0 = as detected) */
+    int even;                   /* even out the volume */
+} clean_start;
+
+typedef struct {
+    int style;                  /* STYLE_* (theme.h) */
+    int size;                   /* interface size: 0 normal, 1 bigger, 2 biggest */
+    int win_w, win_h;           /* logical window size, 0 = default */
+    int volume;                 /* 0..100 */
+    char root[1024];            /* last library root, "" = none */
+    /* last played notes of that library, newest first */
+    int n_recent;
+    int64_t recent_id[SETTINGS_RECENT];
+    int64_t recent_at[SETTINGS_RECENT];   /* Unix seconds */
+    /* recording */
+    char input[256];            /* chosen recording device by name, "" = the default */
+    char output[256];           /* chosen playback device by name, "" = the default */
+    int live_text;              /* Record: draft speech to text while recording */
+    int rec_autostop;           /* stop after 30 s of silence */
+    int rec_speakers;           /* listen to the input: 0 off, 1 while recording, 2 always */
+    int rec_wait;               /* start when the sound begins */
+    int rec_channel;            /* side of a stereo input: REC_CH_* (0 auto, 1 left, 2 right, 3 both) */
+    int rec_bits;               /* new original recordings: 24 or 16 bit */
+    /* transcription */
+    char model_path[1024];      /* chosen whisper model file, "" = look for one */
+    char language[16];          /* "auto" or a whisper language code */
+    int tr_after_save;          /* Review: speech to text after saving */
+    split_start split;
+    clean_start clean;
+    /* measured transcription speed per model file name: audio and wall seconds
+     * of the notes done, older runs counting half each time a new one is added */
+    int n_speed;
+    struct { char model[96]; double audio_s, wall_s; } speed[SETTINGS_SPEEDS];
+} settings;
+
+void settings_default(settings *s);
+void split_start_default(split_start *s);
+void clean_start_default(clean_start *c);
+/* Preferences' Reset: the Split and Clean starting values, or every setting,
+ * back to what a fresh install has; the library folder and its recent notes
+ * stay. */
+void settings_reset_split_clean(settings *s);
+void settings_reset_all(settings *s);
+/* Missing file: defaults and 0; returns -1 only for a file that cannot be read. */
+int settings_load(settings *s, const char *path);
+int settings_save(const settings *s, const char *path);
+/* Moves id to the front of the recent list. */
+void settings_add_recent(settings *s, int64_t id, int64_t at);
+/* Adds one finished note to the model's speed record (the least recently
+ * measured model drops out when there are too many). */
+void settings_add_speed(settings *s, const char *model, double audio_s, double wall_s);
+/* Audio seconds transcribed per second with this model; 0 if never measured. */
+double settings_speed(const settings *s, const char *model);
+
+#endif

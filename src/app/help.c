@@ -1,0 +1,63 @@
+#include "help.h"
+
+#include <stdio.h>
+#include <string.h>
+
+const help_row help_common[] = {
+    { "1 2 3", "Library, Record, Review" },
+    { "ctrl ,", "Preferences: style, size, library folder, recording quality, speech to text, reset" },
+    { "ctrl + \xE2\x88\x92 0", "bigger, smaller, normal size" },
+    { "ctrl q", "quit" },
+    { "? esc", "open and close this help" },
+};
+const int help_common_n = (int)(sizeof help_common / sizeof *help_common);
+
+#define KEY_W 84
+#define LINE 16
+#define GAP 7
+
+/* Height of the rows at width w; draws them when draw is set. */
+static float rows(ui *u, const help_row *r, int n, float x, float y, float w, int draw)
+{
+    ui_font b = ui_body(u), m = ui_f(T_MONO, 12);
+    float cy = y;
+    for (int i = 0; i < n; i++) {
+        ui_span sp[8];
+        int nl = ui_wrap(u, b, r[i].what, w - KEY_W - 10, sp, 8);
+        if (nl > 8) nl = 8;
+        if (draw) {
+            ui_str(u, m, x, cy + LINE / 2, r[i].key, UK(u, K_ACCENT));
+            for (int k = 0; k < nl; k++)
+                ui_strn(u, b, x + KEY_W + 10, cy + LINE / 2 + k * LINE, r[i].what + sp[k].start, sp[k].len,
+                        UK(u, K_TEXT));
+        }
+        cy += nl * LINE + GAP;
+    }
+    return cy - y;
+}
+
+void help_draw(app *a, const screen *sc)
+{
+    ui *u = &a->ui;
+    float w = 560, inner = w - 28;
+    float h1 = rows(u, sc->help, sc->n_help, 0, 0, inner, 0);
+    float h2 = rows(u, help_common, help_common_n, 0, 0, inner, 0);
+    float h = UI_STRIP + 1 + 14 + h1 + 8 + 1 + 12 + h2 + 14 - GAP;
+    if (h > a->lh - 40) h = a->lh - 40;
+    float x = (float)(int)((a->lw - w) / 2), y = (float)(int)((a->lh - h) / 2);
+    ui_shade sh = { 16, 48, 0.6f, 0x000000 };
+    ui_shadow(u, x, y, w, h, u->t->r_panel, &sh);
+    char title[64];
+    snprintf(title, sizeof title, "Help \xC2\xB7 %s", sc->name);
+    float top = ui_panel(u, x, y, w, h, title, NULL);
+    ui_hit(u, x, y, w, h, HIT_DIALOG, 0);
+    ui_hb(u, x + w - 8, y + UI_STRIP / 2, "Close", UK(u, K_ACCENT), HIT_DIALOG_CLOSE, 0);
+    ui_clip(u, x, top, w, h - (top - y));
+    float cy = top + 14;
+    cy += rows(u, sc->help, sc->n_help, x + 14, cy, inner, 1);
+    cy += 8 - GAP;
+    ui_rect(u, x + 14, cy, inner, 1, UK(u, K_ROWLINE));
+    cy += 12;
+    rows(u, help_common, help_common_n, x + 14, cy, inner, 1);
+    ui_unclip(u);
+}

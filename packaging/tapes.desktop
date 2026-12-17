@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Tapes
+GenericName=Microcassette archive
+Comment=Digitize, clean up, split and transcribe microcassettes; everything stays on this computer
+Exec=tapes
+Icon=tapes
+Terminal=false
+Categories=AudioVideo;Audio;Recorder;
+Keywords=cassette;tape;dictaphone;transcription;

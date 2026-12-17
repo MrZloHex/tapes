@@ -1,0 +1,100 @@
+# Builds, tests and packages Tapes on Linux, Windows and macOS.
+# Started by hand ("Run workflow"), it can also download a speech model from the
+# whisper.cpp repository on Hugging Face (pinned revision and SHA-256) and put it
+# into the packages.
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: Speech model to bundle into the packages
+        type: choice
+        default: none
+        options:
+          - none
+          - ggml-base.bin
+          - ggml-small-q5_1.bin
+          - ggml-medium-q5_0.bin
+          - ggml-large-v3-turbo-q5_0.bin
+
+permissions:
+  contents: read
+
+env:
+  # ggerganov/whisper.cpp on Hugging Face, the revision the hashes below belong to
+  HF_REVISION: 5359861c739e955e79d9a303bcbc70fb988958b1
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # the oldest supported Ubuntu runner: its glibc (2.35) is what the package needs
+          - os: ubuntu-22.04
+          - os: windows-2022
+          - os: macos-14
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Linux build dependencies (SDL is built from its release)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build \
+            libasound2-dev libpulse-dev libpipewire-0.3-dev libdbus-1-dev libudev-dev \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev \
+            libxss-dev libxtst-dev libxkbcommon-dev libdrm-dev libgbm-dev libgl1-mesa-dev \
+            libgles2-mesa-dev libegl1-mesa-dev libwayland-dev wayland-protocols libdecor-0-dev
+
+      - name: Speech model to bundle
+        if: github.event_name == 'workflow_dispatch' && inputs.model != 'none'
+        shell: bash
+        run: |
+          case "${{ inputs.model }}" in
+            ggml-base.bin) sha=60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe ;;
+            ggml-small-q5_1.bin) sha=ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb ;;
+            ggml-medium-q5_0.bin) sha=19fea4b380c3a618ec4723c3eef2eb785ffba0d0538cf43f8f235e7b3b34220f ;;
+            ggml-large-v3-turbo-q5_0.bin) sha=394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2 ;;
+            *) echo "unknown model"; exit 1 ;;
+          esac
+          dir="${RUNNER_TEMP//\\//}/model"    # forward slashes, also on Windows
+          mkdir -p "$dir"
+          f="$dir/${{ inputs.model }}"
+          curl -fsSL -o "$f" "https://huggingface.co/ggerganov/whisper.cpp/resolve/$HF_REVISION/${{ inputs.model }}"
+          echo "$sha  $f" > "$RUNNER_TEMP/model.sha256"
+          if command -v sha256sum >/dev/null; then sha256sum -c "$RUNNER_TEMP/model.sha256"
+          else shasum -a 256 -c "$RUNNER_TEMP/model.sha256"; fi
+          echo "BUNDLE=-DTAPES_BUNDLE_MODEL=$f" >> "$GITHUB_ENV"
+
+      - name: Configure
+        shell: bash
+        run: |
+          gen=()
+          if [ "$RUNNER_OS" = Linux ]; then gen=(-G Ninja); fi
+          cmake -S . -B build "${gen[@]}" -DCMAKE_BUILD_TYPE=Release \
+                -DTAPES_PORTABLE_CPU=ON -DTAPES_VENDOR_SDL=ON $BUNDLE
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Test (the tests that need a speech model report Skipped)
+        working-directory: build
+        run: ctest -C Release --output-on-failure --parallel 4
+
+      - name: Package
+        working-directory: build
+        run: cpack -C Release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tapes-${{ runner.os }}
+          path: |
+            build/tapes-*.tar.gz
+            build/tapes-*.zip
+            build/tapes-*.dmg
+          if-no-files-found: error

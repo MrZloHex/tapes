@@ -1,0 +1,32 @@
+/* The small moving microcassette on the Record view, drawn per style after the
+ * mockup, and the reel physics behind it: a side of an MC-60 is 30 minutes at
+ * 2.4 cm/s; hub radius 5 mm, a full pack 12.2 mm; the tape runs from the supply
+ * reel (right) to the take-up reel (left); a reel turns at tape speed / pack radius. */
+#ifndef UI_CASSETTE_H
+#define UI_CASSETTE_H
+
+#include "ui.h"
+
+#define CASS_HUB_MM 5.0
+#define CASS_FULL_MM 12.2
+
+typedef struct {
+    double r_left, r_right;       /* pack radii, mm */
+    double a_left, a_right;       /* reel angles, degrees clockwise */
+    double a_pinch;               /* pinch roller angle, degrees clockwise */
+    double flow;                  /* tape flow marks offset, 0.1 mm (0..40) */
+} cass_pose;
+
+/* Seconds in one side of side_minutes at 2.4 cm/s (lib_cassette_minutes: MC-30
+ * 15, MC-60 30, MC-90 45; 0 counts as 30); 1.2 cm/s doubles. */
+double cass_side_seconds(int side_minutes, double speed_cms);
+/* Where everything is t seconds into a side of `total` seconds at speed_cms:
+ * pack radii grow and shrink by area (r^2 linear in t), and the angles are the
+ * exact integrals of speed / radius over time, so any t gives the same picture. */
+void cass_pose_at(double t, double total, double speed_cms, cass_pose *p);
+
+/* Draws the cassette in w x h (aspect 516:362); rec marks the head and moves
+ * the flow marks. */
+void ui_cassette(ui *u, float x, float y, float w, float h, const cass_pose *p, int rec);
+
+#endif

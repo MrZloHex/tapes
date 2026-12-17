@@ -1,0 +1,1106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tape archive: studio demo</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jost:wght@400;500;600;700&family=Share+Tech+Mono&display=swap">
+<style>
+body{margin:0;background:#BDB5A4}
+button,input{font:inherit;color:inherit;cursor:pointer}
+input::placeholder{color:#8F8877}
+.m{font-family:'Share Tech Mono',ui-monospace,monospace}
+.lb{font-size:10px;line-height:14px;font-weight:600;letter-spacing:0.07em;text-transform:uppercase;color:#77705F}
+.d{color:#77705F}
+.pn{display:flex;flex-direction:column;min-width:0;box-sizing:border-box;background:#E9E2D2;border:1px solid #9A917D;border-radius:4px;overflow:hidden}
+.ph{border-radius:3px 3px 0 0;display:flex;align-items:center;justify-content:space-between;gap:10px;height:24px;flex:none;padding:0 10px;background:#E9E2D2;border-bottom:1px solid #9A917D;font-size:10px;font-weight:600;letter-spacing:0.08em;text-transform:uppercase;color:#4A463C;white-space:nowrap}
+.ph .m{font-weight:400;letter-spacing:0;text-transform:none;color:#77705F}
+.row{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;height:24px;flex:none;box-sizing:border-box;padding:0 10px;border:0;background:transparent;text-align:left;white-space:nowrap}
+.nr{display:grid;align-items:center;column-gap:10px;width:100%;height:26px;box-sizing:border-box;padding:0 12px;border:0;border-bottom:1px solid #D6CDB9;background:transparent;text-align:left;white-space:nowrap}
+.btn{display:flex;align-items:center;justify-content:center;gap:8px;white-space:nowrap;height:30px;box-sizing:border-box;padding:0 14px;border:1px solid #9A917D;border-radius:4px;background:#D2C8B2;color:#24231F;font-weight:600}
+.btn:hover{filter:brightness(1.12)}
+.btn.go{background:#1F3BB3;color:#F4F0E6}
+.sg{display:flex;gap:1px;padding:1px;border-radius:4px;background:#9A917D}
+.sg button{flex:1;height:22px;padding:0 10px;border:0;border-radius:3px;font-size:11px;font-weight:600;white-space:nowrap}
+.ib{display:flex;align-items:center;justify-content:center;width:34px;height:30px;padding:0;border:1px solid #9A917D;border-radius:4px;background:#D2C8B2}
+.ib:hover{filter:brightness(1.15)}
+.led{width:9px;height:9px;flex:none;border-radius:2px}
+.tg{display:flex;align-items:center;gap:8px;height:22px;padding:0;border:0;background:transparent;text-align:left;white-space:nowrap}
+.ti{flex:1;min-width:0;width:100%;box-sizing:border-box;padding:0;border:0;outline:0;background:transparent;cursor:text}
+.ti:focus{background:#C6CBBB}
+.fld{display:flex;align-items:center;gap:8px;height:26px;flex:none;box-sizing:border-box;padding:0 8px;border:1px solid #9A917D;border-radius:4px;background:#C6CBBB}
+.pl{border:0;background:transparent;padding:0;text-align:left;white-space:nowrap}
+.kb{display:flex;flex-direction:column;align-items:center;gap:3px;width:64px}
+.kn{position:relative;display:block;width:44px;height:44px}
+.kn input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0}
+.dd{position:relative;min-width:0}
+.ddb{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;height:26px;box-sizing:border-box;padding:0 8px;border:1px solid #9A917D;border-radius:4px;background:#C6CBBB;text-align:left;white-space:nowrap}
+.ddb:hover{background:#D0D4C6}
+.ddv{display:flex;gap:7px;min-width:0;overflow:hidden}
+.ddm{position:absolute;z-index:30;left:0;top:28px;box-sizing:border-box;min-width:100%;width:max-content;padding:3px 0;border:1px solid #6F6857;border-radius:4px;background:#E9E2D2;box-shadow:0 8px 24px rgba(0,0,0,0.55)}
+.ddm.up{top:auto;bottom:28px}
+.ddm.rt{left:auto;right:0}
+.ddm .row{gap:18px}
+.ddm .row:hover{background:#D2C8B2}
+.hb{height:18px;padding:0 6px;border:0;border-radius:3px;background:transparent;font-size:10px;font-weight:600;letter-spacing:0.04em}
+.hb:hover{background:#D2C8B2}
+.mk{height:24px;padding:0 9px;border:1px solid #D2C8B2;border-radius:4px;background:transparent}
+.cell{flex:1;padding:6px 10px;background:#C6CBBB;border:1px solid #9A917D;border-radius:4px}
+.lane{position:relative;background:#C6CBBB;border:1px solid #9A917D;border-radius:3px;overflow:hidden}
+
+header .d{color:#4F4A3F}
+.app{background:linear-gradient(180deg,#E0D7C4,#CFC5AF) !important;border-radius:18px !important;border-color:#8E8572 !important;box-shadow:inset 0 1px 0 rgba(255,255,255,0.7),0 18px 50px rgba(40,30,10,0.35)}
+.tb{background:linear-gradient(180deg,#3B3A38,#252423) !important;color:#EDE7DA;border-bottom-color:#141413 !important}
+.tb .d{color:#B5AE9E}
+.tb .ib{color:#24231F}
+.tb > span:first-child{color:#EDE7DA !important}
+.tb > span:first-child svg{stroke:#EDE7DA}
+.sb{background:transparent !important}
+.pn{background:linear-gradient(180deg,#EEE8DA,#E3DBC8);border-radius:8px;box-shadow:inset 0 1px 0 rgba(255,255,255,0.8),0 1px 2px rgba(60,45,20,0.18)}
+.ph{background:transparent;border-radius:7px 7px 0 0;letter-spacing:0.16em;font-weight:500;color:#5A5548}
+.lb{letter-spacing:0.12em;font-weight:500}
+.btn,.ib{border-radius:5px;box-shadow:inset 0 1px 0 rgba(255,255,255,0.75),inset 0 -1px 0 rgba(90,70,30,0.25),0 1px 2px rgba(60,45,20,0.35)}
+.btn:active,.ib:active{transform:translateY(1px);box-shadow:inset 0 1px 3px rgba(60,45,20,0.5)}
+.sg{border-radius:5px}
+.sg button{border-radius:4px}
+.lane,.cell,.fld,.ddb{box-shadow:inset 0 1px 3px rgba(30,35,20,0.35)}
+.lcd,.lcdw{background:#B4BAA9 !important;border:2px solid #2A2927 !important;border-radius:4px !important;box-shadow:inset 0 2px 5px rgba(20,25,10,0.35)}
+.lcdw{padding:6px 12px 4px}
+.lcd,.lcd *,.lcdw,.lcdw *{color:#23261F !important}
+.ddm{background:#F1ECDF;box-shadow:0 8px 24px rgba(60,45,20,0.35)}
+</style>
+</helmet>
+<div style="width: 1536px; height: 1064px; box-sizing: border-box; padding: 40px 48px 44px; background: #BDB5A4; color: #24231F; font-family: 'Jost', 'Helvetica Neue', Arial, sans-serif; font-size: 13px; line-height: 16px; display: flex; flex-direction: column; gap: 20px">
+
+<header style="height: 60px; flex: none; display: flex; justify-content: space-between; align-items: flex-end; white-space: nowrap">
+<div>
+<h1 style="margin: 0; font-weight: 600; font-size: 28px; line-height: 34px; letter-spacing: -0.01em">Demo · Pearlcorder L400</h1>
+<div class="d" style="margin-top: 4px">Styled after the recorder itself: champagne body, dark top band, grey LCD windows.</div>
+</div>
+<div style="display: flex; align-items: center; gap: 8px">
+<span class="d">Demo only · tape time runs</span>
+<sc-for list="{{rates}}" as="r" hint-placeholder-count="3"><button class="mk" aria-pressed="{{r.on}}" onClick="{{r.pick}}" style="background: {{r.bg}}; color: {{r.fg}}">{{r.label}}</button></sc-for>
+<span class="d" style="margin-left: 14px">Volume wheel on the recorder</span>
+<sc-for list="{{vols}}" as="r" hint-placeholder-count="4"><button class="mk" aria-pressed="{{r.on}}" onClick="{{r.pick}}" style="background: {{r.bg}}; color: {{r.fg}}">{{r.label}}</button></sc-for>
+</div>
+</header>
+
+<div class="app" style="position: relative; width: 1440px; height: 900px; box-sizing: border-box; border: 1px solid #6F6857; border-radius: 8px; overflow: hidden; background: #D5CBB6; display: flex; flex-direction: column">
+
+<div class="tb" style="height: 48px; flex: none; display: flex; align-items: center; gap: 14px; padding: 0 12px; background: #DDD4C0; border-bottom: 1px solid #9A917D; white-space: nowrap">
+<span style="display: flex; align-items: center; gap: 8px; font-weight: 700; letter-spacing: 0.16em; color: #1F3BB3"><svg aria-hidden="true" width="24" height="16" viewBox="0 0 24 16" fill="none" stroke="#1F3BB3" stroke-width="1.6"><rect x="1" y="1" width="22" height="14" rx="2"></rect><circle cx="8" cy="8" r="2.4"></circle><circle cx="16" cy="8" r="2.4"></circle></svg>TAPES</span>
+<nav aria-label="Views" class="sg" style="margin-left: 8px"><sc-for list="{{tabs}}" as="t" hint-placeholder-count="4"><button aria-pressed="{{t.on}}" onClick="{{t.pick}}" style="height: 28px; padding: 0 16px; font-size: 12px; background: {{t.bg}}; color: {{t.fg}}">{{t.label}}</button></sc-for></nav>
+<div role="group" aria-label="Transport" style="display: flex; gap: 4px; margin-left: 10px">
+<button class="ib" aria-label="Previous note" title="Previous note" onClick="{{tpPrev}}" style="opacity: {{tpNavOp}}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14" fill="#24231F"><path d="M2 2h2v10H2zM12 2v10L5 7z"></path></svg></button>
+<button class="ib" aria-label="{{tpPlayAria}}" title="Play / pause · Space" onClick="{{tpPlay}}" style="width: 44px; opacity: {{tpPlayOp}}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14"><path d="{{tpPlayD}}" fill="{{tpPlayCol}}"></path></svg></button>
+<button class="ib" aria-label="Stop" title="Stop · S" onClick="{{tpStop}}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14"><rect x="2.5" y="2.5" width="9" height="9" fill="#24231F"></rect></svg></button>
+<button class="ib" aria-label="Next note" title="Next note" onClick="{{tpNext}}" style="opacity: {{tpNavOp}}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14" fill="#24231F"><path d="M10 2h2v10h-2zM2 2v10l7-5z"></path></svg></button>
+<button class="ib" aria-label="Record" title="Record · R" onClick="{{tpRec}}" style="background: {{tpRecBg}}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5" fill="{{tpRecCol}}"></circle></svg></button>
+</div>
+<div class="m lcd" style="display: flex; align-items: baseline; gap: 10px; height: 32px; box-sizing: border-box; padding: 4px 12px 0; background: #B7BDAE; border: 1px solid #6F6857; border-radius: 4px"><span class="lb" style="font-family: 'Jost', sans-serif">{{tcLabel}}</span><span style="font-size: 20px; line-height: 22px; color: #1F3BB3">{{tc}}</span><span class="d" style="font-size: 11px">{{tcSub}}</span></div>
+<div style="margin-left: auto; display: flex; align-items: center; gap: 18px">
+<sc-if value="{{recBusy}}" hint-placeholder-val="{{ false }}"><button class="pl" onClick="{{goRecord}}" style="display: flex; align-items: center; gap: 6px"><span class="led" style="border-radius: 50%; background: {{dot}}"></span><span>{{recBusyTxt}}</span></button></sc-if>
+<sc-if value="{{hasJob}}" hint-placeholder-val="{{ false }}"><span style="display: flex; align-items: center; gap: 6px"><span class="led" style="background: #1F3BB3"></span><span>{{jobTxt}}</span></span></sc-if>
+<sc-if value="{{hasQueue}}" hint-placeholder-val="{{ true }}"><button class="pl" onClick="{{goReview}}" style="display: flex; align-items: center; gap: 6px"><span class="led" style="background: #1F3BB3"></span><span>{{queueTxt}}</span></button></sc-if>
+<span style="display: flex; align-items: center; gap: 6px"><span class="led" style="border-radius: 50%; background: {{inDot}}"></span><span class="d">{{inTxt}}</span></span>
+<button class="ib" aria-label="Help" title="Help · ?" onClick="{{toggleHelp}}" style="width: 30px; font-weight: 700">?</button>
+</div>
+</div>
+
+<div style="flex: 1; min-height: 0; display: flex; gap: 8px; padding: 8px">
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px">
+
+<sc-if value="{{isLib}}" hint-placeholder-val="{{ true }}">
+<div style="flex: 1; min-height: 0; display: flex; gap: 8px">
+
+<nav class="pn" aria-label="Browser" style="width: 240px; flex: none">
+<div class="ph"><span>Browser</span><span class="m">{{libCount}}</span></div>
+<div style="padding: 8px 8px 6px"><label class="fld"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="#77705F" stroke-width="1.5"><circle cx="5" cy="5" r="3.5"></circle><path d="M8 8l3 3"></path></svg><input class="ti" type="search" aria-label="Search titles and tags" placeholder="Search titles and tags" value="{{q}}" onChange="{{setQ}}"></label></div>
+<div class="row lb"><span>Tapes</span></div>
+<sc-for list="{{tapeRows}}" as="r" hint-placeholder-count="4"><button class="row" aria-current="{{r.on}}" onClick="{{r.pick}}" style="background: {{r.bg}}"><span style="color: {{r.fg}}">{{r.name}}</span><span class="m d">{{r.count}}</span></button></sc-for>
+<button class="row" onClick="{{newTape}}"><span class="d">+ New tape</span></button>
+<div class="row lb" style="margin-top: 10px"><span>Tags</span></div>
+<sc-for list="{{tagRows}}" as="r" hint-placeholder-count="5"><button class="row" aria-current="{{r.on}}" onClick="{{r.pick}}" style="background: {{r.bg}}"><span style="color: {{r.fg}}">{{r.name}}</span><span class="m d">{{r.count}}</span></button></sc-for>
+<div style="margin-top: auto; padding: 10px; display: flex; flex-direction: column; gap: 10px"><div><div class="lb">Library folder</div><div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 3px"><span class="m" style="font-size: 11px">Music/Tapes</span><button class="hb" onClick="{{moveLib}}" style="color: #1F3BB3">Change…</button></div><div class="d" style="font-size: 11px">212 GB free · about 600 hours</div></div><button class="btn" onClick="{{goRecord}}" style="width: 100%"><span class="led" style="border-radius: 50%; background: #C8281E"></span>Record a side</button></div>
+</nav>
+
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px">
+<section class="pn" aria-label="Tape" style="flex: none">
+<div class="ph"><span>{{listTitle}}</span><span class="m">{{listMeta}}</span></div>
+<div style="display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 14px 10px">
+<div style="font-size: 24px; line-height: 28px; font-weight: 700; letter-spacing: 0.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{listName}}</div>
+<div style="display: flex; gap: 6px; flex: none"><button class="btn" onClick="{{txAll}}" style="color: {{txAllFg}}">{{txAllLabel}}</button><button class="btn" onClick="{{exportAll}}">Export</button></div>
+</div>
+<sc-if value="{{showMaps}}" hint-placeholder-val="{{ true }}">
+<div style="display: flex; flex-direction: column; gap: 4px; padding: 0 14px 10px">
+<sc-for list="{{sideMaps}}" as="s" hint-placeholder-count="2">
+<div style="display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 8px; align-items: stretch">
+<div style="display: flex; flex-direction: column; justify-content: center; padding: 0 8px; background: #E9E2D2; border: 1px solid #9A917D; border-radius: 3px"><span style="font-weight: 600">{{s.name}}</span><span class="m d" style="font-size: 10px; white-space: nowrap">{{s.time}}</span></div>
+<div class="lane" role="group" aria-label="{{s.aria}}" style="height: 52px; display: flex; gap: 2px; padding: 2px; background-image: repeating-linear-gradient(90deg, #E9E2D2 0 1px, rgba(0,0,0,0) 1px 16.6667%)"><sc-for list="{{s.map}}" as="m" hint-placeholder-count="4"><button aria-label="{{m.title}}" onClick="{{m.pick}}" style="width: {{m.w}}; min-width: 0; height: 100%; padding: 0; border: 0; border-radius: 2px; overflow: hidden; display: flex; flex-direction: column; background: {{m.bg}}"><span style="height: 15px; flex: none; padding: 0 5px; font-size: 10px; line-height: 15px; font-weight: 600; text-align: left; white-space: nowrap; overflow: hidden; background: {{m.hb}}; color: {{m.hf}}">{{m.title}}</span><span aria-hidden="true" style="flex: 1; min-height: 0; display: flex; align-items: center; gap: 1px; padding: 2px 3px"><sc-for list="{{m.wave}}" as="b" hint-placeholder-count="16"><span style="flex: 1 1 0; height: {{b.h}}; background: {{b.c}}"></span></sc-for></span></button></sc-for></div>
+</div>
+</sc-for>
+<div class="m d" style="margin-left: 100px; display: flex; justify-content: space-between; font-size: 10px"><span>0:00</span><span>5:00</span><span>10:00</span><span>15:00</span><span>20:00</span><span>25:00</span><span>30:00</span></div>
+</div>
+</sc-if>
+</section>
+
+<section class="pn" aria-label="Notes" style="flex: 1; min-height: 0">
+<div class="ph"><span>Notes</span><span class="m">{{listHint}}</span></div>
+<div class="nr lb" style="grid-template-columns: 26px minmax(0, 1fr) 92px 104px 130px 40px 48px; height: 24px; background: #DDD4C0"><span>#</span><span>Title</span><span>Where</span><span>Wave</span><span>Tags</span><span>Text</span><span style="text-align: right">Time</span></div>
+<sc-for list="{{noteRows}}" as="r" hint-placeholder-count="7"><button class="nr" aria-current="{{r.on}}" onClick="{{r.pick}}" style="grid-template-columns: 26px minmax(0, 1fr) 92px 104px 130px 40px 48px; background: {{r.bg}}"><span class="m" style="color: {{r.c1}}">{{r.num}}</span><span style="color: {{r.c2}}; font-weight: 500; overflow: hidden; text-overflow: ellipsis">{{r.title}}</span><span style="color: {{r.c3}}">{{r.where}}</span><span aria-hidden="true" style="display: flex; align-items: center; gap: 1px; height: 16px"><sc-for list="{{r.wave}}" as="b" hint-placeholder-count="24"><span style="width: 3px; height: {{b.h}}; background: {{b.c}}"></span></sc-for></span><span style="color: {{r.c3}}; overflow: hidden; text-overflow: ellipsis">{{r.tags}}</span><span style="color: {{r.tc}}">{{r.text}}</span><span class="m" style="text-align: right; color: {{r.c2}}">{{r.time}}</span></button></sc-for>
+<sc-if value="{{listEmpty}}" hint-placeholder-val="{{ false }}"><div style="padding: 14px; display: flex; flex-direction: column; gap: 10px; align-items: flex-start"><div class="d">{{emptyTxt}}</div><sc-if value="{{emptyTape}}" hint-placeholder-val="{{ false }}"><button class="btn" onClick="{{recordHere}}">Record a side of this tape</button></sc-if></div></sc-if>
+</section>
+</div>
+
+<section class="pn" aria-label="Selected note" style="width: 320px; flex: none">
+<div class="ph"><span>Inspector</span><span class="m">{{noteMeta}}</span></div>
+<sc-if value="{{hasNote}}" hint-placeholder-val="{{ true }}">
+<div style="flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 12px">
+<div>
+<input class="ti" aria-label="Title of the note" value="{{noteTitle}}" onChange="{{rename}}" style="font-size: 16px; line-height: 22px; height: 22px; font-weight: 600; color: #1F3BB3">
+<div class="d" style="margin-top: 4px">{{noteWhere}}</div>
+</div>
+<div class="lb" style="margin-top: 4px">Details</div>
+<div style="display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 6px 0; align-items: center">
+<span class="d">Tags</span><label class="fld" style="height: 24px"><input class="ti" aria-label="Tags" placeholder="Add tags, with commas" value="{{noteTags}}" onChange="{{retag}}"></label>
+<span class="d">Digitized</span><span>{{noteDate}}</span>
+<span class="d">Sound</span><span>{{noteSound}}</span>
+</div>
+<div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px"><span class="lb">Text</span><button class="btn" onClick="{{txOne}}" style="background: {{txBg}}; color: {{txFg}}">{{txBtn}}</button></div>
+<div class="dd" style=""><button class="ddb" aria-haspopup="listbox" aria-expanded="{{dLang.open}}" onClick="{{dLang.toggle}}"><span class="ddv"><span class="d">Language</span><span>{{dLang.label}}</span></span><svg aria-hidden="true" width="8" height="6" viewBox="0 0 8 6" style="flex: none"><path d="M0 0h8L4 6z" fill="#77705F"></path></svg></button><sc-if value="{{dLang.open}}" hint-placeholder-val="{{ false }}"><div class="ddm " role="listbox" aria-label="Language"><sc-for list="{{dLang.rows}}" as="r" hint-placeholder-count="3"><button class="row" role="option" aria-selected="{{r.on}}" onClick="{{r.pick}}"><span style="color: {{r.fg}}">{{r.name}}</span><span class="d">{{r.info}}</span></button></sc-for></div></sc-if></div>
+<div class="dd" style=""><button class="ddb" aria-haspopup="listbox" aria-expanded="{{dModel.open}}" onClick="{{dModel.toggle}}"><span class="ddv"><span class="d">Quality</span><span>{{dModel.label}}</span></span><svg aria-hidden="true" width="8" height="6" viewBox="0 0 8 6" style="flex: none"><path d="M0 0h8L4 6z" fill="#77705F"></path></svg></button><sc-if value="{{dModel.open}}" hint-placeholder-val="{{ false }}"><div class="ddm " role="listbox" aria-label="Quality"><sc-for list="{{dModel.rows}}" as="r" hint-placeholder-count="3"><button class="row" role="option" aria-selected="{{r.on}}" onClick="{{r.pick}}"><span style="color: {{r.fg}}">{{r.name}}</span><span class="d">{{r.info}}</span></button></sc-for></div></sc-if></div>
+<div style="height: 1px; flex: none; background: #D6CDB9"></div>
+<sc-if value="{{hasText}}" hint-placeholder-val="{{ true }}">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<sc-for list="{{txLines}}" as="l" hint-placeholder-count="5"><button class="pl" onClick="{{l.jump}}" style="display: grid; grid-template-columns: 46px minmax(0, 1fr); white-space: normal"><span class="m" style="color: {{l.tc}}">{{l.t}}</span><span style="color: {{l.c}}">{{l.s}}</span></button></sc-for>
+</div>
+</sc-if>
+<sc-if value="{{noText}}" hint-placeholder-val="{{ false }}">
+<div class="d">{{noTextTxt}}</div>
+</sc-if>
+</div>
+</sc-if>
+<sc-if value="{{noNote}}" hint-placeholder-val="{{ false }}"><div class="d" style="padding: 12px">No note selected</div></sc-if>
+</section>
+</div>
+
+<div class="pn" aria-label="Player" style="height: 76px; flex: none; flex-direction: row; align-items: center; gap: 18px; padding: 0 14px; overflow: visible">
+<div style="width: 220px; flex: none; min-width: 0"><div style="font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{playerTitle}}</div><div class="d">{{noteWhere}}</div></div>
+<span class="m">{{playPos}}</span>
+<div class="lane" role="img" aria-label="Waveform of the note; click to jump" onClick="{{seekPlay}}" style="flex: 1; height: 44px; display: flex; align-items: center; gap: 1px; padding: 0 4px; cursor: pointer"><sc-for list="{{playBars}}" as="b" hint-placeholder-count="120"><div style="flex: 1 1 0; height: {{b.h}}; background: {{b.c}}"></div></sc-for></div>
+<span class="m d">{{playLen}}</span>
+<div role="group" aria-label="Version to play" class="sg" style="flex: none"><sc-for list="{{verOpts}}" as="o" hint-placeholder-count="2"><button aria-pressed="{{o.on}}" onClick="{{o.pick}}" style="background: {{o.bg}}; color: {{o.fg}}">{{o.label}}</button></sc-for></div>
+<div class="dd" style="width: 196px; flex: none"><button class="ddb" aria-haspopup="listbox" aria-expanded="{{dOut.open}}" onClick="{{dOut.toggle}}"><span class="ddv"><span class="d">Play through</span><span>{{dOut.short}}</span></span><svg aria-hidden="true" width="8" height="6" viewBox="0 0 8 6" style="flex: none"><path d="M0 0h8L4 6z" fill="#77705F"></path></svg></button><sc-if value="{{dOut.open}}" hint-placeholder-val="{{ false }}"><div class="ddm up rt" role="listbox" aria-label="Play through"><sc-for list="{{dOut.rows}}" as="r" hint-placeholder-count="3"><button class="row" role="option" aria-selected="{{r.on}}" onClick="{{r.pick}}"><span style="color: {{r.fg}}">{{r.name}}</span><span class="d">{{r.info}}</span></button></sc-for></div></sc-if></div>
+<label class="kb" style="flex-direction: row; width: auto; gap: 8px"><span class="kn"><svg aria-hidden="true" width="44" height="44" viewBox="0 0 44 44" fill="none"><defs><radialGradient id="kbC" cx="0.4" cy="0.3" r="0.9"><stop offset="0" stop-color="#FBF7EC"></stop><stop offset="0.6" stop-color="#DCD2BC"></stop><stop offset="1" stop-color="#B7AC92"></stop></radialGradient></defs><path d="M10.69 33.31A16 16 0 1 1 33.31 33.31" stroke="#B7BDAE" stroke-width="2.5"></path><path d="M10.69 33.31A16 16 0 1 1 33.31 33.31" stroke="#24231F" stroke-width="2.5" pathLength="100" stroke-dasharray="{{volDash}}"></path><circle cx="22" cy="23" r="13" fill="#5A4A2A" opacity="0.35"></circle><circle cx="22" cy="22" r="13" fill="#CFC5AF" stroke="#8E8572" stroke-width="1.6" stroke-dasharray="0.9 0.9"></circle><circle cx="22" cy="22" r="10.8" fill="url(#kbC)" stroke="#9A917D" stroke-width="0.6"></circle><g transform="{{volRot}}"><path d="M22 18V12.5" stroke="#24231F" stroke-width="2.2" stroke-linecap="round"></path></g></svg><input type="range" aria-label="Volume" min="0" max="12" value="{{volVal}}" onChange="{{setVol}}"></span><span><span class="lb" style="display: block">Volume</span><span class="m">{{volTxt}}</span></span></label>
+</div>
+</sc-if>
+
+<sc-if value="{{isRecTab}}" hint-placeholder-val="{{ false }}">
+<div style="flex: 1; min-height: 0; display: flex; gap: 8px">
+
+<aside aria-label="Tape in the recorder" style="width: 240px; flex: none; display: flex; flex-direction: column; gap: 8px">
+<section class="pn" style="opacity: {{setOp}}">
+<div class="ph"><span>Tape in the recorder</span><span class="m">{{setHint}}</span></div>
+<div class="row lb" style="margin-top: 4px"><span>Tape</span></div>
+<sc-for list="{{recTapes}}" as="r" hint-placeholder-count="3"><button class="row" aria-pressed="{{r.on}}" onClick="{{r.pick}}" style="background: {{r.bg}}"><span style="color: {{r.fg}}">{{r.name}}</span><span class="m d">{{r.info}}</span></button></sc-for>
+<button class="row" onClick="{{recNewTape}}"><span class="d">+ New tape</span></button>
+<div style="padding: 8px 10px 12px; display: flex; flex-direction: column; gap: 5px">
+<div class="lb">Side</div>
+<div role="group" aria-label="Side" class="sg"><sc-for list="{{sideOpts}}" as="o" hint-placeholder-count="2"><button aria-pressed="{{o.on}}" onClick="{{o.pick}}" style="background: {{o.bg}}; color: {{o.fg}}">{{o.label}}</button></sc-for></div>
+<div style="font-size: 11px; color: {{sideInfoCol}}">{{sideInfo}}</div>
+<div class="lb" style="margin-top: 5px">Cassette</div>
+<div role="group" aria-label="Cassette length" class="sg"><sc-for list="{{cassOpts}}" as="o" hint-placeholder-count="2"><button aria-pressed="{{o.on}}" onClick="{{o.pick}}" style="background: {{o.bg}}; color: {{o.fg}}">{{o.label}}</button></sc-for></div>
+<div class="lb" style="margin-top: 5px">Speed switch on the recorder</div>
+<div role="group" aria-label="Tape speed" class="sg"><sc-for list="{{speedOpts}}" as="o" hint-placeholder-count="2"><button aria-pressed="{{o.on}}" onClick="{{o.pick}}" style="background: {{o.bg}}; color: {{o.fg}}">{{o.label}}</button></sc-for></div>
+</div>
+</section>
+<section class="pn">
+<div class="ph"><span>Options</span></div>
+<div style="padding: 8px 10px; display: flex; flex-direction: column; gap: 2px">
+<sc-for list="{{opts}}" as="o" hint-placeholder-count="3"><button class="tg" role="switch" aria-checked="{{o.on}}" onClick="{{o.flip}}"><span class="led" style="background: {{o.c1}}"></span><span>{{o.title}}</span><span class="d">{{o.text}}</span></button></sc-for>
+</div>
+</section>
+<section class="pn" style="flex: 1; min-height: 0">
+<div class="ph"><span>Digitized</span><span class="m">length per side</span></div>
+<div class="nr lb" style="grid-template-columns: minmax(0, 1fr) 56px 56px; height: 24px; padding: 0 10px; background: #DDD4C0"><span>Tape</span><span style="text-align: right">Side A</span><span style="text-align: right">Side B</span></div>
+<sc-for list="{{digRows}}" as="r" hint-placeholder-count="3"><div class="nr" style="grid-template-columns: minmax(0, 1fr) 56px 56px; height: 24px; padding: 0 10px"><span style="color: {{r.fg}}">{{r.name}}</span><span class="m" style="text-align: right; color: {{r.ac}}">{{r.a}}</span><span class="m" style="text-align: right; color: {{r.bc}}">{{r.b}}</span></div></sc-for>
+</section>
+</aside>
+
+<main style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px">
+<div style="height: 168px; flex: none; display: flex; gap: 8px">
+<section class="pn" aria-label="Tape" style="width: 226px; flex: none">
+<div class="ph"><span>{{cassTitle}}</span><span class="m">{{metres}} / {{metresAll}} m</span></div>
+<div style="flex: 1; display: flex; align-items: center; justify-content: center; background: #D5CBB6"><svg role="img" aria-label="Small moving picture of the cassette: the reels are at their true sizes for this moment of the side" viewBox="-8 -8 516 362" width="196" height="138" fill="none" style="display: block">
+<defs>
+<linearGradient id="shG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#E6E1D3"></stop><stop offset="1" stop-color="#CFC8B6"></stop></linearGradient>
+<linearGradient id="glG" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFFFFF" stop-opacity="0.16"></stop><stop offset="0.35" stop-color="#FFFFFF" stop-opacity="0.02"></stop><stop offset="0.6" stop-color="#FFFFFF" stop-opacity="0"></stop><stop offset="1" stop-color="#FFFFFF" stop-opacity="0.07"></stop></linearGradient>
+<radialGradient id="pkL" gradientUnits="userSpaceOnUse" cx="155" cy="150" r="2.2" spreadMethod="repeat"><stop offset="0" stop-color="#2A1C12"></stop><stop offset="0.5" stop-color="#44301F"></stop><stop offset="1" stop-color="#2A1C12"></stop></radialGradient>
+<radialGradient id="pkR" gradientUnits="userSpaceOnUse" cx="345" cy="150" r="2.2" spreadMethod="repeat"><stop offset="0" stop-color="#2A1C12"></stop><stop offset="0.5" stop-color="#44301F"></stop><stop offset="1" stop-color="#2A1C12"></stop></radialGradient>
+<linearGradient id="sheen" x1="0" y1="0" x2="1" y2="1"><stop offset="0.3" stop-color="#FFFFFF" stop-opacity="0"></stop><stop offset="0.5" stop-color="#FFE9C8" stop-opacity="0.2"></stop><stop offset="0.7" stop-color="#FFFFFF" stop-opacity="0"></stop></linearGradient>
+<radialGradient id="hubG" cx="0.4" cy="0.35" r="0.8"><stop offset="0" stop-color="#F6F4EE"></stop><stop offset="1" stop-color="#BDB9AE"></stop></radialGradient>
+<radialGradient id="mtG" cx="0.35" cy="0.3" r="0.9"><stop offset="0" stop-color="#F2EEE4"></stop><stop offset="1" stop-color="#9A917D"></stop></radialGradient>
+<linearGradient id="hdG" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#8C8C94"></stop><stop offset="0.5" stop-color="#D6D6DA"></stop><stop offset="1" stop-color="#7C7C84"></stop></linearGradient>
+<filter id="blur" x="-20%" y="-20%" width="140%" height="150%"><feGaussianBlur stdDeviation="9"></feGaussianBlur></filter>
+<clipPath id="win"><rect x="100" y="98" width="300" height="104" rx="10"></rect></clipPath>
+</defs>
+
+<rect x="8" y="20" width="484" height="326" rx="16" fill="#3C3220" opacity="0.55" filter="url(#blur)"></rect>
+<rect x="0" y="0" width="500" height="330" rx="14" fill="url(#shG)" stroke="#8E8572" stroke-width="1.2"></rect>
+<path d="M14 1.5H486" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="1"></path>
+<rect x="6" y="6" width="488" height="318" rx="10" stroke="#3C3220" stroke-opacity="0.35" stroke-width="1"></rect>
+<path d="M40 0v7h22V0M438 0v7h22V0" stroke="#8E8572" stroke-width="1.2" fill="#8E8572"></path>
+
+<circle ref="{{rPkLd}}" cx="155" cy="150" r="80" fill="#A9A08C" stroke="#3C3220" stroke-opacity="0.5" stroke-width="1" opacity="0.5"></circle>
+<circle ref="{{rPkRd}}" cx="345" cy="150" r="105" fill="#A9A08C" stroke="#3C3220" stroke-opacity="0.5" stroke-width="1" opacity="0.5"></circle>
+
+<path d="M88 330 108 258H392L412 330Z" fill="#D2C8B2" stroke="#9A917D" stroke-width="1"></path>
+<path d="M109 259.5H391" stroke="#FFFFFF" stroke-opacity="0.1" stroke-width="1"></path>
+<rect x="222" y="290" width="56" height="40" fill="#3A3835" stroke="#9A917D" stroke-width="0.8"></rect>
+<path d="M250 276v8M244 284h12" stroke="#77705F" stroke-width="0.9"></path>
+<rect x="238" y="290" width="24" height="7" rx="1" fill="#C9A46A"></rect>
+<circle cx="350" cy="297" r="6.5" fill="#3A3835" stroke="#9A917D" stroke-width="0.8"></circle><circle cx="150" cy="297" r="6.5" fill="#3A3835" stroke="#9A917D" stroke-width="0.8"></circle>
+<g><circle cx="22" cy="22" r="5.5" fill="url(#mtG)"></circle><path d="M18.5 22h7M22 18.5v7" stroke="#6F6857" stroke-width="1"></path><circle cx="478" cy="22" r="5.5" fill="url(#mtG)"></circle><path d="M474.5 22h7M478 18.5v7" stroke="#6F6857" stroke-width="1"></path><circle cx="22" cy="258" r="5.5" fill="url(#mtG)"></circle><path d="M18.5 258h7M22 254.5v7" stroke="#6F6857" stroke-width="1"></path><circle cx="478" cy="258" r="5.5" fill="url(#mtG)"></circle><path d="M474.5 258h7M478 254.5v7" stroke="#6F6857" stroke-width="1"></path><circle cx="250" cy="240" r="5.5" fill="url(#mtG)"></circle><path d="M246.5 240h7M250 236.5v7" stroke="#6F6857" stroke-width="1"></path></g>
+
+<rect x="100" y="98" width="300" height="104" rx="10" fill="#2A2927"></rect>
+<g clip-path="url(#win)">
+<circle ref="{{rPkL}}" cx="155" cy="150" r="80" fill="url(#pkL)" stroke="#6B4C33" stroke-width="0.8"></circle>
+<circle ref="{{rShL}}" cx="155" cy="150" r="80" fill="url(#sheen)"></circle>
+<g ref="{{rImL}}" transform="rotate(0 155 150)" stroke="#FFE9C8" stroke-width="0.7" opacity="0.22"><line ref="{{rLnL1}}" x1="207" y1="150" x2="234" y2="150"></line><line ref="{{rLnL2}}" x1="207" y1="150" x2="234" y2="150" transform="rotate(140 155 150)"></line></g>
+<circle ref="{{rPkR}}" cx="345" cy="150" r="105" fill="url(#pkR)" stroke="#6B4C33" stroke-width="0.8"></circle>
+<circle ref="{{rShR}}" cx="345" cy="150" r="105" fill="url(#sheen)"></circle>
+<g ref="{{rImR}}" transform="rotate(0 345 150)" stroke="#FFE9C8" stroke-width="0.7" opacity="0.22"><line ref="{{rLnR1}}" x1="397" y1="150" x2="449" y2="150"></line><line ref="{{rLnR2}}" x1="397" y1="150" x2="449" y2="150" transform="rotate(140 345 150)"></line></g>
+</g>
+
+<path ref="{{rTape}}" d="M466 157 459 296A7 7 0 0 1 452 303L48 303A7 7 0 0 1 41 296L34 157" stroke="#7A5638" stroke-width="1.7" stroke-linejoin="round"></path>
+<path ref="{{rFlow}}" d="M466 157 459 296A7 7 0 0 1 452 303L48 303A7 7 0 0 1 41 296L34 157" stroke="#E9C9A4" stroke-width="1.7" stroke-dasharray="3 37" stroke-dashoffset="0" opacity="{{flowOp}}"></path>
+<circle cx="48" cy="296" r="7" fill="url(#mtG)" stroke="#6F6857" stroke-width="0.8"></circle>
+<circle cx="452" cy="296" r="7" fill="url(#mtG)" stroke="#6F6857" stroke-width="0.8"></circle>
+
+<g ref="{{rHubL}}" transform="rotate(0 155 150)">
+<circle cx="155" cy="150" r="50" fill="url(#hubG)" stroke="#8E8B82" stroke-width="1"></circle>
+<circle cx="155" cy="150" r="43" stroke="#A9A69C" stroke-width="0.8"></circle>
+<rect x="149" y="101" width="12" height="6" rx="1" fill="#1F3BB3"></rect>
+<circle cx="155" cy="117" r="5" fill="#8E8572"></circle><circle cx="183.6" cy="166.5" r="5" fill="#8E8572"></circle><circle cx="126.4" cy="166.5" r="5" fill="#8E8572"></circle>
+<circle cx="155" cy="150" r="20" fill="#2A2927" stroke="#8E8B82" stroke-width="1"></circle>
+<g fill="#DAD7CE"><rect x="152.5" y="130" width="5" height="7"></rect><rect x="152.5" y="130" width="5" height="7" transform="rotate(60 155 150)"></rect><rect x="152.5" y="130" width="5" height="7" transform="rotate(120 155 150)"></rect><rect x="152.5" y="130" width="5" height="7" transform="rotate(180 155 150)"></rect><rect x="152.5" y="130" width="5" height="7" transform="rotate(240 155 150)"></rect><rect x="152.5" y="130" width="5" height="7" transform="rotate(300 155 150)"></rect></g>
+</g>
+<g ref="{{rHubR}}" transform="rotate(0 345 150)">
+<circle cx="345" cy="150" r="50" fill="url(#hubG)" stroke="#8E8B82" stroke-width="1"></circle>
+<circle cx="345" cy="150" r="43" stroke="#A9A69C" stroke-width="0.8"></circle>
+<rect x="339" y="101" width="12" height="6" rx="1" fill="#1F3BB3"></rect>
+<circle cx="345" cy="117" r="5" fill="#8E8572"></circle><circle cx="373.6" cy="166.5" r="5" fill="#8E8572"></circle><circle cx="316.4" cy="166.5" r="5" fill="#8E8572"></circle>
+<circle cx="345" cy="150" r="20" fill="#2A2927" stroke="#8E8B82" stroke-width="1"></circle>
+<g fill="#DAD7CE"><rect x="342.5" y="130" width="5" height="7"></rect><rect x="342.5" y="130" width="5" height="7" transform="rotate(60 345 150)"></rect><rect x="342.5" y="130" width="5" height="7" transform="rotate(120 345 150)"></rect><rect x="342.5" y="130" width="5" height="7" transform="rotate(180 345 150)"></rect><rect x="342.5" y="130" width="5" height="7" transform="rotate(240 345 150)"></rect><rect x="342.5" y="130" width="5" height="7" transform="rotate(300 345 150)"></rect></g>
+</g>
+<rect x="100" y="98" width="300" height="104" rx="10" fill="url(#glG)" stroke="#6F6857" stroke-width="1"></rect>
+<path d="M220 195v7M235 198v4M250 195v7M265 198v4M280 195v7" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="0.9"></path>
+
+<rect x="70" y="24" width="360" height="52" rx="2.5" fill="#FBF9F3"></rect>
+<rect x="70" y="24" width="360" height="7" fill="#1F3BB3"></rect>
+<path d="M84 68H300" stroke="#C9C2B0" stroke-width="0.7"></path>
+
+
+
+
+<rect x="234" y="304" width="32" height="46" rx="3" fill="url(#hdG)" stroke="{{headCol}}" stroke-width="1.2"></rect>
+<path d="M250 304v10" stroke="#6F6857" stroke-width="1"></path>
+<circle cx="150" cy="297" r="4.4" fill="url(#mtG)"></circle>
+<g ref="{{rPinch}}" transform="rotate(0 150 320)"><circle cx="150" cy="320" r="15" fill="#3A3835" stroke="#9A917D" stroke-width="1"></circle><path d="M150 308v24M138 320h24" stroke="#8E8572" stroke-width="0.9"></path><circle cx="150" cy="320" r="3.2" fill="url(#mtG)"></circle></g>
+
+
+<path d="M322 317h46M322 317l7-4M322 317l7 4" stroke="#77705F" stroke-width="1"></path>
+
+</svg></div>
+</section>
+<section class="pn" aria-label="Record" style="flex: 1">
+<div class="ph"><span>Counter</span><span class="m">{{cassName}} · {{speedName}} · about {{total}} a side</span></div>
+<div style="flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); padding: 10px 14px 12px">
+<div style="display: flex; flex-direction: column; justify-content: space-between; min-width: 0">
+<div style="display: flex; align-items: center; gap: 12px; height: 30px; white-space: nowrap; overflow: hidden"><span style="font-size: 15px; line-height: 20px; font-weight: 700; letter-spacing: 0.06em; color: {{headCol2}}">{{headline}}</span><span class="d">{{headSub}}</span><sc-for list="{{recBtns}}" as="b" hint-placeholder-count="0"><button class="btn" onClick="{{b.go}}" style="margin-left: auto; background: {{b.bg}}; color: {{b.fg}}">{{b.label}}</button></sc-for></div>
+<div class="lcdw" style="display: flex; align-items: flex-end; justify-content: space-between">
+<span class="m" style="font-size: 56px; line-height: 56px; font-weight: 500; letter-spacing: -0.02em; color: {{lcdCol}}">{{counterMs}}</span>
+<span style="text-align: right; white-space: nowrap"><span class="lb" style="display: block">Left on this side</span><span class="m" style="display: block; margin-top: 2px; font-size: 22px; line-height: 24px">{{left}}</span></span>
+</div>
+<div role="img" aria-label="{{rulerLabel}}" style="height: 8px; border-radius: 2px; background: #C6CBBB; border: 1px solid #9A917D; overflow: hidden"><div style="width: {{posPct}}; height: 100%; background: #1F3BB3"></div></div>
+</div>
+</div>
+</section>
+</div>
+
+<section class="pn" aria-label="This side so far" style="height: 150px; flex: none">
+<div class="ph"><span>Track · this side so far</span><span class="m">{{rulerLabel}}</span></div>
+<div style="flex: 1; min-height: 0; display: grid; grid-template-columns: 132px minmax(0, 1fr)">
+<div style="display: flex; flex-direction: column; gap: 6px; padding: 10px; background: #DDD4C0; border-right: 1px solid #9A917D">
+<span style="font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{cassTitle}}</span>
+<span style="display: flex; gap: 4px"><span style="display: flex; align-items: center; justify-content: center; width: 24px; height: 20px; border-radius: 3px; border: 1px solid #9A917D; font-size: 10px; font-weight: 700; background: {{armBg}}; color: {{armFg}}">R</span><span style="display: flex; align-items: center; justify-content: center; width: 24px; height: 20px; border-radius: 3px; border: 1px solid #9A917D; font-size: 10px; font-weight: 700; background: {{monBg}}; color: {{monFg}}">M</span></span>
+<span class="d" style="font-size: 11px">Line in · mono</span>
+<span class="m d" style="font-size: 10px">{{fileSize}}</span>
+</div>
+<div style="position: relative; background: #C6CBBB">
+<div class="m d" style="position: relative; height: 18px; border-bottom: 1px solid #9A917D; font-size: 10px"><sc-for list="{{ticks}}" as="t" hint-placeholder-count="7"><span style="position: absolute; left: {{t.left}}; top: 2px; transform: translateX({{t.shift}})">{{t.label}}</span><span aria-hidden="true" style="position: absolute; left: {{t.left}}; bottom: 0; width: 1px; height: 4px; background: #A9A08C"></span></sc-for></div>
+<div aria-hidden="true" style="position: absolute; left: {{posPct}}; right: 0; top: 19px; bottom: 0; background: repeating-linear-gradient(135deg, rgba(0,0,0,0.06) 0 6px, rgba(0,0,0,0) 6px 12px)"></div>
+<div aria-hidden="true" style="position: absolute; left: 0; top: 23px; bottom: 4px; width: {{posPct}}; box-sizing: border-box; border-radius: 2px; background: #AEB7D6; display: flex; align-items: center; gap: 1px; overflow: hidden"><sc-for list="{{lane}}" as="b" hint-placeholder-count="90"><div style="flex: 1 1 0; height: {{b.h}}; background: #1F3BB3"></div></sc-for></div>
+<div aria-hidden="true" style="position: absolute; left: {{posPct}}; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #C8281E"></div>
+</div>
+</div>
+</section>
+
+<section class="pn" aria-label="Sound coming in" style="flex: 1; min-height: 0">
+<div class="ph"><span>Input scope · last 60 s</span><span class="m">−48 … 0 dB</span></div>
+<div role="img" aria-label="Sound over the last 60 seconds" style="position: relative; flex: 1; min-height: 0; background: #C6CBBB">
+<div aria-hidden="true" style="position: absolute; inset: 0; background-image: repeating-linear-gradient(90deg, #B8BDAD 0 1px, rgba(0,0,0,0) 1px 25%)"></div>
+<div aria-hidden="true" style="position: absolute; left: 0; right: 0; top: 4%; height: 1px; background: #E3B5AE"></div>
+<div aria-hidden="true" style="position: absolute; left: 0; right: 0; bottom: 4%; height: 1px; background: #E3B5AE"></div>
+<div aria-hidden="true" style="position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: #E9E2D2"></div>
+<div aria-hidden="true" style="position: absolute; left: 6px; right: 6px; top: 0; bottom: 0; display: flex; align-items: center; gap: 1px"><sc-for list="{{trend}}" as="b" hint-placeholder-count="240"><div style="flex: 1 1 0; height: {{b.h}}; background: {{b.c}}"></div></sc-for></div>
+<span class="m" style="position: absolute; left: 8px; top: 6px; font-size: 10px; color: #C8281E">limit</span>
+</div>
+<div class="m d" style="height: 18px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 8px; font-size: 10px; border-top: 1px solid #9A917D"><span>−60 s</span><span>−45 s</span><span>−30 s</span><span>−15 s</span><span>now</span></div>
+</section>
+
+<section class="pn" aria-label="Input level" style="flex: none; overflow: visible">
+<div class="ph"><span>Input level</span><span class="m">target −12 … −3 dB</span></div>
+<div style="display: grid; grid-template-columns: minmax(0, 1fr) 250px; gap: 8px 14px; padding: 8px 12px 10px; align-items: start">
+<div style="grid-column: 1 / 3; display: flex; align-items: center; gap: 14px"><div style="flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 12px; white-space: nowrap; overflow: hidden"><span style="font-size: 15px; line-height: 18px; font-weight: 700; letter-spacing: 0.06em; color: {{lvlCol}}">{{lvlState}}</span><span>{{lvlFix}}</span></div><div class="dd" style="width: 250px; flex: none"><button class="ddb" aria-haspopup="listbox" aria-expanded="{{dIn.open}}" onClick="{{dIn.toggle}}"><span class="ddv"><span class="d">Record from</span><span>{{dIn.label}}</span></span><svg aria-hidden="true" width="8" height="6" viewBox="0 0 8 6" style="flex: none"><path d="M0 0h8L4 6z" fill="#77705F"></path></svg></button><sc-if value="{{dIn.open}}" hint-placeholder-val="{{ false }}"><div class="ddm up rt" role="listbox" aria-label="Record from"><sc-for list="{{dIn.rows}}" as="r" hint-placeholder-count="3"><button class="row" role="option" aria-selected="{{r.on}}" onClick="{{r.pick}}"><span style="color: {{r.fg}}">{{r.name}}</span><span class="d">{{r.info}}</span></button></sc-for></div></sc-if></div></div>
+<div>
+<div role="img" aria-label="Input level meter" style="display: flex; gap: 2px; height: 24px; padding: 2px; background: #B7BDAE; border: 1px solid #9A917D; border-radius: 3px"><sc-for list="{{meter}}" as="m" hint-placeholder-count="48"><span style="flex: 1 1 0; border-radius: 1px; background: {{m.c}}"></span></sc-for></div>
+<div class="m d" style="margin-top: 3px; display: flex; justify-content: space-between; font-size: 10px"><span>−48</span><span>−36</span><span>−24</span><span>−12</span><span>0 dB</span></div>
+</div>
+<div style="display: flex; gap: 6px">
+<div class="cell"><div class="lb">Peak</div><div class="m" style="font-size: 16px; line-height: 20px">{{peakTxt}}</div></div>
+<div class="cell"><div class="lb">Average</div><div class="m" style="font-size: 16px; line-height: 20px">{{rmsTxt}}</div></div>
+<div class="cell" style="flex: 0.7"><div class="lb">Clip</div><div class="m" style="font-size: 16px; line-height: 20px; color: {{clipCol}}">{{clipTxt}}</div></div>
+</div>
+</div>
+</section>
+</main>
+
+<aside aria-label="Checks and file" style="width: 240px; flex: none; display: flex; flex-direction: column; gap: 8px">
+<section class="pn" aria-label="Live text" style="flex: 1; min-height: 0">
+<div class="ph"><span>Live text · draft</span><button class="tg" role="switch" aria-checked="{{liveOn}}" onClick="{{flipLive}}" style="height: 18px"><span class="led" style="background: {{liveLed}}"></span><span>{{liveLbl}}</span></button></div>
+<div style="padding: 8px 10px 0"><div class="dd" style=""><button class="ddb" aria-haspopup="listbox" aria-expanded="{{dLang.open}}" onClick="{{dLang.toggle}}"><span class="ddv"><span class="d">Language</span><span>{{dLang.short}}</span></span><svg aria-hidden="true" width="8" height="6" viewBox="0 0 8 6" style="flex: none"><path d="M0 0h8L4 6z" fill="#77705F"></path></svg></button><sc-if value="{{dLang.open}}" hint-placeholder-val="{{ false }}"><div class="ddm" role="listbox" aria-label="Language"><sc-for list="{{dLang.rows}}" as="r" hint-placeholder-count="3"><button class="row" role="option" aria-selected="{{r.on}}" onClick="{{r.pick}}"><span style="color: {{r.fg}}">{{r.name}}</span><span class="d">{{r.info}}</span></button></sc-for></div></sc-if></div></div>
+<div style="flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 6px; padding: 10px">
+<sc-for list="{{liveRows}}" as="l" hint-placeholder-count="4"><div style="display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 6px"><span class="m" style="font-size: 11px; line-height: 18px; color: {{l.tc}}">{{l.t}}</span><span style="color: {{l.c}}">{{l.s}}</span></div></sc-for>
+<div class="d">{{liveState}}</div>
+</div>
+</section>
+<section class="pn">
+<div class="ph"><span>File</span><span class="m">{{fileSize}}</span></div>
+<div style="padding: 10px; display: flex; flex-direction: column; gap: 4px">
+<div class="m" style="font-size: 11px; word-break: break-all">{{filePath}}</div>
+<div class="d" style="font-size: 11px">48 kHz · 16 bit · mono</div>
+</div>
+</section>
+<section class="pn" style="height: 236px; flex: none">
+<div class="ph"><span>Log</span></div>
+<div style="padding: 6px 0; display: flex; flex-direction: column">
+<sc-for list="{{logRows}}" as="r" hint-placeholder-count="3"><div style="display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 8px; height: 22px; align-items: center; padding: 0 10px; white-space: nowrap; overflow: hidden"><span class="m d" style="font-size: 11px">{{r.t}}</span><span style="color: {{r.c}}">{{r.s}}</span></div></sc-for>
+<sc-if value="{{logEmpty}}" hint-placeholder-val="{{ false }}"><div class="d" style="padding: 2px 10px">No events</div></sc-if>
+</div>
+</section>
+</aside>
+</div>
+</sc-if>
+
+<sc-if value="{{isRevTab}}" hint-placeholder-val="{{ false }}">
+<sc-if value="{{hasPending}}" hint-placeholder-val="{{ true }}">
+<section class="pn" aria-label="Whole side" style="flex: none">
+<div class="ph"><span>{{revTitle}}</span><span class="m">{{revFound}} {{revFoundSub}}</span></div>
+<div style="display: flex; align-items: center; gap: 6px; padding: 8px 10px; white-space: nowrap">
+<button class="btn" onClick="{{cutHere}}">Cut at the line</button>
+<button class="btn" onClick="{{join}}" style="opacity: {{joinOp}}">{{joinLabel}}</button>
+<button class="btn" onClick="{{undoCuts}}" style="opacity: {{undoOp}}">Undo my cuts</button>
+
+<div role="group" aria-label="Version to hear" class="sg" style="margin-left: auto"><sc-for list="{{revVer}}" as="o" hint-placeholder-count="2"><button aria-pressed="{{o.on}}" onClick="{{o.pick}}" style="background: {{o.bg}}; color: {{o.fg}}">{{o.label}}</button></sc-for></div>
+</div>
+<div onClick="{{revSeek}}" style="position: relative; height: 246px; margin: 0 10px; background: #C6CBBB; border: 1px solid #9A917D; border-radius: 3px; overflow: hidden; cursor: crosshair">
+<div role="img" aria-label="{{revAria}}" style="position: absolute; inset: 22px 0 0 0; display: flex; align-items: center; gap: 1px"><sc-for list="{{revBars}}" as="b" hint-placeholder-count="200"><div style="flex: 1 1 0; height: {{b.h}}; background: {{b.c}}"></div></sc-for></div>
+<sc-for list="{{revMarks}}" as="s" hint-placeholder-count="5"><button onClick="{{s.pick}}" style="position: absolute; top: 2px; left: {{s.left}}; width: {{s.w}}; height: 18px; box-sizing: border-box; padding: 0 6px; border: 0; border-left: 2px solid #1F3BB3; border-radius: 0 2px 2px 0; font-size: 11px; font-weight: 600; text-align: left; white-space: nowrap; overflow: hidden; background: {{s.bg}}; color: {{s.fg}}">{{s.n}}</button><div aria-hidden="true" style="position: absolute; top: 20px; bottom: 0; left: {{s.left}}; width: 1px; background: #1F3BB3; opacity: 0.6"></div></sc-for>
+<div aria-hidden="true" style="position: absolute; top: 20px; bottom: 0; left: {{curLeft}}; width: 2px; margin-left: -1px; background: #C2410C"></div>
+<span class="m" aria-hidden="true" style="position: absolute; bottom: 3px; left: {{curLeft}}; margin-left: 6px; font-size: 10px; color: #C2410C; white-space: nowrap">{{curTime}}</span>
+</div>
+<div class="m d" style="display: flex; justify-content: space-between; padding: 3px 10px 6px; font-size: 10px"><sc-for list="{{revTicks}}" as="t" hint-placeholder-count="6"><span>{{t.label}}</span></sc-for></div>
+</section>
+
+<div style="flex: 1; min-height: 0; display: flex; gap: 8px">
+<section class="pn" aria-label="Notes found" style="flex: 1">
+<div class="ph"><span>{{revNotesTitle}}</span></div>
+<div class="nr lb" style="grid-template-columns: 26px minmax(0, 1fr) 150px 60px 60px 44px; height: 24px; background: #DDD4C0"><span>#</span><span>Title</span><span>Wave</span><span>Start</span><span>Length</span><span style="text-align: right">Keep</span></div>
+<div style="flex: 1; min-height: 0; overflow: hidden"><sc-for list="{{revRows}}" as="r" hint-placeholder-count="5"><div class="nr" onClick="{{r.pick}}" style="grid-template-columns: 26px minmax(0, 1fr) 150px 60px 60px 44px; background: {{r.bg}}; cursor: pointer"><span class="m" style="color: {{r.c1}}">{{r.num}}</span><input class="ti" aria-label="{{r.aria}}" placeholder="{{r.ph}}" value="{{r.title}}" onChange="{{r.rename}}" style="font-weight: 500; color: {{r.c2}}"><span aria-hidden="true" style="display: flex; align-items: center; gap: 1px; height: 16px"><sc-for list="{{r.wave}}" as="b" hint-placeholder-count="32"><span style="width: 3px; height: {{b.h}}; background: {{b.c}}"></span></sc-for></span><span class="m d">{{r.start}}</span><span class="m" style="color: {{r.c3}}">{{r.len}}</span><button class="pl" role="switch" aria-checked="{{r.keep}}" aria-label="Keep this note" onClick="{{r.flip}}" style="display: flex; justify-content: flex-end"><span class="led" style="width: 12px; height: 12px; background: {{r.kc}}"></span></button></div></sc-for></div>
+
+</section>
+
+<section class="pn" aria-label="Where to cut" style="width: 250px; flex: none">
+<div class="ph"><span>Split</span><button class="hb" onClick="{{saveSplitDef}}" style="color: {{splitDefCol}}">{{splitDefTxt}}</button></div>
+<div style="flex: 1; display: flex; flex-direction: column; gap: 8px; padding: 12px 10px 10px">
+<div style="display: flex; justify-content: space-around">
+<label class="kb" style="width: 96px"><span class="kn"><svg aria-hidden="true" width="44" height="44" viewBox="0 0 44 44" fill="none"><defs><radialGradient id="kbC" cx="0.4" cy="0.3" r="0.9"><stop offset="0" stop-color="#FBF7EC"></stop><stop offset="0.6" stop-color="#DCD2BC"></stop><stop offset="1" stop-color="#B7AC92"></stop></radialGradient></defs><path d="M10.69 33.31A16 16 0 1 1 33.31 33.31" stroke="#B7BDAE" stroke-width="2.5"></path><path d="M10.69 33.31A16 16 0 1 1 33.31 33.31" stroke="#24231F" stroke-width="2.5" pathLength="100" stroke-dasharray="{{thrDash}}"></path><circle cx="22" cy="23" r="13" fill="#5A4A2A" opacity="0.35"></circle><circle cx="22" cy="22" r="13" fill="#CFC5AF" stroke="#8E8572" stroke-width="1.6" stroke-dasharray="0.9 0.9"></circle><circle cx="22" cy="22" r="10.8" fill="url(#kbC)" stroke="#9A917D" stroke-width="0.6"></circle><g transform="{{thrRot}}"><path d="M22 18V12.5" stroke="#24231F" stroke-width="2.2" stroke-linecap="round"></path></g></svg><input type="range" aria-label="Pause longer than" min="5" max="100" value="{{thrVal}}" onChange="{{setThr}}"></span><span class="m">{{thrTxt}}</span><span class="lb">Pause length</span></label>
+<label class="kb" style="width: 96px"><span class="kn"><svg aria-hidden="true" width="44" height="44" viewBox="0 0 44 44" fill="none"><defs><radialGradient id="kbC" cx="0.4" cy="0.3" r="0.9"><stop offset="0" stop-color="#FBF7EC"></stop><stop offset="0.6" stop-color="#DCD2BC"></stop><stop offset="1" stop-color="#B7AC92"></stop></radialGradient></defs><path d="M10.69 33.31A16 16 0 1 1 33.31 33.31" stroke="#B7BDAE" stroke-width="2.5"></path><path d="M10.69 33.31A16 16 0 1 1 33.31 33.31" stroke="#24231F" stroke-width="2.5" pathLength="100" stroke-dasharray="{{quietDash}}"></path><circle cx="22" cy="23" r="13" fill="#5A4A2A" opacity="0.35"></circle><circle cx="22" cy="22" r="13" fill="#CFC5AF" stroke="#8E8572" stroke-width="1.6" stroke-dasharray="0.9 0.9"></circle><circle cx="22" cy="22" r="10.8" fill="url(#kbC)" stroke="#9A917D" stroke-width="0.6"></circle><g transform="{{quietRot}}"><path d="M22 18V12.5" stroke="#24231F" stroke-width="2.2" stroke-linecap="round"></path></g></svg><input type="range" aria-label="Quieter than" min="-60" max="-20" value="{{quietVal}}" onChange="{{setQuiet}}"></span><span class="m">{{quietTxt}}</span><span class="lb">Quiet below</span></label>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 2px; margin-top: 2px">
+<sc-for list="{{splitOpts}}" as="o" hint-placeholder-count="2"><button class="tg" role="switch" aria-checked="{{o.on}}" onClick="{{o.flip}}"><span class="led" style="background: {{o.c1}}"></span><span>{{o.title}}</span></button></sc-for>
+</div>
+<div class="d" style="margin-top: auto; font-size: 11px">{{splitNote}}</div>
+</div>
+</section>
+
+<section class="pn" aria-label="Clean the sound" style="width: 420px; flex: none">
+<div class="ph"><span>Clean</span><span style="display: flex; align-items: center; gap: 10px"><span class="m">{{cleanNote}}</span><button class="hb" onClick="{{saveCleanDef}}" style="color: {{cleanDefCol}}">{{cleanDefTxt}}</button></span></div>
+<div style="flex: 1; display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 0 14px; padding: 12px 10px 10px">
+<div style="display: flex; flex-direction: column; align-items: center; gap: 8px; padding-right: 12px; border-right: 1px solid #D6CDB9">
+<button class="tg" role="switch" aria-checked="{{hissOn}}" onClick="{{flipHiss}}"><span class="led" style="background: {{hissC}}"></span><span>Tape hiss</span></button>
+<label class="kb"><span class="kn"><svg aria-hidden="true" width="44" height="44" viewBox="0 0 44 44" fill="none"><defs><radialGradient id="kbC" cx="0.4" cy="0.3" r="0.9"><stop offset="0" stop-color="#FBF7EC"></stop><stop offset="0.6" stop-color="#DCD2BC"></stop><stop offset="1" stop-color="#B7AC92"></stop></radialGradient></defs><path d="M10.69 33.31A16 16 0 1 1 33.31 33.31" stroke="#B7BDAE" stroke-width="2.5"></path><path d="M10.69 33.31A16 16 0 1 1 33.31 33.31" stroke="#24231F" stroke-width="2.5" pathLength="100" stroke-dasharray="{{hissDash}}"></path><circle cx="22" cy="23" r="13" fill="#5A4A2A" opacity="0.35"></circle><circle cx="22" cy="22" r="13" fill="#CFC5AF" stroke="#8E8572" stroke-width="1.6" stroke-dasharray="0.9 0.9"></circle><circle cx="22" cy="22" r="10.8" fill="url(#kbC)" stroke="#9A917D" stroke-width="0.6"></circle><g transform="{{hissRot}}"><path d="M22 18V12.5" stroke="#24231F" stroke-width="2.2" stroke-linecap="round"></path></g></svg><input type="range" aria-label="Hiss reduction strength" min="0" max="100" value="{{hissAmt}}" onChange="{{setHiss}}"></span><span class="m">{{hissTxt}}</span><span class="lb">Strength</span></label>
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px; min-width: 0">
+<div style="display: flex; align-items: center; justify-content: space-between; gap: 10px"><button class="tg" role="switch" aria-checked="{{humOn}}" onClick="{{flipHum}}"><span class="led" style="background: {{humC}}"></span><span>Mains hum</span></button><div role="group" aria-label="Mains frequency" class="sg" style="width: 130px"><sc-for list="{{humOpts}}" as="o" hint-placeholder-count="2"><button aria-pressed="{{o.on}}" onClick="{{o.pick}}" style="background: {{o.bg}}; color: {{o.fg}}">{{o.label}}</button></sc-for></div></div>
+<button class="tg" role="switch" aria-checked="{{evenOn}}" onClick="{{flipEven}}"><span class="led" style="background: {{evenC}}"></span><span>Even out the volume</span></button>
+<div style="display: flex; align-items: center; justify-content: space-between; gap: 10px"><span style="white-space: nowrap">Tape was played at</span><div role="group" aria-label="Speed repair" class="sg" style="width: 150px"><sc-for list="{{fixOpts}}" as="o" hint-placeholder-count="3"><button aria-pressed="{{o.on}}" onClick="{{o.pick}}" style="padding: 0 4px; background: {{o.bg}}; color: {{o.fg}}">{{o.label}}</button></sc-for></div></div>
+<div class="lb" style="margin-top: 4px">Hiss between the words</div>
+<sc-for list="{{hissRows}}" as="r" hint-placeholder-count="2"><div style="display: flex; align-items: center; gap: 10px"><span class="d" style="width: 44px">{{r.name}}</span><div aria-hidden="true" style="flex: 1; display: flex; gap: 2px; padding: 2px; background: #B7BDAE; border: 1px solid #9A917D; border-radius: 3px"><sc-for list="{{r.blocks}}" as="v" hint-placeholder-count="16"><span style="flex: 1 1 0; height: 8px; border-radius: 1px; background: {{v.c}}"></span></sc-for></div><span class="m" style="width: 52px; text-align: right; color: {{r.c}}">{{r.db}}</span></div></sc-for>
+</div>
+</div>
+</section>
+</div>
+
+<div class="pn" style="height: 46px; flex: none; flex-direction: row; align-items: center; gap: 12px; padding: 0 8px 0 14px; white-space: nowrap; overflow: visible">
+<span style="font-weight: 600">{{revSummary}}</span><span class="d">{{revGoes}}</span>
+<button class="tg" role="switch" aria-checked="{{autoTx}}" onClick="{{flipTx}}" style="margin-left: auto"><span class="led" style="background: {{txC}}"></span><span>Speech to text after saving</span></button>
+<div class="dd" style="width: 168px; flex: none"><button class="ddb" aria-haspopup="listbox" aria-expanded="{{dLang.open}}" onClick="{{dLang.toggle}}"><span class="ddv"><span class="d">Language</span><span>{{dLang.short}}</span></span><svg aria-hidden="true" width="8" height="6" viewBox="0 0 8 6" style="flex: none"><path d="M0 0h8L4 6z" fill="#77705F"></path></svg></button><sc-if value="{{dLang.open}}" hint-placeholder-val="{{ false }}"><div class="ddm up" role="listbox" aria-label="Language"><sc-for list="{{dLang.rows}}" as="r" hint-placeholder-count="3"><button class="row" role="option" aria-selected="{{r.on}}" onClick="{{r.pick}}"><span style="color: {{r.fg}}">{{r.name}}</span><span class="d">{{r.info}}</span></button></sc-for></div></sc-if></div>
+<div class="dd" style="width: 168px; flex: none"><button class="ddb" aria-haspopup="listbox" aria-expanded="{{dModel.open}}" onClick="{{dModel.toggle}}"><span class="ddv"><span class="d">Quality</span><span>{{dModel.short}}</span></span><svg aria-hidden="true" width="8" height="6" viewBox="0 0 8 6" style="flex: none"><path d="M0 0h8L4 6z" fill="#77705F"></path></svg></button><sc-if value="{{dModel.open}}" hint-placeholder-val="{{ false }}"><div class="ddm up" role="listbox" aria-label="Quality"><sc-for list="{{dModel.rows}}" as="r" hint-placeholder-count="3"><button class="row" role="option" aria-selected="{{r.on}}" onClick="{{r.pick}}"><span style="color: {{r.fg}}">{{r.name}}</span><span class="d">{{r.info}}</span></button></sc-for></div></sc-if></div>
+<button class="btn" onClick="{{discard}}">Discard</button>
+<button class="btn go" onClick="{{save}}">{{saveLabel}}</button>
+</div>
+</sc-if>
+<sc-if value="{{noPending}}" hint-placeholder-val="{{ false }}">
+<div class="pn" style="flex: 1; align-items: center; justify-content: center; gap: 14px">
+<div style="font-size: 18px; line-height: 24px; font-weight: 700">Nothing to review</div>
+
+<div style="display: flex; gap: 8px"><button class="btn go" onClick="{{goRecord}}">Record a side</button><button class="btn" onClick="{{importDemo}}">Bring in a sound file</button><button class="btn" onClick="{{goLibrary}}">Go to the library</button></div>
+</div>
+</sc-if>
+</sc-if>
+
+</div>
+
+<section class="pn" aria-label="{{masterAria}}" style="width: 54px; flex: none">
+<div class="ph" style="justify-content: center; padding: 0"><span>{{masterLbl}}</span></div>
+<div style="flex: 1; min-height: 0; display: flex; gap: 5px; padding: 8px 8px 6px">
+<div role="img" aria-label="Level" style="width: 16px; display: flex; flex-direction: column-reverse; gap: 1px; padding: 2px; background: #B7BDAE; border: 1px solid #9A917D; border-radius: 3px"><sc-for list="{{master}}" as="m" hint-placeholder-count="48"><span style="flex: 1 1 0; border-radius: 1px; background: {{m.c}}"></span></sc-for></div>
+<div class="m d" style="display: flex; flex-direction: column; justify-content: space-between; font-size: 9px; line-height: 10px; padding: 1px 0"><span>0</span><span>−12</span><span>−24</span><span>−36</span><span>−48</span></div>
+</div>
+<div class="m" style="height: 22px; flex: none; display: flex; align-items: center; justify-content: center; font-size: 10px; border-top: 1px solid #9A917D; color: {{masterCol}}">{{masterTxt}}</div>
+</section>
+</div>
+
+<div class="sb" style="height: 24px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 12px; background: #DDD4C0; border-top: 1px solid #9A917D; font-size: 11px; white-space: nowrap; overflow: hidden">
+<span style="display: flex; align-items: center; gap: 6px; font-weight: 600"><span class="led" style="border-radius: 50%; background: {{chipBg}}"></span>{{chip}}</span><span>{{statusTxt}}</span><span class="d">{{statusSub}}</span>
+<span style="margin-left: auto; display: flex; gap: 16px"><sc-for list="{{keys}}" as="h" hint-placeholder-count="8"><span><span class="lb" style="color: #4A463C">{{h.k}}</span> <span class="d">{{h.t}}</span></span></sc-for></span>
+<span style="display: flex; align-items: center; gap: 6px; margin-left: 8px"><span class="d">Size</span><span role="group" aria-label="Size of everything" style="display: flex; gap: 1px"><sc-for list="{{scaleOpts}}" as="o" hint-placeholder-count="3"><button aria-label="{{o.label}}" aria-pressed="{{o.on}}" onClick="{{o.pick}}" style="width: 20px; height: 18px; padding: 0; border: 0; border-radius: 3px; font-size: {{o.fs}}; font-weight: 700; background: {{o.bg}}; color: {{o.fg}}">A</button></sc-for></span></span><span class="m d">1.0.0</span>
+</div>
+<sc-if value="{{help}}" hint-placeholder-val="{{ false }}"><div role="dialog" aria-label="Help" style="position: absolute; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,0.55)"><div class="pn" style="width: 560px; box-shadow: 0 16px 48px rgba(0,0,0,0.6)"><div class="ph"><span>{{helpTitle}}</span><button class="hb" onClick="{{toggleHelp}}" style="color: #1F3BB3">Close</button></div><div style="padding: 14px; display: flex; flex-direction: column; gap: 7px"><sc-for list="{{helpRows}}" as="h" hint-placeholder-count="8"><div style="display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 10px"><span class="m" style="color: #1F3BB3">{{h.k}}</span><span>{{h.t}}</span></div></sc-for></div></div></div></sc-if>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1536,"height":1064}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.seq = 0;
+    const N = (title, side, len, tags, text) => ({ id: ++this.seq, title, side, len, tags, text, seed: this.seq * 7 + 3 });
+    this.tapes = [
+      { name: 'Tape 01', cass: 60, date: '12 dec 2026', notes: [
+        N('Testing the recorder', 'A', 41, '', true), N('Plum cake recipe', 'A', 174, 'recipes', true),
+        N('Letter from the seaside', 'A', 312, 'family, letters', true), N('Phone numbers to keep', 'A', 66, 'errands', true),
+        N('New Year greeting', 'B', 148, 'family', true), N('Garden plan for spring', 'B', 203, '', true),
+        N('Singing in the kitchen', 'B', 95, 'family', false), N('What to pack', 'B', 57, 'errands', true)] },
+      { name: 'Tape 02', cass: 60, date: '14 dec 2026', notes: [
+        N('Shopping list', 'A', 48, 'errands', false), N('Reminder about the car', 'A', 80, 'errands', true),
+        N('Voice letter, part one', 'A', 222, 'family, letters', true), N('Voice letter, part two', 'A', 307, 'family, letters', true),
+        N('Untitled note 1', 'B', 375, '', false), N('Untitled note 2', 'B', 271, '', false), N('Untitled note 3', 'B', 146, '', false)] },
+      { name: 'Tape 03', cass: 60, date: '', notes: [] }
+    ];
+    this.P = [[0.07, 0.7, -50], [0.16, 6.0, -52], [0.25, 1.2, -47], [0.33, 3.1, -48], [0.42, 1.6, -45], [0.5, 0.9, -51], [0.6, 8.5, -55], [0.69, 1.4, -46], [0.78, 2.4, -43], [0.86, 1.8, -49], [0.93, 4.0, -34]];
+    this.POOL = ['Hello, it is me again.', 'I am recording this in the kitchen, so excuse the kettle.', 'First of all, thank you for the parcel.', 'The weather here has finally turned.', 'Do not forget what we agreed about the summer.', 'I will write properly when I have more time.', 'Say hello to everyone from me.', 'That is all for now. Until next time.'];
+    this.state = {
+      tab: 'library', rate: 1, vol: 'good', tick: 0, msg: '',
+      mode: 'ready', cass: 60, side: 'B', speed: 2.4, recTape: 2, o1: true, o2: true, o3: false,
+      selTape: 1, selNote: 11, playing: false, q: '', cleaned: true, volume: 8,
+      queue: [{ tape: 2, side: 'A', L: 892 }], thr: 2.0, quiet: -40, joined: {}, forced: {}, manual: [], keep: {}, titles: {}, selN: 2,
+      revPlay: false, revClean: true, hiss: true, hissAmt: 60, hum: true, humHz: 50, even: true, fix: 1, trim: true, noSplit: false, autoTx: true,
+      lang: 'auto', model: 'small', input: 0, output: 0, scale: 100, menu: '', liveTx: true,
+      defs: { thr: 2.0, quiet: -40, trim: true, noSplit: false, hiss: true, hissAmt: 60, hum: true, humHz: 50, even: true }
+    };
+    this.log = []; this.pm = 'ready'; this.pv = 'good'; this.lt = 0;
+    this.t = 0; this.pt = 72; this.cur = 0.37; this.revEnd = 1; this.job = null; this.clips = 0;
+    this.aL = 20; this.aR = 75; this.aP = 0; this.off = 0;
+    this.el = {}; this.refFns = {};
+  }
+  rf(name) {
+    if (!this.refFns[name]) this.refFns[name] = (el) => { this.el[name] = el; };
+    return this.refFns[name];
+  }
+  bump(more) { this.setState(Object.assign({ tick: this.state.tick + 1 }, more || {})); }
+  total() { return this.state.cass * 30 * (2.4 / this.state.speed); }
+  speedU() { return this.state.speed * 100; }
+  radii() {
+    const f = Math.min(1, Math.max(0, this.t / this.total()));
+    const k = 122 * 122 - 50 * 50;
+    return { f, rL: Math.sqrt(2500 + k * f), rR: Math.sqrt(2500 + k * (1 - f)) };
+  }
+  tan(cx, cy, r, gx, gy, sign) {
+    const dx = gx - cx, dy = gy - cy;
+    const a = Math.atan2(dy, dx) + sign * Math.acos((r - 7) / Math.hypot(dx, dy));
+    const p = (v) => v.toFixed(2);
+    return { t: p(cx + r * Math.cos(a)) + ' ' + p(cy + r * Math.sin(a)), g: p(gx + 7 * Math.cos(a)) + ' ' + p(gy + 7 * Math.sin(a)) };
+  }
+  draw() {
+    const e = this.el, g = this.radii();
+    if (!e.rTape) return;
+    const set = (n, k, v) => { if (e[n]) e[n].setAttribute(k, v); };
+    ['rPkL', 'rPkLd', 'rShL'].forEach((n) => set(n, 'r', g.rL.toFixed(2)));
+    ['rPkR', 'rPkRd', 'rShR'].forEach((n) => set(n, 'r', g.rR.toFixed(2)));
+    const R = this.tan(345, 150, g.rR, 452, 296, -1), L = this.tan(155, 150, g.rL, 48, 296, 1);
+    const d = 'M' + R.t + 'L' + R.g + 'A7 7 0 0 1 452 303L48 303A7 7 0 0 1 ' + L.g + 'L' + L.t;
+    set('rTape', 'd', d); set('rFlow', 'd', d);
+    set('rFlow', 'stroke-dashoffset', (-this.off).toFixed(1));
+    set('rHubL', 'transform', 'rotate(' + this.aL.toFixed(1) + ' 155 150)');
+    set('rHubR', 'transform', 'rotate(' + this.aR.toFixed(1) + ' 345 150)');
+    set('rImL', 'transform', 'rotate(' + this.aL.toFixed(1) + ' 155 150)');
+    set('rImR', 'transform', 'rotate(' + this.aR.toFixed(1) + ' 345 150)');
+    set('rLnL1', 'x2', (155 + g.rL - 2).toFixed(1)); set('rLnL2', 'x2', (155 + g.rL - 2).toFixed(1));
+    set('rLnR1', 'x2', (345 + g.rR - 2).toFixed(1)); set('rLnR2', 'x2', (345 + g.rR - 2).toFixed(1));
+    set('rPinch', 'transform', 'rotate(' + (-this.aP).toFixed(1) + ' 150 320)');
+  }
+  findNote(id) {
+    for (let ti = 0; ti < this.tapes.length; ti++) {
+      const n = this.tapes[ti].notes.find((x) => x.id === id);
+      if (n) return { n, ti };
+    }
+    return null;
+  }
+  shown() {
+    const st = this.state, q = st.q.trim().toLowerCase(), all = [];
+    this.tapes.forEach((tp, ti) => tp.notes.forEach((n) => all.push({ n, ti })));
+    if (q === '(untagged)') return all.filter((x) => !x.n.tags);
+    if (q) return all.filter((x) => (x.n.title + ' ' + x.n.tags).toLowerCase().indexOf(q) >= 0);
+    return st.selTape < 0 ? all : all.filter((x) => x.ti === st.selTape);
+  }
+  componentDidMount() {
+    this.draw();
+    this.last = performance.now(); this.acc = 0;
+    const step = (now) => {
+      const dt = Math.min(0.1, (now - this.last) / 1000), st = this.state;
+      this.last = now;
+      let run = false, patch = null;
+      if (st.mode !== this.pm || st.vol !== this.pv) {
+        const ev = (s2, c) => this.log.push({ t: this.clock(Math.max(this.t, this.lt), true), s: s2, c: c || '#24231F' });
+        if (st.mode !== this.pm) {
+          if (st.mode === 'rec' && this.pm === 'ready') { this.log = []; ev('Record · ' + this.tapes[st.recTape].name + ' side ' + st.side); }
+          else if (st.mode === 'rec') ev('Resumed');
+          else if (st.mode === 'paused') ev('Paused', '#B8610A');
+          else if (st.mode === 'end') ev('End of side · auto-stop', '#1E7F6E');
+          else ev('Stopped · sent to Review');
+        } else if (st.mode !== 'ready') ev({ none: 'No signal', low: 'Level low', good: 'Level good', high: 'Clipping' }[st.vol], { none: '#C8281E', low: '#B8610A', good: '#1E7F6E', high: '#C8281E' }[st.vol]);
+        this.pm = st.mode; this.pv = st.vol; patch = {};
+      }
+      this.lt = this.t;
+      if (st.mode === 'rec') {
+        const g = this.radii(), v = this.speedU(), deg = 180 / Math.PI;
+        this.t += dt * st.rate;
+        this.aL = (this.aL + (v / g.rL) * dt * deg) % 360;
+        this.aR = (this.aR + (v / g.rR) * dt * deg) % 360;
+        this.aP = (this.aP + (v / 15) * dt * deg) % 360;
+        this.off = (this.off + v * dt) % 40;
+        if (st.vol === 'high') this.clips += dt * 3;
+        if (this.t >= this.total()) { this.t = this.total(); patch = { mode: 'end' }; }
+        this.draw();
+        run = true;
+      }
+      if (st.playing) {
+        const f = this.findNote(st.selNote);
+        if (!f) patch = Object.assign(patch || {}, { playing: false });
+        else {
+          this.pt += dt;
+          if (this.pt >= f.n.len) {
+            const list = this.shown(), i = list.findIndex((x) => x.n.id === st.selNote);
+            this.pt = 0;
+            patch = Object.assign(patch || {}, i >= 0 && i < list.length - 1 ? { selNote: list[i + 1].n.id } : { playing: false });
+          }
+        }
+        run = true;
+      }
+      if (st.revPlay && st.queue[0]) {
+        this.cur += dt / (st.queue[0].L / st.fix);
+        if (this.cur >= this.revEnd) { this.cur = this.revEnd; patch = Object.assign(patch || {}, { revPlay: false }); }
+        run = true;
+      }
+      if (this.job) {
+        this.job.acc += dt;
+        if (this.job.acc >= 1.6) {
+          this.job.acc = 0;
+          this.job.list[this.job.i].text = true;
+          this.job.i += 1;
+          if (this.job.i >= this.job.list.length) { this.job = null; patch = Object.assign(patch || {}, { msg: 'Speech to text finished' }); }
+        }
+        run = true;
+      }
+      if (run) this.acc += dt;
+      if (patch || this.acc >= 0.25) { this.acc = 0; this.bump(patch); }
+      this.raf = requestAnimationFrame(step);
+    };
+    this.raf = requestAnimationFrame(step);
+  }
+  componentDidUpdate() { this.draw(); }
+  componentWillUnmount() { cancelAnimationFrame(this.raf); }
+  clock(s, hours) {
+    s = Math.max(0, Math.floor(s));
+    const p = (n) => String(n).padStart(2, '0');
+    const m = Math.floor(s / 60);
+    return hours ? p(Math.floor(m / 60)) + ':' + p(m % 60) + ':' + p(s % 60) : p(m) + ':' + p(s % 60);
+  }
+  rnd(x) { const q = Math.sin(x * 12.9898) * 43758.5453; return q - Math.floor(q); }
+  wave(n, seed, col, played, colPlayed) {
+    const a = [];
+    for (let i = 0; i < n; i++) {
+      const env = Math.abs(Math.sin((i + seed) / (3 + seed % 4)) * Math.cos((i + seed) / (8 + seed % 5)));
+      a.push({ h: Math.round(10 + 90 * Math.min(1, (0.15 + env) * (0.55 + 0.6 * this.rnd(i * 3 + seed)))) + '%', c: i < played ? colPlayed : col });
+    }
+    return a;
+  }
+  seg(val, cur, label, pick) { const on = val === cur; return { label, on, bg: on ? '#1F3BB3' : '#D2C8B2', fg: on ? '#F4F0E6' : '#4A463C', pick }; }
+  mcol(i, lit) {
+    if (i >= 44) return lit ? '#C8281E' : '#D3B3AA';
+    if (i >= 36) return lit ? '#B8860B' : '#CFC79E';
+    return lit ? '#1E7F6E' : '#AEBDAE';
+  }
+  dd(id, key, opts) {
+    const st = this.state, mid = st.tab + ':' + id, open = st.menu === mid;
+    const cur = opts.find((o) => o[0] === st[key]) || opts[0];
+    return {
+      open, label: cur[1], short: cur[2] || cur[1], toggle: () => this.setState({ menu: open ? '' : mid }),
+      rows: opts.map((o) => { const on = o[0] === st[key]; return { name: o[1], info: o[3] || '', on, fg: on ? '#1F3BB3' : '#24231F', pick: () => this.setState({ [key]: o[0], menu: '' }) }; })
+    };
+  }
+  knob(f) { f = Math.max(0, Math.min(1, f)); return { rot: 'rotate(' + (-135 + 270 * f).toFixed(0) + ' 22 22)', dash: (f * 100).toFixed(1) + ' 100' }; }
+  check(on) { return { mark: on ? '[x]' : '[ ]', c: on ? '#1F3BB3' : '#A9A08C' }; }
+  resetReview() { this.cur = 0; return Object.assign({ joined: {}, forced: {}, manual: [], keep: {}, titles: {}, selN: 0, revPlay: false, fix: 1, menu: '' }, this.state.defs); }
+
+  libVals() {
+    const st = this.state, tapes = this.tapes, q = st.q.trim();
+    const shown = this.shown(), cur = this.findNote(st.selNote);
+    const countAll = tapes.reduce((a, tp) => a + tp.notes.length, 0);
+    const rowCol = (on) => ({ on, bg: on ? '#D2C8B2' : 'transparent', fg: on ? '#1F3BB3' : '#24231F' });
+    const pickTape = (i) => () => { this.setState({ selTape: i, q: '' }); };
+    const tapeRows = [Object.assign({ name: 'All notes', count: String(countAll), pick: pickTape(-1) }, rowCol(!q && st.selTape === -1))]
+      .concat(tapes.map((tp, i) => Object.assign({ name: tp.name, count: tp.notes.length ? String(tp.notes.length) : 'empty', pick: pickTape(i) }, rowCol(!q && st.selTape === i))));
+    const tagCount = {}; let untagged = 0;
+    tapes.forEach((tp) => tp.notes.forEach((n) => { if (!n.tags) untagged += 1; n.tags.split(',').map((s) => s.trim()).filter(Boolean).forEach((g) => { tagCount[g] = (tagCount[g] || 0) + 1; }); }));
+    const tagRows = Object.keys(tagCount).sort().map((g) => Object.assign({ name: g, count: String(tagCount[g]), pick: () => this.setState({ q: g }) }, rowCol(q.toLowerCase() === g)));
+    tagRows.push(Object.assign({ name: 'untagged', count: String(untagged), pick: () => this.setState({ q: '(untagged)' }) }, rowCol(q === '(untagged)')));
+    const tp = !q && st.selTape >= 0 ? tapes[st.selTape] : null;
+    const sum = (list) => list.reduce((a, x) => a + x.len, 0);
+    const noteRows = shown.map((x, i) => {
+      const on = x.n.id === st.selNote, busy = this.job && this.job.list[this.job.i] === x.n;
+      return {
+        on, bg: on ? '#D2C8B2' : 'transparent', num: on && st.playing ? '▶' : String(i + 1).padStart(2, '0'),
+        c1: on ? '#1F3BB3' : '#77705F', c2: on ? '#1F3BB3' : '#24231F', c3: on ? '#4A463C' : '#77705F',
+        title: x.n.title, where: (tp ? '' : tapes[x.ti].name.replace('Tape ', 'T') + ' · ') + 'side ' + x.n.side, tags: x.n.tags || '—',
+        text: x.n.text ? 'yes' : (busy ? '...' : '—'), tc: x.n.text ? '#1E7F6E' : (busy ? '#1F3BB3' : '#77705F'), time: this.clock(x.n.len),
+        wave: this.wave(24, x.n.seed, on ? '#1F3BB3' : '#77705F', 0, ''),
+        pick: () => { if (on) this.setState({ playing: !st.playing }); else { this.pt = 0; this.setState({ selNote: x.n.id }); } }
+      };
+    });
+    const sideMaps = tp ? ['A', 'B'].map((sd) => {
+      const list = tp.notes.filter((n) => n.side === sd), full = tp.cass * 30;
+      const waiting = st.queue.some((p) => tapes[p.tape] === tp && p.side === sd);
+      return {
+        name: 'Side ' + sd, aria: 'Side ' + sd + ': ' + list.length + ' notes',
+        map: list.map((n) => { const on = n.id === st.selNote; return { w: (n.len / full * 100).toFixed(2) + '%', title: n.title, bg: on ? '#AEB7D6' : '#B7BCAC', hb: on ? '#1F3BB3' : '#A9AE9E', hf: on ? '#F4F0E6' : '#24231F', wave: this.wave(Math.max(6, Math.round(n.len / 9)), n.seed, on ? '#1F3BB3' : '#3A3D35', 0, ''), pick: () => { if (on) this.setState({ playing: !st.playing }); else { this.pt = 0; this.setState({ selNote: n.id }); } } }; }),
+        time: list.length ? this.clock(sum(list)) + ' / ' + this.clock(full) : (waiting ? 'in review' : 'empty')
+      };
+    }) : [];
+    const n = cur ? cur.n : null;
+    const lines = [];
+    if (n && n.text) {
+      const k = Math.max(3, Math.min(7, Math.round(n.len / 28)));
+      for (let i = 0; i < k; i++) lines.push({ at: Math.round(3 + i * (n.len - 6) / k), s: this.POOL[Math.round(i * (this.POOL.length - 1) / (k - 1))] });
+      let now = -1;
+      lines.forEach((l, i) => { if (this.pt >= l.at) now = i; });
+      lines.forEach((l, i) => { l.t = this.clock(l.at); l.c = i === now ? '#1F3BB3' : '#24231F'; l.tc = i === now ? '#1F3BB3' : '#77705F'; l.jump = () => { this.pt = l.at; this.bump({ playing: true }); }; });
+    }
+    const busyNote = n && this.job && this.job.list.indexOf(n) >= this.job.i;
+    const need = shown.map((x) => x.n).filter((m) => !m.text && !(this.job && this.job.list.indexOf(m) >= this.job.i));
+    const playedBars = n ? Math.round(this.pt / n.len * 120) : 0;
+    const stepTo = (d) => () => { const i = shown.findIndex((x) => n && x.n.id === n.id), j = i + d; if (j >= 0 && j < shown.length) { this.pt = 0; this.setState({ selNote: shown[j].n.id }); } };
+    const vb = [];
+    for (let i = 0; i < 12; i++) vb.push({ c: i < st.volume ? '#1F3BB3' : '#A9A08C', aria: 'Volume ' + (i + 1) + ' of 12', pick: () => this.setState({ volume: i + 1 }) });
+    return {
+      q: st.q, setQ: (ev) => this.setState({ q: ev.target.value }),
+      tapeRows, tagRows, newTape: () => { tapes.push({ name: 'Tape ' + String(tapes.length + 1).padStart(2, '0'), cass: 60, date: '', notes: [] }); this.setState({ selTape: tapes.length - 1, q: '' }); },
+      libCount: countAll + ' notes · ' + tapes.length + ' tapes',
+      listTitle: q ? 'Search' : (tp ? 'Tape · ' + tp.name : 'All notes'),
+      listName: q ? (q === '(untagged)' ? 'UNTAGGED' : '“' + q.toUpperCase() + '”') : (tp ? tp.name.toUpperCase() : 'ALL NOTES'),
+      listMeta: q ? shown.length + ' found on all tapes' : (tp ? (tp.notes.length ? tp.notes.length + ' notes · ' + Math.round(sum(tp.notes) / 60) + ' min · MC-' + tp.cass + ' · digitized ' + tp.date : 'MC-' + tp.cass + ' · nothing saved from this tape yet') : countAll + ' notes · ' + Math.round(tapes.reduce((a, t2) => a + sum(t2.notes), 0) / 60) + ' min on ' + tapes.length + ' tapes'),
+      showMaps: !!tp, sideMaps, noteRows,
+      listEmpty: shown.length === 0, emptyTape: !!tp && shown.length === 0,
+      emptyTxt: q ? 'Nothing found' : 'No notes on this tape',
+      recordHere: () => this.setState({ tab: 'record', recTape: st.mode === 'ready' && tp ? st.selTape : st.recTape }),
+      listHint: '',
+      playAllLabel: st.playing ? 'Pause' : 'Play',
+      playAll: () => { if (!shown.length) return; if (st.playing) this.setState({ playing: false }); else if (n && shown.some((x) => x.n.id === n.id)) this.setState({ playing: true }); else { this.pt = 0; this.setState({ selNote: shown[0].n.id, playing: true }); } },
+      exportAll: () => this.setState({ msg: 'Exported ' + shown.length + ' notes as sound files with their text' }),
+      hasNote: !!n, noNote: !n,
+      noteTitle: n ? n.title : '', playerTitle: n ? n.title : 'nothing picked',
+      rename: (ev) => { if (n) { n.title = ev.target.value; this.bump(); } },
+      noteTags: n ? n.tags : '', retag: (ev) => { if (n) { n.tags = ev.target.value; this.bump(); } },
+      noteWhere: n ? tapes[cur.ti].name + ' · side ' + n.side : '',
+      noteMeta: n ? this.clock(n.len) + ' · 2.4 cm/s' : '',
+      noteDate: n ? tapes[cur.ti].date : '', noteSound: st.cleaned ? 'cleaned copy · original kept' : 'original, as on the tape',
+      hasText: !!(n && n.text), noText: !!(n && !n.text), txLines: lines,
+      noTextTxt: busyNote ? 'Speech to text is working…' : 'No text',
+      txBtn: busyNote ? 'Working…' : (n && n.text ? 'Redo speech to text' : 'Speech to text'), txBg: n && !n.text && !busyNote ? '#1F3BB3' : '#D2C8B2', txFg: n && !n.text && !busyNote ? '#F4F0E6' : (busyNote ? '#77705F' : '#24231F'),
+      txAllLabel: need.length ? 'Speech to text · ' + need.length + (need.length === 1 ? ' note' : ' notes') : (this.job ? 'Speech to text · working' : 'Speech to text · done'), txAllFg: need.length ? '#24231F' : '#77705F',
+      txAll: () => { if (!need.length) { this.setState({ msg: this.job ? 'Speech to text is already working' : 'Every note here already has its text' }); return; } if (this.job) this.job.list = this.job.list.concat(need); else this.job = { list: need, i: 0, acc: 0 }; this.bump(); },
+      txOne: () => { if (n && !busyNote) { n.text = false; if (this.job) this.job.list.push(n); else this.job = { list: [n], i: 0, acc: 0 }; this.bump(); } },
+      prev: stepTo(-1), next: stepTo(1),
+      playGlyph: st.playing ? '||' : '▶', playAria: st.playing ? 'Pause' : 'Play',
+      togglePlay: () => { if (n) this.setState({ playing: !st.playing }); },
+      playPos: this.clock(n ? this.pt : 0), playLen: this.clock(n ? n.len : 0),
+      playBars: n ? this.wave(120, n.seed, '#77705F', playedBars, '#1F3BB3') : [],
+      seekPlay: (ev) => { if (!n) return; const r = ev.currentTarget.getBoundingClientRect(); this.pt = Math.max(0, Math.min(0.999, (ev.clientX - r.left) / r.width)) * n.len; this.bump(); },
+      verOpts: [this.seg(false, st.cleaned, 'Original', () => this.setState({ cleaned: false })), this.seg(true, st.cleaned, 'Cleaned', () => this.setState({ cleaned: true }))],
+      volBlocks: vb, volVal: st.volume, volTxt: Math.round(st.volume / 12 * 100) + ' %', volRot: this.knob(st.volume / 12).rot, volDash: this.knob(st.volume / 12).dash, setVol: (ev) => this.setState({ volume: Number(ev.target.value) }),
+      playD: st.playing ? 'M3 2h3v10H3zM8 2h3v10H8z' : 'M3.5 1.5v11l9-5.5z'
+    };
+  }
+
+  recVals() {
+    const st = this.state, mode = st.mode, T = this.total(), g = this.radii(), tapes = this.tapes;
+    const ready = mode === 'ready', rec = mode === 'rec', paused = mode === 'paused', end = mode === 'end';
+    const live = !end, vol = st.vol, n = st.tick;
+    const opt = (key, val, label) => this.seg(val, st[key], label, () => { if (ready) this.setState({ [key]: val }); });
+    const base = { none: 0, low: 14, good: 32, high: 46 }[vol];
+    const lvl = live && base ? Math.min(48, base + Math.round((vol === 'good' ? 4 : 2) * Math.sin(n * 0.9) + 2 * Math.sin(n * 2.3))) : 0;
+    const hold = { none: -1, low: 19, good: 41, high: 47 }[vol];
+    const meter = [];
+    for (let i = 0; i < 48; i++) {
+      meter.push({ c: this.mcol(i, i < lvl || (live && i === hold)) });
+    }
+    const amp = { none: 0, low: 0.2, good: 1, high: 1.6 }[vol];
+    const trend = [], shift = Math.floor(this.t * 4) + n;
+    for (let i = 0; i < 240; i++) {
+      const x = i + shift;
+      const env = 0.3 + 0.7 * Math.abs(Math.sin(x / 37) * Math.cos(x / 113));
+      const quiet = !live || amp === 0 || x % 331 < 22;
+      const h = quiet ? 2 : Math.min(100, Math.round((6 + 84 * env * (0.45 + 0.55 * this.rnd(x))) * amp));
+      trend.push({ h: h + '%', c: h >= 96 ? '#C8281E' : (i > 228 && rec ? '#1F3BB3' : '#3A3D35') });
+    }
+    const nb = Math.round(g.f * 300), lane = [];
+    for (let i = 0; i < nb; i++) {
+      const env = 0.3 + 0.7 * Math.abs(Math.sin(i / 6) * Math.cos(i / 19));
+      lane.push({ h: (i % 41 < 2 ? 3 : Math.round(10 + 86 * env * (0.45 + 0.55 * this.rnd(i)))) + '%' });
+    }
+    const sideBlocks = [];
+    for (let i = 0; i < 60; i++) sideBlocks.push({ c: i < Math.round(g.f * 60) ? '#1F3BB3' : '#D2C8B2' });
+    const ticks = [], stepMin = T > 2700 ? 10 : 5;
+    for (let m = 0; m * 60 <= T + 1; m += stepMin) ticks.push({ left: (m * 60 / T * 100).toFixed(2) + '%', label: this.clock(m * 60), shift: m === 0 ? '8px' : (m * 60 >= T - 1 ? 'calc(-100% - 8px)' : '-50%') });
+    const tp = tapes[st.recTape];
+    const sideState = (sd, t2) => {
+      const tt = t2 || tp;
+      if (st.queue.some((p) => tapes[p.tape] === tt && p.side === sd)) return 'wait';
+      return tt.notes.filter((x) => x.side === sd).length ? 'has' : 'empty';
+    };
+    const ss = sideState(st.side);
+    const sw = (key, title, text) => { const c = this.check(st[key]); return { title, text, on: st[key], mark: c.mark, c1: c.c, flip: () => { if (ready) this.setState({ [key]: !st[key] }); } }; };
+    const chk = (state, title, text) => ({ title, text, mark: { ok: 'ok', warn: '!', bad: '!!', off: '--' }[state], bg: { ok: '#1E7F6E', warn: '#B8610A', bad: '#C8281E', off: '#D2C8B2' }[state], fg: state === 'off' ? '#77705F' : '#F4F0E6' });
+    const lv = {
+      none: ['NO SOUND', '#C8281E', 'nothing on the input', 'bad', 'nothing is arriving on line in'],
+      low: ['TOO QUIET', '#B8610A', 'peak −31.5 dB · raise the recorder volume', 'warn', 'loudest part so far −31.5 dB'],
+      good: ['GOOD', '#1E7F6E', 'peak −6.2 dB', 'ok', 'loudest part so far −6.2 dB'],
+      high: ['TOO LOUD', '#C8281E', 'clipping · lower the recorder volume', 'bad', 'the sound hits the limit']
+    }[vol];
+    const stop = () => {
+      if (this.t < 1) return;
+      const q2 = st.queue.concat([{ tape: st.recTape, side: st.side, L: Math.max(60, this.t) }]);
+      this.t = 0; this.clips = 0;
+      const first = st.queue.length === 0;
+      this.setState(Object.assign(first ? this.resetReview() : {}, { queue: q2, tab: 'review', mode: 'ready', side: st.side === 'A' ? 'B' : 'A', msg: '', tick: n + 1 }));
+    };
+    const B = (label, go, main, col) => ({ label, go, bg: main ? (col || '#1F3BB3') : '#D2C8B2', fg: main ? (col ? '#FFFFFF' : '#F4F0E6') : '#24231F' });
+    const recBtns = end ? [B('Open in Review', stop, true)] : [];
+    const stepNow = ready ? (vol === 'good' ? 3 : (vol === 'none' ? 1 : 2)) : (rec || paused ? 5 : 6);
+    const how = ['Cable from EAR on the recorder to LINE IN on this computer.', 'Play a loud bit and set the volume wheel until the level says GOOD. Rewind.', 'Press RECORD here.', 'Press PLAY on the recorder.', 'Wait. It stops by itself at the end of the side.', 'Review the notes and save them.'];
+    const head = { ready: ['READY', '#24231F', '48 kHz · 16 bit · mono'], rec: ['RECORDING', '#C8281E', st.o1 ? 'auto-stop after 30 s of silence' : 'auto-stop off'], paused: ['PAUSED', '#B8610A', 'input is not being recorded'], end: ['SIDE FINISHED', '#1E7F6E', 'stopped after 30 s of silence'] }[mode];
+    const ltN = st.liveTx && this.t > 3 ? Math.floor((this.t - 3) / 14) + 1 : 0, ltRows = [];
+    for (let i = Math.max(0, ltN - 9); i < ltN; i++) ltRows.push({ t: this.clock(3 + i * 14), s: this.POOL[i % this.POOL.length], c: i === ltN - 1 ? '#24231F' : '#4A463C', tc: i === ltN - 1 && rec ? '#1F3BB3' : '#77705F' });
+    const slug = tp.name.toLowerCase().replace(' ', '-');
+    return {
+      rPkL: this.rf('rPkL'), rPkLd: this.rf('rPkLd'), rShL: this.rf('rShL'), rPkR: this.rf('rPkR'), rPkRd: this.rf('rPkRd'), rShR: this.rf('rShR'),
+      rTape: this.rf('rTape'), rFlow: this.rf('rFlow'), rHubL: this.rf('rHubL'), rHubR: this.rf('rHubR'), rImL: this.rf('rImL'), rImR: this.rf('rImR'),
+      rLnL1: this.rf('rLnL1'), rLnL2: this.rf('rLnL2'), rLnR1: this.rf('rLnR1'), rLnR2: this.rf('rLnR2'), rPinch: this.rf('rPinch'),
+      flowOp: rec ? 0.7 : 0, headCol: rec ? '#C8281E' : '#77705F',
+      recTapes: tapes.map((t2, i) => { const on = i === st.recTape; return { name: t2.name, info: t2.notes.length ? t2.notes.length + ' notes' : 'empty', on, bg: on ? '#D2C8B2' : 'transparent', fg: on ? '#1F3BB3' : '#24231F', pick: () => { if (ready) this.setState({ recTape: i, cass: t2.cass }); } }; }),
+      recNewTape: () => { if (!ready) return; tapes.push({ name: 'Tape ' + String(tapes.length + 1).padStart(2, '0'), cass: st.cass, date: '', notes: [] }); this.setState({ recTape: tapes.length - 1, side: 'A' }); },
+      sideOpts: [opt('side', 'A', 'Side A'), opt('side', 'B', 'Side B')],
+      sideInfo: { wait: 'this side is waiting in Review', has: 'this side already has notes · new ones are added', empty: 'nothing recorded from this side yet' }[ss],
+      sideInfoCol: ss === 'empty' ? '#77705F' : '#B8610A',
+      cassOpts: [opt('cass', 60, 'MC-60'), opt('cass', 90, 'MC-90')],
+      speedOpts: [opt('speed', 2.4, '2.4 cm/s'), opt('speed', 1.2, '1.2 cm/s')],
+      setOp: ready ? 1 : 0.55, setHint: ready ? '' : 'locked',
+      opts: [sw('o1', 'stop at the end', '· 30 s of silence'), sw('o2', 'play through the speakers', ''), sw('o3', 'start with the sound', '· waits')],
+      liveRows: ltRows, liveOn: st.liveTx, liveLed: st.liveTx ? '#1F3BB3' : '#A9A08C', liveLbl: st.liveTx ? 'On' : 'Off', flipLive: () => this.setState({ liveTx: !st.liveTx }),
+      liveState: !st.liveTx ? 'off' : (rec ? (vol === 'none' ? 'no speech' : 'listening…') : (paused ? 'paused' : (end ? 'side ended' : 'idle'))),
+      howSteps: how, logRows: this.log.slice(-9), logEmpty: this.log.length === 0, digRows: tapes.map((t2) => { const cell = (sd) => { const x = sideState(sd, t2); return { t: x === 'wait' ? 'review' : (x === 'has' ? this.clock(t2.notes.filter((m) => m.side === sd).reduce((a, m) => a + m.len, 0)) : '—'), c: x === 'wait' ? '#1F3BB3' : (x === 'has' ? '#24231F' : '#A39B88') }; }; const a = cell('A'), b = cell('B'); return { name: t2.name, a: a.t, ac: a.c, b: b.t, bc: b.c, fg: t2 === tp ? '#1F3BB3' : '#24231F' }; }),
+      howto: how.map((t2, i) => ({ n: String(i + 1), t: t2, c: i + 1 === stepNow ? '#24231F' : '#77705F', nc: i + 1 === stepNow ? '#1F3BB3' : (i + 1 < stepNow ? '#1E7F6E' : '#77705F') })),
+      cassTitle: tp.name + ' · side ' + st.side,
+      metres: (this.t * st.speed / 100).toFixed(1), metresAll: (st.cass * 0.72).toFixed(1),
+      headline: head[0], headCol2: head[1], headSub: head[2],
+      lcdCol: end ? '#77705F' : '#1F3BB3', counterMs: this.clock(this.t), left: this.clock(T - this.t), total: this.clock(T),
+      rulerLabel: 'Recorded so far: ' + this.clock(this.t) + ' of about ' + this.clock(T),
+      sideBlocks, cassName: 'MC-' + st.cass, speedName: st.speed.toFixed(1) + ' cm/s',
+      recBtns, trend, lane, ticks, meter, posPct: (g.f * 100).toFixed(2) + '%',
+      lvlState: live ? lv[0] : 'NO READING', lvlCol: live ? lv[1] : '#77705F', lvlFix: live ? lv[2] : 'side ended',
+      peakTxt: live ? { none: '—', low: '−31.5', good: '−6.2', high: '0.0' }[vol] : '—',
+      rmsTxt: live ? { none: '—', low: '−44.0', good: '−18.4', high: '−7.1' }[vol] : '—',
+      clipTxt: String(Math.floor(this.clips)), clipCol: this.clips >= 1 ? '#C8281E' : '#24231F',
+      checks: [
+        chk(vol === 'none' ? 'bad' : 'ok', 'Cable', vol === 'none' ? 'no sound on line in yet' : 'sound is arriving on line in'),
+        chk(lv[3], 'Level', lv[4]),
+        chk(st.o1 ? 'ok' : 'off', 'Stops by itself', st.o1 ? 'after 30 s of silence at the end' : 'off · you stop it yourself'),
+        chk('ok', 'Disk space', 'room for about 600 hours')],
+      filePath: 'Tapes/audio/' + slug + '/side-' + st.side + '-20261217-original.wav',
+      fileSize: (this.t * 96000 / 1048576).toFixed(1) + ' MB',
+      recStop: stop, recLvl: lvl, armBg: rec ? '#C8281E' : (ready ? '#D98A82' : '#D2C8B2'), armFg: rec || ready ? '#FFFFFF' : '#77705F', monBg: st.o2 ? '#1F3BB3' : '#D2C8B2', monFg: st.o2 ? '#F4F0E6' : '#77705F',
+      recBusy: rec || paused || end,
+      recBusyTxt: (rec ? 'recording ' : (paused ? 'paused at ' : 'side finished at ')) + this.clock(this.t),
+      dot: rec ? '#C8281E' : (paused ? '#B8610A' : '#1E7F6E'),
+      recChip: { ready: ['Ready', '#77705F'], rec: ['Recording', '#C8281E'], paused: ['Paused', '#B8610A'], end: ['End of side', '#1E7F6E'] }[mode],
+      recStatus: { ready: 'listening to the input', rec: '48 kHz · 16 bit · mono', paused: 'paused', end: 'stopped after 30 s of silence' }[mode],
+      inDot: vol === 'none' ? '#C8281E' : '#1E7F6E', inTxt: vol === 'none' ? 'line in · no sound' : 'line in · sound arriving'
+    };
+  }
+
+  revVals() {
+    const st = this.state, pd = st.queue[0], P = this.P;
+    const hissC = this.check(st.hiss), humC = this.check(st.hum), evenC = this.check(st.even), txC = this.check(st.autoTx);
+    const common = {
+      thrTxt: st.thr.toFixed(1) + ' s', thrVal: Math.round(st.thr * 10), setThr: (ev) => this.setState({ thr: Number(ev.target.value) / 10 }),
+      quietTxt: '−' + Math.abs(st.quiet) + ' dB', quietVal: st.quiet, setQuiet: (ev) => this.setState({ quiet: Number(ev.target.value) }),
+      hissOn: st.hiss, hissMark: hissC.mark, hissC: hissC.c, flipHiss: () => this.setState({ hiss: !st.hiss }),
+      hissAmt: st.hissAmt, hissTxt: st.hissAmt + ' %', setHiss: (ev) => this.setState({ hissAmt: Number(ev.target.value), hiss: true }),
+      humOn: st.hum, humMark: humC.mark, humC: humC.c, flipHum: () => this.setState({ hum: !st.hum }),
+      humOpts: [this.seg(50, st.humHz, '50 Hz', () => this.setState({ humHz: 50, hum: true })), this.seg(60, st.humHz, '60 Hz', () => this.setState({ humHz: 60, hum: true }))],
+      evenOn: st.even, evenMark: evenC.mark, evenC: evenC.c, flipEven: () => this.setState({ even: !st.even }),
+      autoTx: st.autoTx, txMark: txC.mark, txC: txC.c, flipTx: () => this.setState({ autoTx: !st.autoTx }),
+      hissSet: st.hiss ? 'on · ' + st.hissAmt + ' %' : 'off', humSet: st.hum ? 'on · ' + st.humHz + ' Hz' : 'off', evenSet: st.even ? 'on' : 'off',
+      thrRot: this.knob((st.thr - 0.5) / 9.5).rot, thrDash: this.knob((st.thr - 0.5) / 9.5).dash, quietRot: this.knob((st.quiet + 60) / 40).rot, quietDash: this.knob((st.quiet + 60) / 40).dash, hissRot: this.knob(st.hissAmt / 100).rot, hissDash: this.knob(st.hissAmt / 100).dash,
+      hasPending: !!pd, noPending: !pd, hasQueue: st.queue.length > 0,
+      queueTxt: st.queue.length === 1 ? '1 side waiting in review' : st.queue.length + ' sides waiting in review',
+      importDemo: () => this.setState(Object.assign(this.resetReview(), { queue: [{ tape: 2, side: 'A', L: 892 }] })),
+      revBars: [], revMarks: [], revRows: [], revTicks: [], revVer: [], splitOpts: [], fixOpts: [], hissRows: [], revChipTxt: 'nothing waiting', revSub: ''
+    };
+    if (!pd) return common;
+    const L = pd.L / st.fix, tp = this.tapes[pd.tape];
+    const vis = (p) => Math.max(p[1] * 2.5 / 892, 1 / 280);
+    let cuts = [];
+    if (!st.noSplit) {
+      P.forEach((p, i) => { if (!st.joined[i] && (st.forced[i] || (p[1] >= st.thr && p[2] <= st.quiet))) cuts.push({ a: p[0] - vis(p) / 2, b: p[0] + vis(p) / 2, pi: i }); });
+      st.manual.forEach((f) => cuts.push({ a: f, b: f, mf: f }));
+      cuts.sort((x, y) => x.a - y.a);
+    }
+    const segs = []; let s0 = 0;
+    cuts.forEach((c) => { segs.push({ a: s0, b: c.a, cut: c }); s0 = c.b; });
+    segs.push({ a: s0, b: 1, cut: null });
+    const sel = Math.min(st.selN, segs.length - 1);
+    const key = (sg) => 'k' + Math.round(sg.a * 1000);
+    const kept = (sg) => st.keep[key(sg)] !== false;
+    const cleanOn = st.revClean;
+    const bars = [];
+    for (let i = 0; i < 280; i++) {
+      const f = (i + 0.5) / 280;
+      const pz = P.find((p) => Math.abs(f - p[0]) <= vis(p) / 2);
+      const si = segs.findIndex((sg) => f >= sg.a && f < sg.b);
+      let h;
+      if (pz) {
+        const floor = pz[2] > -40 ? 17 : 9;
+        h = cleanOn && st.hiss ? Math.max(2, Math.round(floor * (1 - st.hissAmt / 105))) : floor + Math.round(3 * this.rnd(i));
+      } else {
+        const e0 = Math.abs(Math.sin(i / 6) * Math.cos(i / 17));
+        const env = cleanOn && st.even ? 0.6 + 0.4 * e0 : 0.25 + 0.75 * e0;
+        h = Math.round(10 + 86 * env * (0.45 + 0.55 * this.rnd(i)));
+      }
+      bars.push({ h: h + '%', c: si < 0 ? '#A9A08C' : (si === sel ? '#1F3BB3' : (kept(segs[si]) ? '#3A3D35' : '#A9AE9E')) });
+    }
+    const rows = segs.map((sg, i) => {
+      const on = i === sel, k = key(sg), keep = kept(sg), len = (sg.b - sg.a) * L;
+      const typed = st.titles[k];
+      return {
+        i, on, keep, len, a: sg.a, b: sg.b, num: String(i + 1).padStart(2, '0'),
+        title: typed === undefined ? '' : typed, ph: 'Untitled note ' + (i + 1), aria: 'Title of note ' + (i + 1),
+        name: typed ? typed : 'Untitled note ' + (i + 1),
+        bg: on ? '#D2C8B2' : 'transparent', c1: on ? '#1F3BB3' : '#77705F', c2: !keep ? '#A39B88' : (on ? '#1F3BB3' : '#24231F'), c3: keep ? '#24231F' : '#A39B88',
+        start: this.clock(sg.a * L), len2: len, mark: keep ? '[x]' : '[ ]', kc: keep ? '#1F3BB3' : '#A9A08C',
+        wave: this.wave(32, Math.round(sg.a * 97) + 3, !keep ? '#A9A08C' : (on ? '#1F3BB3' : '#77705F'), 0, ''),
+        pick: () => { if (!on) { this.cur = sg.a; this.setState({ selN: i, revPlay: false }); } },
+        rename: (ev) => this.setState({ titles: Object.assign({}, st.titles, { [k]: ev.target.value }), selN: i }),
+        flip: (ev) => { ev.stopPropagation(); this.setState({ keep: Object.assign({}, st.keep, { [k]: !keep }) }); }
+      };
+    });
+    rows.forEach((r) => { r.len = this.clock(r.len2); });
+    const marks = segs.map((sg, i) => ({
+      left: (sg.a * 100).toFixed(2) + '%', w: ((sg.b - sg.a) * 100).toFixed(2) + '%', n: (i + 1) + ' · ' + rows[i].name + ' · ' + this.clock((sg.b - sg.a) * L),
+      bg: i === sel ? '#1F3BB3' : (rows[i].keep ? '#A9AE9E' : '#B7BCAC'), fg: i === sel ? '#F4F0E6' : (rows[i].keep ? '#24231F' : '#77705F'),
+      pick: (ev) => { ev.stopPropagation(); this.cur = sg.a; this.setState({ selN: i, revPlay: false }); }
+    }));
+    const keptRows = rows.filter((r) => r.keep);
+    const keptLen = keptRows.reduce((a, r) => a + r.len2, 0);
+    const edited = Object.keys(st.joined).length + Object.keys(st.forced).length + st.manual.length > 0;
+    const selSeg = segs[sel];
+    const ticks = [];
+    for (let i = 0; i <= 5; i++) ticks.push({ label: this.clock(L * i / 5) });
+    const before = -38, after = st.hiss ? Math.round(before - st.hissAmt * 0.32) : before;
+    const blocks = (db, col) => { const on = Math.max(1, Math.round((db + 66) / 3)), a = []; for (let i = 0; i < 16; i++) a.push({ c: i < on ? col : '#D2C8B2' }); return a; };
+    const sp = (key2, title) => { const c = this.check(st[key2]); return { on: st[key2], mark: c.mark, c1: c.c, title, flip: () => this.setState({ [key2]: !st[key2] }) }; };
+    return Object.assign(common, {
+      revTitle: 'Side · ' + tp.name + ' · side ' + pd.side + ' · ' + this.clock(L),
+      revFound: segs.length + (segs.length === 1 ? ' note found' : ' notes found'),
+      revFoundSub: '· ' + cuts.length + (cuts.length === 1 ? ' cut' : ' cuts'),
+      revBars: bars, revMarks: marks, revRows: rows, revTicks: ticks,
+      revAria: 'Sound of the whole side with ' + segs.length + ' notes',
+      revPlayLabel: st.revPlay ? 'Stop' : 'Play note ' + (sel + 1), revPlaying: st.revPlay,
+      revPlayBtn: () => { if (st.revPlay) this.setState({ revPlay: false }); else { if (this.cur < selSeg.a || this.cur >= selSeg.b - 0.002) this.cur = selSeg.a; this.revEnd = selSeg.b; this.setState({ revPlay: true }); } },
+      revSeek: (ev) => {
+        const r = ev.currentTarget.getBoundingClientRect();
+        this.cur = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width));
+        let si = segs.findIndex((sg) => this.cur >= sg.a && this.cur < sg.b);
+        if (si < 0) si = sel;
+        this.revEnd = segs[si].b;
+        this.bump({ selN: si });
+      },
+      curLeft: (this.cur * 100).toFixed(2) + '%', curTime: this.clock(this.cur * L),
+      cutHere: () => {
+        const c = this.cur;
+        if (st.noSplit || c < 0.01 || c > 0.99) return;
+        const pi = P.findIndex((p) => Math.abs(c - p[0]) <= vis(p) / 2 + 0.004);
+        if (pi >= 0) this.setState({ forced: Object.assign({}, st.forced, { [pi]: true }), joined: Object.assign({}, st.joined, { [pi]: false }) });
+        else if (!cuts.some((x) => Math.abs(x.a - c) < 0.01)) this.setState({ manual: st.manual.concat([c]) });
+      },
+      joinLabel: 'Join ' + (sel + 1) + ' with ' + (sel + 2), joinOp: selSeg.cut ? 1 : 0.4,
+      join: () => {
+        const c = selSeg.cut;
+        if (!c) return;
+        if (c.pi !== undefined) this.setState({ joined: Object.assign({}, st.joined, { [c.pi]: true }), forced: Object.assign({}, st.forced, { [c.pi]: false }) });
+        else this.setState({ manual: st.manual.filter((f) => f !== c.mf) });
+      },
+      undoOp: edited ? 1 : 0.4, undoCuts: () => this.setState({ joined: {}, forced: {}, manual: [] }),
+      revVer: [this.seg(false, st.revClean, 'Original', () => this.setState({ revClean: false })), this.seg(true, st.revClean, 'Cleaned', () => this.setState({ revClean: true }))],
+      revNotesTitle: 'Notes · ' + segs.length,
+      revNotesHint: (sel + 1) + '/' + segs.length + ' · [e] name · [x] keep or drop',
+      splitOpts: [sp('trim', 'trim silence at both ends'), sp('noSplit', 'do not cut, keep the side as one note')],
+      splitNote: st.noSplit ? 'no cuts' : cuts.length + ' of ' + P.length + ' pauses cut',
+      fixOpts: [this.seg(0.5, st.fix, 'Half', () => this.setState({ fix: 0.5 })), this.seg(1, st.fix, 'Right', () => this.setState({ fix: 1 })), this.seg(2, st.fix, 'Double', () => this.setState({ fix: 2 }))],
+      hissRows: [{ name: 'before', blocks: blocks(before, '#24231F'), db: '−' + Math.abs(before) + ' dB', c: '#24231F' }, { name: 'after', blocks: blocks(after, '#1E7F6E'), db: '−' + Math.abs(after) + ' dB', c: '#1E7F6E' }],
+      cleanNote: st.fix === 1 ? '' : 'speed repair · side is now ' + this.clock(L),
+      revSummary: keptRows.length + (keptRows.length === 1 ? ' note · ' : ' notes · ') + this.clock(keptLen) + ' kept of ' + this.clock(L),
+      revGoes: '· goes to ' + tp.name + ' · side ' + pd.side + (st.queue.length > 1 ? ' · ' + (st.queue.length - 1) + ' more waiting' : ''),
+      revChipTxt: keptRows.length + ' of ' + segs.length + ' notes kept', revSub: '· not saved yet',
+      saveLabel: 'Save ' + keptRows.length + (keptRows.length === 1 ? ' note' : ' notes'),
+      discard: () => this.setState(Object.assign(this.resetReview(), { queue: st.queue.slice(1), msg: '' })),
+      save: () => {
+        if (!keptRows.length) return;
+        const made = keptRows.map((r) => { const id = ++this.seq; return { id, title: r.name, side: pd.side, len: Math.max(1, Math.round(r.len2)), tags: '', text: false, seed: id * 7 + 3 }; });
+        made.forEach((m) => tp.notes.push(m));
+        tp.date = '17 dec 2026';
+        if (st.autoTx) { if (this.job) this.job.list = this.job.list.concat(made); else this.job = { list: made, i: 0, acc: 0 }; }
+        this.pt = 0;
+        this.setState(Object.assign(this.resetReview(), { queue: st.queue.slice(1), tab: 'library', selTape: pd.tape, selNote: made[0].id, q: '', playing: false, msg: made.length + (made.length === 1 ? ' note' : ' notes') + ' saved to ' + tp.name + ' · side ' + pd.side }));
+      }
+    });
+  }
+
+  setVals() {
+    const st = this.state;
+    const radio = (key, val, name, info) => { const on = st[key] === val; return { name, dot: on ? '#1F3BB3' : '#A9A08C', info, on, bg: on ? '#D2C8B2' : 'transparent', fg: on ? '#1F3BB3' : '#24231F', pick: () => this.setState({ [key]: val }) }; };
+    const notes = this.tapes.reduce((a, tp) => a + tp.notes.length, 0);
+    return {
+      langRows: [radio('lang', 'auto', 'Find out by itself', 'can guess wrong on short notes'), radio('lang', 'ru', 'Russian', ''), radio('lang', 'en', 'English', ''), radio('lang', 'de', 'German', ''), radio('lang', 'pl', 'Polish', ''), radio('lang', 'more', 'Another language…', '99 more')],
+      modelRows: [radio('model', 'base', 'Quick', 'about 1 min · more mistakes'), radio('model', 'small', 'Balanced', 'about 15 min'), radio('model', 'large', 'Most careful', 'about 2.5 hours · fewest mistakes')],
+      inputRows: [radio('input', 0, 'Line in · built-in audio', 'sound arriving'), radio('input', 1, 'Microphone · built-in audio', ''), radio('input', 2, 'USB audio adapter', 'not plugged in')],
+      outputRows: [radio('output', 0, 'Speakers · built-in audio', ''), radio('output', 1, 'Headphones', 'not plugged in')],
+      scaleOpts: [this.seg(100, st.scale, 'Normal', () => this.setState({ scale: 100 })), this.seg(150, st.scale, 'Bigger', () => this.setState({ scale: 150 })), this.seg(200, st.scale, 'Biggest', () => this.setState({ scale: 200 }))],
+      libHolds: notes + ' notes on ' + this.tapes.length + ' tapes'
+    };
+  }
+
+  renderVals() {
+    const st = this.state, tab = st.tab;
+    const lib = this.libVals(), rec = this.recVals(), rev = this.revVals(), set = this.setVals();
+    const go = (t) => () => this.setState({ tab: t, menu: '' });
+    const T = (id, label) => ({ label, on: tab === id, bg: tab === id ? '#1F3BB3' : '#D2C8B2', fg: tab === id ? '#F4F0E6' : '#4A463C', pick: go(id) });
+    const pill = (cur, set2) => (v, label) => ({ label, on: cur === v, bg: cur === v ? '#1F3BB3' : 'transparent', fg: cur === v ? '#F4F0E6' : '#4A463C', pick: () => set2(v) });
+    const rate = pill(st.rate, (v) => this.setState({ rate: v })), vol = pill(st.vol, (v) => this.setState({ vol: v }));
+    const K = (k, t) => ({ k, t });
+    const status = {
+      library: ['Library', '#1F3BB3', st.msg || lib.libCount, ''],
+      record: [rec.recChip[0], rec.recChip[1], rec.recStatus, '· no dropouts'],
+      review: ['Review', '#1F3BB3', rev.revChipTxt, rev.revSub],
+      settings: ['Settings', '#1F3BB3', 'changes are kept as you make them', '']
+    }[tab];
+    const shortcuts = {
+      library: [K('1-3', 'pages'), K('/', 'search'), K('↑↓', 'move'), K('enter', 'play'), K('e', 'edit'), K('t', 'speech to text'), K('x', 'export'), K('?', 'help')],
+      record: [K('1-3', 'pages'), K('r', 'record'), K('space', 'pause'), K('s', 'stop and review'), K('m', 'speakers'), K('?', 'help')],
+      review: [K('1-3', 'pages'), K('enter', 'play'), K('|', 'cut'), K('j', 'join'), K('x', 'keep or drop'), K('o', 'original / cleaned'), K('w', 'save'), K('?', 'help')],
+      settings: [K('1-3', 'pages'), K('tab', 'next box'), K('↑↓', 'move'), K('enter', 'choose'), K('?', 'help')]
+    }[tab];
+    const keys = [K('IN', set.inputRows.find((r) => r.on).name), K('OUT', set.outputRows.find((r) => r.on).name), K('48 kHz', '16 bit · mono'), K('DISK', '212 GB free')];
+    const helpTop = { library: [K('click', 'pick a note · click it again to play'), K('text line', 'click to hear the note from there')], record: rec.howSteps.map((s, i) => K(String(i + 1), s)), review: [K('click', 'in the sound to move the blue line'), K('knob', 'drag sideways · shorter pause, more notes'), K('title', 'type in a row to name the note'), K('keep', 'a note that is not kept is left out of the library; the original file stays whole')] }[tab] || [];
+    const dv = st.defs, splitSame = dv.thr === st.thr && dv.quiet === st.quiet && dv.trim === st.trim && dv.noSplit === st.noSplit, cleanSame = dv.hiss === st.hiss && dv.hissAmt === st.hissAmt && dv.hum === st.hum && dv.humHz === st.humHz && dv.even === st.even;
+    const out = st.playing || st.revPlay;
+    const src = tab === 'record' || st.mode === 'rec' ? rec.recLvl : (out ? 30 + Math.round(5 * Math.sin(st.tick * 1.1) + 3 * Math.sin(st.tick * 2.7)) : 0);
+    const master = [];
+    for (let i = 0; i < 48; i++) master.push({ c: this.mcol(i, i < src) });
+    const isIn = tab === 'record' || st.mode === 'rec';
+    const tcv = tab === 'record' ? ['Tape', this.clock(this.t, true), 'left ' + rec.left] : tab === 'review' ? ['Line', rev.curTime || '00:00', rev.hasPending ? 'in the side' : ''] : ['Note', lib.playPos, '/ ' + lib.playLen];
+    const playing = tab === 'record' ? st.mode === 'rec' : (tab === 'review' ? st.revPlay : st.playing);
+    return Object.assign({}, lib, rec, rev, set, {
+      master, masterLbl: isIn ? 'In' : 'Out', masterAria: isIn ? 'Input level' : 'Playback level', masterTxt: src ? (isIn ? rec.peakTxt : '−9.0') : '—', masterCol: isIn && st.vol === 'high' && src ? '#C8281E' : '#4A463C',
+      tcLabel: tcv[0], tc: tcv[1], tcSub: tcv[2],
+      tpPlayD: playing ? 'M3 2h3v10H3zM8 2h3v10H8z' : 'M3.5 1.5v11l9-5.5z', tpPlayCol: playing ? '#1F3BB3' : '#24231F', tpPlayAria: playing ? 'Pause' : 'Play',
+      tpPlay: () => { if (tab === 'record') { if (st.mode === 'rec') this.setState({ mode: 'paused' }); else if (st.mode === 'paused') this.setState({ mode: 'rec' }); } else if (tab === 'review') { if (rev.hasPending) rev.revPlayBtn(); } else lib.togglePlay(); },
+      tpStop: () => { if (tab === 'record') rec.recStop(); else if (tab === 'review') this.setState({ revPlay: false }); else { this.pt = 0; this.setState({ playing: false }); } },
+      tpRec: () => { if (tab !== 'record') this.setState({ tab: 'record' }); else if (st.mode === 'ready' || st.mode === 'paused') this.setState({ mode: 'rec' }); },
+      dLang: this.dd('lang', 'lang', [['auto', 'Find out by itself', 'Auto', 'can guess wrong on short notes'], ['ru', 'Russian'], ['en', 'English'], ['de', 'German'], ['pl', 'Polish'], ['more', 'Another language…', 'Other…', '99 more']]),
+      dModel: this.dd('model', 'model', [['base', 'Quick', '', '1 min a side · more mistakes'], ['small', 'Balanced', '', '15 min a side'], ['large', 'Most careful', 'Careful', '2.5 h a side · fewest mistakes']]),
+      modelNote: { base: 'About 1 min', small: 'About 15 min', large: 'About 2.5 hours' }[st.model] + ' for a 30 min side on this computer in power-saving mode. Nothing leaves the computer.',
+      dIn: this.dd('input', 'input', [[0, 'Line in · built-in audio', '', 'sound arriving'], [1, 'Microphone · built-in audio'], [2, 'USB audio adapter', '', 'not plugged in']]),
+      dOut: this.dd('output', 'output', [[0, 'Speakers · built-in audio', 'Speakers'], [1, 'Headphones', '', 'not plugged in']]),
+      scaleOpts: set.scaleOpts.map((o, i) => Object.assign({}, o, { fs: ['10px', '12px', '14px'][i] })),
+      splitDefTxt: splitSame ? 'Starting values ✓' : 'Keep as starting values', splitDefCol: splitSame ? '#77705F' : '#1F3BB3',
+      saveSplitDef: () => this.setState({ defs: Object.assign({}, dv, { thr: st.thr, quiet: st.quiet, trim: st.trim, noSplit: st.noSplit }) }),
+      cleanDefTxt: cleanSame ? 'Starting values ✓' : 'Keep as starting values', cleanDefCol: cleanSame ? '#77705F' : '#1F3BB3',
+      saveCleanDef: () => this.setState({ defs: Object.assign({}, dv, { hiss: st.hiss, hissAmt: st.hissAmt, hum: st.hum, humHz: st.humHz, even: st.even }) }),
+      moveLib: () => this.setState({ msg: 'Demo only: in the app this opens a folder chooser' }),
+      help: !!st.help, toggleHelp: () => this.setState({ help: !st.help, menu: '' }), helpTitle: 'Help · ' + tab, helpRows: helpTop.concat(shortcuts || []),
+      tpPrev: () => { if (tab === 'library') lib.prev(); else if (tab === 'review' && rev.hasPending) { const i = rev.revRows.findIndex((r) => r.on); if (i > 0) rev.revRows[i - 1].pick(); } },
+      tpNext: () => { if (tab === 'library') lib.next(); else if (tab === 'review' && rev.hasPending) { const i = rev.revRows.findIndex((r) => r.on); if (i >= 0 && i < rev.revRows.length - 1) rev.revRows[i + 1].pick(); } },
+      tpNavOp: tab === 'record' ? 0.35 : 1, tpPlayOp: tab === 'record' && st.mode !== 'rec' && st.mode !== 'paused' ? 0.35 : 1,
+      tpRecBg: st.mode === 'rec' ? '#C8281E' : (tab === 'record' && st.mode === 'ready' ? '#E3B5AE' : '#D2C8B2'), tpRecCol: st.mode === 'rec' ? '#FFFFFF' : '#C8281E',
+      isLib: tab === 'library', isRecTab: tab === 'record', isRevTab: tab === 'review', isSetTab: tab === 'settings',
+      tabs: [T('library', 'Library'), T('record', 'Record'), T('review', st.queue.length ? 'Review · ' + st.queue.length : 'Review')],
+      goRecord: go('record'), goReview: go('review'), goLibrary: go('library'),
+      rates: [rate(1, '×1'), rate(60, '×60'), rate(600, '×600')],
+      vols: [vol('none', 'no sound'), vol('low', 'low'), vol('good', 'good'), vol('high', 'too high')],
+      hasJob: !!this.job, jobTxt: this.job ? 'speech to text · note ' + (this.job.i + 1) + ' of ' + this.job.list.length : '',
+      chip: status[0], chipBg: status[1], statusTxt: status[2], statusSub: status[3], keys
+    });
+  }
+}
+</script>
+</body>
+</html>

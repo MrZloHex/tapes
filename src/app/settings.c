@@ -1,0 +1,248 @@
+#include "settings.h"
+
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "recorder.h"
+#include "tcfile.h"
+#include "theme.h"
+
+void split_start_default(split_start *s)
+{
+    s->pause_s = 2.0;
+    s->quiet_db = -30;
+    s->trim = 1;
+    s->one_note = 0;
+}
+
+void clean_start_default(clean_start *c)
+{
+    c->hiss = 1;
+    c->strength = 60;
+    c->hum = 1;
+    c->hum_hz = 0;
+    c->even = 1;
+}
+
+static double clampd(double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+/* rec_channel in the file, in REC_CH_* order */
+static const char *const CHANNELS[] = { "auto", "left", "right", "both" };
+#define N_CHANNELS ((int)(sizeof CHANNELS / sizeof *CHANNELS))
+
+void settings_default(settings *s)
+{
+    memset(s, 0, sizeof *s);
+    s->style = STYLE_DEFAULT;
+    s->volume = 67;
+    s->live_text = 1;
+    split_start_default(&s->split);
+    clean_start_default(&s->clean);
+    s->rec_autostop = 1;
+    s->rec_speakers = 1;
+    s->rec_bits = REC_BITS;
+    snprintf(s->language, sizeof s->language, "auto");
+    s->tr_after_save = 1;
+}
+
+void settings_reset_split_clean(settings *s)
+{
+    split_start_default(&s->split);
+    clean_start_default(&s->clean);
+}
+
+void settings_reset_all(settings *s)
+{
+    char root[sizeof s->root];
+    int n = s->n_recent;
+    int64_t id[SETTINGS_RECENT], at[SETTINGS_RECENT];
+    memcpy(root, s->root, sizeof root);
+    memcpy(id, s->recent_id, sizeof id);
+    memcpy(at, s->recent_at, sizeof at);
+    settings_default(s);
+    memcpy(s->root, root, sizeof root);
+    memcpy(s->recent_id, id, sizeof id);
+    memcpy(s->recent_at, at, sizeof at);
+    s->n_recent = n;
+}
+
+static void trim_eol(char *line)
+{
+    size_t n = strlen(line);
+    while (n && (line[n - 1] == '\n' || line[n - 1] == '\r')) line[--n] = 0;
+}
+
+int settings_load(settings *s, const char *path)
+{
+    settings_default(s);
+    FILE *f = tc_fopen(path, "rb");
+    if (!f) return errno == ENOENT ? 0 : -1;
+    char line[2048];
+    while (fgets(line, sizeof line, f)) {
+        trim_eol(line);
+        char *eq = strchr(line, '=');
+        if (!eq || line[0] == '#') continue;
+        *eq = 0;
+        const char *k = line, *v = eq + 1;
+        if (!strcmp(k, "style")) {
+            int st = theme_find(v);
+            if (st >= 0) s->style = st;
+        } else if (!strcmp(k, "size")) {
+            int z = atoi(v);
+            s->size = z < 0 ? 0 : z > 2 ? 2 : z;
+        } else if (!strcmp(k, "output")) {
+            snprintf(s->output, sizeof s->output, "%s", v);
+        } else if (!strcmp(k, "live_text")) {
+            s->live_text = atoi(v) != 0;
+        } else if (!strcmp(k, "split")) {
+            /* pause:quiet:trim:one_note */
+            double ps, q;
+            int tr, one;
+            if (sscanf(v, "%lf:%lf:%d:%d", &ps, &q, &tr, &one) == 4) {
+                s->split.pause_s = clampd(ps, 0.5, 10);
+                s->split.quiet_db = clampd(q, -60, -10);
+                s->split.trim = tr != 0;
+                s->split.one_note = one != 0;
+            }
+        } else if (!strcmp(k, "clean")) {
+            /* hiss:strength:hum:hum_hz:even */
+            int hi, st, hu, hz, ev;
+            if (sscanf(v, "%d:%d:%d:%d:%d", &hi, &st, &hu, &hz, &ev) == 5) {
+                s->clean.hiss = hi != 0;
+                s->clean.strength = st < 0 ? 0 : st > 100 ? 100 : st;
+                s->clean.hum = hu != 0;
+                s->clean.hum_hz = hz == 50 || hz == 60 ? hz : 0;
+                s->clean.even = ev != 0;
+            }
+        } else if (!strcmp(k, "window")) {
+            int w, h;
+            if (sscanf(v, "%dx%d", &w, &h) == 2 && w > 0 && h > 0 && w < 20000 && h < 20000) {
+                s->win_w = w;
+                s->win_h = h;
+            }
+        } else if (!strcmp(k, "volume")) {
+            int vol = atoi(v);
+            s->volume = vol < 0 ? 0 : vol > 100 ? 100 : vol;
+        } else if (!strcmp(k, "root")) {
+            snprintf(s->root, sizeof s->root, "%s", v);
+        } else if (!strcmp(k, "input")) {
+            snprintf(s->input, sizeof s->input, "%s", v);
+        } else if (!strcmp(k, "rec_autostop")) {
+            s->rec_autostop = atoi(v) != 0;
+        } else if (!strcmp(k, "rec_speakers")) {
+            s->rec_speakers = atoi(v);          /* 1 was "on" before there were three */
+            if (s->rec_speakers < 0 || s->rec_speakers > 2) s->rec_speakers = 1;
+        } else if (!strcmp(k, "rec_wait")) {
+            s->rec_wait = atoi(v) != 0;
+        } else if (!strcmp(k, "rec_channel")) {
+            s->rec_channel = 0;                     /* unknown: auto */
+            for (int i = 0; i < N_CHANNELS; i++)
+                if (!strcmp(v, CHANNELS[i])) s->rec_channel = i;
+        } else if (!strcmp(k, "rec_bits")) {
+            s->rec_bits = !strcmp(v, "16") ? 16 : REC_BITS;     /* anything else: the default */
+        } else if (!strcmp(k, "model_path")) {
+            snprintf(s->model_path, sizeof s->model_path, "%s", v);
+        } else if (!strcmp(k, "language")) {
+            snprintf(s->language, sizeof s->language, "%s", *v ? v : "auto");
+        } else if (!strcmp(k, "transcribe_after_save")) {
+            s->tr_after_save = atoi(v) != 0;
+        } else if (!strcmp(k, "speed")) {
+            /* audio:wall:model file name */
+            double au, wa;
+            int used = 0;
+            if (s->n_speed < SETTINGS_SPEEDS && sscanf(v, "%lf:%lf:%n", &au, &wa, &used) == 2 && used > 0 &&
+                v[used] && au > 0 && wa > 0 && au < 1e9 && wa < 1e9) {
+                snprintf(s->speed[s->n_speed].model, sizeof s->speed[0].model, "%s", v + used);
+                s->speed[s->n_speed].audio_s = au;
+                s->speed[s->n_speed].wall_s = wa;
+                s->n_speed++;
+            }
+        } else if (!strcmp(k, "recent")) {
+            /* id@time,id@time,... */
+            s->n_recent = 0;
+            for (const char *p = v; *p && s->n_recent < SETTINGS_RECENT;) {
+                long long id, at;
+                if (sscanf(p, "%lld@%lld", &id, &at) == 2 && id > 0) {
+                    s->recent_id[s->n_recent] = id;
+                    s->recent_at[s->n_recent] = at;
+                    s->n_recent++;
+                }
+                const char *c = strchr(p, ',');
+                if (!c) break;
+                p = c + 1;
+            }
+        }
+    }
+    fclose(f);
+    return 0;
+}
+
+int settings_save(const settings *s, const char *path)
+{
+    FILE *f = tc_fopen(path, "wb");
+    if (!f) return -1;
+    fprintf(f, "# tapes settings\nstyle=%s\nsize=%d\nwindow=%dx%d\nvolume=%d\nroot=%s\nrecent=",
+            theme_get(s->style)->key, s->size, s->win_w, s->win_h, s->volume, s->root);
+    for (int i = 0; i < s->n_recent; i++)
+        fprintf(f, "%s%lld@%lld", i ? "," : "", (long long)s->recent_id[i], (long long)s->recent_at[i]);
+    fprintf(f, "\ninput=%s\noutput=%s\nrec_autostop=%d\nrec_speakers=%d\nrec_wait=%d\nrec_channel=%s\nrec_bits=%d\n"
+            "live_text=%d\n",
+            s->input, s->output, s->rec_autostop, s->rec_speakers, s->rec_wait,
+            CHANNELS[s->rec_channel >= 0 && s->rec_channel < N_CHANNELS ? s->rec_channel : 0],
+            s->rec_bits == 16 ? 16 : REC_BITS, s->live_text);
+    fprintf(f, "split=%.2f:%.1f:%d:%d\nclean=%d:%d:%d:%d:%d\n", s->split.pause_s, s->split.quiet_db, s->split.trim,
+            s->split.one_note, s->clean.hiss, s->clean.strength, s->clean.hum, s->clean.hum_hz, s->clean.even);
+    fprintf(f, "model_path=%s\nlanguage=%s\ntranscribe_after_save=%d\n",
+            s->model_path, s->language, s->tr_after_save);
+    for (int i = 0; i < s->n_speed; i++)
+        fprintf(f, "speed=%.3f:%.3f:%s\n", s->speed[i].audio_s, s->speed[i].wall_s, s->speed[i].model);
+    int rc = ferror(f) ? -1 : 0;
+    if (fclose(f) != 0) rc = -1;
+    return rc;
+}
+
+void settings_add_recent(settings *s, int64_t id, int64_t at)
+{
+    int64_t ids[SETTINGS_RECENT], ats[SETTINGS_RECENT];
+    int n = 0;
+    ids[n] = id;
+    ats[n++] = at;
+    for (int i = 0; i < s->n_recent && n < SETTINGS_RECENT; i++)
+        if (s->recent_id[i] != id) {
+            ids[n] = s->recent_id[i];
+            ats[n++] = s->recent_at[i];
+        }
+    memcpy(s->recent_id, ids, sizeof ids);
+    memcpy(s->recent_at, ats, sizeof ats);
+    s->n_recent = n;
+}
+
+void settings_add_speed(settings *s, const char *model, double audio_s, double wall_s)
+{
+    if (!model || !model[0] || !(audio_s > 0) || !(wall_s > 0)) return;
+    int i = 0;
+    while (i < s->n_speed && strcmp(s->speed[i].model, model)) i++;
+    double au = 0, wa = 0;
+    if (i < s->n_speed) {
+        au = s->speed[i].audio_s * 0.5;
+        wa = s->speed[i].wall_s * 0.5;
+    } else if (s->n_speed < SETTINGS_SPEEDS) {
+        i = s->n_speed++;
+    } else {
+        i = SETTINGS_SPEEDS - 1;            /* the last one (least recently measured) goes */
+    }
+    /* the newest record first */
+    memmove(&s->speed[1], &s->speed[0], (size_t)i * sizeof s->speed[0]);
+    snprintf(s->speed[0].model, sizeof s->speed[0].model, "%s", model);
+    s->speed[0].audio_s = au + audio_s;
+    s->speed[0].wall_s = wa + wall_s;
+}
+
+double settings_speed(const settings *s, const char *model)
+{
+    for (int i = 0; model && i < s->n_speed; i++)
+        if (!strcmp(s->speed[i].model, model)) return s->speed[i].audio_s / s->speed[i].wall_s;
+    return 0;
+}

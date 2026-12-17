@@ -1,0 +1,744 @@
+#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
+#define _DARWIN_C_SOURCE                /* sysctlbyname next to _POSIX_C_SOURCE */
+#endif
+#include "speech.h"
+
+#include <limits.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
+#ifdef __APPLE__
+#include <sys/sysctl.h>
+#include <sys/types.h>
+#endif
+
+#include "tcfile.h"
+#include "whisper.h"
+
+struct speech_model {
+    struct whisper_context *ctx;
+    char file[256];
+    struct whisper_vad_context *vad;    /* loaded on first use */
+    char vad_path[1100];
+    int vad_win;                        /* its window, samples */
+};
+
+/* whisper.cpp and ggml report through one global log hook: keep quiet, but
+ * remember the last error for the messages here. Only the thread running
+ * whisper calls into it. */
+static char last_error[300];
+
+static void on_log(enum ggml_log_level level, const char *text, void *ud)
+{
+    (void)ud;
+    if (level != GGML_LOG_LEVEL_ERROR || !text) return;
+    snprintf(last_error, sizeof last_error, "%s", text);
+    size_t n = strlen(last_error);
+    while (n && (last_error[n - 1] == '\n' || last_error[n - 1] == ' ')) last_error[--n] = 0;
+}
+
+static void quiet(void)
+{
+    whisper_log_set(on_log, NULL);
+    last_error[0] = 0;
+}
+
+int speech_logical_cores(void)
+{
+    long n = 0;
+#ifdef _WIN32
+    SYSTEM_INFO si;
+    GetSystemInfo(&si);
+    n = (long)si.dwNumberOfProcessors;
+#elif defined(_SC_NPROCESSORS_ONLN)
+    n = sysconf(_SC_NPROCESSORS_ONLN);
+#endif
+    return n < 1 ? 1 : n > 4096 ? 4096 : (int)n;
+}
+
+#if defined(__linux__)
+static long read_long(const char *path)
+{
+    FILE *f = fopen(path, "r");
+    long v = -1;
+    if (f) {
+        if (fscanf(f, "%ld", &v) != 1) v = -1;
+        fclose(f);
+    }
+    return v;
+}
+#endif
+
+int speech_physical_cores(void)
+{
+    int n = 0;
+#if defined(_WIN32)
+    DWORD len = 0;
+    GetLogicalProcessorInformation(NULL, &len);
+    SYSTEM_LOGICAL_PROCESSOR_INFORMATION *v = len ? malloc(len) : NULL;
+    if (v && GetLogicalProcessorInformation(v, &len))
+        for (DWORD i = 0; i < len / sizeof *v; i++) n += v[i].Relationship == RelationProcessorCore;
+    free(v);
+#elif defined(__APPLE__)
+    int c = 0;
+    size_t sz = sizeof c;
+    if (sysctlbyname("hw.physicalcpu", &c, &sz, NULL, 0) == 0) n = c;
+#elif defined(__linux__)
+    /* distinct (package, core) pairs of the online processors */
+    long conf = sysconf(_SC_NPROCESSORS_CONF);
+    if (conf > 0 && conf <= 4096) {
+        long *seen = malloc((size_t)conf * 2 * sizeof *seen);
+        for (long c = 0; seen && c < conf; c++) {
+            char path[96];
+            snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%ld/online", c);
+            if (read_long(path) == 0) continue;                  /* offline (cpu0 has no file) */
+            snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%ld/topology/core_id", c);
+            long core = read_long(path);
+            snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%ld/topology/physical_package_id", c);
+            long pkg = read_long(path);
+            if (core < 0) continue;
+            int dup = 0;
+            for (int k = 0; k < n && !dup; k++) dup = seen[2 * k] == pkg && seen[2 * k + 1] == core;
+            if (!dup) {
+                seen[2 * n] = pkg;
+                seen[2 * n + 1] = core;
+                n++;
+            }
+        }
+        free(seen);
+    }
+#endif
+    if (n < 1) n = speech_logical_cores() / 2;      /* not told: assume two threads per core */
+    return n < 1 ? 1 : n;
+}
+
+int speech_threads(void)
+{
+    int n = speech_physical_cores();
+    return n > 8 ? 8 : n;
+}
+
+static const char *base_name(const char *path)
+{
+    const char *b = path;
+    for (const char *p = path; *p; p++)
+        if (*p == '/' || *p == '\\') b = p + 1;
+    return b;
+}
+
+/* whisper.cpp reads models through this, from a file opened with tc_fopen:
+ * its own file opening takes the ANSI code page on Windows with MinGW, which
+ * fails for names outside it. */
+static size_t file_read(void *ctx, void *out, size_t n) { return fread(out, 1, n, (FILE *)ctx); }
+static bool file_eof(void *ctx) { return feof((FILE *)ctx) != 0; }
+static void file_keep(void *ctx) { (void)ctx; }          /* closed by the caller */
+
+static struct whisper_context *init_model(const char *path, struct whisper_context_params cp)
+{
+    FILE *f = tc_fopen(path, "rb");
+    if (!f) return NULL;
+    whisper_model_loader ld = { f, file_read, file_eof, file_keep };
+    struct whisper_context *ctx = whisper_init_with_params(&ld, cp);
+    fclose(f);
+    return ctx;
+}
+
+static struct whisper_vad_context *init_vad(const char *path, struct whisper_vad_context_params vp)
+{
+    FILE *f = tc_fopen(path, "rb");
+    if (!f) return NULL;
+    whisper_model_loader ld = { f, file_read, file_eof, file_keep };
+    struct whisper_vad_context *ctx = whisper_vad_init_with_params(&ld, vp);
+    fclose(f);
+    return ctx;
+}
+
+speech_model *speech_load(const char *path, char *err, size_t cap)
+{
+    if (!path || !path[0]) {
+        snprintf(err, cap, "no model file given");
+        return NULL;
+    }
+    const char *name = base_name(path);
+    FILE *f = tc_fopen(path, "rb");
+    if (!f) {
+        snprintf(err, cap, "cannot open the model file %s", path);
+        return NULL;
+    }
+    unsigned char magic[4] = { 0 };
+    size_t got = fread(magic, 1, 4, f);
+    fclose(f);
+    /* ggml whisper files start with the 32-bit little-endian 0x67676d6c */
+    if (got != 4 || magic[0] != 0x6c || magic[1] != 0x6d || magic[2] != 0x67 || magic[3] != 0x67) {
+        snprintf(err, cap, "%s is not a whisper model (a ggml .bin file)", name);
+        return NULL;
+    }
+    speech_model *m = calloc(1, sizeof *m);
+    if (!m) {
+        snprintf(err, cap, "out of memory");
+        return NULL;
+    }
+    quiet();
+    struct whisper_context_params cp = whisper_context_default_params();
+    m->ctx = init_model(path, cp);
+    if (!m->ctx) {
+        snprintf(err, cap, "%s could not be loaded%s%s", name, last_error[0] ? ": " : "", last_error);
+        free(m);
+        return NULL;
+    }
+    snprintf(m->file, sizeof m->file, "%s", name);
+    return m;
+}
+
+void speech_free(speech_model *m)
+{
+    if (!m) return;
+    if (m->vad) whisper_vad_free(m->vad);
+    whisper_free(m->ctx);
+    free(m);
+}
+
+const char *speech_model_file(const speech_model *m) { return m->file; }
+
+/* ---- non-speech text ---- */
+
+/* Decodes one UTF-8 sequence; returns its length (1 for a stray byte). */
+static int utf8_next(const unsigned char *p, uint32_t *cp)
+{
+    if (p[0] < 0x80) { *cp = p[0]; return 1; }
+    int n = p[0] >= 0xF0 ? 4 : p[0] >= 0xE0 ? 3 : p[0] >= 0xC0 ? 2 : 1;
+    if (n == 1) { *cp = 0xFFFD; return 1; }
+    uint32_t c = p[0] & (0x3F >> (n - 1));
+    for (int i = 1; i < n; i++) {
+        if ((p[i] & 0xC0) != 0x80) { *cp = 0xFFFD; return 1; }
+        c = (c << 6) | (p[i] & 0x3F);
+    }
+    *cp = c;
+    return n;
+}
+
+/* Letters and digits of any script count as words; punctuation, spaces and
+ * music signs do not. */
+static int is_word_char(uint32_t c)
+{
+    if (c < 0x80) return (c >= '0' && c <= '9') || ((c | 32) >= 'a' && (c | 32) <= 'z');
+    if (c >= 0x80 && c <= 0xBF) return 0;            /* Latin-1 punctuation and signs */
+    if (c == 0xD7 || c == 0xF7) return 0;
+    if (c >= 0x2000 && c <= 0x2BFF) return 0;        /* punctuation, symbols, arrows, music */
+    if (c >= 0x3000 && c <= 0x303F) return 0;        /* CJK punctuation */
+    if (c >= 0xFE30 && c <= 0xFE4F) return 0;
+    if (c >= 0xFF00 && c <= 0xFF0F) return 0;        /* fullwidth punctuation */
+    if (c >= 0x1F000) return 0;                      /* emoji and pictographs */
+    return c != 0xFFFD;
+}
+
+char *speech_clean_text(const char *text)
+{
+    if (!text) return NULL;
+    const char *a = text, *b = text + strlen(text);
+    while (a < b && (unsigned char)*a <= ' ') a++;
+    while (b > a && (unsigned char)b[-1] <= ' ') b--;
+
+    /* any word outside [..], (..) and *..*? */
+    int square = 0, round = 0, star = 0, words = 0;
+    for (const unsigned char *p = (const unsigned char *)a; p < (const unsigned char *)b && !words;) {
+        uint32_t c;
+        p += utf8_next(p, &c);
+        if (c == '[') square++;
+        else if (c == ']') square -= square > 0;
+        else if (c == '(') round++;
+        else if (c == ')') round -= round > 0;
+        else if (c == '*') star = !star;
+        else if (!square && !round && !star && is_word_char(c)) words = 1;
+    }
+    if (!words) return NULL;
+    size_t n = (size_t)(b - a);
+    char *out = malloc(n + 1);
+    if (!out) return NULL;
+    memcpy(out, a, n);
+    out[n] = 0;
+    return out;
+}
+
+/* ---- languages ---- */
+
+int speech_lang_count(void) { return whisper_lang_max_id() + 1; }
+const char *speech_lang_code(int i) { return whisper_lang_str(i); }
+const char *speech_lang_name(int i) { return whisper_lang_str_full(i); }
+/* The pinned release (whisper_version() says "-dev" for release tarballs). */
+const char *speech_engine_version(void) { return TAPES_WHISPER_VERSION; }
+
+int speech_lang_find(const char *code)
+{
+    if (!code || !code[0]) return -1;
+    for (int i = 0; i < speech_lang_count(); i++) {
+        const char *c = whisper_lang_str(i);
+        if (c && !strcmp(c, code)) return i;
+    }
+    return -1;
+}
+
+/* ---- finding the speech ----
+ *
+ * whisper.cpp can run Silero VAD inside whisper_full, but there it can be
+ * neither stopped nor followed (about 12 s for a 45-minute note). So the same
+ * detector runs here through whisper.cpp's VAD API, a piece at a time; the
+ * speech spans come from its probabilities with whisper.cpp's own rules
+ * (whisper_vad_segments_from_probs, default parameters), and whisper_full then
+ * gets only the speech, as it would with params.vad. */
+
+#define VAD_SHARE 10                /* percent of the progress for finding the speech */
+#define VAD_THRESHOLD 0.5f
+#define VAD_MIN_SPEECH (SPEECH_RATE * 250 / 1000)
+#define VAD_MIN_SILENCE (SPEECH_RATE * 100 / 1000)
+#define VAD_PAD (SPEECH_RATE * 30 / 1000)
+#define VAD_MERGE_GAP (SPEECH_RATE * 200 / 1000)
+#define VAD_OVERLAP (SPEECH_RATE / 10)   /* extra audio after each span but the last */
+#define VAD_GAP (SPEECH_RATE / 10)       /* silence put between spans ... */
+#define VAD_LONG_GAP SPEECH_RATE         /* ... or this much where the speaker paused for ... */
+#define VAD_LONG_PAUSE (2 * SPEECH_RATE) /* ... at least this long: whisper then ends its
+                                            segment there, and the times stay close */
+#define VAD_PIECE_WINDOWS 1024           /* detector windows per abort check */
+
+typedef struct { int64_t a, b; } span;
+
+typedef struct {
+    const speech_cb *cb;
+    int64_t len_ms;
+    int seen;                       /* whisper segments looked at */
+    int64_t last_t0;
+    speech_seg *v;
+    size_t n, cap;
+    int oom;
+    /* processed (speech only) -> original sample positions, increasing */
+    int64_t *kp, *ko;
+    size_t nk;
+} run_state;
+
+static int want_abort(const run_state *rs) { return rs->cb && rs->cb->abort && rs->cb->abort(rs->cb->ud); }
+
+static void report(const run_state *rs, int pct)
+{
+    if (rs->cb && rs->cb->progress) rs->cb->progress(rs->cb->ud, pct < 0 ? 0 : pct > 100 ? 100 : pct);
+}
+
+static int span_push(span **v, size_t *n, size_t *cap, int64_t a, int64_t b)
+{
+    if (*n == *cap) {
+        size_t nc = *cap ? *cap * 2 : 64;
+        span *nv = realloc(*v, nc * sizeof *nv);
+        if (!nv) return -1;
+        *v = nv;
+        *cap = nc;
+    }
+    (*v)[*n].a = a;
+    (*v)[*n].b = b;
+    (*n)++;
+    return 0;
+}
+
+/* whisper.cpp's whisper_vad_segments_from_probs with its default parameters
+ * (no maximum speech length), in samples. */
+static int spans_from_probs(const float *probs, int64_t np, int win, int64_t n_audio, span **out, size_t *nout)
+{
+    span *v = NULL;
+    size_t n = 0, cap = 0;
+    float neg = VAD_THRESHOLD - 0.15f;
+    int in_speech = 0, has_cur = 0;
+    int64_t temp_end = 0, cur_start = 0, length = np * win;
+    for (int64_t i = 0; i < np; i++) {
+        float pr = probs[i];
+        int64_t at = (int64_t)win * i;
+        if (pr >= VAD_THRESHOLD && temp_end) temp_end = 0;
+        if (pr >= VAD_THRESHOLD && !in_speech) {
+            in_speech = has_cur = 1;
+            cur_start = at;
+            continue;
+        }
+        if (pr < neg && in_speech) {
+            if (!temp_end) temp_end = at;
+            if (at - temp_end < VAD_MIN_SILENCE) continue;
+            if (temp_end - cur_start > VAD_MIN_SPEECH && span_push(&v, &n, &cap, cur_start, temp_end)) goto oom;
+            temp_end = 0;
+            in_speech = has_cur = 0;
+        }
+    }
+    if (has_cur && length - cur_start > VAD_MIN_SPEECH && span_push(&v, &n, &cap, cur_start, length)) goto oom;
+
+    /* merge close neighbours, drop what is still too short */
+    size_t k = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (k && v[i].a - v[k - 1].b < VAD_MERGE_GAP) v[k - 1].b = v[i].b;
+        else v[k++] = v[i];
+    }
+    n = k;
+    k = 0;
+    for (size_t i = 0; i < n; i++)
+        if (v[i].b - v[i].a >= VAD_MIN_SPEECH) v[k++] = v[i];
+    n = k;
+
+    /* padding: split small gaps, pad the rest */
+    for (size_t i = 0; i < n; i++) {
+        if (i == 0) v[i].a = v[i].a > VAD_PAD ? v[i].a - VAD_PAD : 0;
+        if (i + 1 < n) {
+            int64_t gap = v[i + 1].a - v[i].b;
+            if (gap < 2 * VAD_PAD) {
+                v[i].b += gap / 2;
+                v[i + 1].a = v[i + 1].a > gap / 2 ? v[i + 1].a - gap / 2 : 0;
+            } else {
+                v[i].b = v[i].b + VAD_PAD < length ? v[i].b + VAD_PAD : length;
+                v[i + 1].a = v[i + 1].a > VAD_PAD ? v[i + 1].a - VAD_PAD : 0;
+            }
+        } else {
+            v[i].b = v[i].b + VAD_PAD < length ? v[i].b + VAD_PAD : length;
+        }
+        if (v[i].b > n_audio) v[i].b = n_audio;
+    }
+    *out = v;
+    *nout = n;
+    return 0;
+oom:
+    free(v);
+    return -1;
+}
+
+/* The detector's window in samples, measured once: whisper.cpp gives one
+ * probability per window and does not say how long a window is. */
+static int vad_window(struct whisper_vad_context *vc)
+{
+    enum { PROBE = 1 << 16 };
+    float *z = calloc(PROBE, sizeof *z);
+    int win = 0;
+    if (z && whisper_vad_detect_speech(vc, z, PROBE)) {
+        int k = whisper_vad_n_probs(vc);
+        if (k > 0 && PROBE % k == 0) win = PROBE / k;
+    }
+    free(z);
+    whisper_vad_reset_state(vc);
+    return win;
+}
+
+/* Speech spans of pcm. SPEECH_OK, SPEECH_CANCELLED or SPEECH_FAILED (err). */
+static int find_speech(speech_model *m, const char *vad, const float *pcm, int64_t n, run_state *rs,
+                       span **out, size_t *nout, char *err, size_t cap)
+{
+    *out = NULL;
+    *nout = 0;
+    if (!m->vad || strcmp(m->vad_path, vad)) {
+        if (m->vad) whisper_vad_free(m->vad);
+        m->vad_path[0] = 0;
+        struct whisper_vad_context_params vp = whisper_vad_default_context_params();
+        vp.use_gpu = false;
+        m->vad = init_vad(vad, vp);
+        m->vad_win = m->vad ? vad_window(m->vad) : 0;
+        if (!m->vad || m->vad_win <= 0) {
+            snprintf(err, cap, "the speech detector %s could not be loaded%s%s", base_name(vad),
+                     last_error[0] ? ": " : "", last_error);
+            if (m->vad) whisper_vad_free(m->vad);
+            m->vad = NULL;
+            return SPEECH_FAILED;
+        }
+        snprintf(m->vad_path, sizeof m->vad_path, "%s", vad);
+    }
+    int win = m->vad_win;
+    int64_t np = (n + win - 1) / win, piece = (int64_t)win * VAD_PIECE_WINDOWS;
+    float *probs = malloc((size_t)(np > 0 ? np : 1) * sizeof *probs);
+    if (!probs) {
+        snprintf(err, cap, "out of memory");
+        return SPEECH_FAILED;
+    }
+    whisper_vad_reset_state(m->vad);
+    int64_t got = 0;
+    for (int64_t at = 0; at < n; at += piece) {
+        if (want_abort(rs)) {
+            free(probs);
+            return SPEECH_CANCELLED;
+        }
+        int64_t len = n - at < piece ? n - at : piece;
+        if (!whisper_vad_detect_speech_no_reset(m->vad, pcm + at, (int)len)) {
+            free(probs);
+            snprintf(err, cap, "finding the speech failed%s%s", last_error[0] ? ": " : "", last_error);
+            return SPEECH_FAILED;
+        }
+        int k = whisper_vad_n_probs(m->vad);
+        if (k > np - got) k = (int)(np - got);
+        memcpy(probs + got, whisper_vad_probs(m->vad), (size_t)k * sizeof *probs);
+        got += k;
+        report(rs, (int)((at + len) * VAD_SHARE / n));
+    }
+    int rc = spans_from_probs(probs, got, win, n, out, nout);
+    free(probs);
+    if (rc) {
+        snprintf(err, cap, "out of memory");
+        return SPEECH_FAILED;
+    }
+    return SPEECH_OK;
+}
+
+/* Builds the speech-only audio whisper gets (spans with a little overlap and
+ * silence between them, as whisper.cpp does; a longer silence for long pauses)
+ * and the knots that map its positions back to the original. */
+static int64_t gap_after(const span *v, size_t nv, size_t i)
+{
+    if (i + 1 >= nv) return 0;
+    return v[i + 1].a - v[i].b >= VAD_LONG_PAUSE ? VAD_LONG_GAP : VAD_GAP;
+}
+
+static float *gather(const float *pcm, int64_t n, const span *v, size_t nv, run_state *rs, int64_t *n_out)
+{
+    int64_t total = 0;
+    for (size_t i = 0; i < nv; i++) {
+        int64_t b = i + 1 < nv ? v[i].b + VAD_OVERLAP : v[i].b;
+        total += (b < n ? b : n) - v[i].a + gap_after(v, nv, i);
+    }
+    float *y = malloc((size_t)(total > 0 ? total : 1) * sizeof *y);
+    rs->kp = malloc((nv * 2 + 1) * sizeof *rs->kp);
+    rs->ko = malloc((nv * 2 + 1) * sizeof *rs->ko);
+    if (!y || !rs->kp || !rs->ko) {
+        free(y);
+        return NULL;
+    }
+    int64_t off = 0;
+    rs->nk = 0;
+    for (size_t i = 0; i < nv; i++) {
+        int64_t a = v[i].a, b = i + 1 < nv ? v[i].b + VAD_OVERLAP : v[i].b;
+        if (b > n) b = n;
+        if (i + 1 < nv && b > v[i + 1].a) b = v[i + 1].a;   /* never past the next span */
+        memcpy(y + off, pcm + a, (size_t)(b - a) * sizeof *y);
+        rs->kp[rs->nk] = off;                      /* sample for sample inside a span */
+        rs->ko[rs->nk++] = a;
+        rs->kp[rs->nk] = off + (b - a);
+        rs->ko[rs->nk++] = b;
+        off += b - a;
+        int64_t gap = gap_after(v, nv, i);         /* stands for the silence */
+        memset(y + off, 0, (size_t)gap * sizeof *y);
+        off += gap;
+    }
+    *n_out = off;
+    return y;
+}
+
+/* Position in the speech-only audio (samples) -> original (samples). */
+static int64_t to_original(const run_state *rs, int64_t x)
+{
+    if (!rs->nk) return x;
+    if (x <= rs->kp[0]) return rs->ko[0];
+    if (x >= rs->kp[rs->nk - 1]) return rs->ko[rs->nk - 1];
+    size_t lo = 0, hi = rs->nk - 1;                /* kp[lo] <= x < kp[hi] */
+    while (hi - lo > 1) {
+        size_t mid = (lo + hi) / 2;
+        if (rs->kp[mid] <= x) lo = mid;
+        else hi = mid;
+    }
+    int64_t dp = rs->kp[hi] - rs->kp[lo];
+    return dp ? rs->ko[lo] + (x - rs->kp[lo]) * (rs->ko[hi] - rs->ko[lo]) / dp : rs->ko[lo];
+}
+
+/* ---- transcription ---- */
+
+/* Segment i of the run: from the state the callbacks see, or (st NULL) from the
+ * context's own state, which is the one whisper_full uses. */
+static void take(run_state *rs, struct whisper_context *ctx, struct whisper_state *st, int i)
+{
+    char *text = speech_clean_text(st ? whisper_full_get_segment_text_from_state(st, i)
+                                      : whisper_full_get_segment_text(ctx, i));
+    if (!text) return;
+    /* centiseconds of the speech-only audio -> ms of the note, in order, inside it */
+    int64_t c0 = st ? whisper_full_get_segment_t0_from_state(st, i) : whisper_full_get_segment_t0(ctx, i);
+    int64_t c1 = st ? whisper_full_get_segment_t1_from_state(st, i) : whisper_full_get_segment_t1(ctx, i);
+    int64_t t0 = to_original(rs, c0 * (SPEECH_RATE / 100)) * 1000 / SPEECH_RATE;
+    int64_t t1 = to_original(rs, c1 * (SPEECH_RATE / 100)) * 1000 / SPEECH_RATE;
+    if (t0 < rs->last_t0) t0 = rs->last_t0;
+    if (t0 > rs->len_ms) t0 = rs->len_ms;
+    if (t1 < t0) t1 = t0;
+    if (t1 > rs->len_ms) t1 = rs->len_ms;
+    if (rs->n == rs->cap) {
+        size_t nc = rs->cap ? rs->cap * 2 : 64;
+        speech_seg *nv = realloc(rs->v, nc * sizeof *nv);
+        if (!nv) {
+            free(text);
+            rs->oom = 1;
+            return;
+        }
+        rs->v = nv;
+        rs->cap = nc;
+    }
+    speech_seg *s = &rs->v[rs->n++];
+    s->t0_ms = t0;
+    s->t1_ms = t1;
+    s->text = text;
+    rs->last_t0 = t0;
+    if (rs->cb && rs->cb->segment) rs->cb->segment(rs->cb->ud, s);
+}
+
+static void on_segment(struct whisper_context *ctx, struct whisper_state *st, int n_new, void *ud)
+{
+    run_state *rs = ud;
+    (void)n_new;
+    int total = whisper_full_n_segments_from_state(st);
+    for (; rs->seen < total; rs->seen++) take(rs, ctx, st, rs->seen);
+}
+
+static void on_progress(struct whisper_context *ctx, struct whisper_state *st, int pct, void *ud)
+{
+    (void)ctx;
+    (void)st;
+    report(ud, VAD_SHARE + pct * (100 - VAD_SHARE) / 100);
+}
+
+static bool on_encoder_begin(struct whisper_context *ctx, struct whisper_state *st, void *ud)
+{
+    (void)ctx;
+    (void)st;
+    return !want_abort(ud);
+}
+
+static bool on_abort(void *ud) { return want_abort(ud); }
+
+void speech_segs_free(speech_seg *v, size_t n)
+{
+    for (size_t i = 0; i < n; i++) free(v[i].text);
+    free(v);
+}
+
+static int finish(run_state *rs, int rc, speech_seg **segs, size_t *n_segs)
+{
+    free(rs->kp);
+    free(rs->ko);
+    if (rc == SPEECH_OK) {
+        *segs = rs->v;
+        *n_segs = rs->n;
+    } else {
+        speech_segs_free(rs->v, rs->n);
+    }
+    return rc;
+}
+
+static int run(speech_model *m, const float *pcm, int64_t n, const char *lang, const char *vad,
+               int threads, const speech_cb *cb, speech_seg **segs, size_t *n_segs,
+               char *lang_out, size_t lang_cap, char *err, size_t err_cap, int draft)
+{
+    *segs = NULL;
+    *n_segs = 0;
+    if (lang_out && lang_cap) lang_out[0] = 0;
+    if (err && err_cap) err[0] = 0;
+    if (!m || (n > 0 && !pcm) || n < 0) {
+        snprintf(err, err_cap, "nothing to transcribe");
+        return SPEECH_FAILED;
+    }
+    if (n > INT_MAX) {
+        snprintf(err, err_cap, "the note is too long to transcribe in one piece");
+        return SPEECH_FAILED;
+    }
+    int autolang = !lang || !lang[0] || !strcmp(lang, "auto");
+    if (!autolang && speech_lang_find(lang) < 0) {
+        snprintf(err, err_cap, "unknown language \"%s\"", lang);
+        return SPEECH_FAILED;
+    }
+    if (vad) {
+        FILE *f = tc_fopen(vad, "rb");
+        if (!f) {
+            snprintf(err, err_cap, "the speech detector file is missing: %s", vad);
+            return SPEECH_FAILED;
+        }
+        fclose(f);
+    }
+
+    run_state rs;
+    memset(&rs, 0, sizeof rs);
+    rs.cb = cb;
+    rs.len_ms = n * 1000 / SPEECH_RATE;
+    quiet();
+
+    /* only the speech goes to whisper */
+    const float *audio = pcm;
+    float *speech = NULL;
+    int64_t n_audio = n;
+    if (vad && n > 0) {
+        span *v;
+        size_t nv;
+        int rc = find_speech(m, vad, pcm, n, &rs, &v, &nv, err, err_cap);
+        if (rc != SPEECH_OK) return finish(&rs, rc, segs, n_segs);
+        speech = nv ? gather(pcm, n, v, nv, &rs, &n_audio) : NULL;
+        free(v);
+        if (nv && !speech) {
+            snprintf(err, err_cap, "out of memory");
+            return finish(&rs, SPEECH_FAILED, segs, n_segs);
+        }
+        if (!nv) {                                 /* nothing was said */
+            report(&rs, 100);
+            if (!autolang) snprintf(lang_out, lang_cap, "%s", lang);
+            return finish(&rs, SPEECH_OK, segs, n_segs);
+        }
+        audio = speech;
+    }
+
+    struct whisper_full_params p = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
+    p.n_threads = threads > 0 ? threads : speech_threads();
+    p.translate = false;
+    p.print_special = p.print_progress = p.print_realtime = p.print_timestamps = false;
+    p.language = autolang ? "auto" : lang;
+    p.detect_language = false;
+    p.suppress_nst = true;               /* no "(music)"-like tokens in the first place */
+    p.new_segment_callback = on_segment;
+    p.new_segment_callback_user_data = &rs;
+    p.progress_callback = on_progress;
+    p.progress_callback_user_data = &rs;
+    p.encoder_begin_callback = on_encoder_begin;
+    p.encoder_begin_callback_user_data = &rs;
+    p.abort_callback = on_abort;
+    p.abort_callback_user_data = &rs;
+    p.vad = false;                       /* done above */
+    if (draft) {
+        /* a short piece: the encoder looks at the piece (50 frames a second and
+         * a margin) instead of a full 30 s window, no fallback passes, and no
+         * text carried over from an earlier piece */
+        int64_t ctx = n_audio * 50 / SPEECH_RATE + 64;
+        p.audio_ctx = ctx < 1500 ? (int)ctx : 0;
+        p.temperature_inc = 0.0f;
+        p.no_context = true;
+    }
+
+    int rc = n_audio > 0 && !want_abort(&rs) ? whisper_full(m->ctx, p, audio, (int)n_audio) : 0;
+    free(speech);
+    if (want_abort(&rs)) return finish(&rs, SPEECH_CANCELLED, segs, n_segs);
+    if (rc != 0 || rs.oom) {
+        if (rs.oom) snprintf(err, err_cap, "out of memory");
+        else snprintf(err, err_cap, "transcription failed%s%s", last_error[0] ? ": " : "", last_error);
+        return finish(&rs, SPEECH_FAILED, segs, n_segs);
+    }
+    /* segments the callback did not report (none, normally) */
+    int total = n_audio > 0 ? whisper_full_n_segments(m->ctx) : 0;
+    for (; rs.seen < total && !rs.oom; rs.seen++) take(&rs, m->ctx, NULL, rs.seen);
+    if (rs.oom) {
+        snprintf(err, err_cap, "out of memory");
+        return finish(&rs, SPEECH_FAILED, segs, n_segs);
+    }
+    report(&rs, 100);
+    if (lang_out && lang_cap) {
+        const char *used = !autolang ? lang : rs.n ? whisper_lang_str(whisper_full_lang_id(m->ctx)) : "";
+        snprintf(lang_out, lang_cap, "%s", used ? used : "");
+    }
+    return finish(&rs, SPEECH_OK, segs, n_segs);
+}
+
+int speech_run(speech_model *m, const float *pcm, int64_t n, const char *lang, const char *vad,
+               int threads, const speech_cb *cb, speech_seg **segs, size_t *n_segs,
+               char *lang_out, size_t lang_cap, char *err, size_t err_cap)
+{
+    return run(m, pcm, n, lang, vad, threads, cb, segs, n_segs, lang_out, lang_cap, err, err_cap, 0);
+}
+
+int speech_run_draft(speech_model *m, const float *pcm, int64_t n, const char *lang, const char *vad,
+                     int threads, const speech_cb *cb, speech_seg **segs, size_t *n_segs,
+                     char *lang_out, size_t lang_cap, char *err, size_t err_cap)
+{
+    return run(m, pcm, n, lang, vad, threads, cb, segs, n_segs, lang_out, lang_cap, err, err_cap, 1);
+}

@@ -1,0 +1,1222 @@
+#include "ui.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "gfx.h"
+#include "utf8.h"
+
+#define PI_F 3.14159265358979f
+#define TIP_DELAY 600
+
+void ui_init(ui *u, SDL_Renderer *r, fonts *f, int style)
+{
+    memset(u, 0, sizeof *u);
+    u->r = r;
+    u->f = f;
+    u->s = 1;
+    ui_set_style(u, style);
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+}
+
+void ui_free(ui *u)
+{
+    free(u->hits);
+    free(u->trace);
+    u->hits = NULL;
+    u->trace = NULL;
+}
+
+void ui_set_style(ui *u, int style)
+{
+    u->t = theme_get(style);
+    u->k = u->t->k;
+}
+
+void ui_begin(ui *u, float s, float w, float h, uint64_t now_ms)
+{
+    u->s = s > 0 ? s : 1;
+    u->w = w;
+    u->h = h;
+    u->now = now_ms;
+    u->n_hits = 0;
+    u->n_clip = 0;
+    u->trace_len = 0;
+    if (u->trace) u->trace[0] = 0;
+    SDL_SetRenderScale(u->r, 1, 1);
+    SDL_SetRenderClipRect(u->r, NULL);
+    SDL_SetRenderDrawBlendMode(u->r, SDL_BLENDMODE_BLEND);
+}
+
+/* ---- colours ---- */
+
+uint32_t ui_mix(uint32_t a, uint32_t b, float t)
+{
+    if (t <= 0) return a;
+    if (t >= 1) return b;
+    uint32_t out = 0;
+    for (int sh = 0; sh <= 16; sh += 8) {
+        float ca = (float)((a >> sh) & 255), cb = (float)((b >> sh) & 255);
+        out |= (uint32_t)lroundf(ca + (cb - ca) * t) << sh;
+    }
+    return out;
+}
+
+uint32_t ui_bright(uint32_t c, float f)
+{
+    uint32_t out = 0;
+    for (int sh = 0; sh <= 16; sh += 8) {
+        float v = ((c >> sh) & 255) * f;
+        out |= (uint32_t)(v > 255 ? 255 : lroundf(v)) << sh;
+    }
+    return out;
+}
+
+/* ---- device pixels ---- */
+
+float ui_px(const ui *u, float v) { return v * u->s; }
+static float sn(const ui *u, float v) { return roundf(v * u->s); }
+static float bw(const ui *u) { float b = roundf(u->s); return b < 1 ? 1 : b; }
+
+typedef struct { float x, y, w, h; } drect;
+
+static drect dev(const ui *u, float x, float y, float w, float h)
+{
+    float x0 = sn(u, x), y0 = sn(u, y), x1 = sn(u, x + w), y1 = sn(u, y + h);
+    return (drect){ x0, y0, x1 - x0, y1 - y0 };
+}
+
+/* ---- primitives ---- */
+
+void ui_rect_a(ui *u, float x, float y, float w, float h, uint32_t rgb, float a)
+{
+    if (w <= 0 || h <= 0) return;
+    drect d = dev(u, x, y, w, h);
+    gpaint p = gp_solid(rgb, a);
+    g_fill_rrect(u->r, d.x, d.y, d.w, d.h, 0, &p);
+}
+
+void ui_rect(ui *u, float x, float y, float w, float h, uint32_t rgb) { ui_rect_a(u, x, y, w, h, rgb, 1); }
+
+void ui_rrect_a(ui *u, float x, float y, float w, float h, float r, uint32_t rgb, float a)
+{
+    if (w <= 0 || h <= 0) return;
+    drect d = dev(u, x, y, w, h);
+    gpaint p = gp_solid(rgb, a);
+    g_fill_rrect(u->r, d.x, d.y, d.w, d.h, r * u->s, &p);
+}
+
+void ui_rrect(ui *u, float x, float y, float w, float h, float r, uint32_t rgb) { ui_rrect_a(u, x, y, w, h, r, rgb, 1); }
+
+void ui_rrect_v(ui *u, float x, float y, float w, float h, float r, uint32_t top, uint32_t bot)
+{
+    if (w <= 0 || h <= 0) return;
+    drect d = dev(u, x, y, w, h);
+    gpaint p = top == bot ? gp_solid(top, 1) : gp_vert(d.y, top, 1, d.y + d.h, bot, 1);
+    g_fill_rrect(u->r, d.x, d.y, d.w, d.h, r * u->s, &p);
+}
+
+void ui_box(ui *u, float x, float y, float w, float h, float r, uint32_t face, uint32_t edge)
+{
+    if (w <= 0 || h <= 0) return;
+    drect d = dev(u, x, y, w, h);
+    float b = bw(u), rr = r * u->s;
+    gpaint pe = gp_solid(edge, 1), pf = gp_solid(face, 1);
+    g_fill_rrect(u->r, d.x, d.y, d.w, d.h, rr, &pe);
+    g_fill_rrect(u->r, d.x + b, d.y + b, d.w - 2 * b, d.h - 2 * b, rr > b ? rr - b : 0, &pf);
+}
+
+void ui_frame(ui *u, float x, float y, float w, float h, float r, uint32_t edge)
+{
+    if (w <= 0 || h <= 0) return;
+    drect d = dev(u, x, y, w, h);
+    float b = bw(u), rr = r * u->s;
+    if (rr <= 0.01f) {
+        gpaint p = gp_solid(edge, 1);
+        g_fill_rrect(u->r, d.x, d.y, d.w, b, 0, &p);
+        g_fill_rrect(u->r, d.x, d.y + d.h - b, d.w, b, 0, &p);
+        g_fill_rrect(u->r, d.x, d.y + b, b, d.h - 2 * b, 0, &p);
+        g_fill_rrect(u->r, d.x + d.w - b, d.y + b, b, d.h - 2 * b, 0, &p);
+        return;
+    }
+    gpt pts[4 * (GFX_ARC_MAX + 1)];
+    int n = g_rrect_path(d.x + b / 2, d.y + b / 2, d.w - b, d.h - b, rr - b / 2, pts);
+    gpaint p = gp_solid(edge, 1);
+    g_stroke(u->r, pts, n, 1, b, &p, 0);
+}
+
+void ui_shadow(ui *u, float x, float y, float w, float h, float r, const ui_shade *sh)
+{
+    if (!sh || sh->a <= 0) return;
+    drect d = dev(u, x, y + sh->dy, w, h);
+    g_shadow(u->r, d.x, d.y, d.w, d.h, r * u->s, sh->blur * u->s, sh->rgb, sh->a);
+}
+
+void ui_inset(ui *u, float x, float y, float w, float h, float r, const ui_shade *sh)
+{
+    if (!sh || sh->a <= 0) return;
+    ui_clip(u, x, y, w, h);
+    drect d = dev(u, x, y, w, h);
+    g_inset(u->r, d.x, d.y, d.w, d.h, r * u->s, sh->dy * u->s, sh->blur * u->s, sh->rgb, sh->a);
+    ui_unclip(u);
+}
+
+void ui_line_a(ui *u, float x0, float y0, float x1, float y1, float w, uint32_t rgb, float a)
+{
+    gpaint p = gp_solid(rgb, a);
+    float s = u->s;
+    /* axis-aligned lines: crisp rectangles */
+    if (x0 == x1 || y0 == y1) {
+        float lw = roundf(w * s);
+        if (lw < 1) lw = 1;
+        if (x0 == x1) {
+            float cx = roundf(x0 * s - lw / 2), ya = sn(u, y0 < y1 ? y0 : y1), yb = sn(u, y0 < y1 ? y1 : y0);
+            g_fill_rrect(u->r, cx, ya, lw, yb - ya, 0, &p);
+        } else {
+            float cy = roundf(y0 * s - lw / 2), xa = sn(u, x0 < x1 ? x0 : x1), xb = sn(u, x0 < x1 ? x1 : x0);
+            g_fill_rrect(u->r, xa, cy, xb - xa, lw, 0, &p);
+        }
+        return;
+    }
+    g_line(u->r, x0 * s, y0 * s, x1 * s, y1 * s, w * s, &p, 0);
+}
+
+void ui_line(ui *u, float x0, float y0, float x1, float y1, float w, uint32_t rgb)
+{
+    ui_line_a(u, x0, y0, x1, y1, w, rgb, 1);
+}
+
+void ui_circle_a(ui *u, float cx, float cy, float r, uint32_t rgb, float a)
+{
+    gpaint p = gp_solid(rgb, a);
+    g_fill_circle(u->r, cx * u->s, cy * u->s, r * u->s, &p);
+}
+
+void ui_circle(ui *u, float cx, float cy, float r, uint32_t rgb) { ui_circle_a(u, cx, cy, r, rgb, 1); }
+
+void ui_ring(ui *u, float cx, float cy, float r, float w, uint32_t rgb)
+{
+    gpt pts[400];
+    int n = g_arc_path(cx * u->s, cy * u->s, r * u->s, 0, 2 * PI_F, pts, 400);
+    gpaint p = gp_solid(rgb, 1);
+    g_stroke(u->r, pts, n - 1, 1, w * u->s, &p, 0);
+}
+
+void ui_hatch(ui *u, float x, float y, float w, float h)
+{
+    if (w <= 0 || h <= 0) return;
+    ui_clip(u, x, y, w, h);
+    drect d = dev(u, x, y, w, h);
+    float s = u->s, period = 12 * 1.41421356f * s, band = 6 * 1.41421356f * s;
+    gpaint p = gp_solid(u->t->hatch, u->t->hatch_a);
+    /* stripes where x + y falls in [k period, k period + band) */
+    float lo = d.x + d.y, hi = d.x + d.w + d.y + d.h;
+    for (float k = floorf(lo / period) * period; k < hi; k += period) {
+        float a = k, b = k + band;
+        gpt q[4] = { { a - d.y, d.y }, { b - d.y, d.y }, { b - (d.y + d.h), d.y + d.h }, { a - (d.y + d.h), d.y + d.h } };
+        g_fill_path(u->r, q, 4, &p, 1);
+    }
+    ui_unclip(u);
+}
+
+void ui_clip(ui *u, float x, float y, float w, float h)
+{
+    drect d = dev(u, x, y, w, h);
+    SDL_Rect r = { (int)d.x, (int)d.y, (int)d.w, (int)d.h };
+    if (r.w < 0) r.w = 0;
+    if (r.h < 0) r.h = 0;
+    if (u->n_clip > 0) {
+        SDL_Rect out;
+        if (!SDL_GetRectIntersection(&u->clip[u->n_clip - 1], &r, &out)) out = (SDL_Rect){ r.x, r.y, 0, 0 };
+        r = out;
+    }
+    if (u->n_clip < 8) u->clip[u->n_clip++] = r;
+    SDL_SetRenderClipRect(u->r, &r);
+}
+
+void ui_unclip(ui *u)
+{
+    if (u->n_clip > 0) u->n_clip--;
+    SDL_SetRenderClipRect(u->r, u->n_clip ? &u->clip[u->n_clip - 1] : NULL);
+}
+
+/* ---- text ---- */
+
+ui_font ui_f(int role, float px) { return (ui_font){ (uint8_t)role, 0, px, 0 }; }
+ui_font ui_body(const ui *u) { return (ui_font){ T_SANS, 0, u->t->base_px, 0 }; }
+
+ui_font ui_label_font(const ui *u)
+{
+    return (ui_font){ (uint8_t)(u->t->lb_semi ? T_SEMI : T_SANS), 1, 10, u->t->lb_ls };
+}
+
+static int face_of(const ui *u, ui_font f)
+{
+    return f.role == T_MONO ? u->t->mono : f.role == T_SEMI ? u->t->semi : u->t->sans;
+}
+
+static void trace(ui *u, const char *s, int n)
+{
+    if (!u->trace_on || n <= 0) return;
+    size_t need = u->trace_len + (size_t)n + 2;
+    if (need > u->trace_cap) {
+        size_t cap = u->trace_cap ? u->trace_cap : 4096;
+        while (cap < need) cap *= 2;
+        char *t = realloc(u->trace, cap);
+        if (!t) return;
+        u->trace = t;
+        u->trace_cap = cap;
+    }
+    memcpy(u->trace + u->trace_len, s, (size_t)n);
+    u->trace_len += (size_t)n;
+    u->trace[u->trace_len++] = '\n';
+    u->trace[u->trace_len] = 0;
+}
+
+/* ASCII uppercase into buf (other characters unchanged). */
+static const char *upper(const char *s, int *n, char *buf, int cap)
+{
+    if (*n < 0) *n = (int)strlen(s);
+    if (*n >= cap) *n = cap - 1;
+    for (int i = 0; i < *n; i++) buf[i] = (s[i] >= 'a' && s[i] <= 'z') ? (char)(s[i] - 32) : s[i];
+    buf[*n] = 0;
+    return buf;
+}
+
+float ui_strn_w(ui *u, ui_font f, const char *s, int n)
+{
+    char buf[512];
+    if (!s) return 0;
+    if (f.upper) s = upper(s, &n, buf, sizeof buf);
+    float px = f.px * u->s;
+    return fonts_width(u->f, face_of(u, f), px, f.ls * px, s, n) / u->s;
+}
+
+float ui_str_w(ui *u, ui_font f, const char *s) { return ui_strn_w(u, f, s, -1); }
+
+float ui_ascent(ui *u, ui_font f)
+{
+    float a, d;
+    fonts_metrics(u->f, face_of(u, f), f.px * u->s, &a, &d);
+    return a / u->s;
+}
+
+float ui_strn(ui *u, ui_font f, float x, float cy, const char *s, int n, uint32_t rgb)
+{
+    char buf[512];
+    if (!s) return 0;
+    if (n < 0) n = (int)strlen(s);
+    if (f.upper) s = upper(s, &n, buf, sizeof buf);
+    trace(u, s, n);
+    int face = face_of(u, f);
+    float px = f.px * u->s, a, d;
+    fonts_metrics(u->f, face, px, &a, &d);
+    float base = cy * u->s + (a - d) / 2;
+    return fonts_draw(u->f, face, px, f.ls * px, x * u->s, base, s, n, g_col(rgb, 1)) / u->s;
+}
+
+float ui_str(ui *u, ui_font f, float x, float cy, const char *s, uint32_t rgb)
+{
+    return ui_strn(u, f, x, cy, s, -1, rgb);
+}
+
+void ui_str_r(ui *u, ui_font f, float right, float cy, const char *s, uint32_t rgb)
+{
+    ui_str(u, f, right - ui_str_w(u, f, s), cy, s, rgb);
+}
+
+void ui_str_c(ui *u, ui_font f, float cx, float cy, const char *s, uint32_t rgb)
+{
+    ui_str(u, f, cx - ui_str_w(u, f, s) / 2, cy, s, rgb);
+}
+
+float ui_str_fit(ui *u, ui_font f, float x, float cy, float maxw, const char *s, uint32_t rgb)
+{
+    if (!s) return 0;
+    int n = (int)strlen(s);
+    float w = ui_strn_w(u, f, s, n);
+    if (w <= maxw) return ui_strn(u, f, x, cy, s, n, rgb);
+    const char *ell = "\xE2\x80\xA6";
+    float ew = ui_str_w(u, f, ell);
+    /* longest prefix that fits with the ellipsis (advances summed, kerning left out) */
+    int lo = 0;
+    float acc = 0;
+    while (lo < n) {
+        int nx = utf8_next(s, n, lo);
+        acc += ui_strn_w(u, f, s + lo, nx - lo);
+        if (acc + ew > maxw) break;
+        lo = nx;
+    }
+    while (lo > 0 && s[lo - 1] == ' ') lo--;
+    float dw = ui_strn(u, f, x, cy, s, lo, rgb);
+    return dw + ui_str(u, f, x + dw, cy, ell, rgb);
+}
+
+int ui_wrap(ui *u, ui_font f, const char *s, float maxw, ui_span *lines, int max)
+{
+    int count = 0, n = s ? (int)strlen(s) : 0, i = 0;
+    while (i < n) {
+        int start = i, last_space = -1, j = i;
+        while (j < n && s[j] != '\n') {
+            int nx = utf8_next(s, n, j);
+            if (ui_strn_w(u, f, s + start, nx - start) > maxw && j > start) break;
+            if (s[j] == ' ') last_space = j;
+            j = nx;
+        }
+        int end = j, next = j;
+        if (j < n && s[j] == '\n') next = j + 1;
+        else if (j < n) {
+            if (last_space > start) {
+                end = last_space;
+                next = last_space + 1;
+            }
+        }
+        if (count < max) lines[count] = (ui_span){ start, end - start };
+        count++;
+        i = next;
+        if (j >= n) break;
+    }
+    return count;
+}
+
+int ui_str_hit(ui *u, ui_font f, const char *s, int n, float dx)
+{
+    float px = f.px * u->s;
+    return fonts_hit(u->f, face_of(u, f), px, f.ls * px, s, n, dx * u->s);
+}
+
+float ui_label(ui *u, float x, float cy, const char *s, uint32_t rgb) { return ui_str(u, ui_label_font(u), x, cy, s, rgb); }
+float ui_label_w(ui *u, const char *s) { return ui_str_w(u, ui_label_font(u), s); }
+
+/* ---- hits ---- */
+
+ui_hitbox *ui_hit(ui *u, float x, float y, float w, float h, int id, int arg)
+{
+    static ui_hitbox dummy;
+    if (u->n_hits == u->cap_hits) {
+        int cap = u->cap_hits ? u->cap_hits * 2 : 256;
+        ui_hitbox *nh = realloc(u->hits, (size_t)cap * sizeof *nh);
+        if (!nh) return &dummy;
+        u->hits = nh;
+        u->cap_hits = cap;
+    }
+    ui_hitbox *b = &u->hits[u->n_hits++];
+    *b = (ui_hitbox){ x, y, w, h, id, arg, UI_HIT_CLICK, 0, 0, NULL };
+    return b;
+}
+
+void ui_tip(ui *u, const char *tip)
+{
+    if (u->n_hits) u->hits[u->n_hits - 1].tip = tip;
+}
+
+const ui_hitbox *ui_hit_at(const ui *u, float x, float y)
+{
+    for (int i = u->n_hits - 1; i >= 0; i--) {
+        const ui_hitbox *b = &u->hits[i];
+        if (x >= b->x && x < b->x + b->w && y >= b->y && y < b->y + b->h) return b;
+    }
+    return NULL;
+}
+
+static int in_menu(const ui *u, float x, float y)
+{
+    const ui_menu *m = &u->menu;
+    return m->open && m->w > 0 && x >= m->x && x < m->x + m->w && y >= m->y && y < m->y + m->h;
+}
+
+int ui_hover(const ui *u, float x, float y, float w, float h)
+{
+    if (!u->mouse_in || in_menu(u, u->mx, u->my)) return 0;
+    return u->mx >= x && u->mx < x + w && u->my >= y && u->my < y + h;
+}
+
+/* ---- widgets ---- */
+
+float ui_panel(ui *u, float x, float y, float w, float h, const char *title, const char *meta)
+{
+    const ui_theme *t = u->t;
+    ui_shadow(u, x, y, w, h, t->r_panel, &t->pn_shadow);
+    ui_box(u, x, y, w, h, t->r_panel, t->pn_top, UK(u, K_EDGE));
+    if (t->pn_top != t->pn_bot) ui_rrect_v(u, x + 1, y + 1, w - 2, h - 2, t->r_panel - 1, t->pn_top, t->pn_bot);
+    if (t->pn_hi > 0) ui_line_a(u, x + t->r_panel, y + 1.5f, x + w - t->r_panel, y + 1.5f, 1, 0xFFFFFF, t->pn_hi);
+    if (!title) return y + 1;
+    float sh = UI_STRIP;
+    if (t->strip == STRIP_FILL) {
+        ui_clip(u, x + 1, y + 1, w - 2, sh - 1);
+        ui_rrect(u, x + 1, y + 1, w - 2, sh + 4, t->r_panel - 1, t->strip_a);
+        ui_unclip(u);
+        ui_rect(u, x + 1, y + sh, w - 2, 1, UK(u, K_EDGE));
+    } else if (t->strip == STRIP_GRADIENT) {
+        drect d = dev(u, x + 1, y + 1, w - 2, sh - 1);
+        gpaint p = gp_solid(0, 1);
+        p.kind = GP_LINEAR;
+        p.x0 = d.x;
+        p.x1 = d.x + d.w;
+        p.y0 = p.y1 = d.y;
+        p.n = 2;
+        p.off[1] = 1;
+        p.c[0] = g_col(t->strip_a, 1);
+        p.c[1] = g_col(t->strip_b, 1);
+        g_fill_rrect(u->r, d.x, d.y, d.w, d.h, 0, &p);
+        ui_rect(u, x + 1, y + sh, w - 2, 1, UK(u, K_EDGE));
+    } else {
+        ui_rect(u, x + 1, y + sh, w - 2, 1, UK(u, K_EDGE));
+        if (t->strip_line > 0) ui_rect_a(u, x + 1, y + sh + 1, w - 2, 1, 0xFFFFFF, t->strip_line);
+    }
+    ui_font tf = { (uint8_t)(t->strip_semi ? T_SEMI : T_SANS), 1, t->strip_px, t->strip_ls };
+    float cy = y + sh / 2 + 0.5f, tx = x + 10;
+    float tw = ui_str(u, tf, tx, cy, title, t->strip_text);
+    if (meta && *meta) {
+        ui_font mf = ui_f(T_MONO, 11);
+        float mw = ui_str_w(u, mf, meta), mx = x + w - 10 - mw;
+        if (mx < tx + tw + 10) {            /* too long: shortened with an ellipsis */
+            mx = tx + tw + 10;
+            ui_str_fit(u, mf, mx, cy, x + w - 10 - mx, meta, UK(u, K_DIM));
+        } else {
+            ui_str(u, mf, mx, cy, meta, UK(u, K_DIM));
+        }
+    }
+    return y + sh + 1;
+}
+
+uint32_t ui_key_edge(const ui *u);
+
+static uint32_t key_face(const ui *u, int kind)
+{
+    switch (kind) {
+    case KEY_GO: return UK(u, K_ACCENT);
+    case KEY_REC: return UK(u, K_RECBG);
+    case KEY_RECREADY: return UK(u, K_RECREADY);
+    case KEY_ON: return UK(u, K_ACCENT);
+    default: return UK(u, K_KEY);
+    }
+}
+
+static uint32_t key_text(const ui *u, int kind)
+{
+    switch (kind) {
+    case KEY_GO:
+    case KEY_ON: return UK(u, K_ONACCENT);
+    case KEY_REC: return 0xFFFFFF;
+    default: return UK(u, K_TEXT);
+    }
+}
+
+void ui_key_face(ui *u, float x, float y, float w, float h, int kind, int hover)
+{
+    const ui_theme *t = u->t;
+    uint32_t face = key_face(u, kind);
+    if (hover) face = ui_bright(face, t->id == STYLE_LIGHT || t->id == STYLE_L400 ? 1.04f : 1.12f);
+    ui_shadow(u, x, y, w, h, t->r_key, &t->key_shadow);
+    ui_box(u, x, y, w, h, t->r_key, face, ui_key_edge(u));
+    if (t->bev_hi > 0) ui_line_a(u, x + t->r_key, y + 1.5f, x + w - t->r_key, y + 1.5f, 1, 0xFFFFFF, t->bev_hi);
+    if (t->bev_lo > 0)
+        ui_rect_a(u, x + 1 + t->r_key * 0.5f, y + h - 1 - t->bev_lo_w, w - 2 - t->r_key, t->bev_lo_w,
+                  t->bev_lo_rgb, t->bev_lo);
+}
+
+static ui_font key_font(const ui *u)
+{
+    return (ui_font){ T_SEMI, (uint8_t)u->t->key_upper, u->t->base_px, u->t->key_ls };
+}
+
+float ui_key_w(ui *u, const char *label) { return ui_str_w(u, key_font(u), label) + 28; }
+
+float ui_key(ui *u, float x, float y, float w, float h, const char *label, int kind, int dim, int id, int arg)
+{
+    if (w <= 0) w = ui_key_w(u, label);
+    int hover = !dim && ui_hover(u, x, y, w, h);
+    ui_key_face(u, x, y, w, h, kind, hover);
+    uint32_t tc = key_text(u, kind);
+    if (dim) tc = ui_mix(tc, key_face(u, kind), 0.6f);
+    ui_font f = key_font(u);
+    ui_clip(u, x + 2, y, w - 4, h);
+    ui_str_c(u, f, x + w / 2, y + h / 2, label, tc);
+    ui_unclip(u);
+    if (id) ui_hit(u, x, y, w, h, id, arg);
+    return w;
+}
+
+static ui_font seg_font(const ui *u)
+{
+    return (ui_font){ T_SEMI, (uint8_t)u->t->sg_upper, 11, u->t->sg_ls };
+}
+
+float ui_seg_w(ui *u, const char *const *labels, int n, float pad)
+{
+    float w = 2 * u->t->sg_pad + (n - 1);
+    for (int i = 0; i < n; i++) w += ui_str_w(u, seg_font(u), labels[i]) + 2 * pad;
+    return w;
+}
+
+uint32_t ui_key_edge(const ui *u)
+{
+    return u->band && u->t->tb_dark ? u->t->tb_edge : UK(u, K_EDGE);
+}
+
+/* A segmented control is one framed shape cut into cells by hairlines: only
+ * its outer corners are round. Everything is laid out in whole device pixels,
+ * so the frame and the dividers are the same width at any display scale. */
+void ui_seg_frame(ui *u, float x, float y, float w, float h, ui_segbox *g)
+{
+    const ui_theme *t = u->t;
+    drect d = dev(u, x, y, w, h);
+    float b = bw(u) * t->sg_pad;
+    gpaint pe = gp_solid(ui_key_edge(u), 1);
+    g_fill_rrect(u->r, d.x, d.y, d.w, d.h, t->r_sg * u->s, &pe);
+    g->x = (d.x + b) / u->s;
+    g->y = (d.y + b) / u->s;
+    g->w = (d.w - 2 * b) / u->s;
+    g->h = (d.h - 2 * b) / u->s;
+}
+
+/* Cell i of n: widths in proportion to weight[] (NULL: equal). */
+void ui_seg_cell(const ui *u, const ui_segbox *g, const float *weight, int n, int i, float *cx, float *cw)
+{
+    float gap = bw(u), x0 = roundf(g->x * u->s), wd = roundf(g->w * u->s) - (float)(n - 1) * gap;
+    float sum = 0, before = 0;
+    for (int j = 0; j < n; j++) {
+        float wj = weight ? weight[j] : 1;
+        if (j < i) before += wj;
+        sum += wj;
+    }
+    float wi = weight ? weight[i] : 1;
+    float a = x0 + roundf(wd * before / sum) + (float)i * gap;
+    float b = i == n - 1 ? x0 + wd + (float)(n - 1) * gap : x0 + roundf(wd * (before + wi) / sum) + (float)i * gap;
+    *cx = a / u->s;
+    *cw = (b - a) / u->s;
+}
+
+void ui_seg_face(ui *u, const ui_segbox *g, float cx, float cw, uint32_t face)
+{
+    const ui_theme *t = u->t;
+    ui_clip(u, cx, g->y, cw, g->h);
+    ui_rrect(u, g->x, g->y, g->w, g->h, t->r_sgb, face);
+    ui_unclip(u);
+    if (t->sg_hi > 0) ui_rect_a(u, cx, g->y, cw, 1, 0xFFFFFF, t->sg_hi);
+    if (t->sg_lo > 0) ui_rect_a(u, cx, g->y + g->h - 1, cw, 1, 0x000000, t->sg_lo);
+}
+
+void ui_seg(ui *u, float x, float y, float w, float h, const char *const *labels, int n, int sel, int dim, int id)
+{
+    ui_segbox g;
+    ui_seg_frame(u, x, y, w, h, &g);
+    if (n <= 0) return;
+    ui_font f = seg_font(u);
+    for (int i = 0; i < n; i++) {
+        float bx, bw_;
+        ui_seg_cell(u, &g, NULL, n, i, &bx, &bw_);
+        int on = i == sel, dm = (dim >> i) & 1;
+        uint32_t face = on ? UK(u, K_ACCENT) : UK(u, K_KEY), tc = on ? UK(u, K_ONACCENT) : UK(u, K_KEYTEXT);
+        if (!on && !dm && ui_hover(u, bx, g.y, bw_, g.h)) face = ui_bright(face, 1.1f);
+        ui_seg_face(u, &g, bx, bw_, face);
+        if (dm) tc = ui_mix(tc, face, 0.55f);
+        ui_clip(u, bx, g.y, bw_, g.h);
+        ui_str_c(u, f, bx + bw_ / 2, g.y + g.h / 2, labels[i], tc);
+        ui_unclip(u);
+        if (id) ui_hit(u, bx, g.y, bw_, g.h, id, i);
+    }
+}
+
+void ui_led(ui *u, float x, float cy, int on, uint32_t on_rgb, int round)
+{
+    float y = cy - 4.5f;
+    uint32_t c = on ? on_rgb : UK(u, K_LEDOFF);
+    if (round || u->t->led_round) {
+        if (u->t->led_round) ui_circle(u, x + 4.5f, y + 4.5f, 5.5f, u->t->tb_edge);
+        ui_circle(u, x + 4.5f, y + 4.5f, 4.5f, c);
+        if (u->t->led_round) ui_line_a(u, x + 2.5f, y + 1.2f, x + 6.5f, y + 1.2f, 0.8f, 0xFFFFFF, 0.35f);
+    } else {
+        ui_rrect(u, x, y, 9, 9, 2, c);
+    }
+}
+
+float ui_toggle(ui *u, float x, float cy, const char *label, const char *note, int on, int dim, int id, int arg)
+{
+    ui_font b = ui_body(u);
+    float w = 9 + 8 + ui_str_w(u, b, label);
+    ui_led(u, x, cy, on, UK(u, K_ACCENT), 0);
+    uint32_t tc = dim ? UK(u, K_DIM) : UK(u, K_TEXT);
+    ui_str(u, b, x + 17, cy, label, tc);
+    if (note && *note) w += 6 + ui_str(u, b, x + w + 6, cy, note, UK(u, K_DIM));
+    if (id) ui_hit(u, x, cy - 11, w, 22, id, arg);
+    return w;
+}
+
+void ui_well(ui *u, float x, float y, float w, float h, float r, int hover)
+{
+    ui_box(u, x, y, w, h, r, hover ? UK(u, K_WELLHOVER) : UK(u, K_WELL), UK(u, K_EDGE));
+    ui_inset(u, x + 1, y + 1, w - 2, h - 2, r - 1, &u->t->well_inset);
+}
+
+void ui_dd(ui *u, float x, float y, float w, float h, const char *label, const char *value, int id, int arg)
+{
+    int open = u->menu.open && u->menu.id == id && u->menu.arg == arg;
+    ui_well(u, x, y, w, h, u->t->r_field, open || (id && ui_hover(u, x, y, w, h)));
+    ui_font b = ui_body(u);
+    float cy = y + h / 2, tx = x + 8;
+    ui_clip(u, x + 1, y, w - 22, h);
+    if (label && *label) tx += ui_str(u, b, tx, cy, label, UK(u, K_DIM)) + 7;
+    ui_str_fit(u, b, tx, cy, x + w - 24 - tx, value, UK(u, K_TEXT));
+    ui_unclip(u);
+    ui_icon(u, ICON_CHEVRON, x + w - 12, cy, UK(u, K_DIM));
+    if (id) ui_hit(u, x, y, w, h, id, arg);
+}
+
+float ui_hb(ui *u, float right, float cy, const char *label, uint32_t rgb, int id, int arg)
+{
+    ui_font f = { T_SEMI, 0, 10, 0.04f };
+    float w = ui_str_w(u, f, label) + 12, x = right - w;
+    if (id && ui_hover(u, x, cy - 9, w, 18)) ui_rrect(u, x, cy - 9, w, 18, u->t->r_hb, UK(u, K_KEY));
+    ui_str(u, f, x + 6, cy, label, rgb);
+    if (id) ui_hit(u, x, cy - 9, w, 18, id, arg);
+    return w;
+}
+
+/* knob geometry: a 44 x 44 drawing scaled to device pixels */
+typedef struct { float ox, oy, s; } kmap;
+static float KX(kmap m, float v) { return m.ox + v * m.s; }
+static float KY(kmap m, float v) { return m.oy + v * m.s; }
+
+static void k_arc(ui *u, kmap m, float r, float f0, float f1, float w, uint32_t rgb, int round)
+{
+    if (f1 <= f0) return;
+    float a0 = 0.75f * PI_F + f0 * 1.5f * PI_F, a1 = 0.75f * PI_F + f1 * 1.5f * PI_F;
+    gpt p[256];
+    int n = g_arc_path(KX(m, 22), KY(m, 22), r * m.s, a0, a1, p, 256);
+    gpaint pa = gp_solid(rgb, 1);
+    g_stroke(u->r, p, n, 0, w * m.s, &pa, round);
+}
+
+static void k_arc_dash(ui *u, kmap m, float r, float w, uint32_t rgb, float dash, float gap)
+{
+    /* dash and gap in pathLength units (the whole arc is 100) */
+    float len = 1.5f * PI_F * r * m.s;
+    gpt p[256];
+    int n = g_arc_path(KX(m, 22), KY(m, 22), r * m.s, 0.75f * PI_F, 2.25f * PI_F, p, 256);
+    gpaint pa = gp_solid(rgb, 1);
+    g_dash(u->r, p, n, 0, w * m.s, &pa, dash * len / 100, gap * len / 100, 0, 0);
+}
+
+static void k_circle(ui *u, kmap m, float cx, float cy, float r, uint32_t rgb, float a)
+{
+    gpaint p = gp_solid(rgb, a);
+    g_fill_circle(u->r, KX(m, cx), KY(m, cy), r * m.s, &p);
+}
+
+static void k_ring(ui *u, kmap m, float r, float w, uint32_t rgb, float dash)
+{
+    gpt p[400];
+    int n = g_arc_path(KX(m, 22), KY(m, 22), r * m.s, 0, 2 * PI_F, p, 400);
+    gpaint pa = gp_solid(rgb, 1);
+    if (dash > 0) g_dash(u->r, p, n, 0, w * m.s, &pa, dash * m.s, dash * m.s, 0, 0);
+    else g_stroke(u->r, p, n - 1, 1, w * m.s, &pa, 0);
+}
+
+static void k_radial(ui *u, kmap m, float r, float gx, float gy, float gr, int n, const float *off, const uint32_t *c)
+{
+    /* gradient centre and radius as fractions of the circle's box (SVG objectBoundingBox) */
+    float bx = 22 - r, size = 2 * r;
+    gpaint p = gp_radial(KX(m, bx + gx * size), KY(m, bx + gy * size), gr * size * m.s, n, off, c, 1);
+    g_fill_circle(u->r, KX(m, 22), KY(m, 22), r * m.s, &p);
+}
+
+static void k_pointer(ui *u, kmap m, float v, float y0, float y1, float w, uint32_t rgb, int round)
+{
+    float ang = (-135 + 270 * v) * PI_F / 180;
+    float sx = sinf(ang), cy_ = -cosf(ang);
+    /* the line runs from (22, y0) to (22, y1) before rotation about the centre */
+    float d0 = 22 - y0, d1 = 22 - y1;
+    gpaint p = gp_solid(rgb, 1);
+    g_line(u->r, KX(m, 22 + sx * d0), KY(m, 22 + cy_ * d0), KX(m, 22 + sx * d1), KY(m, 22 + cy_ * d1), w * m.s, &p, round);
+}
+
+void ui_knob(ui *u, float x, float y, float value, int steps, int id, int arg)
+{
+    if (value < 0) value = 0;
+    if (value > 1) value = 1;
+    kmap m = { x * u->s, y * u->s, u->s };
+    switch (u->t->knob) {
+    case KNOB_LIGHT:
+        k_circle(u, m, 22, 23, 13.5f, 0xB5B0A6, 0.5f);
+        k_circle(u, m, 22, 22, 14, 0xB5B0A6, 1);
+        k_circle(u, m, 22, 22, 13, 0xFFFFFF, 1);
+        k_arc(u, m, 16, 0, 1, 2, 0xDAD6CE, 0);
+        k_arc(u, m, 16, 0, value, 2, 0xC2410C, 1);
+        {
+            float ang = (-135 + 270 * value) * PI_F / 180;
+            k_circle(u, m, 22 + sinf(ang) * 9, 22 - cosf(ang) * 9, 2.2f, 0xC2410C, 1);
+        }
+        break;
+    case KNOB_DECK: {
+        k_arc_dash(u, m, 19, 2.4f, 0xC4BFB1, 0.9f, 9.01f);
+        k_circle(u, m, 22, 23.5f, 14.5f, 0x000000, 0.6f);
+        k_circle(u, m, 22, 22, 15, 0x6B6860, 1);
+        k_circle(u, m, 22, 22, 13, 0x1B1B1C, 1);
+        k_ring(u, m, 14, 2, 0x6B6860, 1.1f);
+        k_circle(u, m, 22, 22, 11.9f, 0x050505, 1);
+        static const float off[3] = { 0, 0.55f, 1 };
+        static const uint32_t c[3] = { 0x8A8B8D, 0x3F4042, 0x19191A };
+        k_radial(u, m, 11.5f, 0.38f, 0.3f, 0.9f, 3, off, c);
+        k_pointer(u, m, value, 20, 9.5f, 2.4f, 0xFF6A1F, 1);
+        break;
+    }
+    case KNOB_CLASSIC:
+        k_arc_dash(u, m, 16, 1.5f, 0x2A3A52, 1, 3.5f);
+        k_arc(u, m, 16, 0, value, 1.5f, 0x4FD1FF, 0);
+        k_circle(u, m, 22, 22, 12.6f, 0x4FD1FF, 1);
+        k_circle(u, m, 22, 22, 11.4f, 0x060B14, 1);
+        k_circle(u, m, 22, 22, 1.6f, 0x4FD1FF, 1);
+        k_pointer(u, m, value, 20.5f, 10.5f, 1.6f, 0xFFD23F, 0);
+        break;
+    case KNOB_L400: {
+        k_arc(u, m, 16, 0, 1, 2.5f, 0xB7BDAE, 0);
+        k_arc(u, m, 16, 0, value, 2.5f, 0x24231F, 0);
+        k_circle(u, m, 22, 23, 13, 0x5A4A2A, 0.35f);
+        k_circle(u, m, 22, 22, 13.8f, 0x8E8572, 1);
+        k_circle(u, m, 22, 22, 12.2f, 0xCFC5AF, 1);
+        k_ring(u, m, 13, 1.6f, 0x8E8572, 0.9f);
+        k_circle(u, m, 22, 22, 11.1f, 0x9A917D, 1);
+        static const float off[3] = { 0, 0.6f, 1 };
+        static const uint32_t c[3] = { 0xFBF7EC, 0xDCD2BC, 0xB7AC92 };
+        k_radial(u, m, 10.8f, 0.4f, 0.3f, 0.9f, 3, off, c);
+        k_pointer(u, m, value, 18, 12.5f, 2.2f, 0x24231F, 1);
+        break;
+    }
+    default:
+        k_circle(u, m, 22, 22, 13.5f, UK(u, K_EDGE), 1);
+        k_circle(u, m, 22, 22, 12.5f, UK(u, K_KEY), 1);
+        k_arc(u, m, 16, 0, 1, 3, UK(u, K_WELL), 0);
+        k_arc(u, m, 16, 0, value, 3, UK(u, K_ACCENT), 0);
+        k_pointer(u, m, value, 20, 11, 2.5f, UK(u, K_TEXT), 1);
+        break;
+    }
+    if (id) {
+        ui_hitbox *b = ui_hit(u, x, y, 44, 44, id, arg);
+        b->kind = UI_HIT_KNOB;
+        b->value = value;
+        b->step = steps > 0 ? 1.0f / steps : 0.02f;
+    }
+}
+
+static uint32_t meter_col(const ui *u, int i, int n, int lit)
+{
+    /* the mockup's 48 blocks: red from 44, yellow from 36 */
+    float f = (float)i / n;
+    if (f >= 44.0f / 48) return lit ? UK(u, K_RED) : UK(u, K_MRED_OFF);
+    if (f >= 36.0f / 48) return lit ? UK(u, K_YELLOW) : UK(u, K_MYEL_OFF);
+    return lit ? UK(u, K_GREEN) : UK(u, K_MGRN_OFF);
+}
+
+void ui_meter_v(ui *u, float x, float y, float w, float h, int n, int lit, int hold, float gap)
+{
+    if (n <= 0) return;
+    float bh = (h - (n - 1) * gap) / n;
+    for (int i = 0; i < n; i++) {
+        float by = y + h - (i + 1) * bh - i * gap;
+        ui_rect(u, x, by, w, bh, meter_col(u, i, n, i < lit || i == hold));
+    }
+}
+
+void ui_meter_h(ui *u, float x, float y, float w, float h, int n, int lit, int hold, float gap)
+{
+    if (n <= 0) return;
+    float bwid = (w - (n - 1) * gap) / n;
+    for (int i = 0; i < n; i++)
+        ui_rrect(u, x + i * (bwid + gap), y, bwid, h, 1, meter_col(u, i, n, i < lit || i == hold));
+}
+
+uint32_t ui_lcd(ui *u, float x, float y, float w, float h, uint32_t text_rgb)
+{
+    const ui_theme *t = u->t;
+    if (!t->lcd) {
+        ui_box(u, x, y, w, h, 4, UK(u, K_ROOT), UK(u, K_BLACK));
+        return text_rgb;
+    }
+    ui_rrect(u, x, y, w, h, 4, t->lcd_edge);
+    ui_rrect(u, x + 2, y + 2, w - 4, h - 4, 2, t->lcd_bg);
+    ui_shade sh = { 2, 6, t->lcd_inset, 0x14190A };
+    ui_inset(u, x + 2, y + 2, w - 4, h - 4, 2, &sh);
+    return t->lcd_text;
+}
+
+void ui_bars(ui *u, float x, float y, float w, float h, const float *v, int n, float gap, int played,
+             uint32_t on, uint32_t off)
+{
+    if (n <= 0 || !v) return;
+    float mx = 0;
+    for (int i = 0; i < n; i++)
+        if (v[i] > mx) mx = v[i];
+    float bwid = (w - (n - 1) * gap) / n;
+    if (bwid < 0.5f) bwid = 0.5f;
+    for (int i = 0; i < n; i++) {
+        float f = mx > 0 ? v[i] / mx : 0, bh = h * f;
+        if (bh < 1) bh = 1;
+        ui_rect(u, x + i * (bwid + gap), y + (h - bh) / 2, bwid, bh, i < played ? on : off);
+    }
+}
+
+void ui_icon(ui *u, int icon, float cx, float cy, uint32_t rgb)
+{
+    float s = u->s, X = cx * s, Y = cy * s;
+    gpaint p = gp_solid(rgb, 1);
+#define PT(a, b) (gpt){ X + (a) * s, Y + (b) * s }
+    switch (icon) {
+    case ICON_PREV: {   /* M2 2h2v10H2z M12 2v10L5 7z in a 14 box */
+        gpt bar[4] = { PT(-5, -5), PT(-3, -5), PT(-3, 5), PT(-5, 5) };
+        gpt tr[3] = { PT(5, -5), PT(5, 5), PT(-2, 0) };
+        g_fill_path(u->r, bar, 4, &p, 1);
+        g_fill_path(u->r, tr, 3, &p, 1);
+        break;
+    }
+    case ICON_NEXT: {
+        gpt bar[4] = { PT(3, -5), PT(5, -5), PT(5, 5), PT(3, 5) };
+        gpt tr[3] = { PT(-5, -5), PT(2, 0), PT(-5, 5) };
+        g_fill_path(u->r, bar, 4, &p, 1);
+        g_fill_path(u->r, tr, 3, &p, 1);
+        break;
+    }
+    case ICON_PLAY: {   /* M3.5 1.5v11l9-5.5z */
+        gpt tr[3] = { PT(-3.5f, -5.5f), PT(5.5f, 0), PT(-3.5f, 5.5f) };
+        g_fill_path(u->r, tr, 3, &p, 1);
+        break;
+    }
+    case ICON_PAUSE: {  /* M3 2h3v10H3z M8 2h3v10H8z */
+        gpt a[4] = { PT(-4, -5), PT(-1, -5), PT(-1, 5), PT(-4, 5) };
+        gpt b[4] = { PT(1, -5), PT(4, -5), PT(4, 5), PT(1, 5) };
+        g_fill_path(u->r, a, 4, &p, 1);
+        g_fill_path(u->r, b, 4, &p, 1);
+        break;
+    }
+    case ICON_STOP: {
+        gpt a[4] = { PT(-4.5f, -4.5f), PT(4.5f, -4.5f), PT(4.5f, 4.5f), PT(-4.5f, 4.5f) };
+        g_fill_path(u->r, a, 4, &p, 1);
+        break;
+    }
+    case ICON_RECORD:
+        g_fill_circle(u->r, X, Y, 5 * s, &p);
+        break;
+    case ICON_GEAR: {
+        gpt pts[64];
+        int n = 0;
+        for (int i = 0; i < 8; i++) {
+            float a = i * PI_F / 4;
+            float r1 = 6.2f, r0 = 4.6f, hw = 0.26f;
+            pts[n++] = PT(cosf(a - hw - 0.12f) * r0, sinf(a - hw - 0.12f) * r0);
+            pts[n++] = PT(cosf(a - hw) * r1, sinf(a - hw) * r1);
+            pts[n++] = PT(cosf(a + hw) * r1, sinf(a + hw) * r1);
+            pts[n++] = PT(cosf(a + hw + 0.12f) * r0, sinf(a + hw + 0.12f) * r0);
+        }
+        /* not convex: a ring for the body, the teeth as quads */
+        gpt c[96];
+        int k = g_arc_path(X, Y, 3.75f * s, 0, 2 * PI_F, c, 96);
+        g_stroke(u->r, c, k - 1, 1, 2.5f * s, &p, 0);
+        for (int i = 0; i < 8; i++) g_fill_path(u->r, pts + 4 * i, 4, &p, 1);
+        break;
+    }
+    case ICON_CHEVRON: {
+        gpt c[3] = { PT(-3.5f, -1.5f), PT(0, 2), PT(3.5f, -1.5f) };
+        g_stroke(u->r, c, 3, 0, 1.4f * s, &p, 0);
+        break;
+    }
+    case ICON_CHECK: {
+        gpt c[3] = { PT(-4, 0), PT(-1.2f, 3), PT(4, -3.5f) };
+        g_stroke(u->r, c, 3, 0, 1.6f * s, &p, 0);
+        break;
+    }
+    case ICON_SEARCH: {
+        gpt c[64];
+        int n = g_arc_path(X - 1 * s, Y - 1 * s, 4 * s, 0, 2 * PI_F, c, 64);
+        g_stroke(u->r, c, n - 1, 1, 1.3f * s, &p, 0);
+        g_line(u->r, X + 2 * s, Y + 2 * s, X + 5 * s, Y + 5 * s, 1.5f * s, &p, 1);
+        break;
+    }
+    case ICON_PLUS:
+        g_line(u->r, X - 4 * s, Y, X + 4 * s, Y, 1.4f * s, &p, 0);
+        g_line(u->r, X, Y - 4 * s, X, Y + 4 * s, 1.4f * s, &p, 0);
+        break;
+    case ICON_MARK: {   /* the app mark: a small cassette outline 24 x 16 */
+        gpt o[4 * (GFX_ARC_MAX + 1)];
+        int n = g_rrect_path(X - 11 * s, Y - 7 * s, 22 * s, 14 * s, 2.5f * s, o);
+        g_stroke(u->r, o, n, 1, 1.5f * s, &p, 0);
+        gpt c[64];
+        int k = g_arc_path(X - 5 * s, Y - 1 * s, 2.6f * s, 0, 2 * PI_F, c, 64);
+        g_stroke(u->r, c, k - 1, 1, 1.4f * s, &p, 0);
+        k = g_arc_path(X + 5 * s, Y - 1 * s, 2.6f * s, 0, 2 * PI_F, c, 64);
+        g_stroke(u->r, c, k - 1, 1, 1.4f * s, &p, 0);
+        g_line(u->r, X - 5 * s, Y + 4.5f * s, X + 5 * s, Y + 4.5f * s, 1.4f * s, &p, 0);
+        break;
+    }
+    default: break;
+    }
+#undef PT
+}
+
+/* ---- drop-down menus ---- */
+
+void ui_menu_open(ui *u, int id, int arg, float ax, float ay, float aw, float ah, int up, int right)
+{
+    ui_menu *m = &u->menu;
+    memset(m, 0, sizeof *m);
+    m->open = 1;
+    m->id = id;
+    m->arg = arg;
+    m->ax = ax;
+    m->ay = ay;
+    m->aw = aw;
+    m->ah = ah;
+    m->up = up;
+    m->right = right;
+    m->sel = -1;
+    m->hover = -1;
+}
+
+void ui_menu_add(ui *u, const char *name, const char *info, int selected)
+{
+    ui_menu *m = &u->menu;
+    if (!m->open || m->n == UI_MENU_MAX) return;
+    ui_menu_item *it = &m->item[m->n];
+    snprintf(it->name, sizeof it->name, "%s", name ? name : "");
+    snprintf(it->info, sizeof it->info, "%s", info ? info : "");
+    if (selected) {
+        m->sel = m->hover = m->n;
+        m->top = m->n - 3 > 0 ? m->n - 3 : 0;     /* the chosen one in view */
+    }
+    m->n++;
+}
+
+void ui_menu_close(ui *u) { u->menu.open = 0; }
+
+int ui_menu_is_open(const ui *u, int id) { return u->menu.open && u->menu.id == id; }
+
+#define MENU_ROW 24
+
+static void menu_layout(ui *u)
+{
+    ui_menu *m = &u->menu;
+    ui_font b = ui_body(u);
+    float nw = 0, iw = 0;
+    for (int i = 0; i < m->n; i++) {
+        float a = ui_str_w(u, b, m->item[i].name), c = ui_str_w(u, b, m->item[i].info);
+        if (a > nw) nw = a;
+        if (c > iw) iw = c;
+    }
+    float w = 20 + nw + (iw > 0 ? 18 + iw : 0) + 2;
+    if (w < m->aw) w = m->aw;
+    /* as many rows as fit on the side it opens to (the other side if that has more room) */
+    float below = u->h - 4 - (m->ay + m->ah + 2), above = m->ay - 2 - 4;
+    int up = m->up;
+    float room = up ? above : below;
+    if (m->n * MENU_ROW + 8 > room && (up ? below : above) > room) {
+        up = !up;
+        room = up ? above : below;
+    }
+    int vis = (int)((room - 8) / MENU_ROW);
+    if (vis < 1) vis = 1;
+    if (vis > m->n) vis = m->n;
+    m->vis = vis;
+    if (m->top > m->n - vis) m->top = m->n - vis;
+    if (m->top < 0) m->top = 0;
+    float h = vis * MENU_ROW + 8;
+    float x = m->right ? m->ax + m->aw - w : m->ax;
+    float y = up ? m->ay - 2 - h : m->ay + m->ah + 2;
+    if (x + w > u->w - 4) x = u->w - 4 - w;
+    if (x < 4) x = 4;
+    m->x = x;
+    m->y = y;
+    m->w = w;
+    m->h = h;
+}
+
+static void menu_draw(ui *u)
+{
+    ui_menu *m = &u->menu;
+    if (!m->open) return;
+    menu_layout(u);
+    const ui_theme *t = u->t;
+    ui_shadow(u, m->x, m->y, m->w, m->h, t->r_field, &t->menu_shadow);
+    ui_box(u, m->x, m->y, m->w, m->h, t->r_field, t->menu_bg, UK(u, K_BLACK));
+    ui_font b = ui_body(u);
+    ui_clip(u, m->x, m->y + 1, m->w, m->h - 2);
+    for (int i = m->top; i < m->n && i < m->top + m->vis; i++) {
+        float ry = m->y + 4 + (i - m->top) * MENU_ROW;
+        int hov = u->mouse_in && u->mx >= m->x && u->mx < m->x + m->w && u->my >= ry && u->my < ry + MENU_ROW;
+        if (hov) m->hover = i;
+        if (hov || i == m->hover) ui_rect(u, m->x + 1, ry, m->w - 2, MENU_ROW, UK(u, K_KEY));
+        uint32_t c = i == m->sel ? UK(u, K_ACCENT) : UK(u, K_TEXT);
+        ui_str(u, b, m->x + 10, ry + MENU_ROW / 2, m->item[i].name, c);
+        if (m->item[i].info[0]) ui_str_r(u, b, m->x + m->w - 10, ry + MENU_ROW / 2, m->item[i].info, UK(u, K_DIM));
+    }
+    ui_unclip(u);
+    if (m->vis < m->n) {     /* where in the list this is */
+        float th = m->h - 8, bh = th * m->vis / m->n, by = m->y + 4 + th * m->top / m->n;
+        ui_rrect(u, m->x + m->w - 5, by, 3, bh, 1.5f, UK(u, K_DIM));
+    }
+}
+
+static void menu_show(ui_menu *m, int i)
+{
+    if (i < m->top) m->top = i;
+    if (m->vis > 0 && i >= m->top + m->vis) m->top = i - m->vis + 1;
+}
+
+int ui_menu_event(ui *u, const SDL_Event *e, int *id, int *arg, int *index)
+{
+    ui_menu *m = &u->menu;
+    if (!m->open) return 0;
+    switch (e->type) {
+    case SDL_EVENT_MOUSE_BUTTON_DOWN: {
+        float x = e->button.x, y = e->button.y;
+        if (x >= m->x && x < m->x + m->w && y >= m->y + 4 && y < m->y + 4 + m->vis * MENU_ROW) {
+            int i = m->top + (int)((y - m->y - 4) / MENU_ROW);
+            if (i >= m->n) return 1;
+            *id = m->id;
+            *arg = m->arg;
+            *index = i;
+            m->open = 0;
+            return 2;
+        }
+        int on_button = x >= m->ax && x < m->ax + m->aw && y >= m->ay && y < m->ay + m->ah;
+        m->open = 0;
+        (void)on_button;
+        return 1;
+    }
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+        return 1;
+    case SDL_EVENT_MOUSE_WHEEL: {
+        float dy = e->wheel.y;
+        if (e->wheel.direction == SDL_MOUSEWHEEL_FLIPPED) dy = -dy;
+        m->top += dy > 0 ? -3 : dy < 0 ? 3 : 0;
+        if (m->top > m->n - m->vis) m->top = m->n - m->vis;
+        if (m->top < 0) m->top = 0;
+        return 1;
+    }
+    case SDL_EVENT_KEY_DOWN:
+        switch (e->key.key) {
+        case SDLK_ESCAPE: m->open = 0; return 1;
+        case SDLK_UP: if (m->hover > 0) m->hover--; else m->hover = m->n - 1; menu_show(m, m->hover); return 1;
+        case SDLK_DOWN: m->hover = m->hover + 1 < m->n ? m->hover + 1 : 0; menu_show(m, m->hover); return 1;
+        case SDLK_RETURN:
+        case SDLK_KP_ENTER:
+        case SDLK_SPACE:
+            if (m->hover >= 0) {
+                *id = m->id;
+                *arg = m->arg;
+                *index = m->hover;
+                m->open = 0;
+                return 2;
+            }
+            return 1;
+        default: return 1;
+        }
+    case SDL_EVENT_TEXT_INPUT:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+/* ---- knobs ---- */
+
+int ui_knob_event(ui *u, const SDL_Event *e, int *id, int *arg, float *v)
+{
+    switch (e->type) {
+    case SDL_EVENT_MOUSE_BUTTON_DOWN: {
+        if (e->button.button != SDL_BUTTON_LEFT) return 0;
+        const ui_hitbox *b = ui_hit_at(u, e->button.x, e->button.y);
+        if (!b || b->kind != UI_HIT_KNOB) return 0;
+        *id = b->id;
+        *arg = b->arg;
+        if (e->button.clicks >= 2) {
+            u->drag = 0;
+            return 3;
+        }
+        u->drag = 1;
+        u->drag_id = b->id;
+        u->drag_arg = b->arg;
+        u->drag_x = e->button.x;
+        u->drag_y = e->button.y;
+        u->drag_v0 = b->value;
+        u->drag_step = b->step;
+        return 1;
+    }
+    case SDL_EVENT_MOUSE_MOTION: {
+        if (!u->drag) return 0;
+        float d = (e->motion.x - u->drag_x) - (e->motion.y - u->drag_y);
+        float nv = u->drag_v0 + d / 160.0f;
+        if (nv < 0) nv = 0;
+        if (nv > 1) nv = 1;
+        *id = u->drag_id;
+        *arg = u->drag_arg;
+        *v = nv;
+        return 2;
+    }
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+        if (!u->drag) return 0;
+        u->drag = 0;
+        return 1;
+    case SDL_EVENT_MOUSE_WHEEL: {
+        const ui_hitbox *b = ui_hit_at(u, e->wheel.mouse_x, e->wheel.mouse_y);
+        if (!b || b->kind != UI_HIT_KNOB) return 0;
+        float dy = e->wheel.y;
+        if (e->wheel.direction == SDL_MOUSEWHEEL_FLIPPED) dy = -dy;
+        if (dy == 0) dy = e->wheel.x;
+        float nv = b->value + (dy > 0 ? b->step : dy < 0 ? -b->step : 0);
+        if (nv < 0) nv = 0;
+        if (nv > 1) nv = 1;
+        *id = b->id;
+        *arg = b->arg;
+        *v = nv;
+        return 2;
+    }
+    default:
+        return 0;
+    }
+}
+
+/* ---- the floating layer ---- */
+
+static void tip_draw(ui *u)
+{
+    if (u->menu.open || u->drag || !u->mouse_in) {
+        u->tip_id = 0;
+        return;
+    }
+    const ui_hitbox *b = ui_hit_at(u, u->mx, u->my);
+    if (!b || !b->tip) {
+        u->tip_id = 0;
+        return;
+    }
+    if (b->id != u->tip_id || b->arg != u->tip_arg) {
+        u->tip_id = b->id;
+        u->tip_arg = b->arg;
+        u->tip_since = u->now;
+    }
+    if (!u->tip_show && u->now - u->tip_since < TIP_DELAY) return;
+    ui_font f = ui_body(u);
+    float w = ui_str_w(u, f, b->tip) + 16, h = 24;
+    float x = u->mx + 2 - w / 2, y = b->y + b->h + 6;
+    if (y + h > u->h - 4) y = b->y - 6 - h;
+    if (x + w > u->w - 4) x = u->w - 4 - w;
+    if (x < 4) x = 4;
+    ui_shade sh = { 4, 12, 0.35f, 0x000000 };
+    ui_shadow(u, x, y, w, h, u->t->r_field, &sh);
+    ui_box(u, x, y, w, h, u->t->r_field, u->t->menu_bg, UK(u, K_BLACK));
+    ui_str(u, f, x + 8, y + h / 2, b->tip, UK(u, K_TEXT));
+}
+
+uint64_t ui_tip_due(const ui *u)
+{
+    if (!u->tip_id || u->tip_show) return 0;
+    uint64_t due = u->tip_since + TIP_DELAY;
+    return due > u->now ? due : 0;
+}
+
+void ui_end(ui *u)
+{
+    menu_draw(u);
+    tip_draw(u);
+}

@@ -1,0 +1,89 @@
+foreach(name wav dsp split peaks library)
+  add_executable(test_${name} test_${name}.c)
+  target_link_libraries(test_${name} PRIVATE tapecore)
+  target_compile_definitions(test_${name} PRIVATE _POSIX_C_SOURCE=200809L)
+  project_warnings(test_${name})
+  add_test(NAME ${name} COMMAND test_${name})
+endforeach()
+
+# Library driven headless through synthetic SDL events (dummy video and audio).
+add_executable(test_ui test_ui.c)
+target_link_libraries(test_ui PRIVATE tapesapp)
+project_warnings(test_ui)
+add_test(NAME ui COMMAND test_ui)
+set_tests_properties(ui PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 120)
+
+# The recorder fed with synthetic audio (and SDL's dummy capture device).
+add_executable(test_recorder test_recorder.c)
+target_link_libraries(test_recorder PRIVATE tapesapp)
+project_warnings(test_recorder)
+add_test(NAME recorder COMMAND test_recorder)
+set_tests_properties(recorder PROPERTIES ENVIRONMENT "SDL_AUDIODRIVER=dummy" TIMEOUT 120)
+
+# Preferences, Help, tooltips, drop-downs, knobs and the settings beside their
+# controls (starting values, options, live text), kept over a restart.
+add_executable(test_settings test_settings.c)
+target_link_libraries(test_settings PRIVATE tapesapp)
+project_warnings(test_settings)
+add_test(NAME settings COMMAND test_settings)
+set_tests_properties(settings PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 120)
+
+# Quitting while whisper is stuck in a step ends the process after at most 2 s.
+add_executable(test_quit test_quit.c)
+target_link_libraries(test_quit PRIVATE tapesapp)
+project_warnings(test_quit)
+add_test(NAME quit COMMAND test_quit)
+set_tests_properties(quit PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy"
+                     SKIP_RETURN_CODE 77 TIMEOUT 60)
+
+# Record and Review driven through the UI: recording, auto-stop, quitting while
+# recording, restart with a waiting side, discard, import, split, edits, save.
+add_executable(test_review test_review.c)
+target_link_libraries(test_review PRIVATE tapesapp)
+project_warnings(test_review)
+add_test(NAME review COMMAND test_review)
+set_tests_properties(review PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 180)
+
+# Speech without a model: the 16 kHz converter, the non-speech filter, model
+# choice and the transcription queue.
+add_executable(test_speech test_speech.c)
+target_link_libraries(test_speech PRIVATE tapesapp)
+project_warnings(test_speech)
+add_test(NAME speech COMMAND test_speech)
+set_tests_properties(speech PROPERTIES TIMEOUT 120)
+
+# Tests with a real whisper model: TAPES_TEST_MODEL from the cache or the
+# environment; without one they report SKIPPED (exit code 77), never a pass.
+set(TAPES_TEST_MODEL "" CACHE FILEPATH "whisper model (ggml-*.bin) for the tests that need one")
+set(model_env "")
+if(TAPES_TEST_MODEL)
+  set(model_env "TAPES_TEST_MODEL=${TAPES_TEST_MODEL}")
+endif()
+
+# Live text: the piece cutter and the queue; with TAPES_TEST_MODEL also a real
+# draft of jfk.wav and its real-time factor (that part is skipped without one).
+add_executable(test_live test_live.c)
+target_link_libraries(test_live PRIVATE tapesapp)
+target_compile_definitions(test_live PRIVATE
+  TAPES_TEST_JFK="${whisper_SOURCE_DIR}/samples/jfk.wav"
+  TAPES_TEST_VAD="${CMAKE_BINARY_DIR}/${VAD_FILE}")
+project_warnings(test_live)
+add_test(NAME live COMMAND test_live)
+set_tests_properties(live PROPERTIES TIMEOUT 300 ENVIRONMENT "${model_env}")
+
+add_executable(test_speech_model test_speech_model.c)
+target_link_libraries(test_speech_model PRIVATE tapesapp)
+target_compile_definitions(test_speech_model PRIVATE
+  TAPES_TEST_JFK="${whisper_SOURCE_DIR}/samples/jfk.wav"
+  TAPES_TEST_VAD="${CMAKE_BINARY_DIR}/${VAD_FILE}")
+project_warnings(test_speech_model)
+add_test(NAME speech_model COMMAND test_speech_model)
+set_tests_properties(speech_model PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600 ENVIRONMENT "${model_env}")
+
+add_executable(test_ui_model test_ui_model.c)
+target_link_libraries(test_ui_model PRIVATE tapesapp)
+target_compile_definitions(test_ui_model PRIVATE TAPES_TEST_JFK="${whisper_SOURCE_DIR}/samples/jfk.wav")
+project_warnings(test_ui_model)
+add_test(NAME ui_model COMMAND test_ui_model)
+set_tests_properties(ui_model PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600
+  ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy;${model_env}")

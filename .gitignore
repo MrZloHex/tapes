@@ -1,0 +1,7 @@
+# build output
+/build/
+/build-*/
+
+# editor and tool caches
+/.cache/
+compile_commands.json
