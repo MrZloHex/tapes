@@ -225,8 +225,268 @@ static void test_hum_detect(void)
     free(x); free(y);
 }
 
+
+/* ---- the optional cleaning steps ---- */
+
+static void test_defaults_unchanged(void)
+{
+    /* the new knobs at their defaults leave the old results as they were, bit for bit */
+    int64_t n = SEC(8), m;
+    float *x = zeros(n), *a = zeros(n), *b = zeros(n), *y;
+    add_voice(x, n, SR);
+    add_sine(x, 0, n, 50, 0.01, SR);
+    add_noise(x, 0, n, -50);
+    memcpy(a, x, n * sizeof *x);
+    memcpy(b, x, n * sizeof *x);
+    CHECK(dsp_hum_remove(a, n, SR, 50) == TC_OK && dsp_hum_remove_by(b, n, SR, 50, 100) == TC_OK);
+    CHECK(memcmp(a, b, n * sizeof *a) == 0);
+    memcpy(a, x, n * sizeof *x);
+    memcpy(b, x, n * sizeof *x);
+    CHECK(dsp_level_out(a, n, SR) == TC_OK && dsp_level_out_to(b, n, SR, -20) == TC_OK);
+    CHECK(memcmp(a, b, n * sizeof *a) == 0);
+
+    clean_settings s, d;
+    clean_defaults(&s);
+    clean_settings_default(&d);
+    CHECK(memcmp(&s, &d, sizeof s) == 0);
+    CHECK(!s.lowcut_on && !s.highcut_on && !s.clarity_on && !s.click_on && !s.gate_on);
+    CHECK(s.level_db == CLEAN_LEVEL_DEF && s.hum_strength == CLEAN_HUM_DEF);
+    s.hum_on = 1; s.hum_f0 = 50; s.hiss_on = 1; s.hiss_strength = 40; s.level_on = 1;
+    CHECK(clean_apply(x, n, SR, &s, &y, &m) == TC_OK);
+    memcpy(a, x, n * sizeof *x);
+    dsp_hum_remove(a, n, SR, 50);
+    dsp_hiss_reduce(a, n, SR, 40);
+    dsp_level_out(a, n, SR);
+    CHECK(m == n && memcmp(a, y, n * sizeof *a) == 0);
+    free(y); free(x); free(a); free(b);
+}
+
+static void test_hum_strength(void)
+{
+    int64_t n = SEC(6);
+    float *x = zeros(n), *y = zeros(n);
+    add_sine(x, 0, n, 50, 0.3, SR);
+    add_sine(x, 0, n, 1000, 0.3, SR);
+    double drop[3], prev = 1e9;
+    int st[3] = { 25, 50, 75 };
+    for (int k = 0; k < 3; k++) {
+        memcpy(y, x, n * sizeof *x);
+        CHECK(dsp_hum_remove_by(y, n, SR, 50, st[k]) == TC_OK);
+        drop[k] = tone_db(x, SEC(3), SEC(6), 50, SR) - tone_db(y, SEC(3), SEC(6), 50, SR);
+        CHECK(drop[k] > 0 && (k == 0 || drop[k] > prev));
+        prev = drop[k];
+        CHECK(fabs(tone_db(y, SEC(3), SEC(6), 1000, SR) - tone_db(x, SEC(3), SEC(6), 1000, SR)) < 1.0);
+    }
+    printf("hum strength 25/50/75: 50 Hz down %.1f / %.1f / %.1f dB\n", drop[0], drop[1], drop[2]);
+    CHECK_NEAR(drop[1], 6.0, 1.0);
+    memcpy(y, x, n * sizeof *x);
+    CHECK(dsp_hum_remove_by(y, n, SR, 50, 0) == TC_OK && memcmp(x, y, n * sizeof *x) == 0);
+    CHECK(dsp_hum_remove_by(y, n, SR, 50, 101) == TC_E_ARG);
+    free(x); free(y);
+}
+
+static void test_cuts_and_presence(void)
+{
+    int64_t n = SEC(4);
+    float *x = zeros(n), *y = zeros(n);
+    /* rumble 30 Hz and a 1 kHz voice tone: low cut at 100 Hz */
+    add_sine(x, 0, n, 30, 0.3, SR);
+    add_sine(x, 0, n, 1000, 0.3, SR);
+    memcpy(y, x, n * sizeof *x);
+    CHECK(dsp_lowcut(y, n, SR, 100) == TC_OK);
+    double drop = tone_db(x, SEC(2), SEC(4), 30, SR) - tone_db(y, SEC(2), SEC(4), 30, SR);
+    double chg = tone_db(y, SEC(2), SEC(4), 1000, SR) - tone_db(x, SEC(2), SEC(4), 1000, SR);
+    printf("low cut 100 Hz: 30 Hz down %.1f dB, 1 kHz %+.3f dB\n", drop, chg);
+    CHECK(drop >= 20);
+    CHECK(fabs(chg) < 0.2);
+    /* a DC offset goes too */
+    memset(y, 0, n * sizeof *y);
+    for (int64_t i = 0; i < n; i++) y[i] = 0.2f;
+    CHECK(dsp_lowcut(y, n, SR, 40) == TC_OK && fabs(y[n - 1]) < 1e-3);
+
+    /* hiss/whistle at 10 kHz and a 1 kHz voice tone: high cut at 6 kHz */
+    memset(x, 0, n * sizeof *x);
+    add_sine(x, 0, n, 10000, 0.3, SR);
+    add_sine(x, 0, n, 1000, 0.3, SR);
+    memcpy(y, x, n * sizeof *x);
+    CHECK(dsp_highcut(y, n, SR, 6000) == TC_OK);
+    drop = tone_db(x, SEC(2), SEC(4), 10000, SR) - tone_db(y, SEC(2), SEC(4), 10000, SR);
+    chg = tone_db(y, SEC(2), SEC(4), 1000, SR) - tone_db(x, SEC(2), SEC(4), 1000, SR);
+    printf("high cut 6 kHz: 10 kHz down %.1f dB, 1 kHz %+.3f dB\n", drop, chg);
+    CHECK(drop >= 10);
+    CHECK(fabs(chg) < 0.2);
+    CHECK(dsp_highcut(y, n, SR, 30000) == TC_OK);          /* above Nyquist: no cut */
+
+    /* presence: +6 dB asked for, near 3 kHz; far away nothing */
+    memset(x, 0, n * sizeof *x);
+    add_sine(x, 0, n, 3000, 0.1, SR);
+    add_sine(x, 0, n, 200, 0.1, SR);
+    memcpy(y, x, n * sizeof *x);
+    CHECK(dsp_presence(y, n, SR, 6.0) == TC_OK);
+    double g3 = tone_db(y, SEC(2), SEC(4), 3000, SR) - tone_db(x, SEC(2), SEC(4), 3000, SR);
+    double g2 = tone_db(y, SEC(2), SEC(4), 200, SR) - tone_db(x, SEC(2), SEC(4), 200, SR);
+    printf("presence +6 dB: 3 kHz %+.2f dB, 200 Hz %+.2f dB\n", g3, g2);
+    CHECK_NEAR(g3, 6.0, 0.3);
+    CHECK(fabs(g2) < 0.5);
+    memcpy(y, x, n * sizeof *x);
+    CHECK(dsp_presence(y, n, SR, 0) == TC_OK && memcmp(x, y, n * sizeof *x) == 0);
+    free(x); free(y);
+}
+
+/* Sets of clicks in speech: single-sample spikes and a ringing 12-sample click. */
+static void put_click(float *x, int64_t at, int kind, float amp)
+{
+    if (kind == 0) { x[at] += amp; return; }
+    for (int k = 0; k < 12; k++) x[at + k] += amp * (k % 2 ? -1.0f : 1.0f) * expf(-0.35f * (float)k);
+}
+
+static void test_clicks(void)
+{
+    int64_t n = SEC(10);
+    float *ref = zeros(n), *x, *y;
+    add_voice(ref, n, SR);
+    add_noise(ref, 0, n, -55);
+    /* plosives: 8 ms noise bursts with an abrupt start, in the pauses and on voice */
+    int64_t plos[4] = { SEC(2.1), SEC(4.6), SEC(6.9), SEC(8.8) };
+    for (int k = 0; k < 4; k++)
+        for (int64_t i = 0; i < SEC(0.008); i++) ref[plos[k] + i] += 0.25f * lcg_noise();
+    x = malloc(n * sizeof *x);
+    y = malloc(n * sizeof *y);
+    memcpy(x, ref, n * sizeof *x);
+    int64_t cl[8];
+    for (int k = 0; k < 8; k++) {
+        cl[k] = SEC(0.5 + 1.2 * k) + 37 * k;
+        put_click(x, cl[k], k % 2, k % 3 ? 0.6f : -0.4f);
+    }
+    memcpy(y, x, n * sizeof *x);
+    int64_t fixed = 0;
+    CHECK(dsp_click_remove(y, n, SR, 50, &fixed) == TC_OK);
+    printf("clicks: %lld repaired (8 put in)\n", (long long)fixed);
+    CHECK(fixed >= 8 && fixed <= 12);
+    for (int k = 0; k < 8; k++) {
+        double before = 0, after = 0;
+        for (int64_t i = cl[k] - 3; i < cl[k] + 16; i++) {
+            before = fmax(before, fabs(x[i] - ref[i]));
+            after = fmax(after, fabs(y[i] - ref[i]));
+        }
+        printf("  click %d: error %.3f -> %.4f\n", k, before, after);
+        CHECK(after < 0.03 && after < before / 8);
+    }
+    /* the plosives are untouched */
+    for (int k = 0; k < 4; k++) {
+        int64_t diff = 0;
+        for (int64_t i = plos[k] - 10; i < plos[k] + SEC(0.008) + 10; i++) diff += y[i] != x[i];
+        CHECK(diff == 0);
+    }
+    /* away from the clicks the audio is not changed either (a rare noise spike aside) */
+    int64_t changed = 0;
+    for (int64_t i = 0; i < n; i++) changed += y[i] != x[i];
+    CHECK(changed < 8 * 40);
+    /* strength 0 is off, and quiet digital silence is left alone */
+    memcpy(y, x, n * sizeof *x);
+    CHECK(dsp_click_remove(y, n, SR, 0, NULL) == TC_OK && memcmp(x, y, n * sizeof *x) == 0);
+    memset(y, 0, n * sizeof *y);
+    CHECK(dsp_click_remove(y, n, SR, 100, &fixed) == TC_OK && fixed == 0);
+    CHECK(dsp_click_remove(y, 5, SR, 100, NULL) == TC_OK && dsp_click_remove(y, n, SR, 101, NULL) == TC_E_ARG);
+    free(ref); free(x); free(y);
+}
+
+static void test_gate(void)
+{
+    int64_t n = SEC(12);
+    float *x = zeros(n), *y = zeros(n);
+    /* words (voice bursts) with hiss at -50 dBFS between them */
+    for (int w = 0; w < 4; w++) add_sine(x, SEC(1 + 3 * w), SEC(2.5 + 3 * w), 300 + 100 * w, 0.2, SR);
+    add_noise(x, 0, n, -50);
+    memcpy(y, x, n * sizeof *x);
+    CHECK(dsp_gate(y, n, SR, 20) == TC_OK);
+    double gap_in = rms_db_range(x, SEC(3.2), SEC(3.9)), gap_out = rms_db_range(y, SEC(3.2), SEC(3.9));
+    double w_in = rms_db_range(x, SEC(4.2), SEC(5.3)), w_out = rms_db_range(y, SEC(4.2), SEC(5.3));
+    printf("gate 20 dB: gap %.1f -> %.1f dBFS, word %.2f -> %.2f dBFS\n", gap_in, gap_out, w_in, w_out);
+    CHECK_NEAR(gap_in - gap_out, 20, 2.5);
+    CHECK_NEAR(w_in - w_out, 0, 0.1);
+    /* the word's own onset and tail are intact */
+    double on_in = rms_db_range(x, SEC(4.0), SEC(4.05)), on_out = rms_db_range(y, SEC(4.0), SEC(4.05));
+    double tl_in = rms_db_range(x, SEC(5.45), SEC(5.5)), tl_out = rms_db_range(y, SEC(5.45), SEC(5.5));
+    CHECK_NEAR(on_in - on_out, 0, 0.3);
+    CHECK_NEAR(tl_in - tl_out, 0, 0.3);
+    /* a decaying word ending (down to near the hiss) is kept for its length */
+    memset(x, 0, n * sizeof *x);
+    for (int64_t i = 0; i < SEC(1.5); i++)
+        x[SEC(2) + i] = (float)(0.2 * exp(-3.0 * (double)i / SR) * sin(2 * TPI * 440.0 * (double)i / SR));
+    add_noise(x, 0, n, -50);
+    memcpy(y, x, n * sizeof *x);
+    CHECK(dsp_gate(y, n, SR, 30) == TC_OK);
+    double d1 = rms_db_range(x, SEC(2.6), SEC(2.8)) - rms_db_range(y, SEC(2.6), SEC(2.8));
+    printf("gate: tail loss at 0.6 s after the start %.2f dB\n", d1);
+    CHECK(d1 < 0.5);
+    CHECK(rms_db_range(x, SEC(9), SEC(11)) - rms_db_range(y, SEC(9), SEC(11)) > 25);
+    CHECK(dsp_gate(y, n, SR, 0) == TC_OK && dsp_gate(y, n, SR, 61) == TC_E_ARG);
+    free(x); free(y);
+}
+
+static void test_level_target(void)
+{
+    int64_t n = SEC(16), m;
+    float *x = zeros(n);
+    add_voice(x, n, SR);
+    add_noise(x, 0, n, -60);
+    float *a = malloc(n * sizeof *a), *b = malloc(n * sizeof *b), *c = malloc(n * sizeof *c);
+    memcpy(a, x, n * sizeof *x); memcpy(b, x, n * sizeof *x); memcpy(c, x, n * sizeof *x);
+    CHECK(dsp_level_out_to(a, n, SR, -30) == TC_OK);
+    CHECK(dsp_level_out_to(b, n, SR, -20) == TC_OK);
+    CHECK(dsp_level_out_to(c, n, SR, -12) == TC_OK);
+    float pa, pb, pc, ra, rb, rc;
+    dsp_level(a, n, &pa, &ra); dsp_level(b, n, &pb, &rb); dsp_level(c, n, &pc, &rc);
+    printf("level target -30/-20/-12: rms %.1f / %.1f / %.1f dBFS, peak %.2f / %.2f / %.2f\n", ra, rb, rc, pa, pb, pc);
+    CHECK_NEAR(rb - ra, 10, 1.0);                   /* the target moves the whole level (the rider differs a little) */
+    CHECK_NEAR(pb, -1.0, 0.1);
+    CHECK_NEAR(pa, -11.0, 0.1);
+    CHECK(rc > rb + 2 && pc <= -0.9);               /* louder, the peaks held at -1 dBFS */
+    CHECK(dsp_level_out_to(a, n, SR, 3) == TC_E_ARG);
+    clean_settings s;
+    clean_defaults(&s);
+    s.level_on = 1; s.level_db = -26;
+    float *y;
+    CHECK(clean_apply(x, n, SR, &s, &y, &m) == TC_OK);
+    float py;
+    dsp_level(y, m, &py, NULL);
+    CHECK_NEAR(py, -7.0, 0.1);
+    free(y); free(x); free(a); free(b); free(c);
+}
+
+static void test_clean_chain_steps(void)
+{
+    int64_t n = SEC(12), m;
+    float *x = zeros(n), *y;
+    add_voice(x, n, SR);
+    add_sine(x, 0, n, 25, 0.1, SR);
+    add_noise(x, 0, n, -48);
+    x[SEC(3)] += 0.7f;
+    clean_settings s;
+    clean_defaults(&s);
+    s.lowcut_on = 1; s.highcut_on = 1; s.clarity_on = 1; s.click_on = 1; s.gate_on = 1;
+    s.hiss_on = 1; s.hum_on = 1; s.level_on = 1;
+    CHECK(clean_apply(x, n, SR, &s, &y, &m) == TC_OK && m == n);
+    float peak;
+    dsp_level(y, m, &peak, NULL);
+    CHECK_NEAR(peak, -1.0, 0.2);                            /* the spike is gone: level sees the voice */
+    CHECK(tone_db(x, SEC(6), SEC(11), 25, SR) - tone_db(y, SEC(6), SEC(11), 25, SR) > 15);
+    free(y);
+    CHECK(clean_apply(x, 0, SR, &s, &y, &m) == TC_OK && m == 0);   /* empty is fine */
+    free(y);
+    free(x);
+}
+
 int main(void)
 {
+    test_defaults_unchanged();
+    test_hum_strength();
+    test_cuts_and_presence();
+    test_clicks();
+    test_gate();
+    test_level_target();
+    test_clean_chain_steps();
     test_level_and_floor();
     test_hum();
     test_hum_detect();

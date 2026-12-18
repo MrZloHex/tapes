@@ -21,6 +21,8 @@ static int usage(void)
     fputs("usage:\n"
           "  tapes-cli info in.wav\n"
           "  tapes-cli clean in.wav out.wav [--hiss N] [--hum 50|60] [--level] [--speed F]\n"
+          "      [--hum-strength 0..100] [--target DB] [--lowcut HZ] [--highcut HZ] [--clarity DB]\n"
+          "      [--click 0..100] [--gate DB]   (--hum-strength after --hum; --target also turns --level on)\n"
           "  tapes-cli split in.wav [--pause S] [--quieter DB] [--shortest S]\n"
           "  tapes-cli seed-demo <new-or-empty-dir>   (demo library for GUI development)\n"
           "  tapes-cli transcribe <model.bin> <in.wav> [--lang xx] [--vad FILE] [--threads N]\n"
@@ -64,6 +66,13 @@ static int cmd_clean(int argc, char **argv)
         if (!strcmp(argv[i], "--hiss") && i + 1 < argc) { s.hiss_on = 1; s.hiss_strength = atoi(argv[++i]); }
         else if (!strcmp(argv[i], "--hum") && i + 1 < argc) { s.hum_on = 1; s.hum_f0 = atoi(argv[++i]); }
         else if (!strcmp(argv[i], "--level")) s.level_on = 1;
+        else if (!strcmp(argv[i], "--target") && i + 1 < argc) { s.level_on = 1; s.level_db = atof(argv[++i]); }
+        else if (!strcmp(argv[i], "--hum-strength") && i + 1 < argc) s.hum_strength = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--lowcut") && i + 1 < argc) { s.lowcut_on = 1; s.lowcut_hz = atoi(argv[++i]); }
+        else if (!strcmp(argv[i], "--highcut") && i + 1 < argc) { s.highcut_on = 1; s.highcut_hz = atoi(argv[++i]); }
+        else if (!strcmp(argv[i], "--clarity") && i + 1 < argc) { s.clarity_on = 1; s.clarity_db = atof(argv[++i]); }
+        else if (!strcmp(argv[i], "--click") && i + 1 < argc) { s.click_on = 1; s.click_strength = atoi(argv[++i]); }
+        else if (!strcmp(argv[i], "--gate") && i + 1 < argc) { s.gate_on = 1; s.gate_db = atof(argv[++i]); }
         else if (!strcmp(argv[i], "--speed") && i + 1 < argc) { s.speed_on = 1; s.speed_coarse = atof(argv[++i]); }
         else return usage();
     }

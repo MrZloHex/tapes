@@ -209,16 +209,21 @@ const char *speech_model_file(const speech_model *m) { return m->file; }
 
 /* ---- non-speech text ---- */
 
-/* Decodes one UTF-8 sequence; returns its length (1 for a stray byte). */
-static int utf8_next(const unsigned char *p, uint32_t *cp)
+/* Decodes one UTF-8 sequence; returns its length (1 for a stray byte: overlong
+ * forms, surrogates, values past U+10FFFF and truncated sequences are stray). */
+static int utf8_next(const unsigned char *p, const unsigned char *end, uint32_t *cp)
 {
     if (p[0] < 0x80) { *cp = p[0]; return 1; }
-    int n = p[0] >= 0xF0 ? 4 : p[0] >= 0xE0 ? 3 : p[0] >= 0xC0 ? 2 : 1;
-    if (n == 1) { *cp = 0xFFFD; return 1; }
+    int n = p[0] >= 0xC2 && p[0] <= 0xDF ? 2 : p[0] >= 0xE0 && p[0] <= 0xEF ? 3 : p[0] >= 0xF0 && p[0] <= 0xF4 ? 4 : 1;
+    if (n == 1 || end - p < n) { *cp = 0xFFFD; return 1; }
     uint32_t c = p[0] & (0x3F >> (n - 1));
     for (int i = 1; i < n; i++) {
         if ((p[i] & 0xC0) != 0x80) { *cp = 0xFFFD; return 1; }
         c = (c << 6) | (p[i] & 0x3F);
+    }
+    if ((n == 3 && c < 0x800) || (n == 4 && (c < 0x10000 || c > 0x10FFFF)) || (c >= 0xD800 && c <= 0xDFFF)) {
+        *cp = 0xFFFD;
+        return 1;
     }
     *cp = c;
     return n;
@@ -226,7 +231,7 @@ static int utf8_next(const unsigned char *p, uint32_t *cp)
 
 /* Letters and digits of any script count as words; punctuation, spaces and
  * music signs do not. */
-static int is_word_char(uint32_t c)
+int speech_word_char(uint32_t c)
 {
     if (c < 0x80) return (c >= '0' && c <= '9') || ((c | 32) >= 'a' && (c | 32) <= 'z');
     if (c >= 0x80 && c <= 0xBF) return 0;            /* Latin-1 punctuation and signs */
@@ -250,13 +255,13 @@ char *speech_clean_text(const char *text)
     int square = 0, round = 0, star = 0, words = 0;
     for (const unsigned char *p = (const unsigned char *)a; p < (const unsigned char *)b && !words;) {
         uint32_t c;
-        p += utf8_next(p, &c);
+        p += utf8_next(p, (const unsigned char *)b, &c);
         if (c == '[') square++;
         else if (c == ']') square -= square > 0;
         else if (c == '(') round++;
         else if (c == ')') round -= round > 0;
         else if (c == '*') star = !star;
-        else if (!square && !round && !star && is_word_char(c)) words = 1;
+        else if (!square && !round && !star && speech_word_char(c)) words = 1;
     }
     if (!words) return NULL;
     size_t n = (size_t)(b - a);
@@ -621,6 +626,8 @@ static int finish(run_state *rs, int rc, speech_seg **segs, size_t *n_segs)
     return rc;
 }
 
+#define DRAFT_CTX_MIN 400           /* encoder frames (8 s) a draft always looks at */
+
 static int run(speech_model *m, const float *pcm, int64_t n, const char *lang, const char *vad,
                int threads, const speech_cb *cb, speech_seg **segs, size_t *n_segs,
                char *lang_out, size_t lang_cap, char *err, size_t err_cap, int draft)
@@ -698,10 +705,16 @@ static int run(speech_model *m, const float *pcm, int64_t n, const char *lang, c
     p.vad = false;                       /* done above */
     if (draft) {
         /* a short piece: the encoder looks at the piece (50 frames a second and
-         * a margin) instead of a full 30 s window, no fallback passes, and no
-         * text carried over from an earlier piece */
+         * a margin, never fewer than DRAFT_CTX_MIN: a smaller window makes it loop)
+         * instead of a full 30 s window, no fallback passes, and no text carried
+         * over from an earlier piece */
         int64_t ctx = n_audio * 50 / SPEECH_RATE + 64;
+        if (ctx < DRAFT_CTX_MIN) ctx = DRAFT_CTX_MIN;
         p.audio_ctx = ctx < 1500 ? (int)ctx : 0;
+        /* and a loop ends after a few repeats: about 6 tokens a second (timestamps
+         * included) and a margin. whisper.cpp counts it per decoder pass over the
+         * window, and a piece takes one or two passes */
+        p.max_tokens = (int)(n_audio * 6 / SPEECH_RATE) + 8;
         p.temperature_inc = 0.0f;
         p.no_context = true;
     }

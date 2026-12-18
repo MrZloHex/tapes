@@ -61,6 +61,8 @@ void speech_segs_free(speech_seg *v, size_t n);
 /* A segment's text, trimmed; NULL when nothing but non-speech is left: text in
  * [brackets], (parentheses) or *asterisks*, music signs and punctuation. */
 char *speech_clean_text(const char *text);
+/* Whether a codepoint counts as part of a word (a letter or digit of any script). */
+int speech_word_char(uint32_t c);
 
 /* Languages the linked whisper.cpp knows, in its order. */
 int speech_lang_count(void);

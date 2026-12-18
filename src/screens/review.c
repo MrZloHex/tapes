@@ -5,7 +5,7 @@
  * levels. Cleaned previews are WAV files next to the original (played by the
  * player, reused by Save); the hiss before/after is measured on the worker too.
  * Save can store the original (always a WAV while it waits) as FLAC, MP3 or
- * Opus instead, or put an MP3 or Opus copy beside it (Format; store.h). */
+ * Opus instead, or put an MP3 or Opus copy beside it (Save options; store.h). */
 #include "review_screen.h"
 
 #include <math.h>
@@ -27,9 +27,13 @@
 #define FINE 8192                       /* waveform columns kept for the whole side */
 #define RV_TAG (-7)                     /* player tag of Review audio */
 #define ROW 26
+#define SEEK_S 5.0                      /* Back and Forward */
+#define NUDGE_S 0.5                     /* Cut earlier and later */
+#define TIMES "\xC3\x97"                 /* × */
+#define MAX_ZOOM 16                     /* the peaks kept (FINE columns) show this much */
 
 enum { RV_NONE, RV_LOADING, RV_READY, RV_FAILED };
-enum { CF_NONE, CF_RESPLIT, CF_DISCARD };
+enum { CF_NONE, CF_RESPLIT, CF_DISCARD, CF_AGAIN };
 
 typedef struct {
     int id;
@@ -57,6 +61,9 @@ struct review {
     int64_t n;
     double *lv;                         /* speech levels per 20 ms (split) */
     int64_t nlv;
+    double hiss_db, speech_db;          /* what the split measured (valid with have_lv) */
+    int have_lv;
+    void *loading;                      /* the load_job running (its progress), or NULL */
     float *fine;                        /* FINE peak columns */
     int nfine;
     int hum;
@@ -70,7 +77,7 @@ struct review {
     clean_settings cs;
 
     int confirm, renaming;
-    Uint64 confirm_until;               /* Discard asks until then */
+    Uint64 confirm_until;               /* Discard and Split again ask until then */
     textfield title;
     char msg[300];
     int msg_k;
@@ -84,11 +91,20 @@ struct review {
     int n_prev, cap_prev, prev_seq;
     SDL_AtomicInt want_prev;            /* newest preview request; older queued ones are skipped */
 
+    /* the deck */
+    int loop;                           /* play the selected note again and again */
+    double speed;                       /* playback speed, 0.5..2; nothing saved is changed */
+    int zoom;                           /* 1 = the whole side, up to MAX_ZOOM */
+    int64_t view_a;                     /* first frame shown */
+    int64_t seen_line;                  /* the line when the view last followed it */
+    int jog_drag;
+    float jog_x, jog_turns;             /* where the drag took hold; the wheel's turn */
+
     int saving, save_total;
     SDL_AtomicInt save_done;
     int visible;
     /* layout of the last frame */
-    float r_lang[4], r_quality[4], r_format[4];
+    float r_save[4];                    /* the Save options button */
     float wave_x, wave_w;
 };
 
@@ -115,15 +131,28 @@ static void say(app *a, review *s, int k, Uint32 ms, const char *fmt, ...)
 
 static double secs(const review *s, int64_t frames) { return s->sr > 0 ? (double)frames / s->sr : 0; }
 
-static int clean_enabled(const clean_settings *c) { return c->hiss_on || c->hum_on || c->level_on || c->speed_on; }
+static int clean_enabled(const clean_settings *c)
+{
+    return c->hiss_on || c->hum_on || c->level_on || c->speed_on || c->lowcut_on || c->highcut_on || c->clarity_on ||
+           c->click_on || c->gate_on;
+}
 
 /* Same cleaning result (fields of disabled steps do not matter). */
 static int cs_same(const clean_settings *x, const clean_settings *y)
 {
     if (x->hiss_on != y->hiss_on || x->hum_on != y->hum_on || x->level_on != y->level_on || x->speed_on != y->speed_on)
         return 0;
+    if (x->lowcut_on != y->lowcut_on || x->highcut_on != y->highcut_on || x->clarity_on != y->clarity_on ||
+        x->click_on != y->click_on || x->gate_on != y->gate_on)
+        return 0;
     if (x->hiss_on && x->hiss_strength != y->hiss_strength) return 0;
-    if (x->hum_on && x->hum_f0 != y->hum_f0) return 0;
+    if (x->hum_on && (x->hum_f0 != y->hum_f0 || x->hum_strength != y->hum_strength)) return 0;
+    if (x->level_on && fabs(x->level_db - y->level_db) > 1e-9) return 0;
+    if (x->lowcut_on && x->lowcut_hz != y->lowcut_hz) return 0;
+    if (x->highcut_on && x->highcut_hz != y->highcut_hz) return 0;
+    if (x->clarity_on && fabs(x->clarity_db - y->clarity_db) > 1e-9) return 0;
+    if (x->click_on && x->click_strength != y->click_strength) return 0;
+    if (x->gate_on && fabs(x->gate_db - y->gate_db) > 1e-9) return 0;
     if (x->speed_on && (x->speed_coarse != y->speed_coarse || fabs(x->speed_fine_pct - y->speed_fine_pct) > 1e-9))
         return 0;
     return 1;
@@ -406,6 +435,7 @@ static void start_play(app *a, review *s, int i, double frac)
     player_src src;
     memset(&src, 0, sizeof src);
     src.tag = RV_TAG;
+    src.speed = s->speed;
     src.start_frac = frac < 0 ? 0 : frac >= 1 ? 0 : frac;
     if (s->cleaned && clean_enabled(&s->cs)) {
         rv_prev *p = find_preview(s, n->a, n->b);
@@ -494,6 +524,18 @@ static void start_clean(app *a, const review *s, clean_settings *c)
     c->hiss_on = st->hiss;
     c->hiss_strength = st->strength;
     c->level_on = st->even;
+    c->level_db = st->level_db;
+    c->hum_strength = st->hum_strength;
+    c->lowcut_on = st->lowcut;
+    c->lowcut_hz = st->lowcut_hz;
+    c->highcut_on = st->highcut;
+    c->highcut_hz = st->highcut_hz;
+    c->clarity_on = st->clarity;
+    c->clarity_db = st->clarity_db;
+    c->click_on = st->click;
+    c->click_strength = st->click_strength;
+    c->gate_on = st->gate;
+    c->gate_db = st->gate_db;
     if (st->hum_hz) {
         c->hum_on = st->hum;
         c->hum_f0 = st->hum_hz;
@@ -517,7 +559,13 @@ static int clean_is_start(app *a, const review *s)
     clean_settings c;
     start_clean(a, s, &c);
     return c.hiss_on == s->cs.hiss_on && c.hiss_strength == s->cs.hiss_strength && c.hum_on == s->cs.hum_on &&
-           (!c.hum_on || c.hum_f0 == s->cs.hum_f0) && c.level_on == s->cs.level_on;
+           (!c.hum_on || c.hum_f0 == s->cs.hum_f0) && c.level_on == s->cs.level_on &&
+           fabs(c.level_db - s->cs.level_db) < 1e-9 && c.hum_strength == s->cs.hum_strength &&
+           c.lowcut_on == s->cs.lowcut_on && c.lowcut_hz == s->cs.lowcut_hz && c.highcut_on == s->cs.highcut_on &&
+           c.highcut_hz == s->cs.highcut_hz && c.clarity_on == s->cs.clarity_on &&
+           fabs(c.clarity_db - s->cs.clarity_db) < 1e-9 && c.click_on == s->cs.click_on &&
+           c.click_strength == s->cs.click_strength && c.gate_on == s->cs.gate_on &&
+           fabs(c.gate_db - s->cs.gate_db) < 1e-9;
 }
 
 static void keep_split(app *a, review *s)
@@ -538,6 +586,18 @@ static void keep_clean(app *a, review *s)
     st->hum = s->cs.hum_on;
     st->hum_hz = s->cs.hum_f0;
     st->even = s->cs.level_on;
+    st->level_db = s->cs.level_db;
+    st->hum_strength = s->cs.hum_strength;
+    st->lowcut = s->cs.lowcut_on;
+    st->lowcut_hz = s->cs.lowcut_hz;
+    st->highcut = s->cs.highcut_on;
+    st->highcut_hz = s->cs.highcut_hz;
+    st->clarity = s->cs.clarity_on;
+    st->clarity_db = s->cs.clarity_db;
+    st->click = s->cs.click_on;
+    st->click_strength = s->cs.click_strength;
+    st->gate = s->cs.gate_on;
+    st->gate_db = s->cs.gate_db;
     app_save_settings(a);
 }
 
@@ -552,6 +612,7 @@ typedef struct {
     int nfine;
     split_params sp;
     split_note *notes;
+    SDL_AtomicInt permille;             /* how far, 0..1000 */
 } load_job;
 
 static void load_run(void *d)
@@ -591,6 +652,7 @@ static void load_run(void *d)
             if (lo < hi) memcpy(hum + k * bl + (lo - s0), buf + (lo - at), (size_t)(hi - lo) * sizeof *buf);
         }
         at += got;
+        SDL_SetAtomicInt(&j->permille, (int)(at >= j->n ? 950 : at * 950 / j->n));   /* the split: the rest */
     }
     if (j->rc == TC_OK && got < 0) j->rc = (int)got;
     wav_reader_close(r);
@@ -647,6 +709,7 @@ static void load_done(void *ctx, void *d)
     app *a = ctx;
     load_job *j = d;
     review *s = a ? self(a) : NULL;
+    if (s && s->loading == j) s->loading = NULL;
     if (!s || j->gen != s->load_gen) { free_load_job(j); return; }
     if (j->rc != TC_OK) {
         s->state = RV_FAILED;
@@ -660,6 +723,7 @@ static void load_done(void *ctx, void *d)
     s->hum = j->hum;
     s->lv = j->lv;
     s->nlv = j->nlv;
+    s->have_lv = s->nlv > 0 && split_measure(s->lv, s->nlv, &s->hiss_db, &s->speech_db) == TC_OK;
     s->fine = j->fine;
     s->nfine = j->nfine;
     j->lv = NULL;
@@ -667,6 +731,8 @@ static void load_done(void *ctx, void *d)
     start_clean(a, s, &s->cs);
     s->state = RV_READY;
     s->sel = 0;
+    s->zoom = 1;
+    s->view_a = 0;
     install_split(a, s, j->notes, j->nnotes);
     free_load_job(j);
 }
@@ -738,6 +804,7 @@ static void reset(app *a, review *s)
     s->lv = NULL;
     s->fine = NULL;
     s->nlv = 0;
+    s->have_lv = 0;
     s->nfine = 0;
     if (s->has_p) lib_pending_free(&s->p);
     s->has_p = 0;
@@ -747,6 +814,10 @@ static void reset(app *a, review *s)
     s->confirm_until = 0;
     s->playhead = -1;
     s->edited = 0;
+    s->zoom = 1;
+    s->view_a = 0;
+    s->seen_line = 0;
+    s->jog_drag = 0;
     s->err[0] = 0;
     s->load_gen++;
     s->split_done_gen = ++s->split_gen;
@@ -806,6 +877,7 @@ static void load_pending(app *a, review *s)
     j->gen = s->load_gen;
     j->sp = s->sp;
     s->state = RV_LOADING;
+    s->loading = j;
     jobs_submit(a->jobs, load_run, load_done, j);
 }
 
@@ -890,6 +962,199 @@ static void move_playhead(app *a, review *s, double ds)
     s->playhead = ph;
     int i = note_at(s, ph);
     if (i >= 0 && i != s->sel) select_note(a, s, i);
+}
+
+
+/* ---- the deck: the line, the view, zoom, speed ---- */
+
+/* The blue line: the play line, or the start of the chosen note. */
+static int64_t line_at(const review *s)
+{
+    if (s->playhead >= 0) return s->playhead;
+    return s->n_notes ? s->notes[s->sel].a : 0;
+}
+
+static int64_t view_len(const review *s)
+{
+    int64_t len = s->n / (s->zoom > 0 ? s->zoom : 1);
+    return len < 1 ? 1 : len;
+}
+
+static void view_clamp(review *s)
+{
+    if (s->view_a > s->n - view_len(s)) s->view_a = s->n - view_len(s);
+    if (s->view_a < 0) s->view_a = 0;
+}
+
+/* Zoom in or out; the line keeps its place on the screen (or the middle is kept
+ * when the line is out of sight). */
+static void set_zoom(review *s, int z)
+{
+    if (s->state != RV_READY || s->n <= 0) return;
+    if (z < 1) z = 1;
+    if (z > MAX_ZOOM) z = MAX_ZOOM;
+    if (z == s->zoom) return;
+    int64_t len = view_len(s), at = line_at(s);
+    double rel = at >= s->view_a && at < s->view_a + len ? (double)(at - s->view_a) / (double)len : 0.5;
+    int64_t pin = at >= s->view_a && at < s->view_a + len ? at : s->view_a + len / 2;
+    s->zoom = z;
+    s->view_a = pin - (int64_t)(rel * (double)view_len(s));
+    view_clamp(s);
+    s->seen_line = at;
+}
+
+/* The view goes after the line when the line moved (playing, a click on a note,
+ * the keys), not when only the view did (the wheel over the waveform). */
+static void view_follow(review *s)
+{
+    int64_t at = line_at(s);
+    if (at == s->seen_line) return;
+    s->seen_line = at;
+    int64_t len = view_len(s);
+    if (len >= s->n) return;
+    if (at >= s->view_a && at < s->view_a + len) return;
+    if (at < s->view_a - len / 2 || at >= s->view_a + len + len / 2) s->view_a = at - len / 2;
+    else if (at < s->view_a) s->view_a = at - len * 7 / 8;
+    else s->view_a = at - len / 8;
+    view_clamp(s);
+}
+
+static void scroll_view(review *s, int notches)
+{
+    if (s->zoom <= 1) return;
+    s->view_a += (int64_t)notches * view_len(s) / 8;
+    view_clamp(s);
+}
+
+/* Moves the line by ds seconds. Where a note plays and the line stays in it, it
+ * plays on from there; with follow, a playing deck goes on into the note it
+ * reaches. Otherwise the line moves and playing stops. */
+static void seek_line(app *a, review *s, double ds, int follow)
+{
+    if (s->state != RV_READY || !s->n_notes) return;
+    int64_t at = line_at(s) + (int64_t)(ds * s->sr);
+    if (at < 0) at = 0;
+    if (at >= s->n) at = s->n - 1;
+    if (owns_player(a) && s->playing >= 0 && s->playing < s->n_notes) {
+        const rv_note *n = &s->notes[s->playing];
+        double len = player_len(a->pl);
+        if (at >= n->a && at < n->b && len > 0) {
+            player_seek(a->pl, (double)(at - n->a) / (double)(n->b - n->a) * len);
+            s->playhead = at;
+            return;
+        }
+        int i = note_at(s, at);
+        if (follow && player_state(a->pl) == PL_PLAYING && i >= 0) {
+            s->playhead = at;
+            select_note(a, s, i);
+            start_play(a, s, i, (double)(at - s->notes[i].a) / (double)(s->notes[i].b - s->notes[i].a));
+            return;
+        }
+    }
+    move_playhead(a, s, ds);
+}
+
+static void set_speed(app *a, review *s, double v)
+{
+    s->speed = v < 0.5 ? 0.5 : v > 2 ? 2 : v;
+    if (owns_player(a)) player_set_speed(a->pl, s->speed);
+}
+
+/* The speed knob goes in 20 steps from 0.5 to 2, the middle one 1: a twentieth
+ * (0.05) each below 1, a tenth above. */
+static double speed_of(float v)
+{
+    int k = (int)lround(v * 20) - 10;
+    return k < 0 ? 1 + 0.05 * k : 1 + 0.1 * k;
+}
+
+static float speed_knob(double sp)
+{
+    int k = sp < 1 ? (int)lround((sp - 1) / 0.05) : (int)lround((sp - 1) / 0.1);
+    return (float)(k + 10) / 20;
+}
+
+/* ---- note edges: start and end here, nudge ---- */
+
+/* Moves the start (which 0) or end (1) of note i to frame f. A neighbour that the
+ * new place runs into is cut back to it; with pull, one that touched the old
+ * place (a cut) goes along. Both parts keep at least 0.5 s. Counts as a hand cut
+ * (Undo my cuts). */
+static int move_edge(app *a, review *s, int i, int which, int64_t f, int pull)
+{
+    if (s->state != RV_READY || i < 0 || i >= s->n_notes) return 0;
+    rv_note *n = &s->notes[i];
+    rv_note *o = which ? (i + 1 < s->n_notes ? &s->notes[i + 1] : NULL) : (i > 0 ? &s->notes[i - 1] : NULL);
+    int64_t half = half_second(s), *mine = which ? &n->b : &n->a, *theirs = o ? (which ? &o->a : &o->b) : NULL;
+    if (f < 0) f = 0;
+    if (f > s->n) f = s->n;
+    if (f == *mine) return 0;
+    int drag = o && ((which ? f > *theirs : f < *theirs) || (pull && *theirs == *mine));
+    int ok = which ? f - n->a >= half : n->b - f >= half;
+    if (ok && drag) ok = which ? o->b - f >= half : f - o->a >= half;
+    if (!ok) {
+        say(a, s, K_ORANGE, 5000, "a note must stay at least 0.5 s long");
+        return 0;
+    }
+    stop_play(a, s);
+    *mine = f;
+    n->before_state = 0;
+    if (drag) {
+        *theirs = f;
+        o->before_state = 0;
+    }
+    s->edited = 1;
+    prune_previews(s, 1);
+    select_note(a, s, i);
+    return 1;
+}
+
+/* Start here, End here: the chosen note starts or ends at the line. */
+static void edge_here(app *a, review *s, int which)
+{
+    if (s->state != RV_READY || !s->n_notes) return;
+    if (s->playhead < 0) {
+        say(a, s, K_ORANGE, 5000, "put the line where the note should %s: click the waveform", which ? "end" : "start");
+        return;
+    }
+    move_edge(a, s, s->sel, which, s->playhead, 0);
+}
+
+/* The cut next to the line (the nearer end of the chosen note) 0.5 s earlier or later. */
+static void nudge(app *a, review *s, int dir)
+{
+    if (s->state != RV_READY || !s->n_notes) return;
+    const rv_note *n = &s->notes[s->sel];
+    int64_t at = line_at(s);
+    int which = llabs(at - n->a) <= llabs(at - n->b) ? 0 : 1;
+    move_edge(a, s, s->sel, which, (which ? n->b : n->a) + dir * (int64_t)(NUDGE_S * s->sr), 1);
+}
+
+static void keep_all(review *s, int on)
+{
+    if (s->state != RV_READY) return;
+    for (int i = 0; i < s->n_notes; i++) s->notes[i].keep = on;
+}
+
+/* Split again with the knobs as they are; the hand cuts go, so it asks first (a
+ * second click within 5 s) when there are any. */
+static void split_again(app *a, review *s)
+{
+    if (s->state != RV_READY || s->saving) return;
+    if (s->confirm == CF_RESPLIT) {                 /* the question a knob asked: yes */
+        s->confirm = 0;
+        s->sp = s->sp_ask;
+        resplit(a, s);
+        return;
+    }
+    if (s->edited && !(s->confirm == CF_AGAIN && SDL_GetTicks() < s->confirm_until)) {
+        s->confirm = CF_AGAIN;
+        s->confirm_until = SDL_GetTicks() + 5000;
+        app_wake_in(a, 5001);
+        return;
+    }
+    s->confirm = 0;
+    resplit(a, s);
 }
 
 /* ---- save and discard ---- */
@@ -1076,7 +1341,7 @@ static void save(app *a, review *s)
     SDL_SetAtomicInt(&s->save_done, 0);
     s->save_total = k + j->conv;
     s->saving = 1;
-    if (ui_menu_is_open(&a->ui, MENU_SAVE_FORMAT)) ui_menu_close(&a->ui);   /* Format waits for the save */
+    if (ui_menu_is_open(&a->ui, MENU_SAVE)) ui_menu_close(&a->ui);   /* Save options wait for the save */
     jobs_submit(a->jobs, save_run, save_done, j);
 }
 
@@ -1112,12 +1377,6 @@ static double side_len(const review *s)
     return f > 0 ? secs(s, s->n) / f : secs(s, s->n);
 }
 
-static int64_t line_at(const review *s)
-{
-    if (s->playhead >= 0) return s->playhead;
-    return s->n_notes ? s->notes[s->sel].a : 0;
-}
-
 /* Peaks of the side between frames a and b in m columns (0..1). */
 static void side_peaks(const review *s, int64_t a, int64_t b, float *out, int m)
 {
@@ -1134,6 +1393,47 @@ static void side_peaks(const review *s, int64_t a, int64_t b, float *out, int m)
     }
 }
 
+/* From the strip of the side panel down to the waveform: one row of icon keys
+ * in groups (editing, then the deck) and the deck's wheel and knobs at the right. */
+#define DECK_H 60
+#define LOW_H 318                       /* Notes, Split, Clean: what their contents need */
+#define WAVE_MAX 520                    /* the waveform at most */
+#define PAD 14                          /* inside the Split and Clean panels */
+
+#define IKEY 30                         /* an icon key, square */
+
+/* One icon key at *bx, which moves on past it; dim: drawn faint, no hit box. */
+static void icon_key(ui *u, float *bx, float by, int icon, int kind, int dim, int id, int arg, const char *tip)
+{
+    ui_key_face(u, *bx, by, IKEY, IKEY, kind, !dim && ui_hover(u, *bx, by, IKEY, IKEY));
+    uint32_t c = dim ? UK(u, K_FAINT) : kind == KEY_PLAIN ? UK(u, K_TEXT) : UK(u, K_ONACCENT);
+    ui_icon(u, icon, *bx + IKEY / 2, by + IKEY / 2, c);
+    if (!dim) {
+        ui_hit(u, *bx, by, IKEY, IKEY, id, arg);
+        ui_tip(u, tip);
+    }
+    *bx += IKEY + 3;
+}
+
+/* The gap between two groups of keys, with a thin rule in it. */
+static void key_gap(ui *u, float *bx, float by)
+{
+    *bx += 6;
+    ui_rect(u, *bx, by + 5, 1, IKEY - 10, UK(u, K_EDGE));
+    *bx += 9;
+}
+
+/* A knob with its name and value to the right of it (the volume's look): 44 high
+ * at x, centred on cy. */
+static void side_knob(ui *u, float x, float cy, float v, int steps, int id, int arg, const char *name,
+                      const char *value, const char *tip)
+{
+    ui_knob(u, x, cy - 22, v, steps, id, arg);
+    ui_tip(u, tip);
+    ui_label(u, x + 52, cy - 8, name, UK(u, K_DIM));
+    ui_str(u, ui_f(T_MONO, 12), x + 52, cy + 8, value, UK(u, K_TEXT));
+}
+
 static void draw_side(app *a, review *s, float x, float y, float w, float h, float wh)
 {
     ui *u = &a->ui;
@@ -1147,28 +1447,76 @@ static void draw_side(app *a, review *s, float x, float y, float w, float h, flo
     float top = ui_panel(u, x, y, w, h, title, meta);
     ui_hit(u, x, y, w, h, VH_PANEL, 0);
 
-    /* cut, join, undo; original or cleaned */
-    float bx = x + 10, by = top + 8;
-    bx += ui_key(u, bx, by, 0, 30, "Cut at the line", KEY_PLAIN, 0, VH_CUT, 0) + 6;
-    ui_tip(u, "Cut the note in two at the blue line \xC2\xB7 \\");
-    char join[48];
-    int can_join = s->sel + 1 < s->n_notes;
-    if (can_join) snprintf(join, sizeof join, "Join %d with %d", s->sel + 1, s->sel + 2);
-    else snprintf(join, sizeof join, "Join");
-    bx += ui_key(u, bx, by, 0, 30, join, KEY_PLAIN, !can_join, can_join ? VH_JOIN : 0, 0) + 6;
-    if (can_join) ui_tip(u, "One note instead of two \xC2\xB7 J");
-    ui_key(u, bx, by, 0, 30, "Undo my cuts", KEY_PLAIN, !s->edited, s->edited ? VH_UNDO : 0, 0);
-    if (s->edited) ui_tip(u, "Back to the cuts the split found \xC2\xB7 U");
+    /* right to left: Original | Cleaned, the volume, the speed, the jog wheel */
+    float kc = top + 8 + 22, right = x + w - 10, ky = kc - IKEY / 2;
     const char *ver[2] = { "Original", "Cleaned" };
     float sw = ui_seg_w(u, ver, 2, 10);
     int can_clean = clean_enabled(&s->cs);
-    ui_seg(u, x + w - 10 - sw, by + 4, sw, 22, ver, 2, s->cleaned && can_clean, can_clean ? 0 : 2, VH_VERSION);
+    ui_seg(u, right - sw, kc - 11, sw, 22, ver, 2, s->cleaned && can_clean, can_clean ? 0 : 2, VH_VERSION);
     ui_tip(u, "Hear the note as recorded or cleaned \xC2\xB7 O");
+    ui_font lb = ui_label_font(u), mf = ui_f(T_MONO, 12);
+    float vw = fmaxf(ui_str_w(u, lb, "Volume"), ui_str_w(u, mf, "100 %"));
+    float kx = right - sw - 16 - vw - 8 - 44;
+    snprintf(meta, sizeof meta, "%d %%", a->set.volume);
+    side_knob(u, kx, kc, a->set.volume / 100.0f, 20, VH_VOLUME, 0, "Volume", meta,
+              "Volume of what you hear here and in the library \xC2\xB7 drag or turn; double-click: 67 %");
+    char sv[16];
+    snprintf(sv, sizeof sv, s->speed < 0.995 ? "%.2f" TIMES : "%.1f" TIMES, s->speed);
+    float sx = kx - 16 - fmaxf(ui_str_w(u, lb, "Speed"), ui_str_w(u, mf, "0.50" TIMES)) - 8 - 44;
+    side_knob(u, sx, kc, speed_knob(s->speed), 20, VH_KNOB, VK_SPEED, "Speed", sv,
+              "Listen faster or slower; nothing saved changes \xC2\xB7 drag or turn; double-click: 1" TIMES);
+    float jd = 44, jx = sx - 30 - jd;
 
-    /* the waveform with the notes over it */
-    float wx = x + 10, wy = top + 46, ww = w - 20;
+    /* left to right: cut, join, undo, split again | start, end, the cut earlier,
+     * later | 5 s back, on | loop | zoom out, how far, zoom in */
+    float bx = x + 10;
+    int can_edit = s->state == RV_READY && s->n_notes > 0 && !s->saving;
+    icon_key(u, &bx, ky, ICON_CUT, KEY_PLAIN, 0, VH_CUT, 0, "Cut the note in two at the blue line \xC2\xB7 \\");
+    int can_join = s->sel + 1 < s->n_notes;
+    char join[64] = "";
+    if (can_join) snprintf(join, sizeof join, "Join note %d with %d \xC2\xB7 J", s->sel + 1, s->sel + 2);
+    icon_key(u, &bx, ky, ICON_JOIN, KEY_PLAIN, !can_join, VH_JOIN, 0, join);
+    icon_key(u, &bx, ky, ICON_UNDO, KEY_PLAIN, !s->edited, VH_UNDO, 0, "Undo my cuts: back to the cuts the split found \xC2\xB7 U");
+    int asking = s->confirm == CF_AGAIN && SDL_GetTicks() < s->confirm_until;
+    icon_key(u, &bx, ky, ICON_RESPLIT, asking ? KEY_REC : KEY_PLAIN, s->saving, VH_AGAIN, 0,
+             asking ? "Click again to split once more; the cuts I made go"
+                    : "Split again with the Split knobs; the cuts I made go");
+    key_gap(u, &bx, ky);
+    icon_key(u, &bx, ky, ICON_START, KEY_PLAIN, !can_edit || s->playhead < 0, VH_START_HERE, 0,
+             "Start here: the chosen note starts at the blue line \xC2\xB7 [");
+    icon_key(u, &bx, ky, ICON_END, KEY_PLAIN, !can_edit || s->playhead < 0, VH_END_HERE, 0,
+             "End here: the chosen note ends at the blue line \xC2\xB7 ]");
+    icon_key(u, &bx, ky, ICON_NUDGE_L, KEY_PLAIN, !can_edit, VH_NUDGE, -1,
+             "Cut earlier: the cut next to the blue line moves 0.5 s earlier \xC2\xB7 <");
+    icon_key(u, &bx, ky, ICON_NUDGE_R, KEY_PLAIN, !can_edit, VH_NUDGE, 1,
+             "Cut later: the cut next to the blue line moves 0.5 s later \xC2\xB7 >");
+    key_gap(u, &bx, ky);
+    icon_key(u, &bx, ky, ICON_BACK, KEY_PLAIN, s->state != RV_READY, VH_SEEK, -1, "5 s back \xC2\xB7 ,");
+    icon_key(u, &bx, ky, ICON_FWD, KEY_PLAIN, s->state != RV_READY, VH_SEEK, 1, "5 s on \xC2\xB7 .");
+    icon_key(u, &bx, ky, ICON_LOOP, s->loop ? KEY_ON : KEY_PLAIN, 0, VH_LOOP, 0,
+             s->loop ? "Loop note: on; the chosen note plays again and again \xC2\xB7 L"
+                     : "Loop note: play the chosen note again and again \xC2\xB7 L");
+    key_gap(u, &bx, ky);
+    icon_key(u, &bx, ky, ICON_ZOOM_OUT, KEY_PLAIN, s->zoom <= 1, VH_ZOOM, -1, "Zoom out: more of the side \xC2\xB7 " MINUS);
+    char zt[16];
+    snprintf(zt, sizeof zt, "%d" TIMES, s->zoom);
+    float zw = ui_str_w(u, mf, "16" TIMES);
+    ui_str_c(u, mf, bx + zw / 2, kc, zt, UK(u, s->zoom > 1 ? K_TEXT : K_DIM));
+    bx += zw + 3;
+    icon_key(u, &bx, ky, ICON_ZOOM_IN, KEY_PLAIN, s->zoom >= MAX_ZOOM, VH_ZOOM, 1,
+             "Zoom in: look closer; turn the wheel over the sound to move along \xC2\xB7 +");
+
+    /* the jog wheel, when there is room for it */
+    if (bx + 8 <= jx) {
+        ui_jog(u, jx, kc - jd / 2, jd, s->jog_turns, VH_JOG, 0);
+        ui_tip(u, "Drag or turn the wheel to scrub: it moves the blue line along the side");
+    }
+
+    /* the waveform with the notes over it (zoomed: part of the side) */
+    float wx = x + 10, wy = top + DECK_H, ww = w - 20;
     s->wave_x = wx;
     s->wave_w = ww;
+    int64_t va = s->view_a, vl = view_len(s), vb = va + vl;
     ui_box(u, wx, wy, ww, wh, u->t->r_lane, UK(u, K_WELL), UK(u, K_EDGE));
     ui_hit(u, wx, wy, ww, wh, VH_WAVE, 0);
     ui_clip(u, wx + 1, wy + 1, ww - 2, wh - 2);
@@ -1176,62 +1524,78 @@ static void draw_side(app *a, review *s, float x, float y, float w, float h, flo
     if (nb > 400) nb = 400;
     if (nb < 10) nb = 10;
     float pk[400];
-    side_peaks(s, 0, s->n, pk, nb);
+    side_peaks(s, va, vb, pk, nb);
     float mx = 0;
     for (int i = 0; i < nb; i++)
         if (pk[i] > mx) mx = pk[i];
     float ay = wy + 22, ah = wh - 22 - 2, gap = 1, bw = (ww - 2 - (nb - 1) * gap) / nb;
     for (int i = 0; i < nb; i++) {
-        int64_t f = (int64_t)((i + 0.5) * (double)s->n / nb);
+        int64_t f = va + (int64_t)((i + 0.5) * (double)vl / nb);
         int ni = note_at(s, f);
         uint32_t c = ni < 0 ? UK(u, K_LEDOFF) : ni == s->sel ? UK(u, K_ACCENT)
                    : s->notes[ni].keep ? UK(u, K_WAVE) : UK(u, K_CLIPHEAD);
-        float v = mx > 0 ? pk[i] / mx : 0;
+        /* square root: speech fills the height, a few loud clicks do not flatten it,
+         * and the hiss between the notes stays low */
+        float v = mx > 0 ? sqrtf(pk[i] / mx) : 0;
         float bh = fmaxf(2, ah * 0.96f * v);
         ui_rect(u, wx + 1 + i * (bw + gap), ay + (ah - bh) / 2, bw, bh, c);
     }
     /* note labels and their start lines */
     ui_font lf = ui_f(T_SEMI, 11);
+    double px = (ww - 2) / (double)vl;                 /* wave pixels per frame */
     for (int i = 0; i < s->n_notes; i++) {
         const rv_note *n = &s->notes[i];
-        float lx = wx + 1 + (float)((double)n->a / s->n) * (ww - 2);
-        float rx = wx + 1 + (float)((double)n->b / s->n) * (ww - 2);
-        float lw = rx - lx;
+        if (n->b <= va || n->a >= vb) continue;
+        float lx = wx + 1 + (float)((double)(n->a - va) * px);
+        float rx = wx + 1 + (float)((double)(n->b - va) * px);
+        float cl = fmaxf(lx, wx + 1), cr = fminf(rx, wx + ww - 1);       /* what is in view */
+        float lw = cr - cl;
         if (lw < 3) lw = 3;
         int on = i == s->sel;
         uint32_t bg = on ? UK(u, K_ACCENT) : n->keep ? UK(u, K_CLIPHEAD) : UK(u, K_CLIPBODY);
         uint32_t fg = on ? UK(u, K_ONACCENT) : n->keep ? UK(u, K_TEXT) : UK(u, K_DIM);
-        ui_rect(u, lx, wy + 2, lw, 18, bg);
-        ui_rect(u, lx, wy + 2, 2, 18, UK(u, K_ACCENT));
-        ui_rect_a(u, lx, wy + 20, 1, wh - 21, UK(u, K_ACCENT), 0.6f);
+        ui_rect(u, cl, wy + 2, lw, 18, bg);
+        if (n->a >= va) {
+            ui_rect(u, lx, wy + 2, 2, 18, UK(u, K_ACCENT));
+            ui_rect_a(u, lx, wy + 20, 1, wh - 21, UK(u, K_ACCENT), 0.6f);
+        }
         char t[300], lb[400], l2[16];
         note_title(s, i, t, sizeof t);
         fmt_mmss(l2, sizeof l2, secs(s, n->b - n->a));
         snprintf(lb, sizeof lb, "%d" DOT "%s" DOT "%s", i + 1, t, l2);
         if (lw > 14) {
-            ui_clip(u, lx + 2, wy + 2, lw - 2, 18);
-            ui_str(u, lf, lx + 8, wy + 11, lb, fg);
+            ui_clip(u, cl + 2, wy + 2, lw - 2, 18);
+            ui_str(u, lf, cl + 8, wy + 11, lb, fg);
             ui_unclip(u);
         }
-        ui_hit(u, lx, wy + 2, lw, 18, VH_MARK, i);
+        ui_hit(u, cl, wy + 2, lw, 18, VH_MARK, i);
     }
     /* the blue line */
     int64_t lf_ = line_at(s);
-    float cx = wx + 1 + (float)((double)lf_ / (s->n > 0 ? s->n : 1)) * (ww - 2);
-    ui_rect(u, cx - 1, wy + 20, 2, wh - 21, UK(u, K_CURSOR));
-    char ct[16];
-    fmt_mmss(ct, sizeof ct, secs(s, lf_));
-    ui_font tf = ui_f(T_MONO, 10);
-    float ctw = ui_str_w(u, tf, ct);
-    float ctx = cx + 6 + ctw > wx + ww - 4 ? cx - 6 - ctw : cx + 6;
-    ui_str(u, tf, ctx, wy + wh - 3 - 6, ct, UK(u, K_CURSOR));
+    if (lf_ >= va && lf_ < vb) {
+        float cx = wx + 1 + (float)((double)(lf_ - va) * px);
+        ui_rect(u, cx - 1, wy + 20, 2, wh - 21, UK(u, K_CURSOR));
+        char ct[16];
+        fmt_mmss(ct, sizeof ct, secs(s, lf_));
+        ui_font tf = ui_f(T_MONO, 10);
+        float ctw = ui_str_w(u, tf, ct);
+        float ctx = cx + 6 + ctw > wx + ww - 4 ? cx - 6 - ctw : cx + 6;
+        ui_str(u, tf, ctx, wy + wh - 3 - 6 - (s->zoom > 1 ? 3 : 0), ct, UK(u, K_CURSOR));
+    }
+    /* zoomed: where the view is in the side */
+    if (s->zoom > 1) {
+        float tx = wx + 6, tw = ww - 12;
+        ui_rect_a(u, tx, wy + wh - 5, tw, 3, UK(u, K_EDGE), 0.8f);
+        ui_rect(u, tx + tw * (float)((double)va / (double)s->n), wy + wh - 5, fmaxf(3, tw / s->zoom), 3, UK(u, K_ACCENT));
+    }
     ui_unclip(u);
 
     /* time ticks */
+    ui_font tf = ui_f(T_MONO, 10);
     float ty = wy + wh + 3 + 6;
     for (int k = 0; k <= 5; k++) {
         char t[16];
-        fmt_mmss(t, sizeof t, secs(s, s->n) * k / 5);
+        fmt_mmss(t, sizeof t, secs(s, va + vl * k / 5));
         float fx = wx + ww * k / 5;
         if (k == 0) ui_str(u, tf, fx, ty, t, UK(u, K_DIM));
         else if (k == 5) ui_str_r(u, tf, fx, ty, t, UK(u, K_DIM));
@@ -1246,13 +1610,24 @@ static void draw_notes(app *a, review *s, float x, float y, float w, float h)
     snprintf(title, sizeof title, "Notes" DOT "%d", s->n_notes);
     float top = ui_panel(u, x, y, w, h, title, NULL);
     ui_hit(u, x, y, w, h, VH_PANEL, 0);
+    /* in the strip: every note in or out */
+    {
+        int can_edit = s->state == RV_READY && s->n_notes > 0 && !s->saving;
+        int k = kept(s, NULL), drop_ok = can_edit && k > 0, keep_ok = can_edit && k < s->n_notes;
+        float rr = x + w - 8, cy = y + UI_STRIP / 2.0f;
+        rr -= ui_hb(u, rr, cy, "Drop all", UK(u, drop_ok ? K_DIM : K_FAINT), drop_ok ? VH_KEEP_ALL : 0, 0) + 4;
+        if (drop_ok) ui_tip(u, "Leave every note out of the library");
+        ui_hb(u, rr, cy, "Keep all", UK(u, keep_ok ? K_ACCENT : K_FAINT), keep_ok ? VH_KEEP_ALL : 0, 1);
+        if (keep_ok) ui_tip(u, "Every note goes into the library");
+    }
     cols c;
     /* a narrow panel gives the wave's room to the title first */
-    float room = w - 2 - 24 - 50 - (26 + 60 + 60 + 44), wave = fminf(150, room - 130);
+    int has_start = w >= 350;           /* the start gives way when the panel is narrow */
+    float room = w - 2 - 24 - 50 - (26 + (has_start ? 60 : 0) + 60 + 44), wave = fminf(150, room - 130);
     int has_wave = wave >= 64;
-    float spec[6] = { 26, 0, has_wave ? wave : 1, 60, 60, 44 };
+    float spec[6] = { 26, 0, has_wave ? wave : 1, has_start ? 60 : 1, 60, 44 };
     cols_layout(&c, x + 1, w - 2, spec, 6, 10, 12);
-    const char *heads[6] = { "#", "Title", has_wave ? "Wave" : "", "Start", "Length", "Keep" };
+    const char *heads[6] = { "#", "Title", has_wave ? "Wave" : "", has_start ? "Start" : "", "Length", "Keep" };
     table_head(u, x + 1, top, w - 2, &c, heads, 1);
     float ry = top + 24, bottom = y + h - 1;
     s->rows = (int)((bottom - ry) / ROW);
@@ -1300,8 +1675,10 @@ static void draw_notes(app *a, review *s, float x, float y, float w, float h)
                 ui_rect(u, c.x[2] + k * (bw + 1), cy - bh / 2, bw, bh, wc);
             }
         }
-        fmt_mmss(t, sizeof t, secs(s, n->a));
-        ui_str(u, m, c.x[3], cy, t, UK(u, K_DIM));
+        if (has_start) {
+            fmt_mmss(t, sizeof t, secs(s, n->a));
+            ui_str(u, m, c.x[3], cy, t, UK(u, K_DIM));
+        }
         fmt_mmss(t, sizeof t, secs(s, n->b - n->a));
         ui_str(u, m, c.x[4], cy, t, n->keep ? UK(u, K_TEXT) : UK(u, K_FAINT));
         float kx = c.x[5] + c.w[5] - 12;
@@ -1315,13 +1692,22 @@ static void draw_notes(app *a, review *s, float x, float y, float w, float h)
     ui_unclip(u);
 }
 
-/* A knob with its value and label under it (.kb), centred on cx. */
-static void knob_block(ui *u, float cx, float y, float v, int steps, int arg, const char *value, const char *label)
+/* The value a knob of the later steps shows at position v (0..1), in steps of its own. */
+static double knob_value(float v, double mn, double mx, double step)
 {
-    ui_knob(u, cx - 22, y, v, steps, VH_KNOB, arg);
-    ui_str_c(u, ui_f(T_MONO, 12), cx, y + 44 + 3 + 8, value, UK(u, K_TEXT));
+    return mn + round((double)v * (mx - mn) / step) * step;
+}
+
+static float knob_pos(double x, double mn, double mx) { return (float)((x - mn) / (mx - mn)); }
+
+/* A knob with its value and label under it (.kb), centred on cx. */
+static void knob_block(ui *u, float cx, float y, float size, float v, int steps, int arg, const char *value,
+                       const char *label)
+{
+    ui_knob_sized(u, cx - size / 2, y, size, v, steps, VH_KNOB, arg);
+    ui_str_c(u, ui_f(T_MONO, 12), cx, y + size + 3 + 8, value, UK(u, K_TEXT));
     ui_font lf = ui_label_font(u);
-    ui_str_c(u, lf, cx, y + 44 + 3 + 16 + 3 + 6, label, UK(u, K_DIM));
+    ui_str_c(u, lf, cx, y + size + 3 + 16 + 3 + 6, label, UK(u, K_DIM));
 }
 
 static float keep_button(app *a, float right, float cy, int same, int id)
@@ -1338,48 +1724,73 @@ static void draw_split(app *a, review *s, float x, float y, float w, float h)
     ui *u = &a->ui;
     float top = ui_panel(u, x, y, w, h, "Split", NULL);
     ui_hit(u, x, y, w, h, VH_PANEL, 0);
-    keep_button(a, x + w - 8, y + UI_STRIP / 2, split_is_start(a, s), VH_SPLIT_KEEP);
+    keep_button(a, x + w - PAD + 6, y + UI_STRIP / 2, split_is_start(a, s), VH_SPLIT_KEEP);
     const split_params *p = s->confirm == 1 ? &s->sp_ask : &s->sp;
-    char v1[32], v2[32];
+    char v1[32], v2[32], v3[32];
     snprintf(v1, sizeof v1, "%.1f s", p->pause_longer_than_s);
     snprintf(v2, sizeof v2, MINUS "%.0f dB", p->quieter_than_db);
-    float ky = top + 12;
-    knob_block(u, x + w * 0.27f, ky, (float)((p->pause_longer_than_s - 0.5) / 9.5), 19, VK_PAUSE, v1, "Pause length");
-    ui_tip(u, "Longer pauses start a new note \xC2\xB7 drag or turn; double-click: starting value");
-    knob_block(u, x + w * 0.73f, ky, (float)((60 - p->quieter_than_db) / 50), 25, VK_QUIET, v2, "Quiet below");
-    ui_tip(u, "How quiet a pause is, under the speech \xC2\xB7 drag or turn; double-click: starting value");
-    float cy = ky + 44 + 3 + 16 + 3 + 12 + 8 + 11;
-    ui_clip(u, x + 1, top, w - 2, y + h - top - 1);
-    ui_toggle(u, x + 10, cy, "trim silence at both ends", NULL, p->trim_ends, 0, VH_SPLIT_OPT, 0);
-    cy += 24;
-    ui_toggle(u, x + 10, cy, "do not cut, keep the side as one note", NULL, p->no_split, 0, VH_SPLIT_OPT, 1);
-    cy += 24;
-    /* the shortest note kept */
-    char v3[32];
     snprintf(v3, sizeof v3, "%.0f s", p->shortest_note_s);
-    ui_str(u, ui_body(u), x + 10, cy, "shortest note", UK(u, K_TEXT));
-    float r = x + w - 10;
-    r -= ui_hb(u, r, cy, "+", UK(u, K_ACCENT), VH_SHORTEST, 1) + 4;
-    ui_tip(u, "Notes shorter than this are left out");
-    ui_str_r(u, ui_f(T_MONO, 12), r - 4, cy, v3, UK(u, K_TEXT));
-    r -= ui_str_w(u, ui_f(T_MONO, 12), v3) + 12;
-    ui_hb(u, r, cy, MINUS, UK(u, K_ACCENT), VH_SHORTEST, -1);
-    ui_tip(u, "Notes shorter than this are left out");
+    /* the knobs in a row at the top, the two switches under them */
+    /* a taller panel keeps its contents together in the middle */
+    float off = h > LOW_H ? (h - LOW_H) / 2 : 0;
+    float ks = fminf(56, (w - 2 * PAD) / 3 - 24);
+    if (ks < 40) ks = 40;
+    float ky = top + off + PAD, cw = (w - 2 * PAD) / 3;
+    knob_block(u, x + PAD + cw * 0.5f, ky, ks, (float)((p->pause_longer_than_s - 0.5) / 9.5), 19, VK_PAUSE, v1, "Pause");
+    ui_tip(u, "Pause length: longer pauses start a new note \xC2\xB7 drag or turn; double-click: starting value");
+    knob_block(u, x + PAD + cw * 1.5f, ky, ks, (float)((60 - p->quieter_than_db) / 50), 25, VK_QUIET, v2, "Quiet below");
+    ui_tip(u, "How far under the speech a pause is (on a hissy tape: between hiss and speech) \xC2\xB7 drag or turn; double-click: starting value");
+    knob_block(u, x + PAD + cw * 2.5f, ky, ks, (float)(p->shortest_note_s / 30), 30, VK_SHORTEST, v3, "Shortest");
+    ui_tip(u, "Notes shorter than this are left out \xC2\xB7 drag or turn; double-click: starting value");
+    float cy = ky + ks + 3 + 16 + 3 + 12 + 18 + 11;
+    ui_clip(u, x + 1, top, w - 2, y + h - top - 1);
+    ui_toggle(u, x + PAD, cy, "trim silence at both ends", NULL, p->trim_ends, 0, VH_SPLIT_OPT, 0);
+    cy += 26;
+    ui_toggle(u, x + PAD, cy, "do not cut, keep the side as one note", NULL, p->no_split, 0, VH_SPLIT_OPT, 1);
 
     /* at the bottom: what the split did, or the question about hand cuts */
-    float by = y + h - 10 - 7;
+    float by = y + h - off - PAD - 6;
+
+    /* over it: where the hiss and the speech of the side sit, and where quiet
+     * starts between them (what Quiet below picks) */
+    float gy = by - 18 - 30;
+    if (s->have_lv && s->speech_db > -90 && gy > cy + 24) {
+        double thr = split_threshold_db(s->hiss_db, s->speech_db, p->quieter_than_db);
+        double lo = fmin(s->hiss_db, thr) - 8, hi = s->speech_db + 8;
+        float gx = x + PAD, gw = w - 2 * PAD;
+#define GX(db) (gx + gw * (float)(((db) - lo) / (hi - lo)))
+        ui_font f = ui_f(T_MONO, 10);
+        char t[32];
+        ui_label(u, gx, gy - 14, "Levels of this side", UK(u, K_DIM));
+        ui_rrect(u, gx, gy, gw, 8, 3, UK(u, K_WELL));
+        ui_rect_a(u, gx, gy, GX(thr) - gx, 8, UK(u, K_FAINT), 0.9f);                  /* counts as a pause */
+        ui_rect_a(u, GX(thr), gy, GX(s->speech_db) - GX(thr), 8, UK(u, K_ACCENT), 0.35f);
+        ui_rect(u, GX(s->hiss_db) - 1, gy - 3, 2, 14, UK(u, K_DIM));
+        ui_rect(u, GX(s->speech_db) - 1, gy - 3, 2, 14, UK(u, K_TEXT));
+        ui_rect(u, GX(thr) - 1, gy - 5, 3, 18, UK(u, K_ACCENT));
+        snprintf(t, sizeof t, "hiss " MINUS "%.0f", fabs(s->hiss_db));
+        ui_str(u, f, fmaxf(gx, GX(s->hiss_db) - ui_str_w(u, f, t) / 2), gy + 8 + 10, t, UK(u, K_DIM));
+        snprintf(t, sizeof t, "speech " MINUS "%.0f", fabs(s->speech_db));
+        ui_str_r(u, f, fminf(gx + gw, GX(s->speech_db) + ui_str_w(u, f, t) / 2), gy + 8 + 10, t, UK(u, K_TEXT));
+        snprintf(t, sizeof t, "pause " MINUS "%.0f", fabs(thr));
+        float tw = ui_str_w(u, f, t), tx = fminf(fmaxf(gx, GX(thr) - tw / 2), gx + gw - tw);
+        ui_str(u, f, tx, gy + 8 + 22, t, UK(u, K_ACCENT));
+        ui_hit(u, gx, gy - 6, gw, 20, VH_PANEL, 0);
+        ui_tip(u, "Grey: counts as a pause; coloured: as speech. Quiet below moves the line between them");
+#undef GX
+    }
     if (s->confirm == 1) {
-        float rr = x + w - 8;
+        float rr = x + w - PAD + 6;
         rr -= ui_hb(u, rr, by, "Keep my cuts", UK(u, K_DIM), VH_RESPLIT, 0) + 6;
         rr -= ui_hb(u, rr, by, "Split again", UK(u, K_ACCENT), VH_RESPLIT, 1) + 6;
-        ui_str_fit(u, ui_f(T_SANS, 11), x + 10, by, rr - x - 10, "your cuts will go", UK(u, K_ORANGE));
+        ui_str_fit(u, ui_f(T_SANS, 11), x + PAD, by, rr - x - PAD, "your cuts will go", UK(u, K_ORANGE));
     } else {
         char note[64];
         int cuts = s->n_notes > 1 ? s->n_notes - 1 : 0;
         if (s->sp.no_split) snprintf(note, sizeof note, "no cuts");
         else snprintf(note, sizeof note, "%d %s" DOT "%d %s", cuts, cuts == 1 ? "cut" : "cuts", s->n_notes,
                       s->n_notes == 1 ? "note" : "notes");
-        ui_str(u, ui_f(T_SANS, 11), x + 10, by, note, UK(u, K_DIM));
+        ui_str(u, ui_f(T_SANS, 11), x + PAD, by, note, UK(u, K_DIM));
     }
     ui_unclip(u);
 }
@@ -1387,18 +1798,43 @@ static void draw_split(app *a, review *s, float x, float y, float w, float h)
 static void hiss_row(ui *u, float x, float cy, float w, const char *name, int have, float db, int k)
 {
     ui_str(u, ui_body(u), x, cy, name, UK(u, K_DIM));
-    float mx = x + 54, mw = w - 54 - 62;
-    ui_box(u, mx, cy - 7, mw, 14, 3, UK(u, K_ROOT), UK(u, K_EDGE));
+    float mx = x + 46, mw = w - 46 - 58;
     int on = have ? (int)lroundf((db + 66) / 3) : 0;
     if (have && on < 1) on = 1;
     if (on > 16) on = 16;
-    float bw = (mw - 6 - 15 * 2) / 16;
-    for (int i = 0; i < 16; i++)
-        ui_rrect(u, mx + 3 + i * (bw + 2), cy - 4, bw, 8, 1, i < on ? UK(u, k) : UK(u, K_KEY));
+    ui_meter_bar_h(u, mx, cy - 7, mw, 14, on / 16.0f, UK(u, k));
     char v[24];
     if (have) snprintf(v, sizeof v, "%s%.0f dB", db < 0 ? MINUS : "", fabsf(db));
     else snprintf(v, sizeof v, DASH);
     ui_str_r(u, ui_f(T_MONO, 12), x + w, cy, v, UK(u, k));
+}
+
+/* The Clean panel: eight tools alike, four a row across the panel (Noise: hiss,
+ * hum, clicks, gate; Tone: low cut, high cut, clarity, volume). A tool is its
+ * knob, the light at the knob's corner (on or off; the name switches it too),
+ * the value and the name under it. Under them, in one row: the speed the tape
+ * was played at and the mains. */
+#define TOOL_COLS 4
+#define TOOL_KNOB 44
+#define TOOL_CELL 96                    /* a tool at most: the knobs stay a group */
+
+typedef struct { float x0, y0, cell, row; } tgrid;
+
+static void tool_unit(ui *u, const tgrid *g, int row, int col, float v, int steps, int arg, const char *value,
+                      const char *name, const char *tip, int on, int sw, const char *sw_tip)
+{
+    float cx = g->x0 + (col + 0.5f) * g->cell, ky = g->y0 + row * g->row;
+    ui_knob_sized(u, cx - TOOL_KNOB / 2, ky, TOOL_KNOB, v, steps, VH_KNOB, arg);
+    ui_tip(u, tip);
+    /* the light at the top right corner */
+    float lx = cx + TOOL_KNOB / 2 - 1, ly = ky + 3;
+    ui_led(u, lx, ly, on, UK(u, K_ACCENT), 1);
+    ui_hit(u, lx - 5, ly - 8, 16, 16, sw, 0);
+    ui_tip(u, sw_tip);
+    ui_str_c(u, ui_f(T_MONO, 12), cx, ky + TOOL_KNOB + 4 + 7, value, UK(u, on ? K_TEXT : K_DIM));
+    ui_str_c(u, ui_label_font(u), cx, ky + TOOL_KNOB + 4 + 14 + 4 + 6, name, UK(u, on ? K_TEXT : K_DIM));
+    ui_hit(u, cx - g->cell / 2 + 4, ky + TOOL_KNOB + 18, g->cell - 8, 18, sw, 0);
+    ui_tip(u, sw_tip);
 }
 
 static void draw_clean(app *a, review *s, float x, float y, float w, float h)
@@ -1412,98 +1848,129 @@ static void draw_clean(app *a, review *s, float x, float y, float w, float h)
     }
     float top = ui_panel(u, x, y, w, h, "Clean", NULL);
     ui_hit(u, x, y, w, h, VH_PANEL, 0);
-    float kw = keep_button(a, x + w - 8, y + UI_STRIP / 2, clean_is_start(a, s), VH_CLEAN_KEEP);
-    if (meta[0]) ui_str_r(u, ui_f(T_MONO, 11), x + w - 8 - kw - 10, y + UI_STRIP / 2, meta, u->t->strip_text);
+    float kw = keep_button(a, x + w - PAD + 6, y + UI_STRIP / 2, clean_is_start(a, s), VH_CLEAN_KEEP);
+    if (meta[0]) ui_str_r(u, ui_f(T_MONO, 11), x + w - PAD - kw - 10, y + UI_STRIP / 2, meta, u->t->strip_text);
     ui_clip(u, x + 1, top, w - 2, y + h - top - 1);
 
-    /* left: tape hiss and its strength */
-    float lx = x + 10, lw = 110, cy = top + 12 + 11;
-    float tw = ui_toggle(u, 0, -100, "Tape hiss", NULL, 0, 0, 0, 0);
-    ui_toggle(u, lx + (lw - 12 - tw) / 2, cy, "Tape hiss", NULL, s->cs.hiss_on, 0, VH_HISS, 0);
-    char v[32];
-    snprintf(v, sizeof v, "%d %%", s->cs.hiss_strength);
-    knob_block(u, lx + (lw - 12) / 2, cy + 11 + 8, s->cs.hiss_strength / 100.0f, 20, VK_STRENGTH, v, "Strength");
-    ui_tip(u, "More takes away more hiss, and some of the voice \xC2\xB7 double-click: starting value");
-    ui_rect(u, lx + lw - 1, top + 12, 1, y + h - 10 - top - 12, UK(u, K_ROWLINE));
+    /* the two rows of tools: a row is the knob, its value and name, and a gap */
+    float off = h > LOW_H ? (h - LOW_H) / 2 : 0;    /* a taller panel: the contents in the middle */
+    float lx = x + PAD, iw = w - 2 * PAD;
+    const float row = TOOL_KNOB + 4 + 14 + 4 + 12 + 8;
+    float bottom = y + h - off - PAD - 38;                    /* the hiss readings */
+    float speed_y = bottom - 14 - 24;                   /* the speed and mains row */
+    float room = speed_y - 10 - (top + off + PAD);
+    /* the grid as one block in the middle: a cell is at most TOOL_CELL wide */
+    float cell = fminf(iw / TOOL_COLS, TOOL_CELL);
+    tgrid g = { lx + (iw - cell * TOOL_COLS) / 2, top + off + PAD + fmaxf(0, (room - 2 * row + 8) / 2), cell, row };
+    const clean_settings *c = &s->cs;
+    char fv[32];
+    snprintf(fv, sizeof fv, "%d %%", c->hiss_strength);
+    tool_unit(u, &g, 0, 0, c->hiss_strength / 100.0f, 20, VK_STRENGTH, fv, "Hiss",
+              "More takes away more hiss, and some of the voice \xC2\xB7 drag or turn; double-click: starting value",
+              c->hiss_on, VH_HISS, "Tape hiss removal on or off");
+    snprintf(fv, sizeof fv, "%d %%", c->hum_strength);
+    tool_unit(u, &g, 0, 1, knob_pos(c->hum_strength, CLEAN_HUM_MIN, CLEAN_HUM_MAX),
+              (CLEAN_HUM_MAX - CLEAN_HUM_MIN) / CLEAN_HUM_STEP, VK_HUM, fv, "Hum",
+              "How fully the mains hum is taken out \xC2\xB7 drag or turn; double-click: starting value",
+              c->hum_on, VH_HUM, s->hum == 50 ? "Mains hum removal on or off \xC2\xB7 found 50 Hz hum on this side"
+                                  : s->hum == 60 ? "Mains hum removal on or off \xC2\xB7 found 60 Hz hum on this side"
+                                                 : "Mains hum removal on or off");
+    snprintf(fv, sizeof fv, "%d %%", c->click_strength);
+    tool_unit(u, &g, 0, 2, knob_pos(c->click_strength, CLEAN_CLICK_MIN, CLEAN_CLICK_MAX),
+              (CLEAN_CLICK_MAX - CLEAN_CLICK_MIN) / CLEAN_CLICK_STEP, VK_CLICK, fv, "Clicks",
+              "Mends clicks and pops; more is stronger, and may touch the voice \xC2\xB7 drag or turn; double-click: starting value",
+              c->click_on, VH_CLICK, "Click and pop removal on or off");
+    snprintf(fv, sizeof fv, MINUS "%.0f dB", c->gate_db);
+    tool_unit(u, &g, 0, 3, knob_pos(c->gate_db, CLEAN_GATE_MIN, CLEAN_GATE_MAX),
+              (int)((CLEAN_GATE_MAX - CLEAN_GATE_MIN) / CLEAN_GATE_STEP), VK_GATE, fv, "Gate",
+              "How far the quiet between the words is turned down \xC2\xB7 drag or turn; double-click: starting value",
+              c->gate_on, VH_GATE, "Gate on or off");
+    snprintf(fv, sizeof fv, "%d Hz", c->lowcut_hz);
+    tool_unit(u, &g, 1, 0, knob_pos(c->lowcut_hz, CLEAN_LOWCUT_MIN, CLEAN_LOWCUT_MAX),
+              (CLEAN_LOWCUT_MAX - CLEAN_LOWCUT_MIN) / CLEAN_LOWCUT_STEP, VK_LOWCUT, fv, "Low cut",
+              "Takes away rumble below this pitch \xC2\xB7 drag or turn; double-click: starting value",
+              c->lowcut_on, VH_LOWCUT, "Low cut on or off");
+    snprintf(fv, sizeof fv, "%.1f kHz", c->highcut_hz / 1000.0);
+    tool_unit(u, &g, 1, 1, knob_pos(c->highcut_hz, CLEAN_HIGHCUT_MIN, CLEAN_HIGHCUT_MAX),
+              (CLEAN_HIGHCUT_MAX - CLEAN_HIGHCUT_MIN) / CLEAN_HIGHCUT_STEP, VK_HIGHCUT, fv, "High cut",
+              "Takes away hiss above this pitch \xC2\xB7 drag or turn; double-click: starting value",
+              c->highcut_on, VH_HIGHCUT, "High cut on or off");
+    snprintf(fv, sizeof fv, "+%.1f dB", c->clarity_db);
+    tool_unit(u, &g, 1, 2, knob_pos(c->clarity_db, CLEAN_CLARITY_MIN, CLEAN_CLARITY_MAX),
+              (int)((CLEAN_CLARITY_MAX - CLEAN_CLARITY_MIN) / CLEAN_CLARITY_STEP), VK_CLARITY, fv, "Clarity",
+              "Lifts the part of the sound that makes words clear \xC2\xB7 drag or turn; double-click: starting value",
+              c->clarity_on, VH_CLARITY, "Voice clarity on or off");
+    snprintf(fv, sizeof fv, MINUS "%.0f dB", -c->level_db);
+    tool_unit(u, &g, 1, 3, knob_pos(c->level_db, CLEAN_LEVEL_MIN, CLEAN_LEVEL_MAX),
+              (int)((CLEAN_LEVEL_MAX - CLEAN_LEVEL_MIN) / CLEAN_LEVEL_STEP), VK_LEVEL, fv, "Volume",
+              "How loud the speech is made \xC2\xB7 drag or turn; double-click: starting value",
+              c->level_on, VH_EVEN, "Even out the volume on or off");
 
-    /* right */
-    float rx = lx + lw + 14, rw = x + w - 10 - rx;
-    cy = top + 12 + 12;
-    ui_toggle(u, rx, cy, "Mains hum", NULL, s->cs.hum_on, 0, VH_HUM, 0);
-    if (s->hum) ui_tip(u, s->hum == 50 ? "Found 50 Hz hum on this side" : "Found 60 Hz hum on this side");
-    const char *hz[2] = { "50 Hz", "60 Hz" };
-    ui_seg(u, rx + rw - 130, cy - 12, 130, 24, hz, 2, s->cs.hum_f0 == 60, s->cs.hum_on ? 0 : -1, VH_HZ);
-    cy += 24 + 6;
-    ui_toggle(u, rx, cy, "Even out the volume", NULL, s->cs.level_on, 0, VH_EVEN, 0);
-    cy += 22 + 6;
-    ui_str(u, ui_body(u), rx, cy, "Tape was played at", UK(u, K_TEXT));
+    /* one row: played at (Half | Right | Double), the fine speed, the mains */
+    ui_rect(u, lx, speed_y - 10, iw, 1, UK(u, K_ROWLINE));
     const char *pl[3] = { "Half", "Right", "Double" };
     int coarse = !s->cs.speed_on || fabs(s->cs.speed_coarse - 1) < 1e-9 ? 1 : s->cs.speed_coarse < 1 ? 0 : 2;
-    ui_seg(u, rx + rw - 150, cy - 12, 150, 24, pl, 3, coarse, 0, VH_PLAYED);
-    ui_tip(u, "Half: the recorder ran at 1.2 cm/s but the tape was played at 2.4");
-    cy += 24 + 4;
-    /* fine speed */
-    char fv[32];
+    float plw = ui_seg_w(u, pl, 3, 10);
+    ui_seg(u, lx, speed_y, plw, 24, pl, 3, coarse, 0, VH_PLAYED);
+    ui_tip(u, "How fast the tape was played: Half if the recorder ran at 1.2 cm/s but the tape was played at 2.4");
     double fine = s->cs.speed_on ? s->cs.speed_fine_pct : 0;
     snprintf(fv, sizeof fv, "%s%.1f %%", fine < -0.04 ? MINUS : "+", fabs(fine));
-    ui_str(u, ui_body(u), rx, cy, "fine", UK(u, K_DIM));
-    float r = rx + rw;
-    r -= ui_hb(u, r, cy, "+", UK(u, K_ACCENT), VH_FINE, 1) + 4;
-    ui_tip(u, "A little faster: voices sound higher");
-    ui_str_r(u, ui_f(T_MONO, 12), r - 4, cy, fv, UK(u, K_TEXT));
-    r -= ui_str_w(u, ui_f(T_MONO, 12), fv) + 12;
-    ui_hb(u, r, cy, MINUS, UK(u, K_ACCENT), VH_FINE, -1);
-    ui_tip(u, "A little slower: voices sound lower");
-    cy += 22;
+    float fk = 28, fx = lx + plw + 12;
+    ui_knob_sized(u, fx, speed_y + 12 - fk / 2, fk, (float)((fine + 5) / 10), 100, VH_KNOB, VK_FINE);
+    ui_tip(u, "Fine speed: a little faster (voices sound higher) or slower (lower) \xC2\xB7 drag or turn; double-click: 0");
+    ui_str(u, ui_f(T_MONO, 12), fx + fk + 6, speed_y + 12, fv, UK(u, K_TEXT));
+    const char *hz[2] = { "50 Hz", "60 Hz" };
+    float hzw = ui_seg_w(u, hz, 2, 8);
+    if (fx + fk + 6 + ui_str_w(u, ui_f(T_MONO, 12), "+0.0 %") + 12 <= lx + iw - hzw) {
+        ui_seg(u, lx + iw - hzw, speed_y, hzw, 24, hz, 2, s->cs.hum_f0 == 60, s->cs.hum_on ? 0 : -1, VH_HZ);
+        ui_tip(u, "The mains where the tape was recorded, for the hum: 50 Hz in Europe, 60 Hz in America");
+    }
 
-    /* hiss between the words, before and after */
-    ui_label(u, rx, cy + 7, "Hiss between the words", UK(u, K_DIM));
-    cy += 14 + 6 + 8;
+    /* at the bottom: the hiss between the words, before and after */
     const rv_note *n = s->n_notes ? &s->notes[s->sel] : NULL;
     rv_prev *p = n ? find_preview(s, n->a, n->b) : NULL;
-    hiss_row(u, rx, cy, rw, "before", n && n->before_state == 2, n ? n->before_db : 0, K_TEXT);
-    cy += 22;
-    hiss_row(u, rx, cy, rw, "after", p && p->state == 2, p ? p->after_db : 0, K_GREEN);
+    float hw = (w - 2 * PAD - 16) / 2, hy = y + h - off - PAD - 6;
+    ui_label(u, lx, hy - 8 - 14, "Hiss between the words", UK(u, K_DIM));
+    hiss_row(u, lx, hy, hw, "before", n && n->before_state == 2, n ? n->before_db : 0, K_TEXT);
+    hiss_row(u, lx + hw + 16, hy, hw, "after", p && p->state == 2, p ? p->after_db : 0, K_GREEN);
     ui_unclip(u);
 }
 
-/* ---- Format: what the saved side's original is stored as ---- */
-
-/* The field fits its widest text, so the bar does not move as the choice changes. */
-static float format_field_w(app *a)
-{
-    ui *u = &a->ui;
-    ui_font bf = ui_body(u);
-    float w = 0;
-    char t[64];
-    for (int i = 0; i < store_count(); i++) {
-        const store_codec *c = store_codec_at(i);
-        for (int v = 0; v < (c->n ? c->n : 1); v++) {
-            store_describe(c->format, c->values[v], t, sizeof t);
-            w = fmaxf(w, ui_str_w(u, bf, t));
-        }
-    }
-    return ceilf(8 + ui_str_w(u, bf, "Format") + 7 + w + 28);
-}
+/* ---- Save options: what the saved side is stored as, and its speech to text ---- */
 
 #define KEEP_LABEL "Keep the full-quality copy"
+#define AFTER_LABEL "Speech to text after saving"
 
-/* Fills the Format panel (opened, or again after a change in it). */
-static void format_panel(app *a, review *s)
+/* The settings of the panel, in the order it asks for them (UI_MENU_SEG_AT, UI_MENU_TOGGLE_AT). */
+enum { SO_VALUE, SO_LANG, SO_QUALITY };
+enum { SO_KEEP, SO_AFTER };
+
+/* What the button says: the format, and what happens to the text. */
+static void save_summary(app *a, char *out, size_t cap)
+{
+    const settings *st = &a->set;
+    char fmt[64], lang[64];
+    store_describe(st->save_format, st->save_value[st->save_format], fmt, sizeof fmt);
+    lang_value(a, lang, sizeof lang);
+    if (!st->tr_after_save) snprintf(out, cap, "%s" DOT "text: off", fmt);
+    else if (!app_has_model(a)) snprintf(out, cap, "%s" DOT "text: on, no model", fmt);
+    else snprintf(out, cap, "%s" DOT "text: %s, %s", fmt, lang, quality_value(a));
+}
+
+/* Fills the Save options panel (opened, or again after a change in it). */
+static void save_panel(app *a, review *s)
 {
     ui *u = &a->ui;
-    const float *r = s->r_format;
+    const float *r = s->r_save;
     const settings *st = &a->set;
-    ui_menu_open(u, MENU_SAVE_FORMAT, 0, r[0], r[1], r[2], r[3], 1, 0);
+    ui_menu_open(u, MENU_SAVE, 0, r[0], r[1], r[2], r[3], 1, 1);
     float min_w = 0;
-    int lossy = 0;
     for (int i = 0; i < store_count(); i++) {
         const store_codec *c = store_codec_at(i);
         ui_menu_add(u, c->name, c->info, c->format == st->save_format);
         if (c->n) min_w = fmaxf(min_w, 20 + ui_seg_w(u, c->labels, c->n, UI_MENU_SEG_PAD));
-        lossy |= !c->lossless;
     }
-    ui_menu_panel(u, 1, lossy, min_w);
+    ui_menu_panel(u, min_w);
     const store_codec *c = store_codec_of(st->save_format);
     if (!c) return;
     int value = st->save_value[c->format], keep = !c->lossless && st->save_keep_full;
@@ -1516,6 +1983,7 @@ static void format_panel(app *a, review *s)
         ui_menu_seg(u, "Depth", t, NULL, 0, -1);
     }
     if (!c->lossless) ui_menu_toggle(u, KEEP_LABEL, keep);
+    else ui_menu_gap(u, UI_ROW_TOGGLE);             /* the rows below stay put */
     /* this side, with the WAV it keeps; one the format does not take (an imported
      * rate) stays WAV */
     int64_t bytes = store_estimate(c->format, value, s->n, s->sr, s->bits);
@@ -1524,20 +1992,40 @@ static void format_panel(app *a, review *s)
     if (store_takes(c->format, s->sr, s->bits)) snprintf(size, sizeof size, "about %s", t);
     else snprintf(size, sizeof size, "stays WAV");
     ui_menu_reading(u, "This side", size);
+    /* speech to text, for the notes once they are saved */
+    ui_menu_rule(u);
+    ui_menu_toggle(u, app_has_model(a) ? AFTER_LABEL : AFTER_LABEL " (no model: see Quality)", st->tr_after_save);
+    char cell[UI_MENU_CELLS][16];
+    const char *cells[UI_MENU_CELLS];
+    int sel, n = lang_cells(a, cell, &sel);
+    for (int i = 0; i < n; i++) cells[i] = cell[i];
+    ui_menu_seg(u, "Language", NULL, cells, n, sel);
+    int q = app_quality(a);
+    ui_menu_seg(u, "Quality", NULL, quality_names, Q_COUNT, q);
 }
 
-static void format_choose(app *a, review *s, int index)
+static void save_choose(app *a, review *s, int index)
 {
     if (s->saving) return;
     const store_codec *c = store_codec_of(a->set.save_format);
+    int more = 0;
     if (index >= 0 && index < store_count()) {
         app_set_save_format(a, store_codec_at(index)->format);
-    } else if (c && index >= UI_MENU_SEG && index < UI_MENU_SEG + c->n) {
-        app_set_save_value(a, c->format, c->values[index - UI_MENU_SEG]);
-    } else if (c && !c->lossless && (index == UI_MENU_TOGGLE || index == UI_MENU_TOGGLE + 1)) {
-        app_set_save_keep_full(a, index - UI_MENU_TOGGLE);
+    } else if (c && c->n && index >= UI_MENU_SEG_AT(SO_VALUE, 0) && index < UI_MENU_SEG_AT(SO_VALUE, c->n)) {
+        app_set_save_value(a, c->format, c->values[index - UI_MENU_SEG_AT(SO_VALUE, 0)]);
+    } else if (c && !c->lossless && (index == UI_MENU_TOGGLE_AT(SO_KEEP, 0) || index == UI_MENU_TOGGLE_AT(SO_KEEP, 1))) {
+        app_set_save_keep_full(a, index - UI_MENU_TOGGLE_AT(SO_KEEP, 0));
+    } else if (index == UI_MENU_TOGGLE_AT(SO_AFTER, 0) || index == UI_MENU_TOGGLE_AT(SO_AFTER, 1)) {
+        a->set.tr_after_save = index - UI_MENU_TOGGLE_AT(SO_AFTER, 0);
+        app_save_settings(a);
+    } else if (index >= UI_MENU_SEG_AT(SO_LANG, 0) && index < UI_MENU_SEG_AT(SO_LANG, UI_MENU_CELLS)) {
+        int cell = index - UI_MENU_SEG_AT(SO_LANG, 0);
+        lang_pick(a, cell);
+        more = ui_menu_is_open(&a->ui, MENU_LANG);      /* the full list took the panel's place */
+    } else if (index >= UI_MENU_SEG_AT(SO_QUALITY, 0) && index < UI_MENU_SEG_AT(SO_QUALITY, Q_COUNT)) {
+        menu_choose(a, MENU_QUALITY, 0, index - UI_MENU_SEG_AT(SO_QUALITY, 0));
     }
-    if (ui_menu_is_open(&a->ui, MENU_SAVE_FORMAT)) format_panel(a, s);
+    if (!more && ui_menu_is_open(&a->ui, MENU_SAVE)) save_panel(a, s);
 }
 
 static void draw_bar(app *a, review *s, float x, float y, float w, float h)
@@ -1554,7 +2042,7 @@ static void draw_bar(app *a, review *s, float x, float y, float w, float h)
     snprintf(sum, sizeof sum, "%d %s" DOT "%s kept of %s", k, k == 1 ? "note" : "notes", l1, l2);
     snprintf(goes, sizeof goes, DOT "goes to %s" DOT "side %c", s->tape_name, s->p.side);
 
-    /* from the right: save, discard, format, quality, language, speech to text */
+    /* from the right: save, discard, save options */
     float r = x + w - 8;
     char save[48];
     if (s->saving) snprintf(save, sizeof save, "Saving %d of %d" ELLIPSIS, SDL_GetAtomicInt(&s->save_done) + 1, s->save_total);
@@ -1569,50 +2057,25 @@ static void draw_bar(app *a, review *s, float x, float y, float w, float h)
     r -= 12 + dw;
     ui_key(u, r, cy - 15, dw, 30, dl, asking ? KEY_REC : KEY_PLAIN, s->saving, s->saving ? 0 : VH_DISCARD, 0);
     ui_tip(u, "Delete this recording without saving");
-    char fmt[64];
-    store_describe(a->set.save_format, a->set.save_value[a->set.save_format], fmt, sizeof fmt);
-    /* what gives way when the bar is short: Language and Quality narrow (to 140)
-     * so that the switch keeps its place beside the start of the summary; with
-     * no room for it (a small window at Biggest) they narrow to 100, then Format
-     * is only as wide as its text */
-    const char *after = "Speech to text after saving";
-    float fw = format_field_w(a), ddw = 168, avail = r - 12 - (x + 14);
-    float tw = ui_toggle(u, 0, -100, after, NULL, 0, 0, 0, 0), with = 12 + tw + 120;
-    float over = fw + 2 * (12 + ddw) + with - avail;
-    if (over > 0) ddw = fmaxf(140, ddw - over / 2);
-    int toggle = fw + 2 * (12 + ddw) + with <= avail;
-    if (!toggle) {
-        ddw = 168;
-        if (fw + 2 * (12 + ddw) > avail) ddw = fmaxf(100, (avail - fw) / 2 - 12);
-        if (fw + 2 * (12 + ddw) > avail)
-            fw = ceilf(8 + ui_str_w(u, ui_body(u), "Format") + 7 + ui_str_w(u, ui_body(u), fmt) + 28);
+    /* the options as they stand; it gives way to the summary on its left when the
+     * bar is short (first its label, then its text) */
+    char opt[160];
+    save_summary(a, opt, sizeof opt);
+    ui_font bf = ui_body(u);
+    const char *olabel = "Save options";
+    float avail = r - 12 - (x + 14) - 200, ow = ceilf(8 + ui_str_w(u, bf, olabel) + 7 + ui_str_w(u, bf, opt) + 28);
+    if (ow > avail) {
+        olabel = NULL;
+        ow = ceilf(8 + ui_str_w(u, bf, opt) + 28);
     }
-    r -= 12 + fw;
-    s->r_format[0] = r;
-    s->r_format[1] = cy - 13;
-    s->r_format[2] = fw;
-    s->r_format[3] = 26;
-    ui_dd(u, r, cy - 13, fw, 26, "Format", fmt, s->saving ? 0 : VH_DD_FORMAT, 0);
-    r -= 12 + ddw;
-    s->r_quality[0] = r;
-    s->r_quality[1] = cy - 13;
-    s->r_quality[2] = ddw;
-    s->r_quality[3] = 26;
-    ui_dd(u, r, cy - 13, ddw, 26, "Quality", quality_value(a), VH_DD_QUALITY, 0);
-    r -= 12 + ddw;
-    char lang[64];
-    lang_value(a, lang, sizeof lang);
-    s->r_lang[0] = r;
-    s->r_lang[1] = cy - 13;
-    s->r_lang[2] = ddw;
-    s->r_lang[3] = 26;
-    ui_dd(u, r, cy - 13, ddw, 26, "Language", lang, VH_DD_LANG, 0);
-    if (toggle) {
-        r -= 12 + tw;
-        ui_toggle(u, r, cy, after, NULL, a->set.tr_after_save, !app_has_model(a), VH_AFTER, 0);
-        ui_tip(u, app_has_model(a) ? "The saved notes are turned into text, one after another"
-                                   : "No speech to text model: see Quality");
-    }
+    if (ow > avail) ow = fmaxf(120, avail);
+    r -= 12 + ow;
+    s->r_save[0] = r;
+    s->r_save[1] = cy - 13;
+    s->r_save[2] = ow;
+    s->r_save[3] = 26;
+    ui_dd(u, r, cy - 13, ow, 26, olabel, opt, s->saving ? 0 : VH_DD_SAVE, 0);
+    if (!s->saving) ui_tip(u, "Format, speech to text, language and quality for saving");
 
     /* the summary, or a message */
     float lx = x + 14, room = r - 12 - lx;
@@ -1632,10 +2095,35 @@ static void draw_empty(app *a, review *s, float x, float y, float w, float h)
     ui *u = &a->ui;
     ui_panel(u, x, y, w, h, NULL, NULL);
     ui_hit(u, x, y, w, h, VH_PANEL, 0);
-    float cy = y + h / 2;
+    float cy = y + h * 0.46f;           /* a little over the middle looks like the middle */
     ui_font hf = { T_SEMI, 0, 18, 0 };
-    if (s->state == RV_LOADING) {
-        ui_str_c(u, hf, x + w / 2, cy - 10, "Reading the side" ELLIPSIS, UK(u, K_TEXT));
+    /* a file chosen: first it is copied in, then read; a bar for each step */
+    float fr = 0;
+    const char *name = NULL;
+    int importing = s->state != RV_LOADING && record_import_progress(a, &fr, &name);
+    if (importing || s->state == RV_LOADING) {
+        char head[160], step[96], pc[16] = "";
+        if (importing) {
+            snprintf(head, sizeof head, "Bringing in %s", name ? name : "the file");
+            snprintf(step, sizeof step, "1 of 2" DOT "copying it into the library");
+        } else {
+            load_job *j = s->loading;
+            fr = j ? SDL_GetAtomicInt(&j->permille) / 1000.0f : 0;
+            snprintf(head, sizeof head, "Reading the side");
+            snprintf(step, sizeof step, "%s", fr < 0.95f ? "2 of 2" DOT "reading its levels" : "2 of 2" DOT "finding the notes");
+        }
+        float bw = fminf(420, w - 80), bx = x + (w - bw) / 2;
+        ui_str_fit(u, hf, bx, cy - 26, bw, head, UK(u, K_TEXT));
+        ui_rrect(u, bx, cy, bw, 8, 4, UK(u, K_WELL));
+        if (fr >= 0) {
+            ui_rrect(u, bx, cy, fmaxf(8, bw * fr), 8, 4, UK(u, K_ACCENT));
+            snprintf(pc, sizeof pc, "%d%%", (int)(fr * 100 + 0.5f));
+        } else {                        /* length not known: a block that runs along */
+            float t = (float)(SDL_GetTicks() % 1400) / 1400.0f, bl = bw * 0.25f;
+            ui_rrect(u, bx + (bw - bl) * (0.5f - 0.5f * cosf(t * 6.2831853f)), cy, bl, 8, 4, UK(u, K_ACCENT));
+        }
+        ui_str(u, ui_body(u), bx, cy + 26, step, UK(u, K_DIM));
+        if (pc[0]) ui_str_r(u, ui_f(T_MONO, 12), bx + bw, cy + 26, pc, UK(u, K_TEXT));
         return;
     }
     if (s->state == RV_FAILED) {
@@ -1667,15 +2155,16 @@ static void rv_draw(app *a, void *st, float x, float y, float w, float h)
         draw_empty(a, s, x, y, w, h);
         return;
     }
-    /* the waveform gives way first when the window is low */
-    float wh = h - 8 - 46 - 8 - 250 - (UI_STRIP + 1 + 46 + 21);
-    if (wh > 246) wh = 246;
-    if (wh < 100) wh = 100;
-    float sh = UI_STRIP + 1 + 46 + wh + 21;
+    /* the lower panels take what they need (LOW_H, less when the window is low:
+     * the waveform gives way first, down to 100); the waveform takes the rest */
+    float fixed = 8 + 46 + 8 + UI_STRIP + 1 + DECK_H + 21;
+    float wh = h - fixed - LOW_H;
+    if (wh < 100) wh = fmaxf(100, h - fixed - 262);
+    if (wh > WAVE_MAX) wh = WAVE_MAX;
+    float sh = UI_STRIP + 1 + DECK_H + wh + 21;
     draw_side(a, s, x, y, w, sh, wh);
     float my = y + sh + 8, mh = h - sh - 8 - 46 - 8;
-    float spw = 250, clw = 420;
-    if (w < 1100) clw = 380;
+    float spw = 250, clw = 2 * PAD + TOOL_COLS * TOOL_CELL;     /* Clean: as wide as its knobs */
     draw_notes(a, s, x, my, w - spw - clw - 16, mh);
     draw_split(a, s, x + w - spw - clw - 8, my, spw, mh);
     draw_clean(a, s, x + w - clw, my, clw, mh);
@@ -1714,17 +2203,10 @@ static void undo_cuts(app *a, review *s)
     resplit(a, s);
 }
 
-static void open_dd(app *a, review *s, int id)
+static void open_save(app *a, review *s)
 {
-    int menu = id == VH_DD_LANG ? MENU_LANG : id == VH_DD_FORMAT ? MENU_SAVE_FORMAT : MENU_QUALITY;
-    if (ui_menu_is_open(&a->ui, menu)) {
-        ui_menu_close(&a->ui);
-        return;
-    }
-    const float *r = id == VH_DD_LANG ? s->r_lang : id == VH_DD_FORMAT ? s->r_format : s->r_quality;
-    if (id == VH_DD_LANG) menu_language(a, r[0], r[1], r[2], r[3], 1, 0);
-    else if (id == VH_DD_FORMAT) format_panel(a, s);
-    else menu_quality(a, r[0], r[1], r[2], r[3], 1, 0);
+    if (ui_menu_is_open(&a->ui, MENU_SAVE)) ui_menu_close(&a->ui);
+    else save_panel(a, s);
 }
 
 static void ask_discard(app *a, review *s)
@@ -1771,6 +2253,19 @@ static int on_key(app *a, review *s, const SDL_Event *e)
     case SDLK_LEFT: case SDLK_RIGHT:
         move_playhead(a, s, (k == SDLK_LEFT ? -1 : 1) * (shift ? 10.0 : 1.0));
         return 1;
+    case SDLK_COMMA:                    /* , . 5 s back and on; < > (shift) nudge the cut */
+        if (shift) { if (editable(a, s)) nudge(a, s, -1); }
+        else seek_line(a, s, -SEEK_S, 1);
+        return 1;
+    case SDLK_PERIOD:
+        if (shift) { if (editable(a, s)) nudge(a, s, 1); }
+        else seek_line(a, s, SEEK_S, 1);
+        return 1;
+    case SDLK_LEFTBRACKET: if (editable(a, s)) edge_here(a, s, 0); return 1;
+    case SDLK_RIGHTBRACKET: if (editable(a, s)) edge_here(a, s, 1); return 1;
+    case SDLK_EQUALS: case SDLK_PLUS: case SDLK_KP_PLUS: set_zoom(s, s->zoom * 2); return 1;
+    case SDLK_MINUS: case SDLK_KP_MINUS: set_zoom(s, s->zoom / 2); return 1;
+    case SDLK_L: s->loop = !s->loop; return 1;
     case SDLK_SPACE: toggle_pause(a, s); return 1;
     case SDLK_RETURN: case SDLK_KP_ENTER: play_selected(a, s); return 1;
     case SDLK_BACKSLASH: case SDLK_PIPE: if (editable(a, s)) cut_here(a, s); return 1;
@@ -1808,10 +2303,18 @@ static void line_to(app *a, review *s, float mx)
     double f = (mx - s->wave_x - 1) / (s->wave_w - 2);
     if (f < 0) f = 0;
     if (f > 1) f = 1;
-    s->playhead = (int64_t)(f * (double)s->n);
+    s->playhead = s->view_a + (int64_t)(f * (double)view_len(s));
     if (s->playhead >= s->n) s->playhead = s->n - 1;
     int i = note_at(s, s->playhead);
     if (i >= 0 && i != s->sel) select_note(a, s, i);
+}
+
+/* The jog wheel moved the line ds seconds; it turns to match (a turn is 10 s). */
+static void jog_by(app *a, review *s, double ds)
+{
+    s->jog_turns += (float)(ds / 10);
+    s->jog_turns -= floorf(s->jog_turns);
+    seek_line(a, s, ds, 0);
 }
 
 static int on_click(app *a, review *s, const SDL_MouseButtonEvent *b)
@@ -1820,7 +2323,7 @@ static int on_click(app *a, review *s, const SDL_MouseButtonEvent *b)
     const ui_hitbox *h = ui_hit_at(&a->ui, b->x, b->y);
     int id = h ? h->id : 0, arg = h ? h->arg : 0;
     if (s->renaming && !(id == VH_TITLE && arg == s->sel)) rename_commit(a, s);
-    if (s->confirm == 2 && id != VH_DISCARD) s->confirm = 0;
+    if ((s->confirm == CF_DISCARD && id != VH_DISCARD) || (s->confirm == CF_AGAIN && id != VH_AGAIN)) s->confirm = 0;
     switch (id) {
     case VH_WAVE: line_to(a, s, b->x); break;
     case VH_MARK:
@@ -1834,6 +2337,18 @@ static int on_click(app *a, review *s, const SDL_MouseButtonEvent *b)
     case VH_CUT: if (editable(a, s)) cut_here(a, s); break;
     case VH_JOIN: if (editable(a, s)) join_next(a, s); break;
     case VH_UNDO: if (editable(a, s)) undo_cuts(a, s); break;
+    case VH_START_HERE: if (editable(a, s)) edge_here(a, s, 0); break;
+    case VH_END_HERE: if (editable(a, s)) edge_here(a, s, 1); break;
+    case VH_NUDGE: if (editable(a, s)) nudge(a, s, arg < 0 ? -1 : 1); break;
+    case VH_AGAIN: if (editable(a, s)) split_again(a, s); break;
+    case VH_KEEP_ALL: if (editable(a, s)) keep_all(s, arg); break;
+    case VH_SEEK: seek_line(a, s, arg < 0 ? -SEEK_S : SEEK_S, 1); break;
+    case VH_ZOOM: set_zoom(s, arg < 0 ? s->zoom / 2 : s->zoom * 2); break;
+    case VH_LOOP: s->loop = !s->loop; break;
+    case VH_JOG:
+        s->jog_drag = 1;
+        s->jog_x = b->x;
+        break;
     case VH_VERSION: set_cleaned(a, s, arg); break;
     case VH_ROW:
         if (b->clicks >= 2) { select_note(a, s, arg); s->playhead = -1; play_selected(a, s); break; }
@@ -1850,13 +2365,6 @@ static int on_click(app *a, review *s, const SDL_MouseButtonEvent *b)
             split_params p = s->confirm == 1 ? s->sp_ask : s->sp;
             if (arg) p.no_split = !p.no_split;
             else p.trim_ends = !p.trim_ends;
-            set_split(a, s, &p);
-        }
-        break;
-    case VH_SHORTEST:
-        if (editable(a, s)) {
-            split_params p = s->confirm == 1 ? s->sp_ask : s->sp;
-            p.shortest_note_s = fmin(30, fmax(0, p.shortest_note_s + arg));
             set_split(a, s, &p);
         }
         break;
@@ -1880,6 +2388,11 @@ static int on_click(app *a, review *s, const SDL_MouseButtonEvent *b)
         }
         break;
     case VH_EVEN: if (editable(a, s)) { s->cs.level_on = !s->cs.level_on; clean_changed(a, s); } break;
+    case VH_LOWCUT: if (editable(a, s)) { s->cs.lowcut_on = !s->cs.lowcut_on; clean_changed(a, s); } break;
+    case VH_HIGHCUT: if (editable(a, s)) { s->cs.highcut_on = !s->cs.highcut_on; clean_changed(a, s); } break;
+    case VH_CLARITY: if (editable(a, s)) { s->cs.clarity_on = !s->cs.clarity_on; clean_changed(a, s); } break;
+    case VH_CLICK: if (editable(a, s)) { s->cs.click_on = !s->cs.click_on; clean_changed(a, s); } break;
+    case VH_GATE: if (editable(a, s)) { s->cs.gate_on = !s->cs.gate_on; clean_changed(a, s); } break;
     case VH_PLAYED:
         if (editable(a, s)) {
             static const double xv[3] = { 0.5, 1, 2 };
@@ -1887,18 +2400,8 @@ static int on_click(app *a, review *s, const SDL_MouseButtonEvent *b)
             clean_changed(a, s);
         }
         break;
-    case VH_FINE:
-        if (editable(a, s)) {
-            s->cs.speed_fine_pct = fmin(5, fmax(-5, round((s->cs.speed_fine_pct + 0.1 * arg) * 10) / 10));
-            clean_changed(a, s);
-        }
-        break;
     case VH_CLEAN_KEEP: keep_clean(a, s); break;
-    case VH_AFTER:
-        a->set.tr_after_save = !a->set.tr_after_save;
-        app_save_settings(a);
-        break;
-    case VH_DD_LANG: case VH_DD_QUALITY: case VH_DD_FORMAT: open_dd(a, s, id); break;
+    case VH_DD_SAVE: open_save(a, s); break;
     case VH_DISCARD: ask_discard(a, s); break;
     case VH_SAVE: save(a, s); break;
     case VH_GO_RECORD: app_set_tab(a, TAB_RECORD); break;
@@ -1917,9 +2420,11 @@ static int on_wheel(app *a, review *s, const SDL_MouseWheelEvent *w)
     if (w->direction == SDL_MOUSEWHEEL_FLIPPED) dy = -dy;
     int d = dy > 0 ? 1 : dy < 0 ? -1 : 0;
     if (!h || !d) return 0;
-    if (h->id == VH_FINE && editable(a, s)) {
-        s->cs.speed_fine_pct = fmin(5, fmax(-5, round((s->cs.speed_fine_pct + 0.1 * d) * 10) / 10));
-        clean_changed(a, s);
+    if (h->id == VH_JOG) {
+        jog_by(a, s, d * 0.5);                      /* half a second a notch, and the wheel turns */
+    } else if (h->id == VH_WAVE || h->id == VH_MARK) {
+        if (s->zoom <= 1) return 0;
+        scroll_view(s, -d);
     } else if (h->id == VH_ROW || h->id == VH_TITLE || h->id == VH_KEEP) {
         s->top -= 3 * d;
         if (s->top < 0) s->top = 0;
@@ -1943,14 +2448,103 @@ static int rv_event(app *a, void *st, const SDL_Event *e)
     case SDL_EVENT_KEY_DOWN: return on_key(a, s, e);
     case SDL_EVENT_MOUSE_BUTTON_DOWN: return on_click(a, s, &e->button);
     case SDL_EVENT_MOUSE_WHEEL: return on_wheel(a, s, &e->wheel);
+    case SDL_EVENT_MOUSE_MOTION:
+        if (!s->jog_drag) return 0;
+        jog_by(a, s, (e->motion.x - s->jog_x) * 0.05);      /* 20 px a second */
+        s->jog_x = e->motion.x;
+        return 1;
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+        if (!s->jog_drag) return 0;
+        s->jog_drag = 0;
+        return 1;
     default: return 0;
     }
+}
+
+/* A knob of the later steps turned (reset: back to the starting value); it
+ * switches its step on, as the Strength knob does. */
+static void clean_turn(app *a, review *s, int arg, float v, int reset)
+{
+    clean_settings c, *k = &s->cs;
+    start_clean(a, s, &c);
+    int same;
+    switch (arg) {
+    case VK_LEVEL: {
+        double x = reset ? c.level_db : knob_value(v, CLEAN_LEVEL_MIN, CLEAN_LEVEL_MAX, CLEAN_LEVEL_STEP);
+        same = k->level_on && fabs(x - k->level_db) < 1e-9;
+        k->level_db = x;
+        k->level_on = 1;
+        break;
+    }
+    case VK_HUM: {
+        int x = reset ? c.hum_strength : (int)knob_value(v, CLEAN_HUM_MIN, CLEAN_HUM_MAX, CLEAN_HUM_STEP);
+        same = k->hum_on && x == k->hum_strength;
+        k->hum_strength = x;
+        k->hum_on = 1;
+        break;
+    }
+    case VK_LOWCUT: {
+        int x = reset ? c.lowcut_hz : (int)knob_value(v, CLEAN_LOWCUT_MIN, CLEAN_LOWCUT_MAX, CLEAN_LOWCUT_STEP);
+        same = k->lowcut_on && x == k->lowcut_hz;
+        k->lowcut_hz = x;
+        k->lowcut_on = 1;
+        break;
+    }
+    case VK_HIGHCUT: {
+        int x = reset ? c.highcut_hz : (int)knob_value(v, CLEAN_HIGHCUT_MIN, CLEAN_HIGHCUT_MAX, CLEAN_HIGHCUT_STEP);
+        same = k->highcut_on && x == k->highcut_hz;
+        k->highcut_hz = x;
+        k->highcut_on = 1;
+        break;
+    }
+    case VK_CLARITY: {
+        double x = reset ? c.clarity_db : knob_value(v, CLEAN_CLARITY_MIN, CLEAN_CLARITY_MAX, CLEAN_CLARITY_STEP);
+        same = k->clarity_on && fabs(x - k->clarity_db) < 1e-9;
+        k->clarity_db = x;
+        k->clarity_on = 1;
+        break;
+    }
+    case VK_CLICK: {
+        int x = reset ? c.click_strength : (int)knob_value(v, CLEAN_CLICK_MIN, CLEAN_CLICK_MAX, CLEAN_CLICK_STEP);
+        same = k->click_on && x == k->click_strength;
+        k->click_strength = x;
+        k->click_on = 1;
+        break;
+    }
+    default: {                                          /* VK_GATE */
+        double x = reset ? c.gate_db : knob_value(v, CLEAN_GATE_MIN, CLEAN_GATE_MAX, CLEAN_GATE_STEP);
+        same = k->gate_on && fabs(x - k->gate_db) < 1e-9;
+        k->gate_db = x;
+        k->gate_on = 1;
+        break;
+    }
+    }
+    if (!same) clean_changed(a, s);
 }
 
 static void rv_knob(app *a, void *st, int id, int arg, float v, int reset)
 {
     review *s = st;
+    if (id == VH_VOLUME) {                      /* the one volume of the app; fine while saving */
+        app_set_volume(a, reset ? 67 : (int)lroundf(v * 100));
+        return;
+    }
+    if (id == VH_KNOB && arg == VK_SPEED) {             /* listening only; fine while saving */
+        set_speed(a, s, reset ? 1 : speed_of(v));
+        return;
+    }
     if (id != VH_KNOB || !editable(a, s)) return;
+    if (arg == VK_FINE) {
+        double nv = reset ? 0 : round(v * 100) / 10 - 5;
+        if (fabs(nv - (s->cs.speed_on ? s->cs.speed_fine_pct : 0)) < 1e-9) return;
+        s->cs.speed_fine_pct = nv;
+        clean_changed(a, s);
+        return;
+    }
+    if (arg >= VK_LEVEL && arg <= VK_GATE) {
+        clean_turn(a, s, arg, v, reset);
+        return;
+    }
     if (arg == VK_STRENGTH) {
         clean_settings c;
         start_clean(a, s, &c);
@@ -1967,6 +2561,8 @@ static void rv_knob(app *a, void *st, int id, int arg, float v, int reset)
         p.pause_longer_than_s = reset ? start.pause_longer_than_s : 0.5 + round(v * 19) * 0.5;
     else if (arg == VK_QUIET)
         p.quieter_than_db = reset ? start.quieter_than_db : 60 - round(v * 25) * 2;
+    else if (arg == VK_SHORTEST)
+        p.shortest_note_s = reset ? start.shortest_note_s : round(v * 30);
     else return;
     set_split(a, s, &p);
 }
@@ -1989,8 +2585,12 @@ static void rv_transport(app *a, void *st, int action)
 
 static void rv_choose(app *a, void *st, int id, int arg, int index)
 {
-    if (id == MENU_SAVE_FORMAT) format_choose(a, st, index);
-    else menu_choose(a, id, arg, index);
+    if (id == MENU_SAVE) save_choose(a, st, index);
+    else {
+        menu_choose(a, id, arg, index);
+        /* the full language list came from the Save options: back to them */
+        if (id == MENU_LANG && !ui_menu_is_open(&a->ui, MENU_LANG)) save_panel(a, st);
+    }
 }
 
 static void rv_info(app *a, void *st, view_info *vi)
@@ -2021,8 +2621,11 @@ static void rv_tick(app *a, void *st)
     if (s->pending_gen != a->pending_gen) load_pending(a, s);
     if (s->playing >= 0 && !owns_player(a) && !s->play_wait) s->playing = -1;
     follow_player(a, s);
-    if (s->confirm == 2 && SDL_GetTicks() >= s->confirm_until) s->confirm = 0;
-    if (s->saving || s->state == RV_LOADING || s->play_wait) app_wake_in(a, 100);
+    /* loop: the note again as soon as it has ended */
+    if (s->loop && s->playing >= 0 && owns_player(a) && player_state(a->pl) == PL_ENDED) player_pause(a->pl, 0);
+    view_follow(s);
+    if ((s->confirm == CF_DISCARD || s->confirm == CF_AGAIN) && SDL_GetTicks() >= s->confirm_until) s->confirm = 0;
+    if (s->saving || s->state == RV_LOADING || s->play_wait || record_import_progress(a, NULL, NULL)) app_wake_in(a, 100);
     if (owns_player(a) && player_state(a->pl) == PL_PLAYING) app_wake_in(a, 50);
 }
 
@@ -2030,6 +2633,7 @@ static void rv_shown(app *a, void *st, int on)
 {
     review *s = st;
     s->visible = on;
+    s->jog_drag = 0;
     if (on) {
         if (s->pending_gen != a->pending_gen || (a->has_pending && s->state == RV_NONE)) load_pending(a, s);
     } else {
@@ -2046,6 +2650,8 @@ static void *rv_create(app *a)
     tf_init(&s->title);
     s->playhead = -1;
     s->playing = -1;
+    s->speed = 1;
+    s->zoom = 1;
     s->pending_gen = a->pending_gen - 1;     /* load on first show */
     split_params_default(&s->sp);
     clean_settings_default(&s->cs);
@@ -2070,15 +2676,25 @@ static void rv_destroy(app *a, void *st)
 static const help_row rv_help[] = {
     { "click", "in the sound to move the blue line" },
     { "knob", "drag sideways or up, or turn the wheel; double-click: the starting value" },
+    { "volume", "the knob beside Original / Cleaned: how loud you hear it, here and in the library" },
+    { "speed", "the knob under it: listen faster or slower (0.5 to 2 times); nothing saved changes" },
+    { "clean", "eight tools: click a tool's name to switch it on or off, turn its knob for how much" },
+    { "jog", "drag the wheel sideways or turn it: the blue line moves along the side" },
+    { "options", "Save options beside Save: format, and speech to text with its language and quality" },
     { "title", "click a title to name the note" },
-    { "keep", "a note that is not kept is left out of the library; the original file stays whole" },
+    { "keep", "a note that is not kept is left out of the library; the original file stays whole (Keep all, Drop all)" },
     { "enter", "play the note" },
     { "space", "play or pause" },
     { "\xE2\x86\x91 \xE2\x86\x93", "the note before or after" },
     { "\xE2\x86\x90 \xE2\x86\x92", "move the line 1 s; with shift 10 s" },
+    { ", .", "5 s back, 5 s on (Back 5 s, Forward 5 s)" },
+    { "+ \xE2\x88\x92", "zoom in, zoom out on the waveform; the wheel over it moves along" },
+    { "l", "play the note again and again" },
+    { "[ ]", "the note starts, ends at the line (Start here, End here)" },
+    { "< >", "shift with , and . : the cut next to the line 0.5 s earlier, later" },
     { "|", "cut at the line (the \\ key)" },
     { "j", "join with the next note" },
-    { "u", "undo my cuts" },
+    { "u", "undo my cuts (Split again does the split once more, also without them)" },
     { "x", "keep or drop" },
     { "e", "name the note" },
     { "o", "original / cleaned" },
@@ -2092,6 +2708,12 @@ const screen review_screen = {
 
 /* ---- state for tests and the screenshot mode ---- */
 
+int64_t review_line(app *a) { review *s = self(a); return s ? line_at(s) : 0; }
+int review_zoom(app *a) { review *s = self(a); return s ? s->zoom : 1; }
+int64_t review_view_start(app *a) { review *s = self(a); return s ? s->view_a : 0; }
+const clean_settings *review_clean(app *a) { review *s = self(a); return s ? &s->cs : NULL; }
+int review_loop(app *a) { review *s = self(a); return s ? s->loop : 0; }
+double review_speed(app *a) { review *s = self(a); return s ? s->speed : 1; }
 int review_ready(app *a) { review *s = self(a); return s && s->state == RV_READY; }
 int review_note_count(app *a) { review *s = self(a); return s ? s->n_notes : 0; }
 const rv_note *review_note(app *a, int i) { review *s = self(a); return s && i >= 0 && i < s->n_notes ? &s->notes[i] : NULL; }
@@ -2123,6 +2745,18 @@ void review_starting_values(app *a)
         s->cs.hum_on = c.hum_on;
         s->cs.hum_f0 = c.hum_f0;
         s->cs.level_on = c.level_on;
+        s->cs.level_db = c.level_db;
+        s->cs.hum_strength = c.hum_strength;
+        s->cs.lowcut_on = c.lowcut_on;
+        s->cs.lowcut_hz = c.lowcut_hz;
+        s->cs.highcut_on = c.highcut_on;
+        s->cs.highcut_hz = c.highcut_hz;
+        s->cs.clarity_on = c.clarity_on;
+        s->cs.clarity_db = c.clarity_db;
+        s->cs.click_on = c.click_on;
+        s->cs.click_strength = c.click_strength;
+        s->cs.gate_on = c.gate_on;
+        s->cs.gate_db = c.gate_db;
         clean_changed(a, s);
     }
 }
@@ -2139,7 +2773,7 @@ int review_confirm(app *a)
 {
     review *s = self(a);
     if (!s) return 0;
-    if (s->confirm == 2 && SDL_GetTicks() >= s->confirm_until) return 0;
+    if ((s->confirm == CF_DISCARD || s->confirm == CF_AGAIN) && SDL_GetTicks() >= s->confirm_until) return 0;
     return s->confirm;
 }
 
@@ -2167,9 +2801,8 @@ int review_open_menu(app *a, const char *name)
 {
     review *s = self(a);
     if (!s || !name || s->state != RV_READY) return 0;
-    if (!strcmp(name, "language") && s->r_lang[2] > 0) open_dd(a, s, VH_DD_LANG);
-    else if (!strcmp(name, "quality") && s->r_quality[2] > 0) open_dd(a, s, VH_DD_QUALITY);
-    else if (!strcmp(name, "format") && s->r_format[2] > 0) open_dd(a, s, VH_DD_FORMAT);
+    /* "format" was its own panel once */
+    if ((!strcmp(name, "save") || !strcmp(name, "format")) && s->r_save[2] > 0) open_save(a, s);
     else return 0;
     return 1;
 }

@@ -43,7 +43,7 @@ struct recorder {
     int blk_n;
     float blk_peak;
     double blk_sq;
-    float level_db, hold_db;
+    float level_db, hold_db, rms_db;
     int hold_age;
     float trend[REC_TREND], trend_cur;
     int trend_n;
@@ -126,7 +126,7 @@ static void reset_meter(recorder *r)
     r->blk_n = 0;
     r->blk_peak = 0;
     r->blk_sq = 0;
-    r->level_db = r->hold_db = SILENT_DB;
+    r->level_db = r->hold_db = r->rms_db = SILENT_DB;
     r->hold_age = 0;
     for (int i = 0; i < REC_TREND; i++) r->trend[i] = SILENT_DB;
     r->trend_cur = SILENT_DB;
@@ -153,6 +153,7 @@ static void end_block(recorder *r, int settled)
     float pk = to_db(r->blk_peak);
     float rms = (float)(10.0 * log10(r->blk_sq / REC_BLOCK + 1e-20));
     r->level_db = pk;
+    r->rms_db = rms;
     if (pk > r->peak_db) r->peak_db = pk;
     if (r->blk_clip) r->clips++;
     r->blk_clip = 0;
@@ -639,6 +640,7 @@ void recorder_status(recorder *r, rec_status *st)
     st->frames = r->frozen && r->keep >= 0 ? r->keep : r->frames;
     st->level_db = r->level_db;
     st->hold_db = r->hold_db;
+    st->rms_db = r->rms_db;
     st->clipped = r->clipped;
     st->clips = r->clips;
     st->peak_db = r->peak_db;

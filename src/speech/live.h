@@ -8,7 +8,10 @@
  * comes first: when whisper falls behind, the worker skips ahead to recent audio
  * (and counts what it skipped) instead of queueing up, and when the ring
  * overflows the oldest untaken audio is lost to the draft, never to the file.
- * The draft is shown only; it is not stored as a note's text. */
+ * The draft is shown only; it is not stored as a note's text, and it is tidied
+ * before it is shown: characters of scripts the fonts cannot draw are dropped,
+ * a word repeated over and over is cut short, and with the language on Auto the
+ * language the first pieces agree on is kept for the following ones. */
 #ifndef SPEECH_LIVE_H
 #define SPEECH_LIVE_H
 
@@ -44,6 +47,7 @@ typedef struct {
     double skipped_s;               /* audio left out because whisper was behind */
     double rtf;                     /* wall time / audio time of the pieces, 0 if none yet */
     double pieces_s;                /* audio turned into text so far */
+    char lang[16];                  /* language kept for the pieces (Auto only), "" if none yet */
     unsigned gen;                   /* bumps when anything here changes */
 } live_status;
 
@@ -71,6 +75,41 @@ void live_get_status(live *l, live_status *st);
 /* Copies the last up to max lines, oldest first; returns how many. */
 int live_get_lines(live *l, live_line *out, int max);
 const char *live_error(live *l);
+
+/* ---- tidying the draft (public for the tests) ---- */
+
+/* Collapses a word or short phrase (up to 4 words) repeated 4 or more times in
+ * a row, ignoring case and punctuation, to one occurrence and "...". Returns
+ * the new text (malloc'd), or NULL when the text is nothing but the repeat. */
+char *live_collapse_repeats(const char *text);
+/* A draft segment ready to show: invalid UTF-8 and characters the UI fonts
+ * cannot draw are dropped (any_script: only the invalid ones), repeats are
+ * collapsed. malloc'd; NULL if nothing is left to say. */
+char *live_tidy(const char *text, int any_script);
+/* Whether the fonts cannot draw the script of a language ("zh", "ko", "th", ...):
+ * a draft in it keeps its characters, and it is never locked on by itself. */
+int live_lang_undrawable(const char *code);
+
+/* The language kept for the pieces while the setting is Auto: once 2 of the last
+ * 3 pieces with text agree, that code is passed to the following ones; every
+ * LIVE_PROBE_EVERY-th piece is detected afresh to see whether it still holds, and
+ * a few pieces without text in a row end it. */
+#define LIVE_PROBE_EVERY 5
+#define LIVE_EMPTY_UNLOCK 6
+typedef struct {
+    char lock[16];                  /* "" = detect */
+    char hist[3][16];               /* codes of the last pieces with text, oldest first */
+    int nh;
+    int empties;                    /* pieces without text in a row */
+    int since;                      /* pieces since the last fresh detection */
+    int probing;                    /* the piece in work is detected afresh */
+} live_lock;
+void live_lock_reset(live_lock *k);
+/* The language to give the next piece: "auto" or the locked code. */
+const char *live_lock_pick(live_lock *k);
+/* The outcome of that piece: the code whisper used ("" if none) and whether it
+ * had any text. */
+void live_lock_note(live_lock *k, const char *code, int had_text);
 
 /* Tests: runs the piece cutter on a buffer of LIVE_RATE audio; returns the
  * frames of the first piece to take (0: wait for more). final: no more audio. */

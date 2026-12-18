@@ -23,6 +23,16 @@ typedef struct {
     int hiss, strength;         /* tape hiss off/on, 0..100 */
     int hum, hum_hz;            /* mains hum off/on, 50 or 60 (0 = as detected) */
     int even;                   /* even out the volume */
+    /* the later steps (ranges: CLEAN_* in dsp.h); off, and the value they start with when switched on */
+    double level_db;            /* volume target of "even out" */
+    int hum_strength;           /* how fully the hum is taken out */
+    int lowcut, lowcut_hz;      /* rumble */
+    int highcut, highcut_hz;    /* hiss above the voice */
+    int clarity;                /* voice clarity */
+    double clarity_db;
+    int click, click_strength;  /* click and pop removal */
+    int gate;                   /* quiet between words */
+    double gate_db;
 } clean_start;
 
 typedef struct {

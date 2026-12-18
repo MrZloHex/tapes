@@ -206,6 +206,16 @@ static void test_text(void)
     CHECK(cleans_to("42", "42"));
     CHECK(cleans_to("\xE4\xBD\xA0\xE5\xA5\xBD\xE3\x80\x82", "\xE4\xBD\xA0\xE5\xA5\xBD\xE3\x80\x82"));   /* 你好。 */
 
+    /* strict UTF-8: overlong forms, surrogates, truncated and stray bytes are not letters */
+    CHECK(cleans_to("\xC1\xA1", NULL));                    /* an overlong "a" */
+    CHECK(cleans_to("\xE0\x81\xA1", NULL));               /* a longer one */
+    CHECK(cleans_to("\xED\xA0\x80", NULL));               /* a surrogate */
+    CHECK(cleans_to("\xF4\x90\x80\x80", NULL));          /* past U+10FFFF */
+    CHECK(cleans_to("\xE4\xBD", NULL));                    /* cut short */
+    CHECK(cleans_to("\xFF\xFE", NULL));
+    CHECK(cleans_to("\xC1\xA1 ok", "\xC1\xA1 ok"));       /* the text is not rewritten */
+    CHECK(speech_word_char('a') && speech_word_char(0x436) && !speech_word_char(','));
+
     int n = speech_lang_count();
     CHECK(n > 90);
     int en = speech_lang_find("en"), ru = speech_lang_find("ru");

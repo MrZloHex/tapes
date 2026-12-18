@@ -80,6 +80,57 @@ int main(void)
     free(notes);
     free(x);
 
+    /* a hissy tape: speech only 17 dB over the hiss (in the speech band) still splits
+     * at the default, where "30 dB under the speech" alone would find no pause */
+    x = calloc((size_t)n, sizeof(float));
+    add_noise(x, 0, n, -38);
+    for (int i = 0; i < 3; i++) add_sine(x, SEC(three[i][0]), SEC(three[i][1]), 1000, 0.0423, SR);
+    split_params_default(&p);
+    CHECK(split_notes(x, n, SR, &p, &notes, &cnt) == TC_OK && cnt == 3);
+    for (int i = 0; i < cnt && i < 3; i++) {
+        CHECK_NEAR((double)notes[i].start_frame / SR, three[i][0] - 0.15, 0.2);
+        CHECK_NEAR((double)notes[i].end_frame / SR, three[i][1] + 0.15, 0.2);
+    }
+    free(notes);
+    /* the measured levels are what the Split panel shows */
+    {
+        split_levels *hl = split_levels_begin(SR);
+        double *hdb = NULL, hiss = 0, speech = 0;
+        int64_t hnf = 0, hfed = 0;
+        CHECK(hl && split_levels_feed(hl, x, n) == TC_OK && split_levels_end(hl, &hdb, &hnf, &hfed) == TC_OK);
+        CHECK(split_measure(hdb, hnf, &hiss, &speech) == TC_OK);
+        CHECK_NEAR(speech - hiss, 17, 3);
+        CHECK(split_measure(hdb, 0, &hiss, &speech) == TC_E_ARG);
+        free(hdb);
+    }
+    free(x);
+
+    /* the knob keeps working on a hissy tape: old saved values still split, and a murmur
+     * 8 dB over the hiss in the first gap joins the notes when the knob is turned up */
+    x = calloc((size_t)n, sizeof(float));
+    add_noise(x, 0, n, -38);
+    for (int i = 0; i < 3; i++) add_sine(x, SEC(three[i][0]), SEC(three[i][1]), 1000, 0.0423, SR);
+    add_sine(x, SEC(three[0][1] + 0.3), SEC(three[1][0] - 0.3), 1000, 0.015, SR);
+    split_params_default(&p);
+    int64_t by_knob[3];
+    double knobs[3] = {20, 30, 55};
+    for (int i = 0; i < 3; i++) {
+        p.quieter_than_db = knobs[i];
+        CHECK(split_notes(x, n, SR, &p, &notes, &cnt) == TC_OK);
+        by_knob[i] = cnt;
+        free(notes);
+    }
+    CHECK(by_knob[0] == 3 && by_knob[2] == 2);
+    free(x);
+
+    /* no pauses at all (steady noise only, nothing over the hiss): no split into pieces */
+    x = calloc((size_t)n, sizeof(float));
+    add_noise(x, 0, n, -38);
+    split_params_default(&p);
+    CHECK(split_notes(x, n, SR, &p, &notes, &cnt) == TC_OK && cnt <= 1);
+    free(notes);
+    free(x);
+
     /* digital silence has no notes; bad parameters are rejected */
     x = calloc((size_t)SEC(5), sizeof(float));
     split_params_default(&p);

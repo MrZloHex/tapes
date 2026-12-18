@@ -11,12 +11,29 @@
 #include "store.h"
 #include "tcfile.h"
 
-#define SCHEMA_VERSION 3
+#define SCHEMA_VERSION 4
 
 struct lib {
     sqlite3 *db;
     char *root;
 };
+
+/* The cleaning knobs added in version 4 (side's clean_* columns after clean_trim_on), with
+ * what an older side gets: every new step off, every value at dsp.h's default. */
+#define CLEAN_V4_COLUMNS \
+    " clean_level_db REAL NOT NULL DEFAULT -20," \
+    " clean_hum_strength INTEGER NOT NULL DEFAULT 100," \
+    " clean_lowcut_on INTEGER NOT NULL DEFAULT 0, clean_lowcut_hz INTEGER NOT NULL DEFAULT 80," \
+    " clean_highcut_on INTEGER NOT NULL DEFAULT 0, clean_highcut_hz INTEGER NOT NULL DEFAULT 7000," \
+    " clean_clarity_on INTEGER NOT NULL DEFAULT 0, clean_clarity_db REAL NOT NULL DEFAULT 3," \
+    " clean_click_on INTEGER NOT NULL DEFAULT 0, clean_click_strength INTEGER NOT NULL DEFAULT 50," \
+    " clean_gate_on INTEGER NOT NULL DEFAULT 0, clean_gate_db REAL NOT NULL DEFAULT 12"
+
+/* The same columns by name, for the INSERTs: the v4 ones, in order. */
+#define CLEAN_V4_NAMES \
+    "clean_level_db, clean_hum_strength, clean_lowcut_on, clean_lowcut_hz, clean_highcut_on," \
+    " clean_highcut_hz, clean_clarity_on, clean_clarity_db, clean_click_on, clean_click_strength," \
+    " clean_gate_on, clean_gate_db"
 
 /* The columns of table tape, for a new library and for the version 3 migration. */
 #define TAPE_COLUMNS \
@@ -42,7 +59,8 @@ static const char *SCHEMA_SQL =
     " clean_level_on INTEGER NOT NULL,"
     " clean_speed_on INTEGER NOT NULL, clean_speed_coarse REAL NOT NULL,"
     " clean_speed_fine_pct REAL NOT NULL,"
-    " clean_trim_on INTEGER NOT NULL);"
+    " clean_trim_on INTEGER NOT NULL,"
+    CLEAN_V4_COLUMNS ");"
     "CREATE INDEX side_tape ON side(tape_id);"
     "CREATE TABLE note("
     " id INTEGER PRIMARY KEY,"
@@ -94,6 +112,24 @@ static const char *MIGRATE_3_SQL =
     "DROP TABLE tape;"
     "ALTER TABLE tape_v3 RENAME TO tape;"
     "INSERT INTO schema_version VALUES(3);";
+
+/* Version 3 -> 4: the new cleaning knobs of side (ALTER TABLE ADD COLUMN keeps
+ * every row and gives it the defaults). One statement per column. */
+#define ADD_COLUMN(def) "ALTER TABLE side ADD COLUMN" def ";"
+static const char *MIGRATE_4_SQL =
+    ADD_COLUMN(" clean_level_db REAL NOT NULL DEFAULT -20")
+    ADD_COLUMN(" clean_hum_strength INTEGER NOT NULL DEFAULT 100")
+    ADD_COLUMN(" clean_lowcut_on INTEGER NOT NULL DEFAULT 0")
+    ADD_COLUMN(" clean_lowcut_hz INTEGER NOT NULL DEFAULT 80")
+    ADD_COLUMN(" clean_highcut_on INTEGER NOT NULL DEFAULT 0")
+    ADD_COLUMN(" clean_highcut_hz INTEGER NOT NULL DEFAULT 7000")
+    ADD_COLUMN(" clean_clarity_on INTEGER NOT NULL DEFAULT 0")
+    ADD_COLUMN(" clean_clarity_db REAL NOT NULL DEFAULT 3")
+    ADD_COLUMN(" clean_click_on INTEGER NOT NULL DEFAULT 0")
+    ADD_COLUMN(" clean_click_strength INTEGER NOT NULL DEFAULT 50")
+    ADD_COLUMN(" clean_gate_on INTEGER NOT NULL DEFAULT 0")
+    ADD_COLUMN(" clean_gate_db REAL NOT NULL DEFAULT 12")
+    "INSERT INTO schema_version VALUES(4);";
 
 /* Added after version 1; older programs simply ignore it. */
 static const char *PENDING_SQL =
@@ -233,7 +269,8 @@ static int migrate(lib *l, int version)
         rc = tx_begin(l);
         if (rc == TC_OK) {
             if (version < 2) rc = run(l, MIGRATE_2_SQL);
-            if (rc == TC_OK) rc = run(l, MIGRATE_3_SQL);
+            if (rc == TC_OK && version < 3) rc = run(l, MIGRATE_3_SQL);
+            if (rc == TC_OK) rc = run(l, MIGRATE_4_SQL);
             if (rc == TC_OK) rc = check_database(l);
             rc = tx_end(l, rc);
         }
@@ -424,13 +461,18 @@ static int side_add(lib *l, const lib_side_new *s, const lib_note_new *notes, si
     if (rc == TC_OK) rc = execf(l,
         "INSERT INTO side(tape_id, side, speed_cms, sample_rate, frames, original_path, digitized_at,"
         " clean_hiss_on, clean_hiss_strength, clean_hum_on, clean_hum_f0, clean_level_on,"
-        " clean_speed_on, clean_speed_coarse, clean_speed_fine_pct, clean_trim_on)"
-        " VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
-        "itdiitiiiiiiiddi", s->tape_id, side_str, s->speed_cms, (int64_t)s->sample_rate, s->frames,
+        " clean_speed_on, clean_speed_coarse, clean_speed_fine_pct, clean_trim_on, "
+        CLEAN_V4_NAMES ")"
+        " VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,"
+        "?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28)",
+        "itdiitiiiiiiiddidiiiiiidiiid", s->tape_id, side_str, s->speed_cms, (int64_t)s->sample_rate, s->frames,
         s->original_path, s->digitized_at ? s->digitized_at : now,
         (int64_t)c->hiss_on, (int64_t)c->hiss_strength, (int64_t)c->hum_on, (int64_t)c->hum_f0,
         (int64_t)c->level_on, (int64_t)c->speed_on, c->speed_coarse, c->speed_fine_pct,
-        (int64_t)c->trim_on);
+        (int64_t)c->trim_on, c->level_db, (int64_t)c->hum_strength,
+        (int64_t)c->lowcut_on, (int64_t)c->lowcut_hz, (int64_t)c->highcut_on, (int64_t)c->highcut_hz,
+        (int64_t)c->clarity_on, c->clarity_db, (int64_t)c->click_on, (int64_t)c->click_strength,
+        (int64_t)c->gate_on, c->gate_db);
     int64_t sid = rc == TC_OK ? sqlite3_last_insert_rowid(l->db) : 0;
 
     for (size_t i = 0; rc == TC_OK && i < n_notes; i++) {
@@ -931,23 +973,6 @@ static int collect_paths(lib *l, const char *sql, int64_t id, lib_paths *paths)
     return rc;
 }
 
-int lib_note_delete(lib *l, int64_t id, lib_paths *paths)
-{
-    lib_paths got = { NULL, 0 };
-    if (!l) return TC_E_ARG;
-    int rc = tx_begin(l);
-    if (rc != TC_OK) return rc;
-    rc = note_exists(l, id);
-    if (rc == TC_OK)
-        rc = collect_paths(l, "SELECT cleaned_path FROM note WHERE id=?1 AND cleaned_path IS NOT NULL", id, &got);
-    if (rc == TC_OK) rc = execf(l, "DELETE FROM note_fts WHERE rowid=?1", "i", id);
-    if (rc == TC_OK) rc = execf(l, "DELETE FROM note WHERE id=?1", "i", id);
-    if (rc == TC_OK) rc = drop_orphan_tags(l);
-    rc = tx_end(l, rc);
-    if (rc == TC_OK && paths) *paths = got; else lib_paths_free(&got);
-    return rc;
-}
-
 /* The copies kept beside the originals in paths (store.h), those that are there. */
 static int add_beside(lib *l, lib_paths *paths)
 {
@@ -968,13 +993,71 @@ static int add_beside(lib *l, lib_paths *paths)
     return TC_OK;
 }
 
+/* The one number a query with one int64 argument returns (0 if it has no row). */
+static int query_i64(lib *l, const char *sql, int64_t arg, int64_t *out)
+{
+    sqlite3_stmt *st;
+    int rc = prepare(l, &st, sql, "i", arg);
+    if (rc != TC_OK) return rc;
+    int step = sqlite3_step(st);
+    *out = step == SQLITE_ROW ? sqlite3_column_int64(st, 0) : 0;
+    sqlite3_finalize(st);
+    return step == SQLITE_ROW || step == SQLITE_DONE ? TC_OK : TC_E_DB;
+}
+
+/* A side with no note left is of no use: its row goes, and its original (with
+ * the copies beside it) is added to paths, unless a side of another tape still
+ * names that file (lib_note_move). */
+static int drop_empty_side(lib *l, int64_t side_id, lib_paths *paths)
+{
+    int64_t left;
+    int rc = query_i64(l, "SELECT count(*) FROM note WHERE side_id=?1", side_id, &left);
+    if (rc != TC_OK || left > 0) return rc;
+    lib_paths orig = { NULL, 0 };
+    rc = collect_paths(l, "SELECT original_path FROM side WHERE id=?1 AND original_path NOT IN"
+                          " (SELECT original_path FROM side WHERE id<>?1)", side_id, &orig);
+    if (rc == TC_OK) rc = add_beside(l, &orig);
+    if (rc == TC_OK) rc = execf(l, "DELETE FROM side WHERE id=?1", "i", side_id);
+    for (size_t i = 0; rc == TC_OK && i < orig.n; i++) {
+        char **nv = realloc(paths->v, (paths->n + 1) * sizeof *nv);
+        if (!nv) { rc = TC_E_NOMEM; break; }
+        paths->v = nv;
+        paths->v[paths->n++] = orig.v[i];
+        orig.v[i] = NULL;
+    }
+    lib_paths_free(&orig);
+    return rc;
+}
+
+int lib_note_delete(lib *l, int64_t id, lib_paths *paths)
+{
+    lib_paths got = { NULL, 0 };
+    if (!l) return TC_E_ARG;
+    int rc = tx_begin(l);
+    if (rc != TC_OK) return rc;
+    int64_t side = 0;
+    rc = note_exists(l, id);
+    if (rc == TC_OK) rc = query_i64(l, "SELECT side_id FROM note WHERE id=?1", id, &side);
+    if (rc == TC_OK)
+        rc = collect_paths(l, "SELECT cleaned_path FROM note WHERE id=?1 AND cleaned_path IS NOT NULL", id, &got);
+    if (rc == TC_OK) rc = execf(l, "DELETE FROM note_fts WHERE rowid=?1", "i", id);
+    if (rc == TC_OK) rc = execf(l, "DELETE FROM note WHERE id=?1", "i", id);
+    if (rc == TC_OK) rc = drop_empty_side(l, side, &got);
+    if (rc == TC_OK) rc = drop_orphan_tags(l);
+    rc = tx_end(l, rc);
+    if (rc == TC_OK && paths) *paths = got; else lib_paths_free(&got);
+    return rc;
+}
+
 int lib_tape_delete(lib *l, int64_t id, lib_paths *paths)
 {
     lib_paths got = { NULL, 0 };
     if (!l) return TC_E_ARG;
     int rc = tx_begin(l);
     if (rc != TC_OK) return rc;
-    rc = collect_paths(l, "SELECT original_path FROM side WHERE tape_id=?1", id, &got);
+    /* a file that a note moved to another tape plays from stays */
+    rc = collect_paths(l, "SELECT original_path FROM side WHERE tape_id=?1 AND original_path NOT IN"
+                          " (SELECT original_path FROM side WHERE tape_id<>?1)", id, &got);
     if (rc == TC_OK) rc = add_beside(l, &got);
     if (rc == TC_OK)
         rc = collect_paths(l, "SELECT n.cleaned_path FROM note n JOIN side s ON s.id=n.side_id"
@@ -988,4 +1071,52 @@ int lib_tape_delete(lib *l, int64_t id, lib_paths *paths)
     rc = tx_end(l, rc);
     if (rc == TC_OK && paths) *paths = got; else lib_paths_free(&got);
     return rc;
+}
+
+int lib_note_move(lib *l, int64_t note_id, int64_t tape_id)
+{
+    if (!l) return TC_E_ARG;
+    int rc = tx_begin(l);
+    if (rc != TC_OK) return rc;
+    int64_t side = 0, from = 0, have = 0, to = 0, idx = 0;
+    rc = note_exists(l, note_id);
+    if (rc == TC_OK) rc = query_i64(l, "SELECT count(*) FROM tape WHERE id=?1", tape_id, &have);
+    if (rc == TC_OK && !have) rc = TC_E_NOTFOUND;
+    if (rc == TC_OK) rc = query_i64(l, "SELECT side_id FROM note WHERE id=?1", note_id, &side);
+    if (rc == TC_OK) rc = query_i64(l, "SELECT tape_id FROM side WHERE id=?1", side, &from);
+    if (rc == TC_OK && from == tape_id) return tx_end(l, TC_OK);        /* already there */
+    /* No file is copied or renamed (a stored path is only a name): the note
+     * gets a side of the other tape that names the same original, the one an
+     * earlier note of its side got if there is one. */
+    if (rc == TC_OK) {
+        sqlite3_stmt *st;
+        rc = prepare(l, &st, "SELECT t.id FROM side t JOIN side f ON f.id=?1 WHERE t.tape_id=?2"
+                             " AND t.side=f.side AND t.original_path=f.original_path ORDER BY t.id LIMIT 1",
+                     "ii", side, tape_id);
+        if (rc == TC_OK) {
+            int step = sqlite3_step(st);
+            if (step == SQLITE_ROW) to = sqlite3_column_int64(st, 0);
+            else if (step != SQLITE_DONE) rc = TC_E_DB;
+            sqlite3_finalize(st);
+        }
+    }
+    if (rc == TC_OK && !to) {
+        rc = execf(l,
+            "INSERT INTO side(tape_id, side, speed_cms, sample_rate, frames, original_path, digitized_at,"
+            " clean_hiss_on, clean_hiss_strength, clean_hum_on, clean_hum_f0, clean_level_on,"
+            " clean_speed_on, clean_speed_coarse, clean_speed_fine_pct, clean_trim_on, " CLEAN_V4_NAMES ")"
+            " SELECT ?2, side, speed_cms, sample_rate, frames, original_path, digitized_at,"
+            " clean_hiss_on, clean_hiss_strength, clean_hum_on, clean_hum_f0, clean_level_on,"
+            " clean_speed_on, clean_speed_coarse, clean_speed_fine_pct, clean_trim_on, " CLEAN_V4_NAMES
+            " FROM side WHERE id=?1", "ii", side, tape_id);
+        to = rc == TC_OK ? sqlite3_last_insert_rowid(l->db) : 0;
+    }
+    if (rc == TC_OK) rc = query_i64(l, "SELECT COALESCE(MAX(idx), 0) + 1 FROM note WHERE side_id=?1", to, &idx);
+    if (rc == TC_OK) rc = execf(l, "UPDATE note SET side_id=?1, idx=?2 WHERE id=?3", "iii", to, idx, note_id);
+    if (rc == TC_OK) {
+        lib_paths none = { NULL, 0 };           /* the file is still named by the new side */
+        rc = drop_empty_side(l, side, &none);
+        lib_paths_free(&none);
+    }
+    return tx_end(l, rc);
 }

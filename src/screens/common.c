@@ -151,6 +151,52 @@ static void open_lang(app *a, int full, float x, float y, float w, float h, int 
     free(v);
 }
 
+/* The language as cells of a panel: Auto, the short list, the language chosen
+ * if it is another, and "More" (the full list). */
+static int cell_lang[UI_MENU_CELLS];            /* a language index, -1 auto, -2 more */
+
+int lang_cells(const app *a, char cell[][16], int *sel)
+{
+    int cur = speech_lang_find(a->set.language), n = 0, shown = cur < 0;
+    char name[64];
+    cell_lang[n] = -1;
+    snprintf(cell[n++], 16, "Auto");
+    *sel = cur < 0 ? 0 : -1;
+    for (int i = 0; i < N_SHORT && n < UI_MENU_CELLS - 2; i++) {
+        int idx = speech_lang_find(SHORT_LANGS[i]);
+        if (idx < 0) continue;
+        lang_name(idx, name, sizeof name);
+        cell_lang[n] = idx;
+        if (idx == cur) *sel = n, shown = 1;
+        snprintf(cell[n++], 16, "%s", name);
+    }
+    if (!shown) {
+        lang_name(cur, name, sizeof name);
+        cell_lang[n] = cur;
+        *sel = n;
+        snprintf(cell[n++], 16, "%s", name);
+    }
+    cell_lang[n] = -2;
+    snprintf(cell[n++], 16, "More" ELLIPSIS);
+    return n;
+}
+
+/* A cell of lang_cells chosen: sets the language, or opens the full list where
+ * the open menu hangs. */
+void lang_pick(app *a, int cell)
+{
+    if (cell < 0 || cell >= UI_MENU_CELLS) return;
+    int idx = cell_lang[cell];
+    if (idx == -2) {
+        const ui_menu *m = &a->ui.menu;
+        float ax = m->ax, ay = m->ay, aw = m->aw, ah = m->ah;
+        int up = m->up, right = m->right;
+        open_lang(a, 1, ax, ay, aw, ah, up, right);
+        return;
+    }
+    app_set_language(a, idx >= 0 ? speech_lang_code(idx) : "auto");
+}
+
 void menu_language(app *a, float x, float y, float w, float h, int up, int right)
 {
     open_lang(a, 0, x, y, w, h, up, right);

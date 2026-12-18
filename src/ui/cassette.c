@@ -14,10 +14,14 @@ double cass_side_seconds(int side_minutes, double speed_cms)
     return minutes * 60 * (2.4 / speed_cms);
 }
 
-void cass_pose_at(double t, double total, double speed_cms, cass_pose *p)
+void cass_pose_at(double t, double total, double speed_cms, int side_minutes, cass_pose *p)
 {
     /* in the drawing's units, 0.1 mm */
-    const double a = 50.0 * 50.0, k = 122.0 * 122.0 - a;
+    const double a = CASS_HUB_MM * CASS_HUB_MM * 100, kf = CASS_FULL_MM * CASS_FULL_MM * 100 - a;
+    /* pack area is proportional to the tape length: an MC-90 side fills the window, shorter ones less */
+    double q = (side_minutes > 0 ? side_minutes : 30) / (double)CASS_FULL_SIDE_MIN;
+    if (q > 1) q = 1;
+    double k = kf * q;
     if (total <= 0) total = 1;
     if (t < 0) t = 0;
     if (t > total) t = total;

@@ -65,6 +65,7 @@ typedef struct {
     int64_t frames;             /* frames in the file so far: the counter */
     float level_db;             /* peak of the last block, dBFS */
     float hold_db;              /* highest block peak of the last 1.5 s */
+    float rms_db;               /* loudness (RMS) of the last block, dBFS */
     int clipped;                /* a sample reached full scale since the recording began */
     int clips;                  /* meter blocks that reached full scale, since then */
     float peak_db;              /* loudest block peak since then (or since the open) */

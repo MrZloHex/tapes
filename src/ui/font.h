@@ -34,4 +34,12 @@ float fonts_draw(fonts *f, int face, float px, float ls, float x, float y, const
 /* Byte offset in s of the character boundary nearest to pixel offset dx. */
 int fonts_hit(fonts *f, int face, float px, float ls, const char *s, int n, float dx);
 
+/* Whether some face can draw cp (the single answer to "will this show as a
+ * glyph"); needs no renderer and may be called from any thread. Characters no
+ * face has are skipped when drawing, not shown as a diamond; a stray byte (not
+ * valid UTF-8) still shows the U+FFFD marker. */
+int fonts_has_glyph(uint32_t cp);
+/* Whether s has at least one visible, drawable character. */
+int fonts_visible(const char *s);
+
 #endif

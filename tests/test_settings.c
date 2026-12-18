@@ -557,8 +557,57 @@ static void test_prefs(void)
     CHECK(file_has("rec_bits=16\n"));
 }
 
+/* The later cleaning knobs in the starting values: round trip, old files, bad values. */
+static void test_clean_more(void)
+{
+    const char *path = "test_settings_clean_more_tmp.ini";
+    settings a, b;
+    settings_default(&a);
+    CHECK(!a.clean.lowcut && !a.clean.highcut && !a.clean.clarity && !a.clean.click && !a.clean.gate);
+    CHECK(a.clean.level_db == -20 && a.clean.hum_strength == 100 && a.clean.lowcut_hz == 80 &&
+          a.clean.highcut_hz == 7000 && a.clean.clarity_db == 3 && a.clean.click_strength == 50 && a.clean.gate_db == 12);
+    a.clean.level_db = -25;
+    a.clean.hum_strength = 60;
+    a.clean.lowcut = 1; a.clean.lowcut_hz = 150;
+    a.clean.highcut = 1; a.clean.highcut_hz = 6500;
+    a.clean.clarity = 1; a.clean.clarity_db = 4.5;
+    a.clean.click = 1; a.clean.click_strength = 35;
+    a.clean.gate = 1; a.clean.gate_db = 18;
+    CHECK(settings_save(&a, path) == 0 && settings_load(&b, path) == 0);
+    CHECK(!memcmp(&a.clean, &b.clean, sizeof a.clean));
+    settings_reset_split_clean(&b);
+    settings d;
+    settings_default(&d);
+    CHECK(!memcmp(&b.clean, &d.clean, sizeof d.clean));
+
+    /* a file from before them: the old line alone loads, the new knobs stay at the defaults */
+    FILE *f = fopen(path, "wb");
+    CHECK(f != NULL);
+    if (f) {
+        fputs("# tapes settings\nclean=0:35:1:60:0\n", f);
+        fclose(f);
+        CHECK(settings_load(&b, path) == 0 && !b.clean.hiss && b.clean.strength == 35 && b.clean.hum_hz == 60 &&
+              !b.clean.gate && b.clean.gate_db == 12 && b.clean.level_db == -20 && b.clean.hum_strength == 100);
+    }
+    /* out of range values are held to the ranges; a short line is ignored */
+    f = fopen(path, "wb");
+    if (f) {
+        fputs("clean_more=-99:500:1:5:1:99999:1:40:1:300:1:99\n", f);
+        fclose(f);
+        CHECK(settings_load(&b, path) == 0 && b.clean.level_db == -30 && b.clean.hum_strength == 100 &&
+              b.clean.lowcut_hz == 40 && b.clean.highcut_hz == 12000 && b.clean.clarity_db == 9 &&
+              b.clean.click_strength == 100 && b.clean.gate_db == 30 && b.clean.gate);
+        f = fopen(path, "wb");
+        fputs("clean_more=-25:60:1\n", f);
+        fclose(f);
+        CHECK(settings_load(&b, path) == 0 && !memcmp(&b.clean, &d.clean, sizeof d.clean));
+    }
+    remove(path);
+}
+
 int main(void)
 {
+    test_clean_more();
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
     cleanup();
@@ -745,20 +794,29 @@ int main(void)
     step();
     CHECK(drawn("65 %\n") && review_clean_is_start(&A));
 
-    /* the bottom bar's Language drop-down opens upwards; a choice closes it */
-    click(VH_DD_LANG, 0);
+    /* the bottom bar's one Save options button opens a panel upwards, with Language
+     * in it; a choice there is kept and leaves it open */
+    click(VH_DD_SAVE, 0);
     step();
-    CHECK(A.ui.menu.open && A.ui.menu.id == MENU_LANG && A.ui.menu.up);
+    CHECK(A.ui.menu.open && A.ui.menu.id == MENU_SAVE && A.ui.menu.panel && A.ui.menu.up);
     CHECK(A.ui.menu.y + A.ui.menu.h <= A.ui.menu.ay + 1);
     {
         const ui_menu *m = &A.ui.menu;
-        click_at(m->x + m->w / 2, m->y + 4 + 12, 1);       /* Find out by itself */
+        const ui_menu_row *lg = NULL, *tg = NULL;
+        for (int i = 0; i < m->nrows; i++) {
+            if (m->row[i].kind == UI_ROW_SEG && m->row[i].ord == 1) lg = &m->row[i];      /* Language */
+            if (m->row[i].kind == UI_ROW_TOGGLE && m->row[i].ord == 1) tg = &m->row[i];   /* speech to text */
+        }
+        CHECK(lg && !strcmp(lg->label, "Language") && tg && !strncmp(tg->label, "Speech to text after saving", 27));
+        if (lg) click_at(lg->cell_x[0] + lg->cell_w[0] / 2, lg->y + lg->h / 2, 1);       /* Auto */
+        CHECK(A.ui.menu.open && !strcmp(A.set.language, "auto"));
+        /* Speech to text after saving is a switch, kept */
+        CHECK(A.set.tr_after_save == 1);
+        if (tg) click_at(tg->x + tg->w / 2, tg->y + tg->h / 2, 1);
+        CHECK(A.ui.menu.open && A.set.tr_after_save == 0 && file_has("transcribe_after_save=0\n"));
     }
-    CHECK(!A.ui.menu.open && !strcmp(A.set.language, "auto"));
-    /* Speech to text after saving is a switch, kept */
-    CHECK(A.set.tr_after_save == 1);
-    click(VH_AFTER, 0);
-    CHECK(A.set.tr_after_save == 0 && file_has("transcribe_after_save=0\n"));
+    key(SDLK_ESCAPE, 0);
+    CHECK(!A.ui.menu.open);
 
     /* the library folder cannot move while a side waits */
     CHECK(app_set_library(&A, ROOT2) != 0 && !strcmp(A.root, ROOT));

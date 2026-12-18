@@ -19,11 +19,41 @@ int dsp_hum_detect(const float *x, int64_t n, int sample_rate);
 /* In place: notch filters (Q=30) at f0 and harmonics 2..5. f0 is 50 or 60. */
 int dsp_hum_remove(float *x, int64_t n, int sample_rate, int f0);
 
+/* The same with a strength 0..100: 100 is dsp_hum_remove, less mixes the
+ * notched signal with the original, so the lines are only partly taken out
+ * (50: about -6 dB, 0: untouched). */
+int dsp_hum_remove_by(float *x, int64_t n, int sample_rate, int f0, int strength);
+
+/* In place: a steep (24 dB/octave) high-pass at hz, for rumble and handling noise. */
+int dsp_lowcut(float *x, int64_t n, int sample_rate, double hz);
+
+/* In place: a steep (24 dB/octave) low-pass at hz, for hiss above the voice. */
+int dsp_highcut(float *x, int64_t n, int sample_rate, double hz);
+
+/* In place: a wide peaking boost of gain_db around 3 kHz (voice presence). */
+int dsp_presence(float *x, int64_t n, int sample_rate, double gain_db);
+
+/* In place: repairs short impulsive clicks by interpolating over them.
+ * strength 0..100 (how readily a spike counts as a click); a burst longer than
+ * about 1.5 ms is speech (a plosive), not a click, and stays. *repaired (may be
+ * NULL) gets the number of clicks fixed. */
+int dsp_click_remove(float *x, int64_t n, int sample_rate, int strength, int64_t *repaired);
+
+/* In place: downward expander for the quiet parts between words. It opens at
+ * a few dB over the hiss (dsp_noise_floor_db of x) and sinks the rest by up
+ * to depth_db (0..30), closing slowly after the last word. */
+int dsp_gate(float *x, int64_t n, int sample_rate, double depth_db);
+
 /* In place: STFT spectral gating. strength 0..100 (gentle: -6 dB floor, strong: -30 dB). */
 int dsp_hiss_reduce(float *x, int64_t n, int sample_rate, int strength);
 
 /* In place: slow gain riding toward -20 dBFS RMS (max +18 dB), then peak to -1 dBFS. */
 int dsp_level_out(float *x, int64_t n, int sample_rate);
+
+/* The same with a target: the peak step lands target_db + 20 dB from -1 dBFS
+ * (-20 is dsp_level_out; quieter sinks the whole file, louder lifts it and a
+ * look-ahead limiter holds the peaks at -1 dBFS). */
+int dsp_level_out_to(float *x, int64_t n, int sample_rate, double target_db);
 
 /* Resamples by `factor`: 2.0 gives twice the length, an octave lower. Allocates *out. */
 int dsp_speed_fix(const float *in, int64_t n, int sample_rate, double factor,
@@ -34,6 +64,7 @@ typedef struct { double b0, b1, b2, a1, a2, z1, z2; } dsp_biquad;
 void dsp_biquad_notch(dsp_biquad *b, double f, double q, double sample_rate);
 void dsp_biquad_highpass(dsp_biquad *b, double f, double q, double sample_rate);
 void dsp_biquad_lowpass(dsp_biquad *b, double f, double q, double sample_rate);
+void dsp_biquad_peak(dsp_biquad *b, double f, double q, double gain_db, double sample_rate);
 static inline float dsp_biquad_run(dsp_biquad *b, float x)
 {
     double y = b->b0 * x + b->z1;
@@ -42,7 +73,38 @@ static inline float dsp_biquad_run(dsp_biquad *b, float x)
     return (float)y;
 }
 
-/* One-stop cleaning chain. */
+/* Knobs of the cleaning chain: range, step and default of each (for the Review screen). */
+#define CLEAN_LEVEL_MIN (-30.0)
+#define CLEAN_LEVEL_MAX (-12.0)
+#define CLEAN_LEVEL_STEP 1.0
+#define CLEAN_LEVEL_DEF (-20.0)
+#define CLEAN_HUM_MIN 0
+#define CLEAN_HUM_MAX 100
+#define CLEAN_HUM_STEP 5
+#define CLEAN_HUM_DEF 100
+#define CLEAN_LOWCUT_MIN 40
+#define CLEAN_LOWCUT_MAX 300
+#define CLEAN_LOWCUT_STEP 10
+#define CLEAN_LOWCUT_DEF 80
+#define CLEAN_HIGHCUT_MIN 3000
+#define CLEAN_HIGHCUT_MAX 12000
+#define CLEAN_HIGHCUT_STEP 250
+#define CLEAN_HIGHCUT_DEF 7000
+#define CLEAN_CLARITY_MIN 0.0
+#define CLEAN_CLARITY_MAX 9.0
+#define CLEAN_CLARITY_STEP 0.5
+#define CLEAN_CLARITY_DEF 3.0
+#define CLEAN_CLICK_MIN 0
+#define CLEAN_CLICK_MAX 100
+#define CLEAN_CLICK_STEP 5
+#define CLEAN_CLICK_DEF 50
+#define CLEAN_GATE_MIN 0.0
+#define CLEAN_GATE_MAX 30.0
+#define CLEAN_GATE_STEP 1.0
+#define CLEAN_GATE_DEF 12.0
+
+/* One-stop cleaning chain. A knob's value is kept while its _on is off, so
+ * switching it on starts from the last (or default) value. */
 typedef struct {
     int hiss_on, hiss_strength;          /* strength 0..100 */
     int hum_on, hum_f0;                  /* 50 or 60 */
@@ -51,11 +113,25 @@ typedef struct {
     double speed_coarse;                 /* e.g. 1.0, 2.0, 0.5 */
     double speed_fine_pct;               /* e.g. 2.0 means x1.02 */
     int trim_on;                         /* used by split (trim_ends); clean_apply ignores it */
+    double level_db;                     /* volume target, CLEAN_LEVEL_*, with level_on */
+    int hum_strength;                    /* CLEAN_HUM_*, with hum_on */
+    int lowcut_on, lowcut_hz;            /* rumble: high-pass, CLEAN_LOWCUT_* */
+    int highcut_on, highcut_hz;          /* hiss above the voice: low-pass, CLEAN_HIGHCUT_* */
+    int clarity_on;
+    double clarity_db;                   /* voice clarity (presence) boost, CLEAN_CLARITY_* */
+    int click_on, click_strength;        /* click and pop removal, CLEAN_CLICK_* */
+    int gate_on;
+    double gate_db;                      /* how far the gaps between words sink, CLEAN_GATE_* */
 } clean_settings;
 
+/* Every step off, every knob at its default (same as clean_settings_default). */
+void clean_defaults(clean_settings *s);
 void clean_settings_default(clean_settings *s);
 
-/* Runs enabled steps in the order speed, hum, hiss, level. Allocates *out. */
+/* Runs enabled steps in the order speed, low cut, hum, clicks, hiss, high cut,
+ * clarity, gate, level (the reasons are in dsp.c). Each call judges only the
+ * audio it gets (hiss floor, click scale, noise profile), so a side cleaned
+ * as one piece or note by note may differ a little. Allocates *out. */
 int clean_apply(const float *in, int64_t n, int sample_rate, const clean_settings *s,
                 float **out, int64_t *n_out);
 

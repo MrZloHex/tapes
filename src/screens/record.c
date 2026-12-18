@@ -12,6 +12,7 @@
 #include "common.h"
 #include "textfield.h"
 #include "utf8.h"
+#include "speech.h"
 #include "store.h"
 #include "wav.h"
 
@@ -44,6 +45,7 @@ typedef struct {
     int editing;                        /* "+ New tape" field open */
     textfield newtape;
     int importing;
+    struct import_job *imp;             /* the import running (its progress), or NULL */
     char abs[1100], rel[600];           /* the file being recorded */
     int bits;                           /* its bits per sample */
     /* the side as recorded in this visit */
@@ -532,12 +534,13 @@ int record_feed_wav(app *a, const char *path, double seconds)
 
 /* ---- import ---- */
 
-typedef struct {
+typedef struct import_job {
     char src[1100], dst[1100], rel[600];
     int64_t tape;
     char side;
     double speed;
     int rc, sample_rate;
+    SDL_AtomicInt permille;             /* how far, 0..1000; -1: the length is not known */
 } import_job;
 
 static void import_run(void *d)
@@ -554,8 +557,12 @@ static void import_run(void *d)
     j->rc = wav_writer_open_bits(j->dst, info.sample_rate, info.bits > 16 ? 24 : 16, &w);
     if (j->rc == TC_OK) {
         float *buf = malloc(65536 * sizeof *buf);
-        int64_t got = buf ? 1 : TC_E_NOMEM;
-        while (buf && (got = wav_reader_read(r, buf, 65536)) > 0 && wav_writer_append(w, buf, got) == TC_OK) {}
+        int64_t got = buf ? 1 : TC_E_NOMEM, done = 0;
+        SDL_SetAtomicInt(&j->permille, info.frames > 0 ? 0 : -1);
+        while (buf && (got = wav_reader_read(r, buf, 65536)) > 0 && wav_writer_append(w, buf, got) == TC_OK) {
+            done += got;
+            if (info.frames > 0) SDL_SetAtomicInt(&j->permille, (int)(done >= info.frames ? 1000 : done * 1000 / info.frames));
+        }
         if (got < 0) j->rc = (int)got;
         else if (got > 0) j->rc = TC_E_IO;
         free(buf);
@@ -576,7 +583,10 @@ static void import_done(void *ctx, void *d)
         free(j);
         return;
     }
-    if (s) s->importing = 0;
+    if (s) {
+        s->importing = 0;
+        if (s->imp == j) s->imp = NULL;
+    }
     a->notice[0] = 0;                                   /* "importing ..." is over */
     if (j->rc != TC_OK) {
         app_notice(a, K_RED, 10000, "cannot import %s: %s", j->src, tc_strerror(j->rc));
@@ -624,6 +634,7 @@ void record_import(app *a, const char *path)
         return;
     }
     s->importing = 1;
+    s->imp = j;
     app_notice(a, K_TEXT, 60000, "importing %s" ELLIPSIS, path_name(path));
     jobs_submit(a->jobs, import_run, import_done, j);
 }
@@ -638,6 +649,16 @@ static void SDLCALL file_chosen(void *ud, const char *const *list, int filter)
     e.type = a->ev_file;
     e.user.data1 = SDL_strdup(list[0]);
     if (!SDL_PushEvent(&e)) SDL_free(e.user.data1);
+}
+
+int record_import_progress(app *a, float *frac, const char **name)
+{
+    recscreen *s = self(a);
+    if (!s || !s->importing || !s->imp) return 0;
+    int pm = SDL_GetAtomicInt(&s->imp->permille);
+    if (frac) *frac = pm < 0 ? -1 : pm / 1000.0f;
+    if (name) *name = path_name(s->imp->src);
+    return 1;
 }
 
 void record_choose_import(app *a)
@@ -907,7 +928,7 @@ static void draw_cassette_panel(app *a, recscreen *s, float x, float y, float w,
     float top = ui_panel(u, x, y, w, h, title, meta);
     ui_rect(u, x + 1, top, w - 2, y + h - 1 - top, UK(u, K_APP));
     cass_pose p;
-    cass_pose_at(secs, total, s->speed, &p);
+    cass_pose_at(secs, total, s->speed, lib_cassette_minutes(cassette(s)), &p);
     float bh = y + h - 1 - top, cw = 196, ch = 138;
     ui_cassette(u, x + (w - cw) / 2, top + (bh - ch) / 2, cw, ch, &p, st->state == REC_RECORDING);
 }
@@ -1216,13 +1237,12 @@ static void draw_level(app *a, recscreen *s, float x, float y, float w, float h,
     cy += 22 + 6;
 
     /* the meter with its scale */
-    ui_box(u, px, cy, mw, 24, 3, UK(u, K_ROOT), UK(u, K_EDGE));
     int live = st->state != REC_OFF;
-    int lit = live ? (int)ceilf(st->level_db - REC_METER_MIN) : 0, hold = live ? (int)ceilf(st->hold_db - REC_METER_MIN) - 1 : -1;
-    if (lit < 0) lit = 0;
-    if (lit > 48) lit = 48;
-    if (hold > 47) hold = 47;
-    ui_meter_h(u, px + 3, cy + 3, mw - 6, 18, 48, lit, hold, 2);
+    /* fractions of the 48 dB scale */
+    float lv = live ? (st->level_db - REC_METER_MIN) / -REC_METER_MIN : 0;
+    float rm = live && st->rms_db > REC_METER_MIN ? (st->rms_db - REC_METER_MIN) / -REC_METER_MIN : 0;
+    float hd = live ? (st->hold_db - REC_METER_MIN) / -REC_METER_MIN : -1;
+    ui_meter_h(u, px, cy, mw, 24, lv, rm, hd);
     ui_font tf = ui_f(T_MONO, 10);
     const char *sc[5] = { MINUS "48", MINUS "36", MINUS "24", MINUS "12", "0 dB" };
     for (int k = 0; k < 5; k++) {
@@ -1263,8 +1283,17 @@ static void draw_live(app *a, recscreen *s, float x, float y, float w, float h, 
     ui_hit(u, tx - 4, y + 3, tw + 8, UI_STRIP - 6, RH_LIVE, 0);
     ui_tip(u, "A quick draft of what is said, while recording; not saved");
     float px = x + 10, pw = w - 20, cy = top + 8;
+    live_status ls;
+    memset(&ls, 0, sizeof ls);
+    if (a->live) live_get_status(a->live, &ls);
     char lang[64];
     lang_value(a, lang, sizeof lang);
+    int kept = speech_lang_find(ls.lang);
+    if (on && ls.lang[0] && kept >= 0 && !strcmp(lang, "Auto")) {     /* "Auto · Russian" */
+        size_t k = strlen(lang) + strlen(DOT);
+        snprintf(lang + strlen(lang), sizeof lang - strlen(lang), DOT "%s", speech_lang_name(kept));
+        if (lang[k] >= 'a' && lang[k] <= 'z') lang[k] = (char)(lang[k] - 'a' + 'A');
+    }
     s->r_lang[0] = px;
     s->r_lang[1] = cy;
     s->r_lang[2] = pw;
@@ -1272,9 +1301,6 @@ static void draw_live(app *a, recscreen *s, float x, float y, float w, float h, 
     ui_dd(u, px, cy, pw, 26, "Language", lang, RH_DD_LANG, 0);
     cy += 26 + 10;
 
-    live_status ls;
-    memset(&ls, 0, sizeof ls);
-    if (a->live) live_get_status(a->live, &ls);
     const char *state;
     char buf[96];
     if (!on) state = "off";
@@ -1300,6 +1326,11 @@ static void draw_live(app *a, recscreen *s, float x, float y, float w, float h, 
     if (a->live && on) {
         lines = malloc(64 * sizeof *lines);
         if (lines) n = live_get_lines(a->live, lines, 64);
+        /* a line with nothing the fonts can draw (a language they lack) is not shown */
+        int keep = 0;
+        for (int i = 0; i < n; i++)
+            if (fonts_visible(lines[i].text)) lines[keep++] = lines[i];
+        n = keep;
     }
     float textw = pw - 40 - 6;
     int first = n;
@@ -1340,8 +1371,13 @@ static void draw_file(app *a, recscreen *s, float x, float y, float w, float h, 
                              (a->has_pending && a->pending.path && !strcmp(a->pending.path, s->rel)));
     float top = ui_panel(u, x, y, w, h, "File", locked || (mine && secs > 0) ? size : NULL);
     if (!locked && secs <= 0) {
-        ui_hb(u, x + w - 8, y + UI_STRIP / 2, s->importing ? "Importing" ELLIPSIS : "Import a file" ELLIPSIS,
+    {
+        char il[32] = "Importing" ELLIPSIS;
+        float fr;
+        if (s->importing && record_import_progress(a, &fr, NULL) && fr >= 0) snprintf(il, sizeof il, "Importing %d%%", (int)(fr * 100));
+        ui_hb(u, x + w - 8, y + UI_STRIP / 2, s->importing ? il : "Import a file" ELLIPSIS,
               UK(u, K_ACCENT), s->importing ? 0 : RH_IMPORT, 0);
+    }
         ui_tip(u, "Bring in a side that was digitized elsewhere");
     }
     float px = x + 10, pw = w - 20, cy = top + 10;

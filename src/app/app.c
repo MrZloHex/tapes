@@ -641,6 +641,16 @@ void app_play(app *a, const int64_t *ids, size_t n, size_t index, double start_s
     start_note(a, start_s);
 }
 
+void app_play_drop(app *a, int64_t note_id, int64_t tape_id)
+{
+    if (!a->has_now) return;
+    if (a->now.id != note_id && !(tape_id && a->now.tape_id == tape_id)) return;
+    player_stop(a->pl);
+    lib_note_clear(&a->now);
+    a->has_now = 0;
+    a->queue_n = a->queue_i = 0;
+}
+
 void app_play_pause(app *a)
 {
     if (!a->has_now) return;
@@ -1684,9 +1694,8 @@ static void draw_toolbar(app *a, const view_info *vi)
             state = sound ? "sound arriving" : "no sound";
             in_led = sound ? UK(u, K_GREEN) : UK(u, K_RED);
         }
-        char nm[64];
-        fmt_middle(nm, sizeof nm, a->input_name, 22);
-        snprintf(in, sizeof in, "%s \xC2\xB7 %s", nm, state);
+        /* only the state: the device is named in the status bar (and in Record) */
+        snprintf(in, sizeof in, "Input \xC2\xB7 %s", state);
     }
     float iw = chip_w(a, in);
     if (r - iw >= left) {
@@ -1733,14 +1742,17 @@ static void draw_meter(app *a, float x, float y, float w, float h)
     rec_status rs;
     recorder_status(a->rec, &rs);
     int is_in = a->cur == TAB_RECORD || rs.state == REC_RECORDING || rs.state == REC_ARMED || rs.state == REC_PAUSED;
-    float db = -200, hold = -200;
+    float db = -200, hold = -200, rms = -200;
     if (is_in) {
         if (rs.state != REC_OFF) {
             db = rs.level_db;
             hold = rs.hold_db;
+            rms = rs.rms_db;
         }
     } else {
-        db = hold = player_level_db(a->pl);
+        /* playback has no held peak, so no marker is drawn */
+        db = player_level_db(a->pl);
+        rms = player_rms_db(a->pl);
     }
     float top = ui_panel(u, x, y, w, h, NULL, NULL);
     /* title strip, centred */
@@ -1758,12 +1770,11 @@ static void draw_meter(app *a, float x, float y, float w, float h)
     }
     float bot = y + h - 1 - 22;
     float mx = x + 8, my = top + 8, mh = bot - 6 - my;
-    ui_box(u, mx, my, 16, mh, 3, UK(u, K_ROOT), UK(u, K_EDGE));
-    int lit = db > -200 ? (int)lroundf(db - REC_METER_MIN) : 0;
-    if (lit < 0) lit = 0;
-    if (lit > 48) lit = 48;
-    int hb = hold > -200 ? (int)lroundf(hold - REC_METER_MIN) - 1 : -1;
-    ui_meter_v(u, mx + 3, my + 3, 10, mh - 6, 48, lit, hb > 47 ? 47 : hb, 1);
+    /* fractions of the 48 dB scale; nothing playing or recording is -200 */
+    float pk = db > -200 ? (db - REC_METER_MIN) / -REC_METER_MIN : 0;
+    float rm = rms > -200 ? (rms - REC_METER_MIN) / -REC_METER_MIN : 0;
+    float hd = hold > -200 ? (hold - REC_METER_MIN) / -REC_METER_MIN : -1;
+    ui_meter_v(u, mx, my, 16, mh, pk, rm, hd);
     ui_font sf = ui_f(T_MONO, 9);
     const char *marks[5] = { "0", "\xE2\x88\x92" "12", "\xE2\x88\x92" "24", "\xE2\x88\x92" "36", "\xE2\x88\x92" "48" };
     for (int i = 0; i < 5; i++) {
@@ -2007,9 +2018,13 @@ void app_draw(app *a)
         vi.chip_k = K_ACCENT;
         snprintf(vi.chip, sizeof vi.chip, "%s", a->screens[a->cur]->name);
         if (a->screens[a->cur]->info) a->screens[a->cur]->info(a, a->state[a->cur], &vi);
-        float bx = 8, by = APP_TOOLBAR + 8, bw_ = a->lw - 16 - APP_METER - 8, bh = a->lh - APP_TOOLBAR - APP_STATUS - 16;
+        /* Record has its own input meter, so it gets the strip's width; so does an
+         * Review with no side yet (or one still loading): nothing plays there */
+        int strip = a->cur != TAB_RECORD && !(a->cur == TAB_REVIEW && !review_ready(a));
+        float bx = 8, by = APP_TOOLBAR + 8, bw_ = a->lw - 16 - (strip ? APP_METER + 8 : 0),
+              bh = a->lh - APP_TOOLBAR - APP_STATUS - 16;
         a->screens[a->cur]->draw(a, a->state[a->cur], bx, by, bw_, bh);
-        draw_meter(a, a->lw - 8 - APP_METER, by, APP_METER, bh);
+        if (strip) draw_meter(a, a->lw - 8 - APP_METER, by, APP_METER, bh);
         draw_toolbar(a, &vi);
         draw_status(a, &vi);
         if (a->dialog == DLG_HELP) {

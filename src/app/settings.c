@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "dsp.h"
 #include "recorder.h"
 #include "store.h"
 #include "tcfile.h"
@@ -26,6 +27,18 @@ void clean_start_default(clean_start *c)
     c->hum = 1;
     c->hum_hz = 0;
     c->even = 1;
+    c->level_db = CLEAN_LEVEL_DEF;
+    c->hum_strength = CLEAN_HUM_DEF;
+    c->lowcut = 0;
+    c->lowcut_hz = CLEAN_LOWCUT_DEF;
+    c->highcut = 0;
+    c->highcut_hz = CLEAN_HIGHCUT_DEF;
+    c->clarity = 0;
+    c->clarity_db = CLEAN_CLARITY_DEF;
+    c->click = 0;
+    c->click_strength = CLEAN_CLICK_DEF;
+    c->gate = 0;
+    c->gate_db = CLEAN_GATE_DEF;
 }
 
 static double clampd(double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; }
@@ -133,6 +146,27 @@ int settings_load(settings *s, const char *path)
                 s->clean.hum_hz = hz == 50 || hz == 60 ? hz : 0;
                 s->clean.even = ev != 0;
             }
+        } else if (!strcmp(k, "clean_more")) {
+            /* level_db:hum_strength:lowcut:lowcut_hz:highcut:highcut_hz:clarity:clarity_db:click:click_strength:gate:gate_db
+             * (settings files from before it have no such line: the defaults stay) */
+            double lv, cl, gt;
+            int hs, lc, lh, hc, hh, ca, ck, cs, ga;
+            if (sscanf(v, "%lf:%d:%d:%d:%d:%d:%d:%lf:%d:%d:%d:%lf", &lv, &hs, &lc, &lh, &hc, &hh, &ca, &cl, &ck,
+                       &cs, &ga, &gt) == 12) {
+                clean_start *c = &s->clean;
+                c->level_db = clampd(lv, CLEAN_LEVEL_MIN, CLEAN_LEVEL_MAX);
+                c->hum_strength = (int)clampd(hs, CLEAN_HUM_MIN, CLEAN_HUM_MAX);
+                c->lowcut = lc != 0;
+                c->lowcut_hz = (int)clampd(lh, CLEAN_LOWCUT_MIN, CLEAN_LOWCUT_MAX);
+                c->highcut = hc != 0;
+                c->highcut_hz = (int)clampd(hh, CLEAN_HIGHCUT_MIN, CLEAN_HIGHCUT_MAX);
+                c->clarity = ca != 0;
+                c->clarity_db = clampd(cl, CLEAN_CLARITY_MIN, CLEAN_CLARITY_MAX);
+                c->click = ck != 0;
+                c->click_strength = (int)clampd(cs, CLEAN_CLICK_MIN, CLEAN_CLICK_MAX);
+                c->gate = ga != 0;
+                c->gate_db = clampd(gt, CLEAN_GATE_MIN, CLEAN_GATE_MAX);
+            }
         } else if (!strcmp(k, "window")) {
             int w, h;
             if (sscanf(v, "%dx%d", &w, &h) == 2 && w > 0 && h > 0 && w < 20000 && h < 20000) {
@@ -222,6 +256,10 @@ int settings_save(const settings *s, const char *path)
             s->rec_bits == 16 ? 16 : REC_BITS, s->live_text);
     fprintf(f, "split=%.2f:%.1f:%d:%d\nclean=%d:%d:%d:%d:%d\n", s->split.pause_s, s->split.quiet_db, s->split.trim,
             s->split.one_note, s->clean.hiss, s->clean.strength, s->clean.hum, s->clean.hum_hz, s->clean.even);
+    const clean_start *cm = &s->clean;
+    fprintf(f, "clean_more=%.1f:%d:%d:%d:%d:%d:%d:%.1f:%d:%d:%d:%.1f\n", cm->level_db, cm->hum_strength, cm->lowcut,
+            cm->lowcut_hz, cm->highcut, cm->highcut_hz, cm->clarity, cm->clarity_db, cm->click, cm->click_strength,
+            cm->gate, cm->gate_db);
     const store_codec *fmt = store_codec_of(s->save_format);
     fprintf(f, "model_path=%s\nlanguage=%s\ntranscribe_after_save=%d\nsave_format=%s\nsave_keep_full=%d\n",
             s->model_path, s->language, s->tr_after_save, fmt ? fmt->id : "wav", s->save_keep_full ? 1 : 0);

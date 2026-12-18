@@ -320,13 +320,10 @@ static int file_format(const char *path)
 
 static int loaded(void) { return player_state(A.pl) != PL_LOADING; }
 
-/* The Save bar's controls: inside the view, side by side, none on another;
- * the switch may give way only to Discard asking or Bigger and Biggest. */
-static int bar_switch_may_go = 1;
-
+/* The Save bar's controls: inside the view, side by side, none on another. */
 static void check_bar(const char *where)
 {
-    static const int ids[] = { VH_AFTER, VH_DD_LANG, VH_DD_QUALITY, VH_DD_FORMAT, VH_DISCARD, VH_SAVE };
+    static const int ids[] = { VH_DD_SAVE, VH_DISCARD, VH_SAVE };
     enum { N = (int)(sizeof ids / sizeof *ids) };
     const ui_hitbox *hb[N];
     float right = A.lw - APP_METER - 16;              /* the view's right edge */
@@ -334,11 +331,9 @@ static void check_bar(const char *where)
         hb[i] = NULL;
         for (int k = 0; k < A.ui.n_hits; k++)
             if (A.ui.hits[k].id == ids[i]) hb[i] = &A.ui.hits[k];
-        if (!hb[i]) {
-            if (ids[i] != VH_AFTER || !bar_switch_may_go) printf("%s: control %d missing\n", where, ids[i]);
-            CHECK(ids[i] == VH_AFTER && bar_switch_may_go);     /* the switch goes when there is no room */
-            continue;
-        }
+        if (!hb[i]) printf("%s: control %d missing\n", where, ids[i]);
+        CHECK(hb[i]);
+        if (!hb[i]) continue;
         int in = hb[i]->x >= 8 + 14 && hb[i]->x + hb[i]->w <= right && hb[i]->y >= 0 && hb[i]->y + hb[i]->h <= A.lh;
         if (!in) printf("%s: control %d at %.0f..%.0f, the view ends at %.0f\n", where, ids[i], hb[i]->x,
                         hb[i]->x + hb[i]->w, right);
@@ -352,6 +347,85 @@ static void check_bar(const char *where)
             if (over) printf("%s: controls %d and %d overlap\n", where, ids[i], ids[k]);
             CHECK(!over && p->x < q->x);                /* in this order, left to right */
         }
+    /* the volume knob sits in the side panel, apart from the Original | Cleaned switch */
+    const ui_hitbox *vk = NULL, *vs = NULL;
+    for (int k = 0; k < A.ui.n_hits; k++) {
+        if (A.ui.hits[k].id == VH_VOLUME) vk = &A.ui.hits[k];
+        if (A.ui.hits[k].id == VH_VERSION) vs = &A.ui.hits[k];
+    }
+    CHECK(vk && vs && vk->x >= 8 && vk->x + vk->w <= vs->x && vk->y >= 0 && vk->y + vk->h <= vs->y + vs->h + 20);
+}
+
+/* Drags the jog wheel sideways by dx logical px. */
+static void jog_drag(float dx)
+{
+    for (int i = A.ui.n_hits - 1; i >= 0; i--) {
+        const ui_hitbox *h = &A.ui.hits[i];
+        if (h->id != VH_JOG) continue;
+        float x = h->x + h->w / 2, y = h->y + h->h / 2;
+        SDL_Event e;
+        SDL_zero(e);
+        e.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+        e.button.button = SDL_BUTTON_LEFT;
+        e.button.down = true;
+        e.button.clicks = 1;
+        e.button.x = win_px(x);
+        e.button.y = win_px(y);
+        push(&e);
+        SDL_zero(e);
+        e.type = SDL_EVENT_MOUSE_MOTION;
+        e.motion.x = win_px(x + dx);
+        e.motion.y = win_px(y);
+        push(&e);
+        SDL_zero(e);
+        e.type = SDL_EVENT_MOUSE_BUTTON_UP;
+        e.button.button = SDL_BUTTON_LEFT;
+        e.button.x = win_px(x + dx);
+        e.button.y = win_px(y);
+        push(&e);
+        return;
+    }
+    printf("no jog wheel on screen\n");
+    g_failures++;
+}
+
+/* The deck's, edit and Clean controls: in the view, none over another. */
+static void check_deck(const char *where)
+{
+    static const struct { int id, arg; } need[] = {
+        { VH_CUT, 0 }, { VH_AGAIN, 0 }, { VH_VERSION, 0 }, { VH_VOLUME, 0 }, { VH_START_HERE, 0 }, { VH_END_HERE, 0 },
+        { VH_NUDGE, -1 }, { VH_NUDGE, 1 }, { VH_SEEK, -1 }, { VH_SEEK, 1 }, { VH_ZOOM, 1 }, { VH_LOOP, 0 },
+        { VH_JOG, 0 }, { VH_KNOB, VK_SPEED }, { VH_KNOB, VK_SHORTEST }, { VH_KNOB, VK_FINE },
+        { VH_KNOB, VK_STRENGTH }, { VH_KNOB, VK_HUM }, { VH_KNOB, VK_CLICK }, { VH_KNOB, VK_GATE },
+        { VH_KNOB, VK_LOWCUT }, { VH_KNOB, VK_HIGHCUT }, { VH_KNOB, VK_CLARITY }, { VH_KNOB, VK_LEVEL },
+        { VH_CLICK, 0 }, { VH_GATE, 0 }, { VH_LOWCUT, 0 }, { VH_HIGHCUT, 0 }, { VH_CLARITY, 0 },
+    };
+    enum { N = (int)(sizeof need / sizeof *need) };
+    const ui_hitbox *hb[N];
+    float right = A.lw - APP_METER - 16;
+    for (int i = 0; i < N; i++) {
+        hb[i] = NULL;
+        for (int k = 0; k < A.ui.n_hits; k++)
+            if (A.ui.hits[k].id == need[i].id && A.ui.hits[k].arg == need[i].arg) hb[i] = &A.ui.hits[k];
+        if (!hb[i]) printf("%s: control %d/%d missing\n", where, need[i].id, need[i].arg);
+        CHECK(hb[i]);
+        if (!hb[i]) continue;
+        int in = hb[i]->x >= 8 && hb[i]->x + hb[i]->w <= right && hb[i]->y >= 0 && hb[i]->y + hb[i]->h <= A.lh;
+        if (!in) printf("%s: control %d/%d at %.0f,%.0f %.0fx%.0f is out of the view\n", where, need[i].id,
+                        need[i].arg, hb[i]->x, hb[i]->y, hb[i]->w, hb[i]->h);
+        CHECK(in);
+    }
+    for (int i = 0; i < N; i++)
+        for (int k = i + 1; k < N; k++) {
+            const ui_hitbox *p = hb[i], *q = hb[k];
+            if (!p || !q) continue;
+            if (need[i].id >= VH_LOWCUT && need[i].id <= VH_GATE) continue;     /* a switch sits at its knob's corner */
+            if (need[k].id >= VH_LOWCUT && need[k].id <= VH_GATE) continue;
+            int over = p->x < q->x + q->w - 1 && q->x < p->x + p->w - 1 && p->y < q->y + q->h - 1 && q->y < p->y + p->h - 1;
+            if (over) printf("%s: controls %d/%d and %d/%d overlap\n", where, need[i].id, need[i].arg, need[k].id,
+                             need[k].arg);
+            CHECK(!over);
+        }
 }
 
 /* Bits per sample of a WAV file, -1 if it cannot be read. */
@@ -364,7 +438,7 @@ static int wav_bits(const char *path)
     return info.bits;
 }
 
-/* ---- Format ---- */
+/* ---- Save options ---- */
 
 static int codec_row(int format)
 {
@@ -373,10 +447,10 @@ static int codec_row(int format)
     return -1;
 }
 
-static const ui_menu *open_format(void)
+static const ui_menu *open_save(void)
 {
     step();
-    if (!ui_menu_is_open(&A.ui, MENU_SAVE_FORMAT)) click(VH_DD_FORMAT, 0);
+    if (!ui_menu_is_open(&A.ui, MENU_SAVE)) click(VH_DD_SAVE, 0);
     step();
     return &A.ui.menu;
 }
@@ -387,16 +461,27 @@ static void panel_row(int i)
     click_at(m->x + m->w / 2, m->y + 4 + (float)(i - m->top) * 24 + 12);
 }
 
-static void panel_cell(int i)
+/* The panel's k-th row of a kind (settings, switches; gaps too, as for the index). */
+static const ui_menu_row *prow(int kind, int k)
 {
     const ui_menu *m = &A.ui.menu;
-    click_at(m->cell_x[i] + m->cell_w[i] / 2, m->seg_y + m->seg_h / 2);
+    for (int i = 0; i < m->nrows; i++)
+        if (m->row[i].kind == kind && m->row[i].ord == k) return &m->row[i];
+    return NULL;
 }
 
-static void panel_toggle(void)
+static void panel_cell(int k, int i)
 {
-    const ui_menu *m = &A.ui.menu;
-    click_at(m->tog_x + m->tog_w / 2, m->tog_y + m->tog_h / 2);
+    const ui_menu_row *r = prow(UI_ROW_SEG, k);
+    CHECK(r && i < r->n);
+    if (r && i < r->n) click_at(r->cell_x[i] + r->cell_w[i] / 2, r->y + r->h / 2);
+}
+
+static void panel_toggle(int k)
+{
+    const ui_menu_row *r = prow(UI_ROW_TOGGLE, k);
+    CHECK(r && !r->gap);
+    if (r) click_at(r->x + r->w / 2, r->y + r->h / 2);
 }
 
 static int inside(float x, float y, float w, float h, float X, float Y, float W, float H)
@@ -410,22 +495,18 @@ static void check_panel(const char *where)
     const ui_menu *m = &A.ui.menu;
     int ok = m->open && m->panel && inside(m->x, m->y, m->w, m->h, 0, 0, A.lw, A.lh) && m->vis == m->n;
     for (int i = 0; i < m->n; i++) ok &= inside(m->x, m->y + 4 + (float)i * 24, m->w, 24, m->x, m->y, m->w, m->h);
-    float list_end = m->y + 4 + (float)m->vis * 24;
-    if (m->seg_n) {
-        ok &= inside(m->seg_x, m->seg_y, m->seg_w, m->seg_h, m->x, m->y, m->w, m->h) && m->seg_y >= list_end;
-        for (int i = 0; i < m->seg_n; i++) {
-            ok &= inside(m->cell_x[i], m->seg_y, m->cell_w[i], m->seg_h, m->seg_x, m->seg_y, m->seg_w, m->seg_h) &&
-                  m->cell_w[i] >= 24;
-            if (i) ok &= m->cell_x[i] >= m->cell_x[i - 1] + m->cell_w[i - 1];
+    float below = m->y + 4 + (float)m->vis * 24;          /* the list's end, then each part under the one before */
+    for (int i = 0; i < m->nrows; i++) {
+        const ui_menu_row *r = &m->row[i];
+        if (r->gap || r->w <= 0) continue;
+        ok &= inside(r->x, r->y, r->w, r->h, m->x, m->y, m->w, m->h) && r->y >= below;
+        below = r->y + r->h;
+        for (int k = 0; k < r->n; k++) {
+            ok &= inside(r->cell_x[k], r->y, r->cell_w[k], r->h, r->x, r->y, r->w, r->h) && r->cell_w[k] >= 24;
+            if (k) ok &= r->cell_x[k] >= r->cell_x[k - 1] + r->cell_w[k - 1];
         }
     }
-    if (m->toggle >= 0)
-        ok &= inside(m->tog_x, m->tog_y, m->tog_w, m->tog_h, m->x, m->y, m->w, m->h) &&
-              m->tog_y >= (m->seg_n ? m->seg_y + m->seg_h : list_end);
-    if (!ok)
-        printf("%s: panel %.0f,%.0f %.0fx%.0f in %.0fx%.0f, setting %.0f,%.0f %.0fx%.0f, switch %.0f,%.0f %.0fx%.0f\n",
-               where, m->x, m->y, m->w, m->h, A.lw, A.lh, m->seg_x, m->seg_y, m->seg_w, m->seg_h, m->tog_x, m->tog_y,
-               m->tog_w, m->tog_h);
+    if (!ok) printf("%s: panel %.0f,%.0f %.0fx%.0f in %.0fx%.0f\n", where, m->x, m->y, m->w, m->h, A.lw, A.lh);
     CHECK(ok);
 }
 
@@ -660,6 +741,223 @@ int main(void)
     click_n(VH_KNOB, VK_PAUSE, 2);
     CHECK(wait_for(settled, 5000) && review_note_count(&A) == 3 && review_split_is_start(&A));
 
+    /* the deck: speed, loop, zoom, 5 s back and on, the jog wheel */
+    {
+        step();
+        knob_wheel(VH_KNOB, VK_SPEED, 5);
+        CHECK_NEAR(review_speed(&A), 1.5, 1e-9);
+        knob_wheel(VH_KNOB, VK_SPEED, -15);
+        CHECK_NEAR(review_speed(&A), 0.5, 1e-9);
+        click_n(VH_KNOB, VK_SPEED, 2);
+        CHECK_NEAR(review_speed(&A), 1.0, 1e-9);
+        CHECK(!review_loop(&A));
+        key(SDLK_L, 0);
+        CHECK(review_loop(&A));
+        step();
+        click(VH_LOOP, 0);
+        CHECK(!review_loop(&A));
+
+        key(SDLK_HOME, 0);
+        int64_t l0 = review_line(&A);
+        key(SDLK_PERIOD, 0);
+        CHECK(review_line(&A) == l0 + 5 * SR);
+        key(SDLK_COMMA, 0);
+        CHECK(review_line(&A) == l0);
+        step();
+        click(VH_SEEK, 1);
+        CHECK(review_line(&A) == l0 + 5 * SR);
+        step();
+        click(VH_SEEK, -1);
+        CHECK(review_line(&A) == l0);
+        knob_wheel(VH_JOG, 0, 2);                               /* half a second a notch */
+        CHECK(review_line(&A) == l0 + SR);
+        jog_drag(100);                                          /* 20 px a second */
+        CHECK(review_line(&A) == l0 + 6 * SR);
+        jog_drag(-120);
+        CHECK(review_line(&A) == l0);
+
+        /* the speed reaches the player */
+        key(SDLK_RETURN, 0);
+        CHECK(wait_for(playing, 5000));
+        knob_wheel(VH_KNOB, VK_SPEED, 2);
+        CHECK_NEAR(player_speed(A.pl), 1.2, 1e-6);
+        key(SDLK_PERIOD, 0);                                    /* on from where it plays */
+        CHECK(player_state(A.pl) == PL_PLAYING && review_line(&A) >= l0 + 5 * SR - SR);
+        click_n(VH_KNOB, VK_SPEED, 2);
+        CHECK_NEAR(player_speed(A.pl), 1.0, 1e-6);
+        key(SDLK_SPACE, 0);
+        key(SDLK_HOME, 0);                                      /* stops */
+        CHECK(!playing());
+
+        /* zoom: + and - and the buttons; the wheel over the waveform moves along; a click gives
+         * the frame of the zoomed view */
+        CHECK(review_zoom(&A) == 1 && review_view_start(&A) == 0);
+        key(SDLK_EQUALS, 0);
+        CHECK(review_zoom(&A) == 2);
+        step();
+        click(VH_ZOOM, 1);
+        CHECK(review_zoom(&A) == 4);
+        for (int k = 0; k < 6; k++) key(SDLK_PLUS, 0);
+        CHECK(review_zoom(&A) == 16);                           /* no more */
+        step();
+        CHECK(!has_hit(VH_ZOOM, 1) && has_hit(VH_ZOOM, -1));
+        key(SDLK_MINUS, 0);
+        CHECK(review_zoom(&A) == 8);
+        step();
+        click(VH_ZOOM, -1);
+        CHECK(review_zoom(&A) == 4);
+        int64_t side = review_side_frames(&A), v0 = review_view_start(&A);
+        CHECK(v0 >= 0 && v0 + side / 4 <= side);
+        step();
+        knob_wheel(VH_WAVE, 0, -3);                             /* the wheel down: on */
+        CHECK(review_view_start(&A) > v0 || v0 + side / 4 == side);
+        knob_wheel(VH_WAVE, 0, 30);
+        CHECK(review_view_start(&A) == 0);
+        step();
+        click(VH_WAVE, 0);                                      /* the middle of the view */
+        CHECK_NEAR((double)review_line(&A), (double)(review_view_start(&A) + side / 8), (double)side / 100);
+        key(SDLK_MINUS, 0);
+        key(SDLK_MINUS, 0);
+        CHECK(review_zoom(&A) == 1 && review_view_start(&A) == 0);
+    }
+
+    /* where a note starts and ends, the cut next to the line, Split again, Keep all and Drop all */
+    {
+        key(SDLK_HOME, 0);
+        int64_t a0 = review_note(&A, 0)->a, b0 = review_note(&A, 0)->b;
+        CHECK(!has_hit(VH_START_HERE, 0));                      /* no line yet */
+        key(SDLK_PERIOD, 0);
+        step();
+        CHECK(has_hit(VH_START_HERE, 0) && has_hit(VH_END_HERE, 0) && !has_hit(VH_UNDO, 0));
+        click(VH_START_HERE, 0);
+        CHECK(review_note(&A, 0)->a == a0 + 5 * SR && review_note(&A, 0)->b == b0 && review_note_count(&A) == 3);
+        step();
+        CHECK(has_hit(VH_UNDO, 0));                             /* a hand cut now */
+        key(SDLK_PERIOD, 0);                                    /* 10 s into the side's note */
+        key(SDLK_RIGHTBRACKET, 0);
+        CHECK(review_note(&A, 0)->b == a0 + 10 * SR);
+        key(SDLK_LEFTBRACKET, 0);                               /* the same place: nothing */
+        key(SDLK_COMMA, 0);
+        key(SDLK_COMMA, 0);                                     /* before the start: 0.5 s long needs room */
+        key(SDLK_RIGHTBRACKET, 0);
+        CHECK(review_note(&A, 0)->b == a0 + 10 * SR);           /* refused: the end would be before the start */
+        CHECK(strstr(review_message(&A), "0.5 s") != NULL);
+        step();
+        click(VH_UNDO, 0);
+        CHECK(wait_for(settled, 5000) && review_note_count(&A) == 3);
+        CHECK(review_note(&A, 0)->a == a0 && review_note(&A, 0)->b == b0);
+
+        /* cut at 7 s into the note, then move that cut 0.5 s: both notes move with it */
+        key(SDLK_HOME, 0);
+        key(SDLK_PERIOD, 0);
+        int64_t cut = review_note(&A, 0)->a + 5 * SR;
+        key(SDLK_BACKSLASH, SDL_KMOD_LSHIFT);
+        CHECK(review_note_count(&A) == 4 && review_selected(&A) == 1 && review_note(&A, 1)->a == cut);
+        key(SDLK_PERIOD, SDL_KMOD_LSHIFT);                      /* > */
+        CHECK(review_note(&A, 0)->b == cut + SR / 2 && review_note(&A, 1)->a == cut + SR / 2);
+        key(SDLK_COMMA, SDL_KMOD_LSHIFT);
+        key(SDLK_COMMA, SDL_KMOD_LSHIFT);
+        CHECK(review_note(&A, 0)->b == cut - SR / 2 && review_note(&A, 1)->a == cut - SR / 2);
+        step();
+        click(VH_NUDGE, 1);
+        CHECK(review_note(&A, 0)->b == cut && review_note(&A, 1)->a == cut);
+        step();
+        click(VH_NUDGE, -1);
+        CHECK(review_note(&A, 1)->a == cut - SR / 2);
+
+        /* Keep all, Drop all */
+        step();
+        click(VH_KEEP_ALL, 0);
+        for (int k = 0; k < review_note_count(&A); k++) CHECK(!review_note(&A, k)->keep);
+        step();
+        CHECK(!has_hit(VH_KEEP_ALL, 0) && has_hit(VH_KEEP_ALL, 1));
+        click(VH_KEEP_ALL, 1);
+        for (int k = 0; k < review_note_count(&A); k++) CHECK(review_note(&A, k)->keep);
+
+        /* Split again asks for a second click, then drops the cuts */
+        step();
+        click(VH_AGAIN, 0);
+        CHECK(review_confirm(&A) == 3 && review_note_count(&A) == 4);
+        key(SDLK_ESCAPE, 0);
+        CHECK(review_confirm(&A) == 0);
+        step();
+        click(VH_AGAIN, 0);
+        CHECK(review_confirm(&A) == 3);
+        step();
+        click(VH_AGAIN, 0);
+        CHECK(wait_for(settled, 5000) && review_note_count(&A) == 3 && review_confirm(&A) == 0);
+        CHECK(review_note(&A, 0)->a == a0 && review_note(&A, 0)->b == b0);
+        step();
+        CHECK(!has_hit(VH_UNDO, 0));
+    }
+
+    /* the knobs of the cleaning: each switches its step on and changes the value (wheel), a double
+     * click goes back to the starting value; Keep as starting values and the Reset take them all */
+    {
+        static const struct {
+            int arg, notches;
+            const char *name;
+        } kn[] = { { VK_LEVEL, 3, "level" }, { VK_HUM, -2, "hum" }, { VK_LOWCUT, 3, "low cut" },
+                   { VK_HIGHCUT, 2, "high cut" }, { VK_CLARITY, 2, "clarity" }, { VK_CLICK, 3, "clicks" },
+                   { VK_GATE, 2, "gate" } };
+        const clean_settings *c = review_clean(&A);
+        CHECK(c && !c->lowcut_on && !c->highcut_on && !c->clarity_on && !c->click_on && !c->gate_on);
+        for (int k = 0; k < 7; k++) {
+            step();
+            knob_wheel(VH_KNOB, kn[k].arg, kn[k].notches);
+            CHECK(wait_for(settled, 10000));
+        }
+        CHECK(c->level_on && c->hum_on && c->lowcut_on && c->highcut_on && c->clarity_on && c->click_on && c->gate_on);
+        CHECK_NEAR(c->level_db, CLEAN_LEVEL_DEF + 3 * CLEAN_LEVEL_STEP, 1e-6);
+        CHECK(c->hum_strength == CLEAN_HUM_DEF - 2 * CLEAN_HUM_STEP);
+        CHECK(c->lowcut_hz == CLEAN_LOWCUT_DEF + 3 * CLEAN_LOWCUT_STEP);
+        CHECK(c->highcut_hz == CLEAN_HIGHCUT_DEF + 2 * CLEAN_HIGHCUT_STEP);
+        CHECK_NEAR(c->clarity_db, CLEAN_CLARITY_DEF + 2 * CLEAN_CLARITY_STEP, 1e-6);
+        CHECK(c->click_strength == CLEAN_CLICK_DEF + 3 * CLEAN_CLICK_STEP);
+        CHECK_NEAR(c->gate_db, CLEAN_GATE_DEF + 2 * CLEAN_GATE_STEP, 1e-6);
+        CHECK(!review_clean_is_start(&A));
+        /* a change makes the cleaned preview again */
+        review_set_cleaned(&A, 1);
+        CHECK(wait_for(preview_ready, 20000));
+        /* Keep as starting values: all of it */
+        step();
+        click(VH_CLEAN_KEEP, 0);
+        CHECK(review_clean_is_start(&A));
+        const clean_start *st = &A.set.clean;
+        CHECK(st->lowcut && st->lowcut_hz == c->lowcut_hz && st->highcut && st->highcut_hz == c->highcut_hz);
+        CHECK(st->clarity && st->click && st->click_strength == c->click_strength && st->gate);
+        CHECK(st->hum_strength == c->hum_strength && fabs(st->level_db - c->level_db) < 1e-9);
+        CHECK(fabs(st->gate_db - c->gate_db) < 1e-9 && fabs(st->clarity_db - c->clarity_db) < 1e-9);
+        /* the switches and a double click */
+        step();
+        click(VH_LOWCUT, 0);
+        CHECK(!c->lowcut_on && c->lowcut_hz == CLEAN_LOWCUT_DEF + 3 * CLEAN_LOWCUT_STEP && !review_clean_is_start(&A));
+        step();
+        click(VH_GATE, 0);
+        click(VH_CLICK, 0);
+        click(VH_HIGHCUT, 0);
+        click(VH_CLARITY, 0);
+        CHECK(!c->gate_on && !c->click_on && !c->highcut_on && !c->clarity_on);
+        step();
+        click(VH_LOWCUT, 0);
+        for (int k = 0; k < 7; k++) {
+            step();
+            click_n(VH_KNOB, kn[k].arg, 2);
+        }
+        CHECK(wait_for(settled, 10000));
+        CHECK(c->lowcut_on && c->lowcut_hz == CLEAN_LOWCUT_DEF + 3 * CLEAN_LOWCUT_STEP && review_clean_is_start(&A));
+        /* Preferences' Reset takes the starting values back to the defaults; the side follows */
+        settings_reset_split_clean(&A.set);
+        review_starting_values(&A);
+        CHECK(!c->lowcut_on && c->lowcut_hz == CLEAN_LOWCUT_DEF && !c->highcut_on && c->highcut_hz == CLEAN_HIGHCUT_DEF);
+        CHECK(!c->clarity_on && fabs(c->clarity_db - CLEAN_CLARITY_DEF) < 1e-9 && !c->click_on);
+        CHECK(c->click_strength == CLEAN_CLICK_DEF && !c->gate_on && fabs(c->gate_db - CLEAN_GATE_DEF) < 1e-9);
+        CHECK(c->hum_strength == CLEAN_HUM_DEF && fabs(c->level_db - CLEAN_LEVEL_DEF) < 1e-9);
+        CHECK(review_clean_is_start(&A));
+        review_set_cleaned(&A, 0);
+        CHECK(wait_for(settled, 10000));
+    }
+
     /* cut the first note 6 s in */
     key(SDLK_HOME, 0);
     keys(SDLK_RIGHT, 6);
@@ -865,24 +1163,25 @@ int main(void)
             for (int ask = 0; ask < 2; ask++) {
                 if (ask) click(VH_DISCARD, 0);
                 step();
-                bar_switch_may_go = ask || sz > 0;
                 char where[64];
-                snprintf(where, sizeof where, "1100 x 700, style %d, size %d%s", st, sz, ask ? ", asking" : "");
+                snprintf(where, sizeof where, "1100 x 700 (logical %.0f x %.0f), style %d, size %d%s", A.lw, A.lh, st, sz, ask ? ", asking" : "");
                 check_bar(where);
+                key(SDLK_PERIOD, 0);                    /* a line, for Start here and End here */
+                step();
+                if (A.lw >= APP_MIN_W && A.lh >= APP_MIN_H) check_deck(where);   /* the real windows; Biggest in a 1100 px one is smaller than the app allows */
             }
             key(SDLK_ESCAPE, 0);
             CHECK(review_confirm(&A) == 0 && A.has_pending);
-            /* the Format panel with each format chosen: in the window, nothing outside it */
+            /* the Save options panel with each format chosen: in the window, nothing outside it */
             for (int f = 0; f < store_count(); f++) {
-                open_format();
+                open_save();
                 panel_row(f);
                 step();
                 char where[64];
-                snprintf(where, sizeof where, "Format panel, 1100 x 700, style %d, size %d, %s", st, sz,
+                snprintf(where, sizeof where, "Save options panel, 1100 x 700, style %d, size %d, %s", st, sz,
                          store_codec_at(f)->name);
                 CHECK(A.set.save_format == store_codec_at(f)->format);
                 check_panel(where);
-                bar_switch_may_go = sz > 0;
                 check_bar(where);
             }
             key(SDLK_ESCAPE, 0);
@@ -896,27 +1195,80 @@ int main(void)
     key(SDLK_3, 0);
     CHECK(wait_for(ready, 20000) && review_note_count(&A) == 2);
 
-    /* the Format panel: WAV until FLAC is chosen (it stays open); its setting;
-     * Esc, a click outside; kept */
+    /* the Save options panel: WAV until FLAC is chosen (it stays open); its setting;
+     * Esc, a click outside; kept. The button says what saving will do. */
     step();
-    CHECK(A.set.save_format == AF_WAV && drawn("Format\nWAV\n"));
-    open_format();
-    CHECK(A.ui.menu.open && A.ui.menu.id == MENU_SAVE_FORMAT && A.ui.menu.n == store_count() && A.ui.menu.panel);
-    CHECK(A.ui.menu.seg_n == 0 && A.ui.menu.toggle < 0 && !strcmp(A.ui.menu.seg_unit, "24 bit"));
-    CHECK(!strncmp(A.ui.menu.read_value, "about ", 6));
+    CHECK(A.set.save_format == AF_WAV && drawn("Save options\nWAV \xC2\xB7 text: "));
+    open_save();
+    CHECK(A.ui.menu.open && A.ui.menu.id == MENU_SAVE && A.ui.menu.n == store_count() && A.ui.menu.panel);
+    CHECK(prow(UI_ROW_SEG, 0) && prow(UI_ROW_SEG, 0)->n == 0 && !strcmp(prow(UI_ROW_SEG, 0)->unit, "24 bit"));
+    CHECK(prow(UI_ROW_TOGGLE, 0)->gap);                             /* no copy to keep: its room stays */
+    {
+        const ui_menu_row *rd = prow(UI_ROW_READ, 0);
+        CHECK(rd && !strncmp(rd->unit, "about ", 6));
+    }
     panel_row(codec_row(AF_FLAC));
     CHECK(A.ui.menu.open && A.set.save_format == AF_FLAC);
     step();
-    CHECK(A.ui.menu.seg_n == 3 && A.ui.menu.seg_sel == 1 && A.ui.menu.toggle < 0);     /* Normal; no switch */
-    panel_cell(2);
+    CHECK(prow(UI_ROW_SEG, 0)->n == 3 && prow(UI_ROW_SEG, 0)->sel == 1 && prow(UI_ROW_TOGGLE, 0)->gap);     /* Normal; no switch */
+    panel_cell(0, 2);
     CHECK(A.set.save_value[AF_FLAC] == 8 && A.ui.menu.open && drawn("FLAC \xC2\xB7 Smallest"));
-    panel_cell(1);
+    panel_cell(0, 1);
     CHECK(A.set.save_value[AF_FLAC] == 5);
     key(SDLK_ESCAPE, 0);
     CHECK(!A.ui.menu.open && drawn("FLAC \xC2\xB7 Normal"));
-    open_format();
+    open_save();
     click_at(4, 4);                                                 /* outside: closes, nothing else */
     CHECK(!A.ui.menu.open && A.set.save_format == AF_FLAC && A.cur == TAB_REVIEW);
+
+    /* speech to text lives in the panel too: its switch, Language, Quality; the same
+     * settings as before, only kept where they were (settings.c) */
+    {
+        const ui_menu *m = open_save();
+        int model = app_has_model(&A), after = A.set.tr_after_save;
+        (void)model;
+        char lang0[sizeof A.set.language];
+        snprintf(lang0, sizeof lang0, "%s", A.set.language);
+        CHECK(prow(UI_ROW_TOGGLE, 1) && !prow(UI_ROW_TOGGLE, 1)->gap && prow(UI_ROW_TOGGLE, 1)->on == after);
+        panel_toggle(1);
+        CHECK(m->open && A.set.tr_after_save == !after);
+        panel_toggle(1);
+        CHECK(m->open && A.set.tr_after_save == after);
+        const ui_menu_row *lg = prow(UI_ROW_SEG, 1);
+        CHECK(lg && lg->n >= 3 && !strcmp(lg->cell[0], "Auto") && !strncmp(lg->cell[lg->n - 1], "More", 4));
+        panel_cell(1, 1);                                           /* the first of the short list */
+        CHECK(m->open && strcmp(A.set.language, lang0) && prow(UI_ROW_SEG, 1)->sel == 1);
+        CHECK(A.set.tr_after_save != 0 || !model || drawn("text: off"));
+        panel_cell(1, 0);                                           /* Auto */
+        CHECK(m->open && !strcmp(A.set.language, "auto") && prow(UI_ROW_SEG, 1)->sel == 0);
+        const ui_menu_row *ql = prow(UI_ROW_SEG, 2);
+        CHECK(ql && ql->n == Q_COUNT);
+        key(SDLK_ESCAPE, 0);
+        /* More...: the full list takes the panel's place */
+        open_save();
+        panel_cell(1, prow(UI_ROW_SEG, 1)->n - 1);
+        CHECK(A.ui.menu.open && A.ui.menu.id == MENU_LANG && A.ui.menu.n > 50);
+        key(SDLK_ESCAPE, 0);
+        CHECK(!A.ui.menu.open);
+        snprintf(A.set.language, sizeof A.set.language, "%s", lang0);
+        /* the keys: Tab runs through the list, the setting, the switches and the rest, round to the list */
+        open_save();
+        int stops = 0;
+        do {
+            key(SDLK_TAB, 0);
+            stops++;
+        } while (A.ui.menu.focus != 0 && stops < 20);
+        CHECK(stops >= 5 && stops <= 7);                            /* list, setting, [copy,] switch, language, quality */
+        key(SDLK_ESCAPE, 0);
+        CHECK(!A.ui.menu.open);
+        /* the volume: the library's one, a knob here too; double-click: 67 % */
+        int v0 = A.set.volume;
+        knob_wheel(VH_VOLUME, 0, 1);
+        CHECK(A.set.volume == (v0 + 5 > 100 ? 100 : v0 + 5));
+        click_n(VH_VOLUME, 0, 2);
+        CHECK(A.set.volume == 67);
+        app_set_volume(&A, v0);
+    }
     key(SDLK_W, 0);
     CHECK(wait_for(in_library, 60000));
     CHECK(!A.has_pending && !exists(wabs) && exists(fabs_) && file_format(fabs_) == AF_FLAC && wav_bits(fabs_) == 24);
@@ -1020,13 +1372,13 @@ int main(void)
         CHECK(wbytes && wav_read(abs, &wref, &nw, NULL) == TC_OK && nw == 20 * REC_RATE);
         key(SDLK_3, 0);
         CHECK(wait_for(ready, 20000) && A.cur == TAB_REVIEW && review_note_count(&A) == 2);
-        const ui_menu *m = open_format();
+        const ui_menu *m = open_save();
         if (c % 2 == 0) {                                           /* the mouse */
             panel_row(codec_row(fmt));
             step();
-            CHECK(m->open && A.set.save_format == fmt && m->seg_n == codec->n && m->toggle >= 0);
-            panel_cell(store_value_index(codec, kbps));
-            if (m->toggle != keep) panel_toggle();
+            CHECK(m->open && A.set.save_format == fmt && prow(UI_ROW_SEG, 0)->n == codec->n && !prow(UI_ROW_TOGGLE, 0)->gap);
+            panel_cell(0, store_value_index(codec, kbps));
+            if (prow(UI_ROW_TOGGLE, 0)->on != keep) panel_toggle(0);
         } else {                                                    /* the keys: rows, Tab, arrows, Space */
             int from = codec_row(A.set.save_format), to = codec_row(fmt);
             keys(to > from ? SDLK_DOWN : SDLK_UP, to > from ? to - from : from - to);
@@ -1037,12 +1389,12 @@ int main(void)
             while (A.set.save_value[fmt] > kbps && m->open) key(SDLK_LEFT, 0);
             while (A.set.save_value[fmt] < kbps && m->open) key(SDLK_RIGHT, 0);
             key(SDLK_TAB, 0);
-            CHECK(m->focus == 2);
-            if (m->toggle != keep) key(SDLK_SPACE, 0);
+            CHECK(m->focus == 2);                                   /* the row after the list's, the switch */
+            if (prow(UI_ROW_TOGGLE, 0)->on != keep) key(SDLK_SPACE, 0);
         }
         step();
-        CHECK(m->open && A.set.save_value[fmt] == kbps && A.set.save_keep_full == keep && m->toggle == keep);
-        CHECK(!strncmp(m->read_value, "about ", 6));
+        CHECK(m->open && A.set.save_value[fmt] == kbps && A.set.save_keep_full == keep && prow(UI_ROW_TOGGLE, 0)->on == keep);
+        CHECK(!strncmp(prow(UI_ROW_READ, 0)->unit, "about ", 6));
         key(SDLK_W, 0);                                             /* the panel has the keys */
         CHECK(m->open && A.has_pending && !review_working(&A));
         key(SDLK_ESCAPE, 0);
@@ -1053,7 +1405,7 @@ int main(void)
         snprintf(part, sizeof part, "%s.part", labs);
         if (fail) CHECK(SDL_CreateDirectory(part));
         key(SDLK_W, 0);
-        if (review_working(&A)) CHECK(!has_hit(VH_DD_FORMAT, 0));   /* locked while it saves */
+        if (review_working(&A)) CHECK(!has_hit(VH_DD_SAVE, 0));   /* locked while it saves */
         CHECK(wait_for(in_library, 60000));
         CHECK(!A.has_pending);
         lib_note *ln;

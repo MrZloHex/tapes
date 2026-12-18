@@ -43,6 +43,21 @@ void help_draw(app *a, const screen *sc)
     float h1 = rows(u, sc->help, sc->n_help, 0, 0, inner, 0);
     float h2 = rows(u, help_common, help_common_n, 0, 0, inner, 0);
     float h = UI_STRIP + 1 + 14 + h1 + 8 + 1 + 12 + h2 + 14 - GAP;
+    /* too tall for the window: two columns, the common keys at the end of the second */
+    int split = -1;
+    float cw = 0;
+    if (h > a->lh - 40 && a->lw >= 900) {
+        w = a->lw - 80 < 1000 ? a->lw - 80 : 1000;
+        cw = (w - 28 - 24) / 2;
+        float best = 1e9f;
+        float tail = 8 - GAP + 1 + 12 + rows(u, help_common, help_common_n, 0, 0, cw, 0);
+        for (int k = 1; k < sc->n_help; k++) {
+            float hl = rows(u, sc->help, k, 0, 0, cw, 0) - GAP;
+            float hr = rows(u, sc->help + k, sc->n_help - k, 0, 0, cw, 0) + tail;
+            float m = hl > hr ? hl : hr;
+            if (m < best) { best = m; split = k; h = UI_STRIP + 1 + 14 + m + 14; }
+        }
+    }
     if (h > a->lh - 40) h = a->lh - 40;
     float x = (float)(int)((a->lw - w) / 2), y = (float)(int)((a->lh - h) / 2);
     ui_shade sh = { 16, 48, 0.6f, 0x000000 };
@@ -54,6 +69,17 @@ void help_draw(app *a, const screen *sc)
     ui_hb(u, x + w - 8, y + UI_STRIP / 2, "Close", UK(u, K_ACCENT), HIT_DIALOG_CLOSE, 0);
     ui_clip(u, x, top, w, h - (top - y));
     float cy = top + 14;
+    if (split > 0) {
+        float x2 = x + 14 + cw + 24;
+        rows(u, sc->help, split, x + 14, cy, cw, 1);
+        ui_rect(u, x + 14 + cw + 11, cy, 1, h - (top - y) - 28, UK(u, K_ROWLINE));
+        float c2 = cy + rows(u, sc->help + split, sc->n_help - split, x2, cy, cw, 1);
+        c2 += 8 - GAP;
+        ui_rect(u, x2, c2, cw, 1, UK(u, K_ROWLINE));
+        rows(u, help_common, help_common_n, x2, c2 + 13, cw, 1);
+        ui_unclip(u);
+        return;
+    }
     cy += rows(u, sc->help, sc->n_help, x + 14, cy, inner, 1);
     cy += 8 - GAP;
     ui_rect(u, x + 14, cy, inner, 1, UK(u, K_ROWLINE));

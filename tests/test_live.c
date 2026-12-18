@@ -10,6 +10,7 @@
 
 #include <SDL3/SDL.h>
 
+#include "font.h"
 #include "live.h"
 #include "testutil.h"
 #include "wav.h"
@@ -54,6 +55,160 @@ static void cutter(void)
     quiet(x, R, R * 3 / 2);
     CHECK(live_cut(x, 10 * R, 0) == (int64_t)(LIVE_PIECE_S * R));
     free(x);
+}
+
+/* ---- tidying the draft ---- */
+
+static int tidies_to(const char *in, int any_script, const char *want)
+{
+    char *out = live_tidy(in, any_script);
+    int ok = want ? out && !strcmp(out, want) : out == NULL;
+    if (!ok) printf("  \"%s\" -> \"%s\"\n", in, out ? out : "(dropped)");
+    free(out);
+    return ok;
+}
+
+static int collapses_to(const char *in, const char *want)
+{
+    char *out = live_collapse_repeats(in);
+    int ok = want ? out && !strcmp(out, want) : out == NULL;
+    if (!ok) printf("  \"%s\" -> \"%s\"\n", in, out ? out : "(dropped)");
+    free(out);
+    return ok;
+}
+
+#define ELL "\xE2\x80\xA6"
+
+static void repeats(void)
+{
+    /* "вторих, вторих, ..." (a loop) and "Nie, nie, nie" */
+    CHECK(collapses_to("Hello \xD0\xB2\xD1\x82\xD0\xBE\xD1\x80\xD0\xB8\xD1\x85, \xD0\xB2\xD1\x82\xD0\xBE\xD1\x80\xD0\xB8\xD1\x85, "
+                       "\xD0\xB2\xD1\x82\xD0\xBE\xD1\x80\xD0\xB8\xD1\x85, \xD0\xB2\xD1\x82\xD0\xBE\xD1\x80\xD0\xB8\xD1\x85, "
+                       "\xD0\xB2\xD1\x82\xD0\xBE\xD1\x80\xD0\xB8\xD1\x85 and more",
+                       "Hello \xD0\xB2\xD1\x82\xD0\xBE\xD1\x80\xD0\xB8\xD1\x85" ELL " and more"));
+    CHECK(collapses_to("Nie, nie, nie, nie, nie.", NULL));                  /* nothing but the repeat */
+    CHECK(collapses_to("Ale Nie, NIE, nie, Nie.", "Ale Nie" ELL));          /* case and punctuation do not matter */
+    CHECK(collapses_to("a b a b a b a b c", "a b" ELL " c"));               /* a phrase */
+    CHECK(collapses_to("x a b c d a b c d a b c d a b c d y", "x a b c d" ELL " y"));
+    CHECK(collapses_to("a b c d e a b c d e a b c d e a b c d e", "a b c d e a b c d e a b c d e a b c d e"));  /* too long a phrase */
+    CHECK(collapses_to("no no no yes", "no no no yes"));                    /* three is speech */
+    CHECK(collapses_to("It was very, very, very good", "It was very, very, very good"));
+    CHECK(collapses_to("1,5,5,5,5,5,5,", "1,5" ELL));                        /* digits run together by commas */
+    CHECK(collapses_to("- - - - -", "- - - - -"));                          /* no letters: not a word */
+    CHECK(collapses_to("Oh, ha-ha-ha-ha-ha!", "Oh, ha" ELL));
+    CHECK(collapses_to("", ""));
+    CHECK(collapses_to(NULL, NULL));
+    /* long loops are one pass: a 220-token loop of 1 KB */
+    char *loop = malloc(20000);
+    if (loop) {
+        loop[0] = 0;
+        for (int i = 0; i < 2000; i++) strcat(loop, "abc, ");
+        strcat(loop, "end");
+        CHECK(collapses_to(loop, "abc" ELL " end"));
+        free(loop);
+    }
+}
+
+static void scripts(void)
+{
+    const char *ru = "\xD0\x9F\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82";                  /* Привет */
+    CHECK(fonts_has_glyph('a') && fonts_has_glyph(0x436) && fonts_has_glyph(0x3B1));      /* Latin, Cyrillic, Greek */
+    CHECK(fonts_has_glyph(0x15B) && fonts_has_glyph(0x2026));                                /* ś … */
+    CHECK(!fonts_has_glyph(0x4F60) && !fonts_has_glyph(0xAC00) && !fonts_has_glyph(0x0E01)); /* CJK, Hangul, Thai */
+    CHECK(tidies_to("\xE9\x9B\x86\xE9\x9B\x86\xE9\x9B\x86", 0, NULL));              /* a line of three CJK characters */
+    CHECK(tidies_to("\xE9\x9B\x86\xE9\x9B\x86\xE9\x9B\x86", 1, "\xE9\x9B\x86\xE9\x9B\x86\xE9\x9B\x86"));   /* zh asked for */
+    CHECK(tidies_to("\xD0\xBF\xD1\x80\xD0\xBE\xE9\x9B\x86\xD0\xB0\xD1\x80\xD1\x8B", 0, "\xD0\xBF\xD1\x80\xD0\xBE\xD0\xB0\xD1\x80\xD1\x8B"));  /* stray one inside a word */
+    CHECK(tidies_to("\xED\x95\x9C\xEA\xB5\xAD ok", 0, "ok"));
+    CHECK(tidies_to("ok \xE0\xB8\x81 fine", 0, "ok fine"));
+    CHECK(tidies_to(ru, 0, ru));
+    CHECK(tidies_to("  caf\xC3\xA9\t\n now  ", 0, "caf\xC3\xA9 now"));
+    /* strict UTF-8: overlongs, surrogates and stray bytes are dropped, never shown */
+    CHECK(tidies_to("a\xC1\xA1" "b", 0, "ab"));
+    CHECK(tidies_to("a\xED\xA0\x80" "b", 1, "ab"));
+    CHECK(tidies_to("a\xFF" "b \xEF\xBF\xBD", 1, "ab"));
+    CHECK(tidies_to("\xC1\xA1", 1, NULL));
+    CHECK(tidies_to("...", 0, NULL));
+    CHECK(tidies_to("[Music]", 0, NULL));
+    CHECK(tidies_to(NULL, 0, NULL));
+    /* the repeat guard is part of it */
+    CHECK(tidies_to("ha, ha, ha, ha, ha, ha", 0, NULL));
+    CHECK(live_lang_undrawable("zh") && live_lang_undrawable("ko") && live_lang_undrawable("th") &&
+          live_lang_undrawable("ja") && live_lang_undrawable("yue"));
+    CHECK(!live_lang_undrawable("ru") && !live_lang_undrawable("en") && !live_lang_undrawable("pl") &&
+          !live_lang_undrawable("el") && !live_lang_undrawable("auto") && !live_lang_undrawable("") &&
+          !live_lang_undrawable(NULL));
+    CHECK(fonts_visible("a") && fonts_visible(" \xD0\xB6") && !fonts_visible("") && !fonts_visible(" \t") &&
+          !fonts_visible("\xE4\xBD\xA0\xE5\xA5\xBD"));
+}
+
+static const char *pick_note(live_lock *k, const char *code, int text)
+{
+    const char *u = live_lock_pick(k);
+    live_lock_note(k, code, text);
+    return u;
+}
+
+static void language_lock(void)
+{
+    live_lock k;
+    live_lock_reset(&k);
+    CHECK(!strcmp(live_lock_pick(&k), "auto"));
+    live_lock_note(&k, "ru", 1);
+    CHECK(!k.lock[0]);                                      /* one piece does not decide */
+    CHECK(!strcmp(pick_note(&k, "en", 1), "auto"));          /* en, ru, ... */
+    CHECK(!k.lock[0]);                                      /* ru en: no two agree */
+    CHECK(!strcmp(pick_note(&k, "ru", 1), "auto"));
+    CHECK(!strcmp(k.lock, "ru"));                           /* 2 of the last 3 */
+    CHECK(!strcmp(live_lock_pick(&k), "ru"));
+    live_lock_note(&k, "ru", 1);
+    /* empty pieces are ignored when counting, and do not lock */
+    live_lock_reset(&k);
+    live_lock_pick(&k);
+    live_lock_note(&k, "pl", 1);
+    for (int i = 0; i < 5; i++) pick_note(&k, "", 0);
+    CHECK(!k.lock[0]);
+    pick_note(&k, "pl", 1);
+    CHECK(!strcmp(k.lock, "pl"));
+    /* a language the fonts cannot draw is never locked on */
+    live_lock_reset(&k);
+    for (int i = 0; i < 4; i++) pick_note(&k, "zh", 1);
+    CHECK(!k.lock[0]);
+    /* a locked piece is not asked for its language: it only keeps the lock; every
+     * LIVE_PROBE_EVERY-th is detected afresh */
+    live_lock_reset(&k);
+    pick_note(&k, "ru", 1);
+    pick_note(&k, "ru", 1);
+    int probes = 0;
+    for (int i = 0; i < 20; i++) {
+        const char *u = live_lock_pick(&k);
+        probes += !strcmp(u, "auto");
+        live_lock_note(&k, !strcmp(u, "auto") ? "ru" : u, 1);
+    }
+    CHECK(probes == 4 && !strcmp(k.lock, "ru"));
+    /* a wrong lock: two fresh detections in another language move it (2 of the last 3) */
+    live_lock_reset(&k);
+    pick_note(&k, "en", 1);
+    pick_note(&k, "en", 1);
+    CHECK(!strcmp(k.lock, "en"));
+    int moved_at = 0;
+    for (int i = 1; i <= 40 && !moved_at; i++) {
+        const char *u = live_lock_pick(&k);
+        live_lock_note(&k, !strcmp(u, "auto") ? "ru" : u, 1);
+        if (!strcmp(k.lock, "ru")) moved_at = i;
+    }
+    CHECK(moved_at > 0 && moved_at <= 4 * LIVE_PROBE_EVERY);
+    /* pieces without text in a row return to auto */
+    live_lock_reset(&k);
+    pick_note(&k, "ru", 1);
+    pick_note(&k, "ru", 1);
+    CHECK(k.lock[0]);
+    for (int i = 0; i < LIVE_EMPTY_UNLOCK - 1; i++) pick_note(&k, "", 0);
+    CHECK(k.lock[0]);
+    pick_note(&k, "ru", 1);                                 /* speech again: the count starts over */
+    for (int i = 0; i < LIVE_EMPTY_UNLOCK - 1; i++) pick_note(&k, "", 0);
+    CHECK(k.lock[0]);
+    pick_note(&k, "", 0);
+    CHECK(!k.lock[0] && !strcmp(live_lock_pick(&k), "auto"));
 }
 
 static live_status status(live *l)
@@ -233,6 +388,9 @@ int main(void)
 {
     if (!SDL_Init(0)) return 1;
     cutter();
+    repeats();
+    scripts();
+    language_lock();
     without_model();
     const char *model = getenv("TAPES_TEST_MODEL");
     if (model && *model) {

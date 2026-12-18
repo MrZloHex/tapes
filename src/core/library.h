@@ -147,7 +147,17 @@ int lib_search(lib *l, const char *query, int64_t **ids, size_t *n);
  * those that are there) and its notes' cleaned copies. */
 typedef struct { char **v; size_t n; } lib_paths;
 void lib_paths_free(lib_paths *p);
+/* A note's paths are its cleaned copy and, when it was the last note of its
+ * side, that side's original and the copies beside it (not one that a side of
+ * another tape still names, see lib_note_move). */
 int lib_note_delete(lib *l, int64_t id, lib_paths *paths);    /* paths may be NULL */
 int lib_tape_delete(lib *l, int64_t id, lib_paths *paths);
+
+/* ---- move ---- */
+/* Puts the note on another tape, at the end of the same side's notes there. Its
+ * text, tags and cleaned copy go with it and no file is touched: the other
+ * tape gets a side that names the same original. A note already on that tape:
+ * TC_OK, nothing done; no such note or tape: TC_E_NOTFOUND. All or nothing. */
+int lib_note_move(lib *l, int64_t note_id, int64_t tape_id);
 
 #endif

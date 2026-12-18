@@ -244,6 +244,9 @@ void app_play(app *a, const int64_t *ids, size_t n, size_t index, double start_s
 /* Plays any audio (review); library playback lets go of the player. */
 void app_play_src(app *a, const player_src *src);
 void app_play_pause(app *a);
+/* Lets go of the player when it holds the note (note_id) or any note of the tape
+ * (tape_id; 0: none), before their files are removed. */
+void app_play_drop(app *a, int64_t note_id, int64_t tape_id);
 void app_stop(app *a);                        /* pauses and goes back to the start of the note */
 void app_play_step(app *a, int dir);          /* previous / next in the queue */
 void app_seek(app *a, double s);

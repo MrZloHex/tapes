@@ -1,11 +1,14 @@
 /* Review: the side waiting for review as one waveform with the notes found in
- * it (cut at the line, join, undo my cuts, original or cleaned), the notes with
- * their titles and keep switches, the Split and Clean panels with their
- * starting values, and saving the kept notes into the library. */
+ * it (cut at the line, join, undo my cuts, where a note starts and ends, original
+ * or cleaned), a deck to listen with (5 s back and on, a jog wheel, the speed,
+ * zoom, loop), the notes with their titles and keep switches, the Split and
+ * Clean panels with their starting values, and saving the kept notes into the
+ * library. */
 #ifndef SCREENS_REVIEW_SCREEN_H
 #define SCREENS_REVIEW_SCREEN_H
 
 #include "app.h"
+#include "dsp.h"
 
 extern const screen review_screen;
 
@@ -20,20 +23,27 @@ enum {  /* hit ids */
     VH_KEEP,            /* keep switch, arg = note */
     VH_KNOB,            /* arg = VK_* */
     VH_SPLIT_OPT,       /* arg 0 trim, 1 one note */
-    VH_SHORTEST,        /* arg -1 / +1 */
     VH_SPLIT_KEEP,      /* Keep as starting values (split) */
     VH_RESPLIT,         /* arg 1 redo the split, 0 keep the cuts */
     VH_HISS, VH_HUM, VH_HZ, VH_EVEN,
+    VH_LOWCUT, VH_HIGHCUT, VH_CLARITY, VH_CLICK, VH_GATE,     /* the switches of the later steps */
     VH_PLAYED,          /* arg 0 half, 1 right, 2 double */
-    VH_FINE,            /* arg -1 / +1 */
     VH_CLEAN_KEEP,      /* Keep as starting values (clean) */
-    VH_AFTER,           /* speech to text after saving */
-    VH_DD_LANG, VH_DD_QUALITY,
     VH_DISCARD, VH_SAVE,
     VH_GO_RECORD, VH_IMPORT, VH_GO_LIBRARY,
-    VH_DD_FORMAT        /* what the original is saved as */
+    VH_DD_SAVE,         /* the Save options panel */
+    VH_VOLUME,          /* playback volume knob */
+    VH_SEEK,            /* back / forward 5 s, arg -1 / +1 */
+    VH_JOG,             /* the jog wheel */
+    VH_ZOOM,            /* waveform zoom, arg -1 out / +1 in */
+    VH_LOOP,            /* loop the selected note */
+    VH_START_HERE, VH_END_HERE,
+    VH_NUDGE,           /* the cut next to the line, arg -1 earlier / +1 later */
+    VH_AGAIN,           /* split again, dropping my cuts */
+    VH_KEEP_ALL         /* arg 1 keep all, 0 drop all */
 };
-enum { VK_PAUSE, VK_QUIET, VK_STRENGTH };
+enum { VK_PAUSE, VK_QUIET, VK_STRENGTH, VK_SHORTEST, VK_FINE, VK_SPEED,
+       VK_LEVEL, VK_HUM, VK_LOWCUT, VK_HIGHCUT, VK_CLARITY, VK_CLICK, VK_GATE };   /* the later cleaning steps */
 
 /* One note of the side as it stands in Review. */
 typedef struct {
@@ -57,9 +67,18 @@ int review_sample_rate(app *a);
 int review_hum(app *a);                             /* detected mains hum: 50, 60 or 0 */
 const char *review_message(app *a);                 /* the view's short message, "" if none */
 /* What the view asks before going on: 0 nothing, 1 redo the split (hand cuts
- * would go), 2 delete the side (Discard was clicked once). */
+ * would go), 2 delete the side (Discard was clicked once), 3 split again
+ * (its button was clicked once). */
 int review_confirm(app *a);
 int review_working(app *a);     /* loading, splitting, saving, or measuring/cleaning the selected note */
+/* The deck: the line (frame of the side), zoom factor (1 = the whole side), the
+ * first frame shown, loop on, playback speed. */
+int64_t review_line(app *a);
+int review_zoom(app *a);
+int64_t review_view_start(app *a);
+int review_loop(app *a);
+const clean_settings *review_clean(app *a);          /* the side's cleaning as it stands */
+double review_speed(app *a);
 /* The split and clean values equal the starting values in the settings. */
 int review_split_is_start(app *a);
 int review_clean_is_start(app *a);
@@ -68,8 +87,8 @@ int review_clean_is_start(app *a);
  * stays. Hand cuts are asked about as for a knob. */
 void review_starting_values(app *a);
 
-/* Screenshot mode: opens a drop-down of the view by name ("language",
- * "quality"). 1 if there is one. */
+/* Screenshot mode: opens a drop-down of the view by name ("save", or "format"
+ * as it was called). 1 if there is one. */
 int review_open_menu(app *a, const char *name);
 
 #endif

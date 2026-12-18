@@ -18,6 +18,7 @@ typedef struct {
     double start_s;            /* where to start ... */
     double start_frac;         /* ... or, if >= 0, this fraction of the length */
     int paused;                /* load but do not start */
+    double speed;              /* playback speed (see player_set_speed); 0 = 1 */
     int64_t tag;               /* caller's id, echoed by player_tag */
 } player_src;
 
@@ -43,6 +44,11 @@ const char *player_error(const player *p);
 void player_pause(player *p, int paused);   /* PL_ENDED + unpause restarts from 0 */
 void player_seek(player *p, double s);
 void player_set_volume(player *p, int volume);   /* 0..100 */
+/* Playback speed 0.5..2 (1 = as recorded), by resampling: the pitch goes with
+ * it, as on a tape deck. Positions and lengths stay in seconds of the audio.
+ * Every load starts at the speed it asks for (player_src.speed). */
+void player_set_speed(player *p, double speed);
+double player_speed(const player *p);
 /* Moves playback to an SDL playback device (0 = the default), keeping the
  * position and the state. Returns 0, or -1 if it cannot be opened (playback
  * stays where it was). */
@@ -50,5 +56,7 @@ int player_set_device(player *p, SDL_AudioDeviceID dev);
 /* Peak of what is heard now (the last 50 ms before the position, after the
  * volume), dBFS; -200 when nothing plays. */
 float player_level_db(player *p);
+/* The same window, as loudness (RMS) instead of the peak; -200 when nothing plays. */
+float player_rms_db(player *p);
 
 #endif

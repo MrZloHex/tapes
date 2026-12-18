@@ -364,11 +364,33 @@ int main(void)
     CHECK(wait_for(ready, 30000));
     CHECK(A.cur == TAB_REVIEW && review_note_count(&A) == 2);
     step();
-    CHECK(A.set.tr_after_save == 1 && has_hit(VH_AFTER));
-    click(VH_AFTER, 0);                           /* off and on again: it is a switch */
-    CHECK(A.set.tr_after_save == 0);
-    click(VH_AFTER, 0);
-    CHECK(A.set.tr_after_save == 1);
+    CHECK(A.set.tr_after_save == 1 && has_hit(VH_DD_SAVE));
+    click(VH_DD_SAVE, 0);                         /* off and on again: it is a switch in the Save options panel */
+    step();
+    for (int k = 0; k < 2; k++) {
+        const ui_menu_row *tg = NULL;
+        for (int i = 0; i < A.ui.menu.nrows; i++)
+            if (A.ui.menu.row[i].kind == UI_ROW_TOGGLE && A.ui.menu.row[i].ord == 1) tg = &A.ui.menu.row[i];
+        CHECK(A.ui.menu.open && tg);
+        if (!tg) break;
+        float cx = tg->x + tg->w / 2, cy = tg->y + tg->h / 2;
+        SDL_Event e;
+        SDL_zero(e);
+        e.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+        e.button.button = SDL_BUTTON_LEFT;
+        e.button.down = true;
+        e.button.clicks = 1;
+        e.button.x = cx;
+        e.button.y = cy;
+        push(&e);
+        e.type = SDL_EVENT_MOUSE_BUTTON_UP;
+        e.button.down = false;
+        push(&e);
+        step();
+        CHECK(A.set.tr_after_save == k);             /* off, then on again */
+    }
+    key(SDLK_ESCAPE, 0);
+    CHECK(!A.ui.menu.open && A.set.tr_after_save == 1);
     key(SDLK_W, 0);
     CHECK(wait_for(in_library, 30000));
     lib_note *notes;

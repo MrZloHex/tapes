@@ -2,14 +2,17 @@
  * events: the browser, the notes table, playback, the inspector's fields and
  * text, export, speech to text and its queue, the Language and Quality
  * drop-downs, search, tags, a new tape, scrolling and the Volume knob. The app
- * state and the database are checked afterwards. Last, on an empty library,
- * Record's cassette switch (30, 60, 90 min) and what follows it. */
+ * state and the database are checked afterwards. Then, on an empty library,
+ * Record's cassette switch (30, 60, 90 min) and what follows it; last, the
+ * right-click menus, renaming, moving and deleting. */
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include <SDL3/SDL.h>
 
 #include "app.h"
+#include "cassette.h"
 #include "common.h"
 #include "library_screen.h"
 #include "record_screen.h"
@@ -348,6 +351,333 @@ static void test_cassette(void)
     rm_tree(ROOT_REC);
 }
 
+/* The reels hold tape in proportion to the cassette: a longer cassette has a
+ * fuller pack, the speed changes only the time, the supply reel ends on the hub. */
+static void test_cassette_tape(void)
+{
+    const int mins[3] = { 15, 30, 45 };      /* a side of an MC-30, 60, 90 */
+    double full[3];
+    for (int i = 0; i < 3; i++) {
+        double total = cass_side_seconds(mins[i], 2.4);
+        cass_pose p0, p1, pe, ps;
+        cass_pose_at(0, total, 2.4, mins[i], &p0);
+        cass_pose_at(total, total, 2.4, mins[i], &pe);
+        CHECK_NEAR(p0.r_left, CASS_HUB_MM, 1e-9);
+        CHECK_NEAR(pe.r_right, CASS_HUB_MM, 1e-9);        /* the supply reel is empty */
+        full[i] = pe.r_left;
+        CHECK_NEAR(p0.r_right, full[i], 1e-9);
+        /* half way the same tape is on each reel, whatever the speed */
+        cass_pose_at(total / 2, total, 2.4, mins[i], &p1);
+        double half = cass_side_seconds(mins[i], 1.2);
+        cass_pose_at(half / 2, half, 1.2, mins[i], &ps);
+        CHECK_NEAR(p1.r_left, ps.r_left, 1e-9);
+        CHECK_NEAR(p1.r_right, ps.r_right, 1e-9);
+        CHECK_NEAR(p1.r_left, p1.r_right, 1e-9);
+    }
+    CHECK(full[0] < full[1] && full[1] < full[2]);
+    CHECK_NEAR(full[2], CASS_FULL_MM, 1e-9);
+    CHECK_NEAR(full[1], sqrt(25 + (CASS_FULL_MM * CASS_FULL_MM - 25) * 30 / 45.0), 1e-9);
+}
+
+/* Right click on a tape or a note. */
+static void rclick_at(float x, float y)
+{
+    SDL_Event e;
+    SDL_zero(e);
+    e.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    e.button.button = SDL_BUTTON_RIGHT;
+    e.button.down = true;
+    e.button.clicks = 1;
+    e.button.x = x;
+    e.button.y = y;
+    push(&e);
+    e.type = SDL_EVENT_MOUSE_BUTTON_UP;
+    e.button.down = false;
+    push(&e);
+}
+
+static int rclick(int id, int arg)
+{
+    const ui_hitbox *h = hit(id, arg);
+    if (!h) {
+        printf("no hit box %d/%d on screen\n", id, arg);
+        g_failures++;
+        return 0;
+    }
+    rclick_at((h->x + h->w / 2) * A.scale, (h->y + h->h / 2) * A.scale);      /* events are in pixels */
+    return 1;
+}
+
+/* Chooses row i of the open menu with the mouse. */
+static void pick(int i)
+{
+    float x, y;
+    menu_row(i, &x, &y);
+    click_at(x, y, 1);
+}
+
+static int menu_is(int id, int rows)
+{
+    const ui_menu *m = &A.ui.menu;
+    int ok = m->open && m->id == id && m->n == rows && m->x >= 0 && m->y >= 0 && m->x + m->w <= A.lw &&
+             m->y + m->h <= A.lh;
+    if (!ok) printf("menu %d: open %d id %d rows %d at %g,%g %gx%g in %gx%g\n", id, m->open, m->id, m->n, m->x, m->y,
+                    m->w, m->h, A.lw, A.lh);
+    return ok;
+}
+
+static int exists(const char *path) { return SDL_GetPathInfo(path, NULL); }
+
+static int tape_named(const char *name)
+{
+    lib_tape *t;
+    size_t n;
+    int found = 0;
+    if (lib_tapes_list(A.lib, &t, &n) != TC_OK) return 0;
+    for (size_t i = 0; i < n; i++) found += !strcmp(t[i].name, name);
+    lib_tapes_free(t, n);
+    return found;
+}
+
+static int64_t tape_id_of(const char *name)
+{
+    lib_tape *t;
+    size_t n;
+    int64_t id = 0;
+    if (lib_tapes_list(A.lib, &t, &n) != TC_OK) return 0;
+    for (size_t i = 0; i < n; i++)
+        if (!strcmp(t[i].name, name)) id = t[i].id;
+    lib_tapes_free(t, n);
+    return id;
+}
+
+static int note_there(int64_t id)
+{
+    lib_note n;
+    if (lib_note_get(A.lib, id, &n) != TC_OK) return 0;
+    lib_note_clear(&n);
+    return 1;
+}
+
+/* The Library's right-click menus: what they offer where, that they close, and
+ * that every item does what its key does; moving, renaming and the two-step
+ * delete, of a note that plays and of tapes, with their files. */
+static void test_context(void)
+{
+    cleanup();
+    rm_tree(ROOT);
+    int64_t ids[4] = { 0 };
+    make_library(ids);
+    app_options o;
+    memset(&o, 0, sizeof o);
+    o.library = ROOT;
+    o.settings_path = SETTINGS;
+    o.headless = 1;
+    o.width = 1440;
+    o.height = 900;
+    o.scale = 1;
+    if (app_init(&A, &o) != 0) {
+        puts("app_init failed");
+        g_failures++;
+        return;
+    }
+    libscreen *s = L();
+    step();
+    CHECK(s->view == LV_TAPE && s->n_notes == 3);
+
+    /* a note: the menu opens at the mouse, selects the row, closes with Esc or a click outside */
+    CHECK(rclick(LH_ROW, 2));
+    CHECK(menu_is(MENU_LIB_NOTE, 8) && s->cur == 2 && s->focus == LF_CENTRE);
+    const ui_menu *m = &A.ui.menu;
+    CHECK(!strcmp(m->item[0].name, "Play") && !strcmp(m->item[1].name, "Rename") &&
+          !strcmp(m->item[2].name, "Speech to text") && !strcmp(m->item[7].name, "Delete note") &&
+          !strcmp(m->item[2].info, "t") && !strcmp(m->item[5].info, "o") && !strcmp(m->item[7].info, "del"));
+    CHECK(m->ax == hit(LH_ROW, 2)->x + hit(LH_ROW, 2)->w / 2 && m->x == m->ax);
+    key(SDLK_ESCAPE, 0);
+    CHECK(!m->open && s->cur == 2);
+    CHECK(rclick(LH_ROW, 2) && m->open);
+    click_at(3, 3, 1);
+    CHECK(!m->open && s->n_notes == 3);
+
+    /* a note's clip on the side lane too */
+    CHECK(rclick(LH_CLIP, 0));
+    CHECK(menu_is(MENU_LIB_NOTE, 8) && s->cur == 0);
+    key(SDLK_ESCAPE, 0);
+
+    /* the text row says what it will do */
+    CHECK(rclick(LH_ROW, 1));
+    CHECK(s->cur == 1 && !strcmp(m->item[2].name, "Redo speech to text"));
+    key(SDLK_ESCAPE, 0);
+
+    /* Rename: the title field of the inspector, as with E */
+    CHECK(rclick(LH_ROW, 1));
+    pick(1);
+    CHECK(!m->open && s->edit == LE_DETAILS && s->field == FD_TITLE);
+    key(SDLK_ESCAPE, 0);
+    CHECK(s->edit == LE_NONE);
+
+    /* Play, then Pause for the note that plays */
+    CHECK(rclick(LH_ROW, 1));
+    pick(0);
+    CHECK(wait_for(pos_moving, 10000) && app_now_id(&A) == ids[1]);
+    CHECK(rclick(LH_ROW, 1));
+    CHECK(!strcmp(m->item[0].name, "Pause"));
+    pick(0);
+    CHECK(player_state(A.pl) == PL_PAUSED);
+
+    /* Copy text, and Hear the original */
+    CHECK(rclick(LH_ROW, 1));
+    pick(3);
+    char *clip = SDL_GetClipboardText();
+    CHECK(clip && !strcmp(clip, "one\ntwo\n"));
+    SDL_free(clip);
+    CHECK(A.now_cleaned == 1 && rclick(LH_ROW, 1) && !strcmp(m->item[5].name, "Hear the original"));
+    pick(5);
+    Uint64 end = SDL_GetTicks() + 10000;
+    while (player_state(A.pl) == PL_LOADING && SDL_GetTicks() < end) app_step(&A, 10);
+    CHECK(A.now_cleaned == 0);
+
+    /* Move to tape: a second menu with the other tapes; the note leaves this one, its place is kept */
+    CHECK(rclick(LH_ROW, 2));
+    pick(6);
+    CHECK(menu_is(MENU_LIB_MOVE, 2) && !strcmp(m->item[0].name, "Beta") && !strcmp(m->item[1].name, "Long"));
+    CHECK(!strcmp(m->item[0].info, "1") && !strcmp(m->item[1].info, "40"));
+    key(SDLK_ESCAPE, 0);
+    CHECK(note_there(ids[2]) && s->n_notes == 3);
+    CHECK(rclick(LH_ROW, 2));
+    pick(6);
+    pick(0);
+    CHECK(!m->open && s->n_notes == 2 && s->cur == 1 && !strcmp(s->status, "moved to Beta"));
+    {
+        lib_note n;
+        CHECK(lib_note_get(A.lib, ids[2], &n) == TC_OK && n.tape_id == tape_id_of("Beta") &&
+              !strcmp(n.original_path, "audio/a.wav"));
+        lib_note_clear(&n);
+    }
+
+    /* Delete asks twice; Esc takes it back; the note that plays stops first */
+    CHECK(rclick(LH_ROW, 0));
+    pick(7);
+    CHECK(menu_is(MENU_LIB_NOTE, 8) && !strcmp(m->item[7].name, "Click again to delete") && note_there(ids[0]));
+    key(SDLK_ESCAPE, 0);
+    CHECK(!m->open && note_there(ids[0]) && s->n_notes == 2);
+    CHECK(rclick(LH_ROW, 0));
+    CHECK(!strcmp(m->item[7].name, "Delete note"));                    /* asking starts over */
+    pick(7);
+    pick(7);
+    CHECK(!m->open && !note_there(ids[0]) && s->n_notes == 1 && s->notes[0].id == ids[1]);
+    CHECK(exists(ROOT "/audio/a.wav"));                                 /* the other notes of the side play from it */
+    CHECK(rclick(LH_ROW, 0) && app_now_id(&A) == ids[1]);
+    pick(7);
+    pick(7);
+    CHECK(!note_there(ids[1]) && s->n_notes == 0 && app_now_id(&A) == 0 && player_state(A.pl) == PL_IDLE);
+    CHECK(!exists(ROOT "/audio/a2-clean.wav"));                         /* its cleaned copy went with it */
+    CHECK(exists(ROOT "/audio/a.wav"));                                 /* the moved note still plays from it */
+    CHECK(!A.has_now);
+
+    /* a tape: Rename in the browser's row (Enter keeps it, Esc and an empty name do not change it) */
+    CHECK(rclick(LH_TAPE, 1));
+    CHECK(menu_is(MENU_LIB_TAPE, 2) && s->view_tape == s->tapes[1].id && s->focus == LF_LEFT &&
+          !strcmp(m->item[0].name, "Rename") && !strcmp(m->item[1].name, "Delete tape"));
+    pick(0);
+    CHECK(s->edit == LE_RENAME && !strcmp(s->newtape.s, "Beta") && A.text_input);
+    step();
+    CHECK(hit(LH_RENAME, 0) != NULL);
+    keys(SDLK_BACKSPACE, 4);
+    text("Delta");
+    key(SDLK_ESCAPE, 0);
+    CHECK(s->edit == LE_NONE && tape_named("Beta") && !tape_named("Delta"));
+    CHECK(rclick(LH_TAPE, 1));
+    pick(0);
+    keys(SDLK_BACKSPACE, 4);
+    key(SDLK_RETURN, 0);
+    CHECK(s->edit == LE_NONE && tape_named("Beta"));
+    CHECK(rclick(LH_TAPE, 1));
+    pick(0);
+    keys(SDLK_BACKSPACE, 4);
+    text("Delta ");
+    click(LH_LIST, 0, 1);                                               /* a click elsewhere saves */
+    CHECK(s->edit == LE_NONE && tape_named("Delta") && !tape_named("Beta") && s->n_notes == 2);
+
+    /* Delete key: asks once, anything else takes it back; the browser's tape or the list's note */
+    click(LH_TAPE, 1, 1);
+    CHECK(s->focus == LF_LEFT);
+    key(SDLK_DELETE, 0);
+    CHECK(s->del_kind == DEL_TAPE && tape_named("Delta") && strstr(s->status, "press Delete again"));
+    key(SDLK_F5, 0);
+    CHECK(s->del_kind == DEL_NONE && !s->status[0]);
+    key(SDLK_DELETE, 0);
+    click(LH_TAPE, 1, 1);                                               /* a click takes it back too */
+    CHECK(s->del_kind == DEL_NONE && tape_named("Delta"));
+    key(SDLK_DELETE, 0);
+    key(SDLK_DELETE, 0);
+    CHECK(!tape_named("Delta") && s->n_tapes == 2 && !exists(ROOT "/audio/b.wav") && !exists(ROOT "/audio/a.wav"));
+    CHECK(s->view == LV_TAPE && s->view_tape == s->tapes[0].id);
+
+    /* Delete in the text boxes is for the text: no delete while editing */
+    click(LH_TAPE, 1, 1);                                               /* Long, 40 notes */
+    CHECK(s->n_notes == 40);
+    key(SDLK_TAB, 0);
+    CHECK(s->focus == LF_CENTRE);
+    key(SDLK_E, 0);
+    CHECK(s->edit == LE_DETAILS);
+    key(SDLK_DELETE, 0);
+    key(SDLK_DELETE, 0);
+    CHECK(s->n_notes == 40 && s->del_kind == DEL_NONE);
+    key(SDLK_ESCAPE, 0);
+    key(SDLK_SLASH, 0);
+    CHECK(s->focus == LF_SEARCH);
+    key(SDLK_DELETE, 0);
+    key(SDLK_DELETE, 0);
+    CHECK(s->n_notes == 40 && s->del_kind == DEL_NONE);
+    key(SDLK_ESCAPE, 0);
+
+    /* the list's note by the key: Delete twice */
+    CHECK(s->focus == LF_CENTRE);
+    key(SDLK_DOWN, 0);
+    int64_t gone = s->notes[1].id;
+    key(SDLK_DELETE, 0);
+    CHECK(note_there(gone) && s->del_kind == DEL_NOTE);
+    key(SDLK_DELETE, 0);
+    CHECK(!note_there(gone) && s->n_notes == 39 && s->cur == 1);
+
+    /* a menu stays on the screen where the mouse is near the edge, at the biggest interface size too */
+    key(SDLK_END, 0);
+    step();
+    CHECK(rclick(LH_ROW, s->cur) && menu_is(MENU_LIB_NOTE, 8));
+    key(SDLK_ESCAPE, 0);
+    app_set_size(&A, 2);
+    step();
+    key(SDLK_END, 0);
+    step();
+    CHECK(rclick(LH_ROW, s->cur) && menu_is(MENU_LIB_NOTE, 8));
+    key(SDLK_ESCAPE, 0);
+    CHECK(rclick(LH_TAPE, 1) && menu_is(MENU_LIB_TAPE, 2));
+    key(SDLK_ESCAPE, 0);
+    app_set_size(&A, 0);
+    step();
+
+    /* a tape whose recording waits in Review is not deleted */
+    A.has_pending = 1;
+    A.pending.tape_id = s->tapes[1].id;
+    CHECK(rclick(LH_TAPE, 1));
+    pick(1);
+    pick(1);
+    CHECK(tape_named("Long") && exists(ROOT "/audio/long.wav"));
+    A.has_pending = 0;
+
+    /* the tape by its menu: asked twice, its notes and sound file go, the view moves to the one left */
+    CHECK(rclick(LH_TAPE, 1));
+    pick(1);
+    CHECK(menu_is(MENU_LIB_TAPE, 2) && !strcmp(m->item[1].name, "Click again to delete") && tape_named("Long"));
+    pick(1);
+    CHECK(!tape_named("Long") && s->n_tapes == 1 && !exists(ROOT "/audio/long.wav") && s->view == LV_TAPE &&
+          s->view_tape == s->tapes[0].id);
+
+    app_shutdown(&A);
+    rm_tree(ROOT);
+}
+
 int main(void)
 {
     cleanup();
@@ -399,6 +729,7 @@ int main(void)
     /* space pauses: the position stops */
     key(SDLK_SPACE, 0);
     CHECK(player_state(A.pl) == PL_PAUSED);
+    CHECK(player_rms_db(A.pl) <= -199 && player_level_db(A.pl) <= -199);   /* paused: no reading */
     double p0 = app_now_pos(&A);
     SDL_Delay(200);
     step();
@@ -766,5 +1097,7 @@ int main(void)
 
     cleanup();
     test_cassette();
+    test_cassette_tape();
+    test_context();
     TEST_DONE();
 }

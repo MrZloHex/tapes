@@ -8,6 +8,9 @@
 #define FRAME_S 0.020
 #define PAD_S 0.150
 #define MIN_SPEECH_DB (-70.0)   /* below this the side holds no usable signal */
+#define HISS_PCT 0.10           /* the hiss is the level the quietest tenth of the frames sit at */
+#define CLEAN_DIST_DB 50.0      /* hiss this far under the speech or more: the knob is plain dB */
+#define MIN_POS 0.1             /* ... less: the knob picks a place between hiss (0) and speech (1) */
 
 void split_params_default(split_params *p)
 {
@@ -107,6 +110,29 @@ int split_notes(const float *x, int64_t n, int sr, const split_params *p,
     return rc;
 }
 
+int split_measure(const double *db, int64_t nf, double *hiss, double *speech)
+{
+    if (!db || nf <= 0 || !hiss || !speech) return TC_E_ARG;
+    double *sorted = malloc((size_t)nf * sizeof(double));
+    if (!sorted) return TC_E_NOMEM;
+    for (int64_t i = 0; i < nf; i++) sorted[i] = db[i];
+    qsort(sorted, (size_t)nf, sizeof(double), cmp_double);
+    *hiss = sorted[(int64_t)(HISS_PCT * (double)(nf - 1))];
+    *speech = sorted[(int64_t)(0.95 * (double)(nf - 1))];
+    free(sorted);
+    return TC_OK;
+}
+
+double split_threshold_db(double hiss_db, double speech_db, double quieter_than_db)
+{
+    double dist = speech_db - hiss_db, thr = speech_db - quieter_than_db;
+    if (dist < CLEAN_DIST_DB) {
+        double t = 1.0 - quieter_than_db / CLEAN_DIST_DB;
+        thr = hiss_db + dist * (t < MIN_POS ? MIN_POS : t);
+    }
+    return thr;
+}
+
 int split_notes_levels(const double *db, int64_t nf, int64_t n, int sr, const split_params *p,
                        split_note **notes, int64_t *count)
 {
@@ -134,9 +160,14 @@ int split_notes_levels(const double *db, int64_t nf, int64_t n, int sr, const sp
     for (int64_t i = 0; i < nf; i++) sorted[i] = db[i];
     qsort(sorted, (size_t)nf, sizeof(double), cmp_double);
     double speech = sorted[(int64_t)(0.95 * (double)(nf - 1))];
+    double hiss = sorted[(int64_t)(HISS_PCT * (double)(nf - 1))];
     if (speech < MIN_SPEECH_DB) goto done;
 
-    double thr = speech - p->quieter_than_db;
+    /* "quieter than" counts down from the speech. On a clean side that is the whole
+     * story; when the hiss is closer than CLEAN_DIST_DB the same knob is scaled to
+     * the hiss-to-speech distance, so every position still moves the threshold
+     * (only the very top of the range meets the floor, MIN_POS above the hiss) */
+    double thr = split_threshold_db(hiss, speech, p->quieter_than_db);
     for (int64_t i = 0; i < nf; i++) quiet[i] = db[i] < thr;
 
     /* stretch i spans [bound[i], bound[i+1]); cuts sit in the middle of each pause */

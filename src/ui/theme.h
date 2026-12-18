@@ -46,7 +46,6 @@ enum {
     K_PLACEHOLDER,
     K_GRID,         /* lane grid lines */
     K_LCDEND,       /* counter after the side ended */
-    K_MRED_OFF, K_MYEL_OFF, K_MGRN_OFF,   /* unlit meter blocks */
     K_SCOPE,        /* input scope bars */
     K_COUNT
 };
@@ -63,6 +62,19 @@ enum {
 
 enum { KNOB_STUDIO, KNOB_LIGHT, KNOB_DECK, KNOB_CLASSIC, KNOB_L400 };
 enum { STRIP_FILL, STRIP_CLEAR, STRIP_GRADIENT };
+
+/* How a level meter looks (ui_meter_v / ui_meter_h): the kind, and the colours
+ * it needs. lo, mid and hi are the lit colours below -12 dB, up to the limit
+ * (-4 dB) and past it. */
+enum { METER_VFD, METER_LCD, METER_SMOOTH, METER_STUDIO, METER_PRINT };
+typedef struct {
+    int kind;
+    uint32_t ground, edge;      /* the well the meter sits in */
+    uint32_t lo, mid, hi;
+    uint32_t off;               /* unlit segments (segment kinds) */
+    uint32_t hold;              /* peak-hold mark (0: the colour of its level) */
+    uint32_t tick;              /* scale ticks (kinds that have them) */
+} ui_meter_look;
 
 typedef struct {
     float dy, blur, a;
@@ -114,6 +126,7 @@ typedef struct ui_theme {
     /* menus */
     uint32_t menu_bg;
     ui_shade menu_shadow;
+    ui_meter_look meter;
     int knob;
     uint32_t hatch;
     float hatch_a;

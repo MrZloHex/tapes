@@ -27,12 +27,14 @@ enum {  /* hit ids */
     LH_DD_LANG, LH_DD_QUALITY,
     LH_LINE,                  /* text line, arg = index */
     LH_SCRUB, LH_VERSION,     /* arg 0 original, 1 cleaned */
-    LH_DD_OUT, LH_VOLUME
+    LH_DD_OUT, LH_VOLUME,
+    LH_RENAME                 /* the tape name being edited in the browser */
 };
 
 enum { LF_LEFT, LF_CENTRE, LF_RIGHT, LF_SEARCH };            /* focus */
-enum { LE_NONE, LE_NEWTAPE, LE_DETAILS, LE_LINE };          /* text editing */
+enum { LE_NONE, LE_NEWTAPE, LE_DETAILS, LE_LINE, LE_RENAME };          /* text editing */
 enum { LV_TAPE, LV_ALL, LV_TAG, LV_UNTAGGED, LV_SEARCH };    /* what the list shows */
+enum { DEL_NONE, DEL_NOTE, DEL_TAPE };
 enum { FD_TITLE, FD_TAGS, FD_RECORDED, FD_NOTES, FD_COUNT };
 
 typedef struct {
@@ -83,6 +85,15 @@ typedef struct libscreen {
     int64_t confirm_id;             /* "Redo" clicked once for this note */
     Uint64 confirm_until;
 
+    /* the right-click menus: what they are for, where they opened, the item asked once */
+    int64_t ctx_id;                 /* note or tape */
+    float ctx_x, ctx_y;
+    int ctx_ask;                    /* item index shown as "Click again", -1: none */
+    int64_t rename_id;              /* the tape being renamed (LE_RENAME, in newtape) */
+    int del_kind;                   /* Delete pressed once: DEL_NOTE, DEL_TAPE; 0: no */
+    int64_t del_id;
+    Uint64 del_until;
+
     /* input */
     int focus;
     int edit, field;
@@ -106,7 +117,8 @@ void library_show(app *a, int64_t tape_id, int64_t note_id);
  * notes after it that have no text queued. No model runs. */
 void library_demo_transcribing(app *a, int percent);
 /* Screenshot mode: opens a drop-down of the view by name ("language",
- * "quality", "output"). 1 if there is one. */
+ * "quality", "output") or a right-click menu on the selected note ("note",
+ * "move") or the viewed tape ("tape"). 1 if there is one. */
 int library_open_menu(app *a, const char *name);
 
 #endif

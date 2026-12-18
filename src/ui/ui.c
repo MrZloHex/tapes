@@ -740,11 +740,11 @@ static void k_pointer(ui *u, kmap m, float v, float y0, float y1, float w, uint3
     g_line(u->r, KX(m, 22 + sx * d0), KY(m, 22 + cy_ * d0), KX(m, 22 + sx * d1), KY(m, 22 + cy_ * d1), w * m.s, &p, round);
 }
 
-void ui_knob(ui *u, float x, float y, float value, int steps, int id, int arg)
+void ui_knob_sized(ui *u, float x, float y, float size, float value, int steps, int id, int arg)
 {
     if (value < 0) value = 0;
     if (value > 1) value = 1;
-    kmap m = { x * u->s, y * u->s, u->s };
+    kmap m = { x * u->s, y * u->s, u->s * size / 44 };
     switch (u->t->knob) {
     case KNOB_LIGHT:
         k_circle(u, m, 22, 23, 13.5f, 0xB5B0A6, 0.5f);
@@ -801,38 +801,276 @@ void ui_knob(ui *u, float x, float y, float value, int steps, int id, int arg)
         break;
     }
     if (id) {
-        ui_hitbox *b = ui_hit(u, x, y, 44, 44, id, arg);
+        ui_hitbox *b = ui_hit(u, x, y, size, size, id, arg);
         b->kind = UI_HIT_KNOB;
         b->value = value;
         b->step = steps > 0 ? 1.0f / steps : 0.02f;
     }
 }
 
-static uint32_t meter_col(const ui *u, int i, int n, int lit)
+void ui_knob(ui *u, float x, float y, float value, int steps, int id, int arg)
 {
-    /* the mockup's 48 blocks: red from 44, yellow from 36 */
-    float f = (float)i / n;
-    if (f >= 44.0f / 48) return lit ? UK(u, K_RED) : UK(u, K_MRED_OFF);
-    if (f >= 36.0f / 48) return lit ? UK(u, K_YELLOW) : UK(u, K_MYEL_OFF);
-    return lit ? UK(u, K_GREEN) : UK(u, K_MGRN_OFF);
+    ui_knob_sized(u, x, y, 44, value, steps, id, arg);
 }
 
-void ui_meter_v(ui *u, float x, float y, float w, float h, int n, int lit, int hold, float gap)
+/* The jog wheel: a disc of d x d at x, y with a grip of ridges that turn with
+ * `turns` (one turn = 1), in the colours of the style's knobs. */
+/* A dot or tick at angle a (turns, clockwise from the top), radius r, in the
+ * jog's 44 box. */
+static void j_dot(ui *u, kmap m, float a, float r, float size, uint32_t rgb, float alpha)
 {
-    if (n <= 0) return;
-    float bh = (h - (n - 1) * gap) / n;
-    for (int i = 0; i < n; i++) {
-        float by = y + h - (i + 1) * bh - i * gap;
-        ui_rect(u, x, by, w, bh, meter_col(u, i, n, i < lit || i == hold));
+    float t = a * 2 * PI_F;
+    k_circle(u, m, 22 + sinf(t) * r, 22 - cosf(t) * r, size, rgb, alpha);
+}
+
+static void j_tick(ui *u, kmap m, float a, float r0, float r1, float w, uint32_t rgb)
+{
+    float t = a * 2 * PI_F, sx = sinf(t), cy = -cosf(t);
+    gpaint p = gp_solid(rgb, 1);
+    g_line(u->r, KX(m, 22 + sx * r0), KY(m, 22 + cy * r0), KX(m, 22 + sx * r1), KY(m, 22 + cy * r1), w * m.s, &p, 1);
+}
+
+void ui_jog(ui *u, float x, float y, float d, float turns, int id, int arg)
+{
+    kmap m = { x * u->s, y * u->s, u->s * d / 44 };
+    float t = turns - floorf(turns);
+    switch (u->t->knob) {
+    case KNOB_DECK: {       /* a deck's jog: a rubber grip ring, a brushed metal plate, a finger dimple */
+        k_circle(u, m, 22, 23.5f, 21.5f, 0x000000, 0.55f);
+        k_circle(u, m, 22, 22, 21.5f, 0x141414, 1);
+        for (int i = 0; i < 48; i++) j_tick(u, m, (float)i / 48 + t, 17.6f, 20.6f, 1.1f, 0x34332F);
+        k_ring(u, m, 17.2f, 1, 0x6B6860, 0);
+        static const float off[3] = { 0, 0.55f, 1 };
+        static const uint32_t c[3] = { 0x8A8B8D, 0x4A4B4D, 0x232425 };
+        k_radial(u, m, 16.4f, 0.38f, 0.3f, 0.95f, 3, off, c);
+        k_ring(u, m, 9, 0.8f, 0x2A2A2B, 0);
+        j_dot(u, m, t, 11.5f, 3.6f, 0x0B0B0B, 0.9f);             /* the dimple */
+        j_dot(u, m, t, 11.5f, 2.6f, 0x2E2F31, 1);
+        j_dot(u, m, t, 11.5f, 1.2f, 0xFF6A1F, 1);
+        break;
+    }
+    case KNOB_LIGHT: {      /* printed: a white disc, a fixed scale of ticks, one line that turns */
+        for (int i = 0; i < 36; i++) j_tick(u, m, (float)i / 36, 19.5f, i % 3 ? 20.8f : 21.8f, 1, 0xB5B0A6);
+        k_circle(u, m, 22, 22.8f, 16.5f, 0xB5B0A6, 0.45f);
+        k_circle(u, m, 22, 22, 16.5f, 0xB5B0A6, 1);
+        k_circle(u, m, 22, 22, 15.5f, 0xFFFFFF, 1);
+        k_ring(u, m, 11, 0.8f, 0xDAD6CE, 0);
+        j_tick(u, m, t, 4, 14.5f, 2, 0xC2410C);
+        k_circle(u, m, 22, 22, 2.2f, 0xC2410C, 1);
+        break;
+    }
+    case KNOB_CLASSIC: {    /* an LED ring: the dots near the turn light up */
+        k_circle(u, m, 22, 22, 21.5f, 0x060B14, 1);
+        k_ring(u, m, 21, 1, 0x2A3A52, 0);
+        for (int i = 0; i < 24; i++) {
+            float f = (float)i / 24, dd = fabsf(f - t);
+            if (dd > 0.5f) dd = 1 - dd;
+            float lit = dd < 0.13f ? 1 - dd / 0.13f : 0;
+            j_dot(u, m, f, 17.5f, 1.4f, lit > 0 ? 0x4FD1FF : 0x2A3A52, lit > 0 ? 0.35f + 0.65f * lit : 1);
+        }
+        k_circle(u, m, 22, 22, 12.6f, 0x4FD1FF, 1);
+        k_circle(u, m, 22, 22, 11.4f, 0x0B1424, 1);
+        j_tick(u, m, t, 3, 9.5f, 1.6f, 0xFFD23F);
+        k_circle(u, m, 22, 22, 1.8f, 0xFFD23F, 1);
+        break;
+    }
+    case KNOB_L400: {       /* the recorder's thumbwheel: a knurled edge round a machined face */
+        k_circle(u, m, 22, 23, 21.5f, 0x5A4A2A, 0.35f);
+        k_circle(u, m, 22, 22, 21.5f, 0x8E8572, 1);
+        for (int i = 0; i < 60; i++) j_tick(u, m, (float)i / 60 + t, 18.6f, 21.2f, 0.9f, 0x6E6655);
+        static const float off[3] = { 0, 0.6f, 1 };
+        static const uint32_t c[3] = { 0xFBF7EC, 0xDCD2BC, 0xB7AC92 };
+        k_radial(u, m, 18, 0.4f, 0.3f, 0.95f, 3, off, c);
+        k_ring(u, m, 14, 0.6f, 0xB7AC92, 0);
+        k_ring(u, m, 10, 0.6f, 0xB7AC92, 0);
+        k_ring(u, m, 6, 0.6f, 0xB7AC92, 0);
+        j_dot(u, m, t, 14, 2.2f, 0x24231F, 1);
+        break;
+    }
+    default: {              /* studio: flat and quiet; a short lit arc shows the turn */
+        k_circle(u, m, 22, 22, 21, UK(u, K_EDGE), 1);
+        k_circle(u, m, 22, 22, 20, UK(u, K_KEY), 1);
+        k_ring(u, m, 17, 2.5f, UK(u, K_WELL), 0);
+        for (int i = -3; i <= 3; i++) j_dot(u, m, t + i * 0.012f, 17, 1.35f, UK(u, K_ACCENT), 1 - fabsf((float)i) * 0.25f);
+        k_circle(u, m, 22, 22, 12, UK(u, K_WELL), 1);
+        j_dot(u, m, t, 7.5f, 1.8f, UK(u, K_TEXT), 1);
+        break;
+    }
+    }
+    if (id) ui_hit(u, x, y, d, d, id, arg);
+}
+
+/* ---- level meters ----
+ * One scale of 48 dB (the recorder's REC_METER_MIN..0), drawn in the style's own
+ * way (theme.h: ui_meter_look). Levels are fractions of the scale: peak and
+ * rms are what is heard now (rms < 0: not known), hold is the held peak
+ * (< 0: none). The scale runs from the bottom (vertical) or the left. */
+
+#define METER_PAD 3
+#define METER_LIMIT (44.0f / 48)        /* -4 dB: the limit; red from here */
+#define METER_WARM (36.0f / 48)         /* -12 dB: yellow from here */
+
+typedef struct {
+    ui *u;
+    int vert;
+    float x, y, len, thick;             /* the inside of the well */
+} mgeo;
+
+/* a0..a1 along the scale, c0..c1 across it */
+static void m_rect(const mgeo *g, float a0, float a1, float c0, float c1, uint32_t rgb, float a, float r)
+{
+    if (a1 <= a0 || c1 <= c0) return;
+    if (g->vert) ui_rrect_a(g->u, g->x + c0, g->y + g->len - a1, c1 - c0, a1 - a0, r, rgb, a);
+    else ui_rrect_a(g->u, g->x + a0, g->y + c0, a1 - a0, c1 - c0, r, rgb, a);
+}
+
+static float m_clamp(float f) { return f < 0 ? 0 : f > 1 ? 1 : f; }
+
+/* the lit colour of a place on the scale */
+static uint32_t m_zone(const ui_meter_look *m, float f, uint32_t tint)
+{
+    if (tint) return tint;
+    return f >= METER_LIMIT ? m->hi : f >= METER_WARM ? m->mid : m->lo;
+}
+
+/* a bar up to `end` (along the scale) in the zone colours, across c0..c1 */
+static void m_zbar(const mgeo *g, const ui_meter_look *m, float end, float c0, float c1, uint32_t tint, float lighten)
+{
+    static const float z[4] = { 0, METER_WARM, METER_LIMIT, 1 };
+    for (int k = 0; k < 3; k++) {
+        float a0 = z[k] * g->len, a1 = end < z[k + 1] * g->len ? end : z[k + 1] * g->len;
+        uint32_t c = m_zone(m, z[k], tint);
+        m_rect(g, a0, a1, c0, c1, lighten > 0 ? ui_mix(c, 0xFFFFFF, lighten) : c, 1, 0);
     }
 }
 
-void ui_meter_h(ui *u, float x, float y, float w, float h, int n, int lit, int hold, float gap)
+/* ticks at both edges of the well, every `step` of the scale */
+static void m_ticks(const mgeo *g, int step_n, int long_n, float tlen, uint32_t rgb)
 {
-    if (n <= 0) return;
-    float bwid = (w - (n - 1) * gap) / n;
-    for (int i = 0; i < n; i++)
-        ui_rrect(u, x + i * (bwid + gap), y, bwid, h, 1, meter_col(u, i, n, i < lit || i == hold));
+    for (int k = 1; k < step_n; k++) {
+        float a = g->len * k / step_n - 0.5f;
+        float l = k % long_n == 0 ? tlen + 1 : tlen;
+        m_rect(g, a, a + 1, 0, l, rgb, 0.8f, 0);
+        m_rect(g, a, a + 1, g->thick - l, g->thick, rgb, 0.8f, 0);
+    }
+}
+
+/* the colour of the smooth bar at a place on the scale: green, then yellow, then red */
+static uint32_t m_grad(const ui_meter_look *m, float f, uint32_t tint)
+{
+    if (tint) return tint;
+    if (f <= METER_WARM) return ui_mix(m->lo, m->mid, m_clamp((f - 0.40f) / (METER_WARM - 0.40f)));
+    return ui_mix(m->mid, m->hi, m_clamp((f - METER_WARM) / (METER_LIMIT - METER_WARM)));
+}
+
+static void meter(ui *u, int vert, float x, float y, float w, float h, float peak, float rms, float hold, uint32_t tint)
+{
+    const ui_meter_look *m = &u->t->meter;
+    if (w <= 2 * METER_PAD || h <= 2 * METER_PAD) return;
+    ui_box(u, x, y, w, h, 3, m->ground, m->edge);
+    mgeo g = { u, vert, x + METER_PAD, y + METER_PAD, vert ? h - 2 * METER_PAD : w - 2 * METER_PAD,
+               vert ? w - 2 * METER_PAD : h - 2 * METER_PAD };
+    peak = m_clamp(peak);
+    if (m->kind == METER_LCD) tint = 0;
+    ui_clip(u, x + 1, y + 1, w - 2, h - 2);
+
+    switch (m->kind) {
+    case METER_VFD:
+    case METER_LCD: {
+        /* segments: one per dB, or per 2 dB where the meter is short */
+        int n = g.len / 48 >= 3 ? 48 : 24;
+        float gap = g.len / n >= 5 ? 2 : 1, pitch = (g.len + gap) / n, sw = pitch - gap;
+        int lit = (int)lroundf(peak * n), hs = hold > 0 ? (int)ceilf(m_clamp(hold) * n) - 1 : -1;
+        int vfd = m->kind == METER_VFD;
+        if (vfd && lit > 0) {
+            /* the glow of the lit part, in its own colours */
+            int warm = (int)ceilf(METER_WARM * n);
+            ui_shade lo = { 0, 6, 0.5f, m_zone(m, 0, tint) }, hot = { 0, 6, 0.5f, m_zone(m, METER_WARM, tint) };
+            float e = lit * pitch - gap, e2 = warm * pitch - gap, el = lit < warm ? e : e2;
+            if (vert) ui_shadow(u, g.x, g.y + g.len - el, g.thick, el, 1, &lo);
+            else ui_shadow(u, g.x, g.y, el, g.thick, 1, &lo);
+            if (lit > warm) {
+                if (vert) ui_shadow(u, g.x, g.y + g.len - e, g.thick, e - e2, 1, &hot);
+                else ui_shadow(u, g.x + e2, g.y, e - e2, g.thick, 1, &hot);
+            }
+        }
+        for (int i = 0; i < n; i++) {
+            float a0 = i * pitch, f = (float)i / n;
+            int on = i < lit || i == hs;
+            uint32_t c = on ? m_zone(m, f, tint) : m->off;
+            m_rect(&g, a0, a0 + sw, 0, g.thick, c, 1, vfd ? 1 : 0);
+            /* a brighter core, like the glass of a fluorescent tube */
+            if (vfd && on && g.thick >= 8)
+                m_rect(&g, a0, a0 + sw, g.thick * 0.32f, g.thick * 0.68f, ui_mix(c, 0xFFFFFF, 0.4f), 1, 0);
+        }
+        break;
+    }
+    case METER_SMOOTH: {
+        /* a continuous bar, the colour of each place fixed on the scale; the
+         * track behind it is the same gradient, very dim */
+        enum { N = 48 };
+        float end = peak * g.len;
+        for (int i = 0; i < N; i++) {
+            float f = (i + 0.5f) / N, a0 = (float)i / N * g.len;
+            uint32_t c = m_grad(m, f, tint);
+            m_rect(&g, a0, g.len, 0, g.thick, ui_mix(m->ground, c, 0.14f), 1, 0);
+        }
+        for (int i = 0; i < N && (float)i / N * g.len < end; i++) {
+            float f = (i + 0.5f) / N, a0 = (float)i / N * g.len;
+            m_rect(&g, a0, end, 0, g.thick, m_grad(m, f, tint), 1, 0);
+        }
+        if (hold > 0) {
+            float a = m_clamp(hold) * g.len;
+            m_rect(&g, a - 1.5f, a, 0, g.thick, m->hold, 1, 0);
+        }
+        break;
+    }
+    case METER_STUDIO: {
+        /* the average in a slim bar, inside the wider, lighter bar of the peak */
+        float tk = g.thick >= 8 ? 2 : 0, c0 = tk, c1 = g.thick - tk, mid = g.thick / 2;
+        m_ticks(&g, 8, 2, tk, m->tick);
+        m_zbar(&g, m, peak * g.len, c0, c1, tint, 0.35f);
+        if (rms >= 0) {
+            float sl = (c1 - c0) * 0.4f;
+            if (sl < 2) sl = 2;
+            m_zbar(&g, m, m_clamp(rms) * g.len, mid - sl / 2, mid + sl / 2, tint, 0);
+        }
+        if (hold > 0) {
+            float a = m_clamp(hold) * g.len;
+            m_rect(&g, a - 1.5f, a, c0, c1, m->hold, 1, 0);
+        }
+        break;
+    }
+    default: {
+        /* printed: one ink on paper, fine ticks, red only past the limit */
+        float tk = g.thick >= 8 ? 3 : 0, bt = g.thick * 0.45f;
+        if (bt < 3) bt = 3;
+        float c0 = (g.thick - bt) / 2, c1 = c0 + bt;
+        m_ticks(&g, 16, 4, tk - 1, m->tick);
+        m_zbar(&g, m, peak * g.len, c0, c1, tint, 0);
+        if (hold > 0) {
+            float a = m_clamp(hold) * g.len;
+            m_rect(&g, a - 1.5f, a, tk > 0 ? tk : 0, tk > 0 ? g.thick - tk : g.thick, m->hold, 1, 0);
+        }
+        break;
+    }
+    }
+    ui_unclip(u);
+}
+
+void ui_meter_v(ui *u, float x, float y, float w, float h, float peak, float rms, float hold)
+{
+    meter(u, 1, x, y, w, h, peak, rms, hold, 0);
+}
+
+void ui_meter_h(ui *u, float x, float y, float w, float h, float peak, float rms, float hold)
+{
+    meter(u, 0, x, y, w, h, peak, rms, hold, 0);
+}
+
+void ui_meter_bar_h(ui *u, float x, float y, float w, float h, float frac, uint32_t rgb)
+{
+    meter(u, 0, x, y, w, h, frac, -1, -1, rgb);
 }
 
 uint32_t ui_lcd(ui *u, float x, float y, float w, float h, uint32_t text_rgb)
@@ -956,6 +1194,81 @@ void ui_icon(ui *u, int icon, float cx, float cy, uint32_t rgb)
         g_line(u->r, X - 5 * s, Y + 4.5f * s, X + 5 * s, Y + 4.5f * s, 1.4f * s, &p, 0);
         break;
     }
+    case ICON_CUT: {    /* scissors: two rings, two blades crossing */
+        gpt c[64];
+        int k = g_arc_path(X - 3 * s, Y + 3.5f * s, 1.9f * s, 0, 2 * PI_F, c, 64);
+        g_stroke(u->r, c, k - 1, 1, 1.3f * s, &p, 0);
+        k = g_arc_path(X + 3 * s, Y + 3.5f * s, 1.9f * s, 0, 2 * PI_F, c, 64);
+        g_stroke(u->r, c, k - 1, 1, 1.3f * s, &p, 0);
+        g_line(u->r, X - 1.8f * s, Y + 2 * s, X + 3.5f * s, Y - 6 * s, 1.4f * s, &p, 1);
+        g_line(u->r, X + 1.8f * s, Y + 2 * s, X - 3.5f * s, Y - 6 * s, 1.4f * s, &p, 1);
+        break;
+    }
+    case ICON_JOIN: {   /* two blocks with a bridge */
+        gpt a[4] = { PT(-6, -4), PT(-1.5f, -4), PT(-1.5f, 4), PT(-6, 4) };
+        gpt b[4] = { PT(1.5f, -4), PT(6, -4), PT(6, 4), PT(1.5f, 4) };
+        gpt m[4] = { PT(-2, -1), PT(2, -1), PT(2, 1), PT(-2, 1) };
+        g_fill_path(u->r, a, 4, &p, 1);
+        g_fill_path(u->r, b, 4, &p, 1);
+        g_fill_path(u->r, m, 4, &p, 1);
+        break;
+    }
+    case ICON_UNDO: {   /* a half turn back, the head at the left */
+        gpt c[64];
+        int k = g_arc_path(X + 0.5f * s, Y + 1.5f * s, 4.5f * s, PI_F, 2 * PI_F + 0.5f, c, 64);
+        g_stroke(u->r, c, k, 0, 1.5f * s, &p, 0);
+        gpt h[3] = { PT(-6.5f, 0), PT(-1.5f, 0.5f), PT(-4.5f, 4.5f) };
+        g_fill_path(u->r, h, 3, &p, 1);
+        break;
+    }
+    case ICON_RESPLIT: {    /* a turn all round: do it again */
+        gpt c[64];
+        int k = g_arc_path(X, Y, 4.8f * s, -PI_F / 2 + 0.7f, 1.5f * PI_F, c, 64);
+        g_stroke(u->r, c, k, 0, 1.5f * s, &p, 0);
+        gpt h[3] = { PT(-1.5f, -7.5f), PT(2.5f, -4.8f), PT(-1.5f, -2) };
+        g_fill_path(u->r, h, 3, &p, 1);
+        break;
+    }
+    case ICON_START: case ICON_END: {  /* [> and <] : a bracket and where the note goes */
+        float d = icon == ICON_START ? 1 : -1;
+        gpt b[4] = { PT(d * -2, -6), PT(d * -5.5f, -6), PT(d * -5.5f, 6), PT(d * -2, 6) };
+        g_stroke(u->r, b, 4, 0, 1.5f * s, &p, 0);
+        gpt t[3] = { PT(d * -1, -3.5f), PT(d * 5, 0), PT(d * -1, 3.5f) };
+        g_fill_path(u->r, t, 3, &p, 1);
+        break;
+    }
+    case ICON_NUDGE_L: case ICON_NUDGE_R: {    /* <| and |> : the cut moves */
+        float d = icon == ICON_NUDGE_R ? 1 : -1;
+        g_line(u->r, X - d * 4 * s, Y - 6 * s, X - d * 4 * s, Y + 6 * s, 1.5f * s, &p, 0);
+        gpt t[3] = { PT(d * -1.5f, -4), PT(d * 5, 0), PT(d * -1.5f, 4) };
+        g_fill_path(u->r, t, 3, &p, 1);
+        break;
+    }
+    case ICON_BACK: case ICON_FWD: {   /* << and >> */
+        float d = icon == ICON_FWD ? 1 : -1;
+        gpt a[3] = { PT(d * -6, -4.5f), PT(d * 0, 0), PT(d * -6, 4.5f) };
+        gpt b[3] = { PT(d * 0, -4.5f), PT(d * 6, 0), PT(d * 0, 4.5f) };
+        g_fill_path(u->r, a, 3, &p, 1);
+        g_fill_path(u->r, b, 3, &p, 1);
+        break;
+    }
+    case ICON_LOOP: {   /* a loop with its arrow */
+        gpt o[4 * (GFX_ARC_MAX + 1)];
+        int n = g_rrect_path(X - 6 * s, Y - 4 * s, 12 * s, 8 * s, 3 * s, o);
+        g_stroke(u->r, o, n, 1, 1.5f * s, &p, 0);
+        gpt h[3] = { PT(-1, -7), PT(3, -4), PT(-1, -1) };
+        g_fill_path(u->r, h, 3, &p, 1);
+        break;
+    }
+    case ICON_ZOOM_IN: case ICON_ZOOM_OUT: {   /* a lens with + or - */
+        gpt c[64];
+        int n = g_arc_path(X - 1 * s, Y - 1 * s, 4.6f * s, 0, 2 * PI_F, c, 64);
+        g_stroke(u->r, c, n - 1, 1, 1.4f * s, &p, 0);
+        g_line(u->r, X + 2.4f * s, Y + 2.4f * s, X + 6 * s, Y + 6 * s, 1.8f * s, &p, 1);
+        g_line(u->r, X - 3.4f * s, Y - 1 * s, X + 1.4f * s, Y - 1 * s, 1.3f * s, &p, 0);
+        if (icon == ICON_ZOOM_IN) g_line(u->r, X - 1 * s, Y - 3.4f * s, X - 1 * s, Y + 1.4f * s, 1.3f * s, &p, 0);
+        break;
+    }
     default: break;
     }
 #undef PT
@@ -972,7 +1285,6 @@ void ui_menu_open(ui *u, int id, int arg, float ax, float ay, float aw, float ah
         m->focus = focus;
         m->keys = keys;
     }
-    m->toggle = -1;
     m->open = 1;
     m->id = id;
     m->arg = arg;
@@ -1002,60 +1314,92 @@ void ui_menu_add(ui *u, const char *name, const char *info, int selected)
 
 void ui_menu_close(ui *u) { u->menu.open = 0; }
 
-void ui_menu_panel(ui *u, int room_seg, int room_toggle, float min_w)
+void ui_menu_panel(ui *u, float min_w)
 {
     ui_menu *m = &u->menu;
     m->panel = 1;
-    m->room_seg = room_seg;
-    m->room_toggle = room_toggle;
     m->min_w = min_w;
+}
+
+static ui_menu_row *add_row(ui_menu *m, int kind)
+{
+    if (!m->open || m->nrows == UI_MENU_ROWS) return NULL;
+    ui_menu_row *r = &m->row[m->nrows++];
+    memset(r, 0, sizeof *r);
+    r->kind = kind;
+    for (int i = 0; i < m->nrows - 1; i++)
+        if (m->row[i].kind == kind) r->ord++;     /* gaps count: indexes stay put */
+    return r;
 }
 
 void ui_menu_seg(ui *u, const char *label, const char *unit, const char *const *cells, int n, int sel)
 {
-    ui_menu *m = &u->menu;
+    ui_menu_row *r = add_row(&u->menu, UI_ROW_SEG);
+    if (!r) return;
     if (n > UI_MENU_CELLS) n = UI_MENU_CELLS;
-    snprintf(m->seg_label, sizeof m->seg_label, "%s", label ? label : "");
-    snprintf(m->seg_unit, sizeof m->seg_unit, "%s", unit ? unit : "");
-    for (int i = 0; i < n; i++) snprintf(m->seg_cell[i], sizeof m->seg_cell[i], "%s", cells[i]);
-    m->seg_n = n;
-    m->seg_sel = sel;
+    snprintf(r->label, sizeof r->label, "%s", label ? label : "");
+    snprintf(r->unit, sizeof r->unit, "%s", unit ? unit : "");
+    for (int i = 0; i < n; i++) snprintf(r->cell[i], sizeof r->cell[i], "%s", cells[i]);
+    r->n = n;
+    r->sel = sel;
 }
 
 void ui_menu_toggle(ui *u, const char *label, int on)
 {
-    ui_menu *m = &u->menu;
-    snprintf(m->toggle_label, sizeof m->toggle_label, "%s", label ? label : "");
-    m->toggle = on != 0;
+    ui_menu_row *r = add_row(&u->menu, UI_ROW_TOGGLE);
+    if (!r) return;
+    snprintf(r->label, sizeof r->label, "%s", label ? label : "");
+    r->on = on != 0;
 }
+
+void ui_menu_gap(ui *u, int kind)
+{
+    ui_menu_row *r = add_row(&u->menu, kind);
+    if (r) r->gap = 1;
+}
+
+void ui_menu_rule(ui *u) { add_row(&u->menu, UI_ROW_RULE); }
 
 void ui_menu_reading(ui *u, const char *label, const char *value)
 {
-    ui_menu *m = &u->menu;
-    snprintf(m->read_label, sizeof m->read_label, "%s", label ? label : "");
-    snprintf(m->read_value, sizeof m->read_value, "%s", value ? value : "");
+    ui_menu_row *r = add_row(&u->menu, UI_ROW_READ);
+    if (!r) return;
+    snprintf(r->label, sizeof r->label, "%s", label ? label : "");
+    snprintf(r->unit, sizeof r->unit, "%s", value ? value : "");
 }
 
 int ui_menu_is_open(const ui *u, int id) { return u->menu.open && u->menu.id == id; }
 
 #define MENU_ROW 24
-/* a panel under its list: a hairline, the setting (label row and switch), the switch, the reading */
+/* a panel under its list: a hairline, then its rows: a setting (label row and
+ * switch), a switch, a reading, a hairline */
 #define PANEL_SEP 9
 #define PANEL_SEG (16 + 26 + 8)
 #define PANEL_TOGGLE 26
 #define PANEL_READ 24
 
-static int has_seg(const ui_menu *m) { return m->seg_n > 0; }
-static int has_toggle(const ui_menu *m) { return m->toggle >= 0; }
+static float row_h(const ui_menu_row *r)
+{
+    switch (r->kind) {
+    case UI_ROW_SEG: return PANEL_SEG;
+    case UI_ROW_TOGGLE: return PANEL_TOGGLE;
+    case UI_ROW_READ: return PANEL_READ;
+    default: return PANEL_SEP;
+    }
+}
+
+/* Can the keyboard stop on it? */
+static int row_focus(const ui_menu_row *r)
+{
+    return !r->gap && ((r->kind == UI_ROW_SEG && r->n > 0) || r->kind == UI_ROW_TOGGLE);
+}
 
 /* The height of a panel's part under the list (0: a menu). */
 static float panel_extra(const ui_menu *m)
 {
     if (!m->panel) return 0;
     float h = PANEL_SEP + 2;
-    if (has_seg(m) || m->room_seg) h += PANEL_SEG;
-    if (has_toggle(m) || m->room_toggle) h += PANEL_TOGGLE;
-    if (m->read_label[0] || m->read_value[0]) h += PANEL_READ;
+    for (int i = 0; i < m->nrows; i++) h += row_h(&m->row[i]);
     return h;
 }
 
@@ -1073,14 +1417,22 @@ static void menu_layout(ui *u)
     if (w < m->aw) w = m->aw;
     float extra = panel_extra(m);
     if (m->panel) {
-        const char *cells[UI_MENU_CELLS];
-        for (int i = 0; i < m->seg_n; i++) cells[i] = m->seg_cell[i];
-        float need[4] = { m->min_w,
-                          has_seg(m) ? 20 + ui_seg_w(u, cells, m->seg_n, UI_MENU_SEG_PAD) : 0,
-                          has_toggle(m) ? 20 + 17 + ui_str_w(u, b, m->toggle_label) : 0,
-                          20 + ui_str_w(u, b, m->read_label) + 18 + ui_str_w(u, b, m->read_value) };
-        for (int i = 0; i < 4; i++)
-            if (need[i] > w) w = need[i];
+        if (m->min_w > w) w = m->min_w;
+        for (int i = 0; i < m->nrows; i++) {
+            const ui_menu_row *r = &m->row[i];
+            float need = 0;
+            if (r->gap) continue;
+            if (r->kind == UI_ROW_SEG && r->n > 0) {
+                const char *cells[UI_MENU_CELLS];
+                for (int k = 0; k < r->n; k++) cells[k] = r->cell[k];
+                need = 20 + ui_seg_w(u, cells, r->n, UI_MENU_SEG_PAD);
+            } else if (r->kind == UI_ROW_TOGGLE) {
+                need = 20 + 17 + ui_str_w(u, b, r->label);
+            } else if (r->kind == UI_ROW_READ) {
+                need = 20 + ui_str_w(u, b, r->label) + 18 + ui_str_w(u, b, r->unit);
+            }
+            if (need > w) w = need;
+        }
     }
     /* as many rows as fit on the side it opens to (the other side if that has more room) */
     float below = u->h - 4 - (m->ay + m->ah + 2), above = m->ay - 2 - 4;
@@ -1105,34 +1457,31 @@ static void menu_layout(ui *u)
     m->y = y;
     m->w = w;
     m->h = h;
-    /* a panel's parts, top down from the list's end */
+    /* a panel's rows, top down from the list's end */
     float py = y + 4 + vis * MENU_ROW + 4 + PANEL_SEP;
-    m->seg_w = m->seg_h = m->tog_w = m->tog_h = 0;
     if (!m->panel) return;
-    if (has_seg(m) || m->room_seg) {
-        if (has_seg(m)) {
-            m->seg_x = x + 10;
-            m->seg_y = py + 16;
-            m->seg_w = w - 20;
-            m->seg_h = 26;
+    for (int i = 0; i < m->nrows; i++) {
+        ui_menu_row *r = &m->row[i];
+        r->w = r->h = 0;
+        if (!r->gap && r->kind == UI_ROW_SEG && r->n > 0) {
+            r->x = x + 10;
+            r->y = py + 16;
+            r->w = w - 20;
+            r->h = 26;
             ui_segbox g;
-            seg_inside(u, m->seg_x, m->seg_y, m->seg_w, m->seg_h, &g);
-            for (int i = 0; i < m->seg_n; i++) ui_seg_cell(u, &g, NULL, m->seg_n, i, &m->cell_x[i], &m->cell_w[i]);
+            seg_inside(u, r->x, r->y, r->w, r->h, &g);
+            for (int k = 0; k < r->n; k++) ui_seg_cell(u, &g, NULL, r->n, k, &r->cell_x[k], &r->cell_w[k]);
+        } else if (!r->gap && r->kind == UI_ROW_TOGGLE) {
+            r->x = x + 6;
+            r->y = py;
+            r->w = w - 12;
+            r->h = 22;
         }
-        py += PANEL_SEG;
-    }
-    if (has_toggle(m) || m->room_toggle) {
-        if (has_toggle(m)) {
-            m->tog_x = x + 6;
-            m->tog_y = py;
-            m->tog_w = w - 12;
-            m->tog_h = 22;
-        }
-        py += PANEL_TOGGLE;
+        py += row_h(r);
     }
 }
 
-/* The panel under its list: hairline, setting, switch, reading (laid out by menu_layout). */
+/* The panel under its list: hairline, then its rows (laid out by menu_layout). */
 static void panel_draw(ui *u)
 {
     ui_menu *m = &u->menu;
@@ -1141,43 +1490,44 @@ static void panel_draw(ui *u)
     ui_rect(u, m->x + 1, sep + 4, m->w - 2, 1, UK(u, K_EDGE));
     float py = sep + PANEL_SEP;
     uint32_t ring = UK(u, K_ACCENT);
-    if (!has_seg(m) && m->seg_label[0]) {      /* a setting with nothing to choose: its label and text */
-        ui_label(u, m->x + 10, py + 7, m->seg_label, UK(u, K_DIM));
-        ui_str(u, b, m->x + 10, py + 16 + 13, m->seg_unit, UK(u, K_TEXT));
-    }
-    if (has_seg(m)) {
-        ui_label(u, m->x + 10, py + 7, m->seg_label, UK(u, K_DIM));
-        if (m->seg_unit[0]) ui_str_r(u, ui_label_font(u), m->x + m->w - 10, py + 7, m->seg_unit, UK(u, K_DIM));
-        ui_segbox g;
-        ui_seg_frame(u, m->seg_x, m->seg_y, m->seg_w, m->seg_h, &g);
-        ui_font f = { T_SEMI, (uint8_t)u->t->sg_upper, 11, u->t->sg_ls };
-        for (int i = 0; i < m->seg_n; i++) {
-            float cx = m->cell_x[i], cw = m->cell_w[i];
-            int on = i == m->seg_sel;
-            int hov = u->mouse_in && u->mx >= cx && u->mx < cx + cw && u->my >= g.y && u->my < g.y + g.h;
-            uint32_t face = on ? UK(u, K_ACCENT) : UK(u, K_KEY), tc = on ? UK(u, K_ONACCENT) : UK(u, K_KEYTEXT);
-            if (!on && hov) face = ui_bright(face, 1.1f);
-            ui_seg_face(u, &g, cx, cw, face);
-            ui_clip(u, cx, g.y, cw, g.h);
-            ui_str_c(u, f, cx + cw / 2, g.y + g.h / 2, m->seg_cell[i], tc);
-            ui_unclip(u);
+    for (int i = 0; i < m->nrows; i++) {
+        const ui_menu_row *r = &m->row[i];
+        int focus = m->keys && m->focus == i + 1;
+        if (!r->gap && r->kind == UI_ROW_RULE) {
+            ui_rect(u, m->x + 1, py + 4, m->w - 2, 1, UK(u, K_EDGE));
+        } else if (!r->gap && r->kind == UI_ROW_SEG && r->n == 0 && r->label[0]) {
+            /* a setting with nothing to choose: its label and text */
+            ui_label(u, m->x + 10, py + 7, r->label, UK(u, K_DIM));
+            ui_str(u, b, m->x + 10, py + 16 + 13, r->unit, UK(u, K_TEXT));
+        } else if (!r->gap && r->kind == UI_ROW_SEG && r->n > 0) {
+            ui_label(u, m->x + 10, py + 7, r->label, UK(u, K_DIM));
+            if (r->unit[0]) ui_str_r(u, ui_label_font(u), m->x + m->w - 10, py + 7, r->unit, UK(u, K_DIM));
+            ui_segbox g;
+            ui_seg_frame(u, r->x, r->y, r->w, r->h, &g);
+            ui_font f = { T_SEMI, (uint8_t)u->t->sg_upper, 11, u->t->sg_ls };
+            for (int k = 0; k < r->n; k++) {
+                float cx = r->cell_x[k], cw = r->cell_w[k];
+                int on = k == r->sel;
+                int hov = u->mouse_in && u->mx >= cx && u->mx < cx + cw && u->my >= g.y && u->my < g.y + g.h;
+                uint32_t face = on ? UK(u, K_ACCENT) : UK(u, K_KEY), tc = on ? UK(u, K_ONACCENT) : UK(u, K_KEYTEXT);
+                if (!on && hov) face = ui_bright(face, 1.1f);
+                ui_seg_face(u, &g, cx, cw, face);
+                ui_clip(u, cx, g.y, cw, g.h);
+                ui_str_c(u, f, cx + cw / 2, g.y + g.h / 2, r->cell[k], tc);
+                ui_unclip(u);
+            }
+            if (focus) ui_frame(u, r->x - 3, r->y - 3, r->w + 6, r->h + 6, u->t->r_sg + 3, ring);
+        } else if (!r->gap && r->kind == UI_ROW_TOGGLE) {
+            int hov = u->mouse_in && u->mx >= r->x && u->mx < r->x + r->w && u->my >= r->y && u->my < r->y + r->h;
+            if (hov) ui_rect(u, m->x + 1, r->y, m->w - 2, r->h, UK(u, K_KEY));
+            ui_toggle(u, m->x + 10, r->y + r->h / 2, r->label, NULL, r->on, 0, 0, 0);
+            if (focus) ui_frame(u, r->x, r->y, r->w, r->h, u->t->r_field, ring);
+        } else if (!r->gap && r->kind == UI_ROW_READ) {
+            float cy = py + PANEL_READ / 2 - 2;
+            ui_str(u, b, m->x + 10, cy, r->label, UK(u, K_DIM));
+            ui_str_r(u, b, m->x + m->w - 10, cy, r->unit, UK(u, K_TEXT));
         }
-        if (m->keys && m->focus == 1)
-            ui_frame(u, m->seg_x - 3, m->seg_y - 3, m->seg_w + 6, m->seg_h + 6, u->t->r_sg + 3, ring);
-    }
-    if (has_seg(m) || m->seg_label[0]) py += PANEL_SEG;
-    if (has_toggle(m)) {
-        int hov = u->mouse_in && u->mx >= m->tog_x && u->mx < m->tog_x + m->tog_w && u->my >= m->tog_y &&
-                  u->my < m->tog_y + m->tog_h;
-        if (hov) ui_rect(u, m->x + 1, m->tog_y, m->w - 2, m->tog_h, UK(u, K_KEY));
-        ui_toggle(u, m->x + 10, m->tog_y + m->tog_h / 2, m->toggle_label, NULL, m->toggle, 0, 0, 0);
-        if (m->keys && m->focus == 2) ui_frame(u, m->tog_x, m->tog_y, m->tog_w, m->tog_h, u->t->r_field, ring);
-    }
-    if (has_toggle(m)) py += PANEL_TOGGLE;
-    if (m->read_label[0] || m->read_value[0]) {     /* under what there is; the room kept stays below */
-        float cy = py + PANEL_READ / 2 - 2;
-        ui_str(u, b, m->x + 10, cy, m->read_label, UK(u, K_DIM));
-        ui_str_r(u, b, m->x + m->w - 10, cy, m->read_value, UK(u, K_TEXT));
+        py += row_h(r);
     }
 }
 
@@ -1225,12 +1575,14 @@ static int chosen(ui_menu *m, int *id, int *arg, int *index, int i)
     return 2;
 }
 
-/* The keyboard's next part of a panel (d = +1 / -1), skipping absent ones. */
+/* The keyboard's next part of a panel (d = +1 / -1): 0 the list, i + 1 row i;
+ * absent ones are skipped. */
 static int panel_next(const ui_menu *m, int from, int d)
 {
-    for (int k = 1; k <= 3; k++) {
-        int p = ((from + d * k) % 3 + 3) % 3;
-        if ((p == 0 && m->n > 0) || (p == 1 && has_seg(m)) || (p == 2 && has_toggle(m))) return p;
+    int np = m->nrows + 1;
+    for (int k = 1; k <= np; k++) {
+        int p = ((from + d * k) % np + np) % np;
+        if ((p == 0 && m->n > 0) || (p > 0 && row_focus(&m->row[p - 1]))) return p;
     }
     return from;
 }
@@ -1249,15 +1601,19 @@ static int panel_mouse(ui_menu *m, float x, float y, int *id, int *arg, int *ind
         m->hover = i;
         return chosen(m, id, arg, index, i);
     }
-    if (has_seg(m) && y >= m->seg_y && y < m->seg_y + m->seg_h)
-        for (int i = 0; i < m->seg_n; i++)
-            if (x >= m->cell_x[i] && x < m->cell_x[i] + m->cell_w[i]) {
-                m->focus = 1;
-                return chosen(m, id, arg, index, UI_MENU_SEG + i);
-            }
-    if (has_toggle(m) && x >= m->tog_x && x < m->tog_x + m->tog_w && y >= m->tog_y && y < m->tog_y + m->tog_h) {
-        m->focus = 2;
-        return chosen(m, id, arg, index, UI_MENU_TOGGLE + !m->toggle);
+    for (int i = 0; i < m->nrows; i++) {
+        const ui_menu_row *r = &m->row[i];
+        if (!row_focus(r)) continue;
+        if (r->kind == UI_ROW_SEG && y >= r->y && y < r->y + r->h) {
+            for (int k = 0; k < r->n; k++)
+                if (x >= r->cell_x[k] && x < r->cell_x[k] + r->cell_w[k]) {
+                    m->focus = i + 1;
+                    return chosen(m, id, arg, index, UI_MENU_SEG + r->ord * UI_MENU_CELLS + k);
+                }
+        } else if (r->kind == UI_ROW_TOGGLE && x >= r->x && x < r->x + r->w && y >= r->y && y < r->y + r->h) {
+            m->focus = i + 1;
+            return chosen(m, id, arg, index, UI_MENU_TOGGLE + r->ord * 2 + !r->on);
+        }
     }
     return 1;
 }
@@ -1265,9 +1621,9 @@ static int panel_mouse(ui_menu *m, float x, float y, int *id, int *arg, int *ind
 static int panel_key(ui_menu *m, const SDL_KeyboardEvent *k, int *id, int *arg, int *index)
 {
     m->keys = 1;
-    if (m->focus == 1 && !has_seg(m)) m->focus = 0;
-    if (m->focus == 2 && !has_toggle(m)) m->focus = 0;
+    if (m->focus > m->nrows || (m->focus > 0 && !row_focus(&m->row[m->focus - 1]))) m->focus = 0;
     int f = m->focus;
+    const ui_menu_row *r = f > 0 ? &m->row[f - 1] : NULL;
     switch (k->key) {
     case SDLK_ESCAPE: m->open = 0; return 1;
     case SDLK_TAB: m->focus = panel_next(m, f, (k->mod & SDL_KMOD_SHIFT) ? -1 : 1); return 1;
@@ -1288,15 +1644,16 @@ static int panel_key(ui_menu *m, const SDL_KeyboardEvent *k, int *id, int *arg, 
     }
     case SDLK_LEFT:
     case SDLK_RIGHT: {
-        int i = m->seg_sel + (k->key == SDLK_RIGHT ? 1 : -1);
-        if (f != 1 || i < 0 || i >= m->seg_n) return 1;
-        return chosen(m, id, arg, index, UI_MENU_SEG + i);
+        if (!r || r->kind != UI_ROW_SEG) return 1;
+        int i = r->sel + (k->key == SDLK_RIGHT ? 1 : -1);
+        if (i < 0 || i >= r->n) return 1;
+        return chosen(m, id, arg, index, UI_MENU_SEG + r->ord * UI_MENU_CELLS + i);
     }
     case SDLK_RETURN:
     case SDLK_KP_ENTER:
     case SDLK_SPACE:
         if (f == 0 && m->hover >= 0 && m->hover < m->n) return chosen(m, id, arg, index, m->hover);
-        if (f == 2) return chosen(m, id, arg, index, UI_MENU_TOGGLE + !m->toggle);
+        if (r && r->kind == UI_ROW_TOGGLE) return chosen(m, id, arg, index, UI_MENU_TOGGLE + r->ord * 2 + !r->on);
         return 1;
     default: return 1;
     }

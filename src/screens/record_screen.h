@@ -42,6 +42,9 @@ void record_discard(app *a);
 void record_import(app *a, const char *path);
 /* The file dialog for record_import. */
 void record_choose_import(app *a);
+/* While a file is being imported: 1, how far (0..1, or -1 when its length is
+ * not known) and the file's name; else 0. */
+int record_import_progress(app *a, float *frac, const char **name);
 /* Feeds `seconds` of synthetic speech through recorder_feed (screenshot mode). */
 void record_feed_demo(app *a, double seconds);
 /* Feeds a WAV file (any rate) through recorder_feed as if it came from the

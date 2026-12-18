@@ -125,6 +125,20 @@ static int64_t raw_int(const char *sql)
     return v;
 }
 
+/* The same on the library the main test works on (ROOT). */
+static int64_t db_int(const char *sql)
+{
+    sqlite3 *db = NULL;
+    sqlite3_stmt *st = NULL;
+    int64_t v = -1;
+    if (sqlite3_open(ROOT "/tapes.db", &db) == SQLITE_OK && sqlite3_prepare_v2(db, sql, -1, &st, NULL) == SQLITE_OK &&
+        sqlite3_step(st) == SQLITE_ROW)
+        v = sqlite3_column_int64(st, 0);
+    sqlite3_finalize(st);
+    sqlite3_close(db);
+    return v;
+}
+
 static int raw_version(void) { return (int)raw_int("SELECT max(version) FROM schema_version"); }
 
 /* The database file's change counter (header bytes 24-27), -1 if unreadable. */
@@ -198,8 +212,14 @@ static void test_migration(void)
     lib *l = NULL;
     CHECK(lib_open(ROOT_V1, &l) == TC_OK);
     if (!l) return;
-    CHECK(raw_version() == 3);                                  /* through 2, in one go */
-    CHECK(raw_int("SELECT count(*) FROM schema_version") == 3);
+    CHECK(raw_version() == 4);                                  /* through 2 and 3, in one go */
+    CHECK(raw_int("SELECT count(*) FROM schema_version") == 4);
+    /* the side that was there has the new cleaning knobs: steps off, values at their defaults */
+    CHECK(raw_int("SELECT count(*) FROM side WHERE clean_level_db=-20 AND clean_hum_strength=100 AND clean_lowcut_on=0"
+                  " AND clean_lowcut_hz=80 AND clean_highcut_on=0 AND clean_highcut_hz=7000 AND clean_clarity_on=0"
+                  " AND clean_clarity_db=3 AND clean_click_on=0 AND clean_click_strength=50 AND clean_gate_on=0"
+                  " AND clean_gate_db=12") == raw_int("SELECT count(*) FROM side"));
+    CHECK(raw_int("SELECT count(*) FROM side") > 0);
     CHECK(lib_tape_set_cassette(l, 1, "MC-30") == TC_OK && lib_tape_set_cassette(l, 1, "MC-60") == TC_OK);
     lib_note n;
     CHECK(lib_note_get(l, 1, &n) == TC_OK && n.has_transcript && !strcmp(n.title, "Letter") &&
@@ -228,7 +248,7 @@ static void test_migration(void)
     /* opening again does not migrate twice */
     CHECK(lib_open(ROOT_V1, &l) == TC_OK);
     if (!l) return;
-    CHECK(raw_version() == 3 && raw_int("SELECT count(*) FROM schema_version") == 3);
+    CHECK(raw_version() == 4 && raw_int("SELECT count(*) FROM schema_version") == 4);
     CHECK(lib_note_get(l, 2, &n) == TC_OK && n.has_transcript && !strcmp(n.transcript_model, "ggml-small-q5_1.bin") &&
           !strcmp(n.transcript_lang, "ru") && n.transcript_at > 0);
     lib_note_clear(&n);
@@ -237,10 +257,10 @@ static void test_migration(void)
     lib_close(l);
 
     /* a library from a newer program is refused, not damaged */
-    CHECK(raw_sql("INSERT INTO schema_version VALUES(4);"));
+    CHECK(raw_sql("INSERT INTO schema_version VALUES(5);"));
     l = NULL;
     CHECK(lib_open(ROOT_V1, &l) == TC_E_DB && l == NULL);
-    CHECK(raw_version() == 4);
+    CHECK(raw_version() == 5);
     cleanup_v1();
 }
 
@@ -265,7 +285,7 @@ static void test_migration_v2(void)
     lib *l = NULL;
     CHECK(lib_open(ROOT_V1, &l) == TC_OK);
     if (!l) { free(before); return; }
-    CHECK(raw_version() == 3);
+    CHECK(raw_version() == 4);
     CHECK(raw_int("SELECT count(*) FROM pragma_foreign_key_check") == 0);
     CHECK(raw_int("SELECT count(*) FROM sqlite_master WHERE name='tape_v3'") == 0);
     /* the same rows with the same ids: the snapshots differ only in tape's
@@ -273,8 +293,8 @@ static void test_migration_v2(void)
     char *after = raw_snapshot();
     CHECK(before && after && strstr(before, "'MC-60','MC-90'") && strstr(after, "'MC-30','MC-60','MC-90'"));
     {
-        const char *db = before ? strstr(before, "\n1,2\n") : NULL, *da = after ? strstr(after, "\n1,2,3\n") : NULL;
-        CHECK(db && da && !strcmp(db + 5, da + 7));
+        const char *db = before ? strstr(before, "\n1,2\n") : NULL, *da = after ? strstr(after, "\n1,2,3,4\n") : NULL;
+        CHECK(db && da && !strcmp(db + 5, da + 9));
         CHECK(after && strstr(after, "\n3:Kitchen:MC-60:1700000000,7:Holiday:MC-90:1700000100\n"));
     }
     CHECK(raw_int("SELECT count(*) FROM tape") == 2 && raw_int("SELECT count(*) FROM side") == 3 &&
@@ -336,7 +356,7 @@ static void test_migration_v2(void)
     after = raw_snapshot();
     CHECK(before && after && !strcmp(before, after));
     CHECK(counter >= 0 && file_counter() == counter);
-    CHECK(raw_version() == 3 && raw_int("SELECT count(*) FROM schema_version") == 3);
+    CHECK(raw_version() == 4 && raw_int("SELECT count(*) FROM schema_version") == 4);
     free(before);
     free(after);
 
@@ -392,6 +412,10 @@ int main(void)
     lib_side_new sa = { t1, 'A', 2.4, 48000, 480000, "audio/t1_A.wav", 1700000000, { 0 } };
     clean_settings_default(&sa.clean);
     sa.clean.hiss_on = 1; sa.clean.hiss_strength = 55;
+    sa.clean.click_on = 1; sa.clean.click_strength = 35; sa.clean.clarity_on = 1; sa.clean.clarity_db = 4.5;
+    sa.clean.level_on = 1; sa.clean.level_db = -26; sa.clean.hum_strength = 70; sa.clean.lowcut_on = 1;
+    sa.clean.lowcut_hz = 120; sa.clean.highcut_on = 1; sa.clean.highcut_hz = 6500; sa.clean.gate_on = 1;
+    sa.clean.gate_db = 17.5;
     lib_note_new na[3] = {
         { "Grandmother's recipe", 1000, 100000, "audio/n1.wav", "spring 1996 (approx.)", "apple pie" },
         { "Birthday song", 120000, 200000, NULL, NULL, NULL },
@@ -405,6 +429,15 @@ int main(void)
     int64_t side_b, id_b;
     CHECK(lib_side_add(l, &sb, nb, 1, &side_b, &id_b) == TC_OK);
     CHECK(side_a != side_b && ids[0] != ids[1]);
+    {   /* the cleaning knobs of the side are stored */
+        char q[400];
+        snprintf(q, sizeof q,
+                 "SELECT count(*) FROM side WHERE id=%lld AND clean_click_on=1 AND clean_click_strength=35 AND"
+                 " clean_clarity_on=1 AND clean_clarity_db=4.5 AND clean_level_db=-26 AND clean_hum_strength=70 AND"
+                 " clean_lowcut_on=1 AND clean_lowcut_hz=120 AND clean_highcut_on=1 AND clean_highcut_hz=6500 AND"
+                 " clean_gate_on=1 AND clean_gate_db=17.5", (long long)side_a);
+        CHECK(db_int(q) == 1);
+    }
 
     /* a failing save leaves nothing behind (frames < 0 is rejected, bad side letter too) */
     lib_side_new bad = sa;
@@ -601,6 +634,99 @@ int main(void)
     CHECK(lib_tapes_list(l, &tapes, &nt) == TC_OK && nt == 1);
     lib_tapes_free(tapes, nt);
     CHECK(lib_tape_delete(l, t1, NULL) == TC_E_NOTFOUND);
+
+    /* move a note to another tape: no file is touched, the other tape gets a side that names the
+     * same original; what a note still plays from is never handed back for removal */
+    {
+        int64_t ta, tb, tc, sa, ms[3], solo_side, solo_note;
+        CHECK(lib_tape_create(l, "From", "MC-60", &ta) == TC_OK && lib_tape_create(l, "To", "MC-60", &tb) == TC_OK &&
+              lib_tape_create(l, "Solo", "MC-60", &tc) == TC_OK);
+        lib_side_new side = { ta, 'A', 2.4, 48000, 480000, "audio/mv_A.wav", 1700000000, { 0 } };
+        clean_settings_default(&side.clean);
+        side.clean.lowcut_on = 1; side.clean.lowcut_hz = 120; side.clean.gate_on = 1; side.clean.gate_db = 17.5;
+        lib_note_new mn[3] = {
+            { "One", 0, 1000, "audio/mv1.wav", "1996", "first" },
+            { "Two", 2000, 3000, NULL, NULL, NULL },
+            { "Three", 4000, 5000, NULL, NULL, NULL },
+        };
+        CHECK(lib_side_add(l, &side, mn, 3, &sa, ms) == TC_OK);
+        CHECK(lib_note_set_tags(l, ms[0], "mover") == TC_OK);
+        lib_segment seg = { 0, 900, "moving words" };
+        CHECK(lib_transcript_replace(l, ms[0], &seg, 1) == TC_OK);
+        char q[160];
+
+        CHECK(lib_note_move(l, ms[0], tb) == TC_OK);
+        snprintf(q, sizeof q, "SELECT count(*) FROM side WHERE tape_id=%lld AND clean_lowcut_on=1 AND clean_lowcut_hz=120"
+                              " AND clean_gate_on=1 AND clean_gate_db=17.5 AND clean_level_db=-20", (long long)tb);
+        CHECK(db_int(q) == 1);                                           /* the copied side keeps the knobs */
+        lib_note n;
+        CHECK(lib_note_get(l, ms[0], &n) == TC_OK && n.tape_id == tb && n.side == 'A' && n.idx == 1 &&
+              n.start_frame == 0 && n.end_frame == 1000 && !strcmp(n.title, "One") && !strcmp(n.recorded_text, "1996") &&
+              !strcmp(n.original_path, "audio/mv_A.wav") && n.cleaned_path && !strcmp(n.cleaned_path, "audio/mv1.wav") &&
+              n.has_transcript && n.speed_cms == 2.4 && n.sample_rate == 48000);
+        lib_note_clear(&n);
+        int64_t at = 0;
+        CHECK(search_count(l, "mover", &at) == 1 && at == ms[0] && search_count(l, "moving", NULL) == 1 &&
+              search_count(l, "first", NULL) == 1);
+        lib_note *list;
+        size_t nl;
+        CHECK(lib_notes_of_tape(l, ta, &list, &nl) == TC_OK && nl == 2 && list[0].id == ms[1] && list[1].id == ms[2]);
+        lib_notes_free(list, nl);
+
+        /* the next note of that side joins the side made for the first */
+        CHECK(lib_note_move(l, ms[1], tb) == TC_OK);
+        snprintf(q, sizeof q, "SELECT count(*) FROM side WHERE tape_id=%lld", (long long)tb);
+        CHECK(db_int(q) == 1);
+        CHECK(lib_notes_of_tape(l, tb, &list, &nl) == TC_OK && nl == 2 && list[0].id == ms[0] && list[1].id == ms[1] &&
+              list[0].side_id == list[1].side_id && list[1].idx == 2);
+        lib_notes_free(list, nl);
+        CHECK(lib_note_move(l, ms[1], tb) == TC_OK);                     /* already there */
+        CHECK(db_int(q) == 1);
+
+        /* nothing changes when it cannot be done */
+        CHECK(lib_note_move(l, 99999, tb) == TC_E_NOTFOUND && lib_note_move(l, ms[2], 99999) == TC_E_NOTFOUND);
+        CHECK(lib_note_get(l, ms[2], &n) == TC_OK && n.tape_id == ta);
+        lib_note_clear(&n);
+
+        /* deleting the tape it came from leaves the file the moved notes play from */
+        CHECK(lib_tape_delete(l, ta, &paths) == TC_OK && paths.n == 0);
+        lib_paths_free(&paths);
+        CHECK(lib_note_get(l, ms[0], &n) == TC_OK && !strcmp(n.original_path, "audio/mv_A.wav"));
+        lib_note_clear(&n);
+        CHECK(lib_note_get(l, ms[2], &n) == TC_E_NOTFOUND);
+
+        /* a note that is not the last of its side hands back only its cleaned copy ... */
+        CHECK(lib_note_delete(l, ms[0], &paths) == TC_OK && paths.n == 1 && contains(&paths, "audio/mv1.wav"));
+        lib_paths_free(&paths);
+        /* ... the last one also its side's original and the copy beside it */
+        {
+            FILE *f = fopen(ROOT "/audio/mv_A.mp3", "wb");
+            CHECK(f != NULL);
+            if (f) fclose(f);
+        }
+        CHECK(lib_note_delete(l, ms[1], &paths) == TC_OK && paths.n == 2 && contains(&paths, "audio/mv_A.wav") &&
+              contains(&paths, "audio/mv_A.mp3"));
+        lib_paths_free(&paths);
+        remove(ROOT "/audio/mv_A.mp3");
+        snprintf(q, sizeof q, "SELECT count(*) FROM side WHERE tape_id=%lld", (long long)tb);
+        CHECK(db_int(q) == 0);
+
+        /* moving the only note of a side takes the side along: none is left behind */
+        lib_side_new one = { tc, 'B', 1.2, 44100, 100000, "audio/solo_B.wav", 1700000000, { 0 } };
+        clean_settings_default(&one.clean);
+        lib_note_new sn = { "Solo", 0, 50000, NULL, NULL, NULL };
+        CHECK(lib_side_add(l, &one, &sn, 1, &solo_side, &solo_note) == TC_OK);
+        CHECK(lib_note_move(l, solo_note, tb) == TC_OK);
+        snprintf(q, sizeof q, "SELECT count(*) FROM side WHERE tape_id=%lld", (long long)tc);
+        CHECK(db_int(q) == 0);
+        CHECK(lib_note_get(l, solo_note, &n) == TC_OK && n.tape_id == tb && n.side == 'B' && n.speed_cms == 1.2 &&
+              n.sample_rate == 44100 && !strcmp(n.original_path, "audio/solo_B.wav"));
+        lib_note_clear(&n);
+        CHECK(lib_tape_delete(l, tc, &paths) == TC_OK && paths.n == 0);     /* nothing of it is left to remove */
+        lib_paths_free(&paths);
+        CHECK(lib_tape_delete(l, tb, &paths) == TC_OK && paths.n == 1 && contains(&paths, "audio/solo_B.wav"));
+        lib_paths_free(&paths);
+    }
 
     /* cassette length of a tape */
     CHECK(lib_tape_set_cassette(l, t2, "MC-60") == TC_OK);

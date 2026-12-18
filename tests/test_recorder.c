@@ -81,6 +81,7 @@ static void test_meter(recorder *r)
     feed(r, x, REC_BLOCK * (REC_HOLD_BLOCKS - 2));
     recorder_status(r, &st);
     CHECK_NEAR(st.level_db, -20, 0.01);
+    CHECK_NEAR(st.rms_db, -40, 0.01);           /* one sample in a hundred at 0.1 */
     CHECK_NEAR(st.hold_db, -6.02, 0.01);
     feed(r, x, REC_BLOCK * 3);
     recorder_status(r, &st);

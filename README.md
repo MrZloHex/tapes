@@ -45,26 +45,27 @@ Play a tape at the speed it was recorded at. If voices sound like chipmunks
 or like slow giants, the switch was in the other position: record the side
 again with the switch changed, or fix it afterwards in Review, **Clean**
 panel, "Tape was played at": **Half** for chipmunks, **Double** for slow
-giants (and the fine − / + for a recorder that runs a little fast or slow).
+giants (and the **Fine speed** knob for a recorder that runs a little fast or slow).
 In Record, also set the **cassette** length printed on it: 30, 60 or 90 min
 (both sides at 2.4 cm/s). With the speed it sets the counter and the time
-left on the side.
+left on the side, and how much tape the little cassette shows on its reels.
 
 ### The window
 
 Three views, chosen at the top left: **Library**, **Record** and **Review**
 ("Review · 1" when a recorded side is waiting). The toolbar has the only
 transport keys (previous, play or pause, stop, next, record); they act on the
-view you are in. The tall meter on the right shows the sound coming in and
-going out; the bar at the bottom shows the input, the output, the recording
+view you are in. In Library and Review the tall meter on the right shows the sound
+going out (or coming in, while a side records). Record has no strip, because
+its own **Input level** panel shows the same thing. The bar at the bottom shows the input, the output, the recording
 format, the free disk space and the version. **?** shows the help and keys of
 the view; hovering over a control says what it does.
 
 | View | What it is for | Main keys |
 | --- | --- | --- |
-| **Library** | Your tapes and notes: browse tapes and tags, search, play, edit titles, tags and text, speech to text, export. | ↑↓ choose, enter play, space pause, / search, e edit, t speech to text, o original or cleaned, c copy the text, x export |
+| **Library** | Your tapes and notes: browse tapes and tags, search, play, edit titles, tags and text, speech to text, export, move notes to another tape, delete. Right-click a note or a tape for its menu. | ↑↓ choose, enter play, space pause, / search, e edit, t speech to text, o original or cleaned, c copy the text, x export, del delete (twice) |
 | **Record** | Choose the tape, the side and the input, check the level, record a side. Live text shows a draft of what is said while it records. | r record, space pause, s stop and review, m play through the speakers |
-| **Review** | The side you just recorded: split it into notes, clean it (hiss, hum, volume, speed), cut, join, name, keep or drop notes, then save them to the library. | enter play, `\` cut at the line, j join, u undo my cuts, x keep or drop, e name, o original or cleaned, w save |
+| **Review** | The side you just recorded: split it into notes, clean it (hiss, hum, volume, speed), cut, join, name, keep or drop notes, set the volume you hear, then save them to the library with the format and speech to text you choose in **Save options**. | enter play, `\` cut at the line, j join, u undo my cuts, `[` `]` start and end here, `,` `.` 5 s back and on, `+` `−` zoom, l loop, x keep or drop, e name, o original or cleaned, w save |
 
 Everywhere: **1**–**3** switch views, **?** or **F1** help, **Ctrl ,**
 Preferences, **Ctrl +** / **Ctrl −** / **Ctrl 0** the interface size, and
@@ -73,14 +74,62 @@ Preferences, **Ctrl +** / **Ctrl −** / **Ctrl 0** the interface size, and
 Most settings sit beside the control they are for and are kept at once: the
 options and Live text in Record, **Language** and **Quality** for speech to
 text, **Record from**, **Channel** and **Play through** for the sound devices,
-**Format** in Review for what a saved side is kept as.
+**Save options** in Review for what a saved side is kept as and whether it is turned into text.
 In Review, **Keep as starting values** makes the Split and Clean values the
 ones every new side starts with (the button then reads "Starting values ✓").
+The **Volume** knob (in Review beside Original / Cleaned, and in the
+Library's player) is one volume for all playback.
 Knobs turn by dragging sideways or upwards or with the mouse wheel; a double
 click puts a knob back to its starting value.
+**The keys over the side in Review** are small picture keys in one row; hover
+over one to see its name and key. From the left, the first group changes the
+notes: **Cut at the line** (scissors, `\`), **Join** (`j`), **Undo my cuts**
+(`u`) and **Split again** (the round arrow), which does the split once more
+with the Split knobs and forgets the cuts you made, so it asks you to click it a
+second time. The second group: **Start here** and **End here** (`[` and `]`)
+make the chosen note start or end at the blue line; **Cut earlier** and **Cut
+later** (`<` and `>`, that is shift with `,` and `.`) move the cut next to the
+blue line by half a second. The two parts always stay at least half a second
+long, and **Undo my cuts** takes these edits back too. Then the things to
+listen with: **5 s back** and **5 s on** (`,` and `.`) move the blue line, and
+the sound with it if it is playing; **Loop note** (`l`) plays the chosen note
+again and again; **Zoom out** and **Zoom in** (`−` and `+`) look closer at the
+sound (turn the mouse wheel over it to move along). At the right, the **jog
+wheel** moves the line along the side when you drag it sideways or turn the
+mouse wheel over it, and the **Speed** knob plays faster or slower, from 0.5 to
+2 times (double-click: 1 times); the pitch moves with it, like on a real deck,
+and nothing you save changes. **Keep all** and **Drop all** sit in the strip of
+the Notes panel and switch every note.
+
+In the Split panel, **Quiet below** says how far under the speech a pause is.
+Tape hiss is often only about 20 dB under the speech, so Tapes also measures the
+hiss of the side (shown at the bottom of the panel). When the hiss is that
+close, the knob works between the hiss and the speech instead: turn it up to
+cut at louder pauses, down to cut only at the quietest ones. **Pause length**
+and **Shortest** (the shortest note that is kept) are knobs too. Under them, **Levels
+of this side** shows where the hiss and the speech of the side sit and, between
+them, where a pause starts: everything left of that line counts as a pause.
+
+The **Clean** panel has eight tools, all alike: a knob with a small light at
+its top right corner (click the light or the name to switch the tool on or
+off), and the value and the name under it. **Noise**, the top row: **Hiss**
+(how much hiss goes), **Hum** (how fully the mains hum goes), **Clicks** (mends
+clicks and pops) and **Gate** (turns the quiet between the words down).
+**Tone**, the row under it: **Low cut** (takes away rumble under the pitch you
+set), **High cut** (hiss above it), **Clarity** (lifts what makes words clear)
+and **Volume** (evens out the volume, to the loudness you set). Clicks, gate,
+low cut, high cut and clarity start off; turning a knob switches its tool on,
+and a knob keeps its value while its tool is off. The row under the knobs holds
+how fast the tape was played (Half, Right, Double, and a small knob for fine
+speed) and, at the right, the mains where it was recorded (50 or 60 Hz, for the
+hum).
+Every change makes the cleaned note again, so you can hear it with **Cleaned**.
 
 **Preferences** (the gear, or Ctrl ,): five styles (Dark studio, Light desk,
-Tape deck, Classic editor and Pearlcorder L400; Tape deck is the default),
+Tape deck, Classic editor and Pearlcorder L400; Tape deck is the default;
+each draws the level meters its own way: glowing tube segments, printed ink,
+a smooth bar, a slim average bar inside the peak bar, or LCD segments; the
+scale is the same in all of them),
 three interface sizes, the **library folder** (**Change folder**), the
 **recording quality** of new recordings (24 bit, or 16 bit for files a third
 smaller), which **speech to text** qualities are installed (**Open folder**
@@ -92,6 +141,21 @@ recording runs, the library folder, the recording quality and the resets stay
 as they are.
 Screenshots of every view in every style are in
 [`docs/shots/v2`](docs/shots/v2) (`deck-library.png`, `studio-record.png`, …).
+
+**Rename, move and delete.** Right-click a **note**, in the
+table or on its side's lane, for a menu with the same things the keys do (play,
+rename, speech to text, copy the text, export, original or cleaned), and **Move
+to tape**, which lists the other tapes. Right-click a **tape** in the browser to
+rename it (type the new name, Enter) or delete it. **Delete note** and **Delete
+tape** ask twice: the item turns into "Click again to delete" (when it is the
+last note of its side, it says the side's recording goes too), and Esc or a
+click elsewhere takes it back. The **Del** key does the same on the chosen note
+(or on the tape, when the browser has the keys): press it twice. Deleting a tape
+deletes its notes and their sound files. Deleting the last note of a side also
+deletes that side's recording, so nothing is left on the disk that you cannot
+reach. A note that was moved keeps playing from the same file, which is never
+deleted while another tape's note still needs it. A tape with a recording
+waiting in Review cannot be deleted until you save or discard that.
 
 ### Where your recordings are
 
@@ -110,7 +174,7 @@ Tapes library opens that library.
 
 Each recorded side is kept **untouched** as the original WAV file (24-bit, or
 16-bit if chosen in Preferences; mono, 48 kHz; sides recorded by older
-versions stay 16-bit and work the same), unless **Format** below keeps it as
+versions stay 16-bit and work the same), unless **Save options** below keeps it as
 FLAC, MP3, Opus or M4A.
 Only a constant offset from the input (DC, below 5 Hz) is taken out as it is
 recorded, because it is not sound and would upset the level reading;
@@ -118,10 +182,15 @@ the notes are cleaned copies cut from it (16-bit). So nothing is lost if a
 cleaning setting turns out wrong, and the library can play either version (**Original** /
 **Cleaned** in the player, or **o**).
 
-**Format**, in Review beside **Save**, chooses what the original is kept as
-once the side is saved. A side is always recorded as WAV; the choice is made
-at Save, and kept for the next side. Click it for its panel (Esc or a click
-outside closes it; the arrow keys, Tab and Space work too):
+**Save options**, in Review beside **Save**, is one button for everything
+that happens when you press Save, and it says it in short: "FLAC · Normal ·
+text: Auto, Quick" (or "text: off"). Click it for its panel (Esc or a click
+outside closes it; the arrow keys, Tab and Space work too). The panel has the
+**Format** the original is kept as, then **Speech to text after saving**
+with its **Language** and **Quality** (the same as the drop-downs in the
+Library; **More…** opens the whole list of languages). All of it is kept for
+the next side. A side is always recorded as WAV; the format is made at Save.
+The formats:
 
 | Format | What it is | Its setting (the one first chosen in bold) |
 | --- | --- | --- |
@@ -158,7 +227,7 @@ The settings file lives in `%APPDATA%\tapes` (Windows),
 
 Tapes writes down what is said with [whisper.cpp](https://github.com/ggml-org/whisper.cpp).
 Every note and every tape has a **Speech to text** button; Review can do it
-for the notes it saves. That needs a **speech model file**
+for the notes it saves (**Speech to text after saving** in **Save options**). That needs a **speech model file**
 (`ggml-<name>.bin`). Packages built with a model have one already; otherwise
 download one from the whisper.cpp model page,
 <https://huggingface.co/ggerganov/whisper.cpp/tree/main>, make a folder named
@@ -195,9 +264,16 @@ Polish once in the tests). If your tapes are in one language, set it with the
 said, in short pieces stamped with the tape time. It uses the Quick model
 (base) on two threads at low priority and is never saved as a note's text;
 when the computer falls behind it skips ahead instead of slowing the
-recording. On the test laptop (same 2.0 GHz power-saving mode, on battery) a
-draft took about 0.1–0.2 of the speech's length. Switch it off in the Live
-text panel if the computer is busy.
+recording. With the language on Auto, once two of the first pieces agree the
+draft keeps that language for the following ones (the Language box then says,
+say, "Auto · Russian") and only now and then listens afresh, so one odd piece
+does not come out in another language. The draft is tidied before it is
+shown: a word said over and over by the quick model is cut short with "…", and
+characters of scripts the fonts cannot draw (Chinese, Korean, Thai and the
+like) are left out instead of showing as boxes. On the test laptop (same
+2.0 GHz power-saving mode, on battery) a draft took about 0.1–0.2 of the
+speech's length. Switch it off in the Live text panel if the computer is
+busy.
 
 ### Opening the program the first time
 
@@ -257,7 +333,7 @@ Useful options:
 | `TAPES_PORTABLE_CPU=ON` | Build whisper.cpp for a baseline processor (x86-64 with AVX2/FMA/F16C, most PCs from 2015 on) instead of the build machine's. Use it for packages. |
 | `TAPES_STATIC_RUNTIME=ON` | Link the compiler runtime (libstdc++/libgcc, MinGW's winpthread, MSVC's C runtime) into the program. On by default. |
 | `TAPES_WHISPER_DIR=<dir>` | Build whisper.cpp from an unpacked release instead of downloading it. |
-| `TAPES_WITH_AAC=ON/OFF` | M4A with the Fraunhofer FDK AAC library (on by default). Its licence grants no patent licence and sets conditions for passing the program on (see `THIRD-PARTY-NOTICES.txt`). With `OFF` the library is not downloaded or built: Format has no M4A, a saved choice of M4A becomes WAV, and an M4A original says "cannot read this format in this build". |
+| `TAPES_WITH_AAC=ON/OFF` | M4A with the Fraunhofer FDK AAC library (on by default). Its licence grants no patent licence and sets conditions for passing the program on (see `THIRD-PARTY-NOTICES.txt`). With `OFF` the library is not downloaded or built: Save options has no M4A, a saved choice of M4A becomes WAV, and an M4A original says "cannot read this format in this build". |
 | `TAPES_SANITIZE=address,undefined` | Sanitizers for this project's own code (gcc/clang). |
 | `TAPES_TEST_MODEL=<ggml file>` | Run the tests that need a real speech model (see below). |
 | `TAPES_BUNDLE_MODEL=<ggml file>[;<ggml file>…]` | Put these speech models into the package (one for each Quality you want to offer). |

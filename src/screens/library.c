@@ -263,6 +263,10 @@ static void reload_all(app *a, libscreen *s, int64_t keep_id)
         s->tags = NULL;
         s->n_tags = 0;
     }
+    if (s->edit == LE_RENAME && !find_tape(s, s->rename_id)) {
+        s->edit = LE_NONE;
+        app_text_input(a, s->focus == LF_SEARCH);
+    }
     /* the viewed tape or tag may be gone */
     if (s->view == LV_TAPE && !find_tape(s, s->view_tape)) {
         if (s->n_tapes) s->view_tape = s->tapes[0].id;
@@ -822,6 +826,321 @@ static void export_ask(app *a, libscreen *s)
     if (a->win) SDL_ShowOpenFolderDialog(folder_chosen, a, a->win, NULL, false);
 }
 
+/* ---- renaming and deleting, the right-click menus ---- */
+
+static int note_index(const libscreen *s, int64_t id)
+{
+    for (size_t i = 0; i < s->n_notes; i++)
+        if (s->notes[i].id == id) return (int)i;
+    return -1;
+}
+
+static char *trimmed(char *name)
+{
+    while (*name == ' ') name++;
+    size_t n = strlen(name);
+    while (n && name[n - 1] == ' ') name[--n] = 0;
+    return name;
+}
+
+/* The tape's name is edited in its row of the browser, in the new tape's field. */
+static void rename_start(app *a, libscreen *s, int64_t tape_id)
+{
+    const lib_tape *t = find_tape(s, tape_id);
+    if (!t) return;
+    tf_set(&s->newtape, t->name);
+    s->rename_id = tape_id;
+    s->edit = LE_RENAME;
+    set_focus(a, s, LF_LEFT);
+}
+
+static void rename_end(app *a, libscreen *s, int save)
+{
+    s->edit = LE_NONE;
+    set_focus(a, s, s->focus);
+    char *name = trimmed(s->newtape.s);
+    const lib_tape *t = find_tape(s, s->rename_id);
+    if (!save || !t || !*name || !strcmp(name, t->name)) return;     /* an empty name keeps the old one */
+    int rc = lib_tape_rename(a->lib, s->rename_id, name);
+    if (rc != TC_OK) say(a, s, 5000, "not renamed: %s", tc_strerror(rc));
+    app_library_changed(a);
+}
+
+/* A stored path that stays inside the library folder: relative, no ".." step. */
+static int path_ok(const char *p)
+{
+    if (!p || !*p || p[0] == '/' || p[0] == '\\' || p[1] == ':') return 0;
+    while (*p) {
+        const char *e = p;
+        while (*e && *e != '/' && *e != '\\') e++;
+        if (e - p == 2 && p[0] == '.' && p[1] == '.') return 0;
+        p = *e ? e + 1 : e;
+    }
+    return 1;
+}
+
+/* Removes the files a delete handed back (the rows are gone already, so one that
+ * cannot go only stays on the disk), and a tape's folder under audio/ if that
+ * leaves it empty. */
+static void remove_files(app *a, const lib_paths *p)
+{
+    for (size_t i = 0; i < p->n; i++) {
+        if (!path_ok(p->v[i])) continue;
+        char abs[1400];
+        app_path(a, p->v[i], abs, sizeof abs);
+        tc_remove(abs);
+        const char *first = strchr(p->v[i], '/'), *last = strrchr(p->v[i], '/');
+        if (first && last > first) {
+            snprintf(abs, sizeof abs, "%s/%.*s", a->root, (int)(last - p->v[i]), p->v[i]);
+            SDL_RemovePath(abs);                /* only an empty folder goes */
+        }
+    }
+}
+
+static void delete_note(app *a, libscreen *s, int64_t id)
+{
+    int at = s->cur;
+    app_transcribe_cancel(a, id);               /* its audio is about to go */
+    app_play_drop(a, id, 0);
+    lib_paths paths = { NULL, 0 };
+    int rc = lib_note_delete(a->lib, id, &paths);
+    if (rc != TC_OK) {
+        say(a, s, 5000, "not deleted: %s", tc_strerror(rc));
+        return;
+    }
+    remove_files(a, &paths);
+    lib_paths_free(&paths);
+    app_library_changed(a);
+    select_note(a, s, at);
+    say(a, s, 4000, "note deleted");
+}
+
+static void delete_tape(app *a, libscreen *s, int64_t id)
+{
+    if (app_recording(a)) {
+        app_notice(a, K_ORANGE, 5000, "recording: stop it first (S)");
+        return;
+    }
+    if (a->has_pending && a->pending.tape_id == id) {      /* its row would take the waiting side with it */
+        app_notice(a, K_ORANGE, 6000, "a recording of this tape waits in Review: save or discard it first");
+        return;
+    }
+    lib_note *v = NULL;
+    size_t n = 0;
+    if (lib_notes_of_tape(a->lib, id, &v, &n) == TC_OK) {
+        for (size_t i = 0; i < n; i++) app_transcribe_cancel(a, v[i].id);
+        lib_notes_free(v, n);
+    }
+    app_play_drop(a, 0, id);
+    lib_paths paths = { NULL, 0 };
+    int rc = lib_tape_delete(a->lib, id, &paths);
+    if (rc != TC_OK) {
+        say(a, s, 5000, "not deleted: %s", tc_strerror(rc));
+        return;
+    }
+    remove_files(a, &paths);
+    lib_paths_free(&paths);
+    app_library_changed(a);
+    say(a, s, 4000, "tape deleted");
+}
+
+/* Whether the note is the last of its side: deleting it takes the original too. */
+static int last_of_side(app *a, const lib_note *n)
+{
+    lib_note *v = NULL;
+    size_t cnt = 0, same = 0;
+    if (lib_notes_of_tape(a->lib, n->tape_id, &v, &cnt) != TC_OK) return 0;
+    for (size_t i = 0; i < cnt; i++) same += v[i].side_id == n->side_id;
+    lib_notes_free(v, cnt);
+    return same == 1;
+}
+
+/* The Delete key asks once ("press Delete again"), as the menus do. */
+static void del_clear(libscreen *s)
+{
+    if (!s->del_kind) return;
+    s->del_kind = DEL_NONE;
+    s->status[0] = 0;
+    s->status_until = 0;
+}
+
+static void delete_key(app *a, libscreen *s)
+{
+    int kind = DEL_NONE, last = 0;
+    int64_t id = 0;
+    const char *name = "";
+    if (s->focus == LF_LEFT && s->view == LV_TAPE && find_tape(s, s->view_tape)) {
+        kind = DEL_TAPE;
+        id = s->view_tape;
+        name = find_tape(s, id)->name;
+    } else if (s->focus == LF_CENTRE && s->n_notes) {
+        kind = DEL_NOTE;
+        id = s->notes[s->cur].id;
+        name = *s->notes[s->cur].title ? s->notes[s->cur].title : "Untitled";
+        last = last_of_side(a, &s->notes[s->cur]);
+    }
+    if (!kind) return;
+    if (s->del_kind == kind && s->del_id == id && SDL_GetTicks() < s->del_until) {
+        del_clear(s);
+        if (kind == DEL_TAPE) delete_tape(a, s, id);
+        else delete_note(a, s, id);
+        return;
+    }
+    s->del_kind = kind;
+    s->del_id = id;
+    s->del_until = SDL_GetTicks() + 5000;
+    say(a, s, 5000, "press Delete again to delete " LQUOTE "%s" RQUOTE "%s", name,
+        last ? " and the recording of its side" : "");
+}
+
+/* The menus: a row's index is what it does. A row asked once (ctx_ask) is shown
+ * as "Click again", so the menu is opened anew at the same place. */
+enum { CT_RENAME, CT_DELETE };
+enum { CN_PLAY, CN_RENAME, CN_TEXT, CN_COPY, CN_EXPORT, CN_VERSION, CN_MOVE, CN_DELETE };
+
+static void tape_menu(app *a, libscreen *s)
+{
+    ui *u = &a->ui;
+    if (!find_tape(s, s->ctx_id)) return;
+    ui_menu_open(u, MENU_LIB_TAPE, 0, s->ctx_x, s->ctx_y, 0, 0, 0, 0);
+    ui_menu_add(u, "Rename", "", 0);
+    ui_menu_add(u, s->ctx_ask == CT_DELETE ? "Click again to delete" : "Delete tape", "del", s->ctx_ask == CT_DELETE);
+}
+
+static void note_menu(app *a, libscreen *s)
+{
+    ui *u = &a->ui;
+    int i = note_index(s, s->ctx_id);
+    if (i < 0) return;
+    const lib_note *n = &s->notes[i];
+    int playing = a->has_now && app_now_id(a) == n->id && player_state(a->pl) == PL_PLAYING;
+    int has_text = n->has_transcript || n->transcript_at;
+    int cleaned = a->has_now ? a->now_cleaned : a->prefer_cleaned;
+    const char *text = tr_note_state(a->tr, n->id, NULL) != TR_NONE ? "Stop speech to text"
+                     : s->ctx_ask == CN_TEXT ? "Click again to redo the text"
+                     : has_text ? "Redo speech to text" : "Speech to text";
+    ui_menu_open(u, MENU_LIB_NOTE, 0, s->ctx_x, s->ctx_y, 0, 0, 0, 0);
+    ui_menu_add(u, playing ? "Pause" : "Play", "space", 0);
+    ui_menu_add(u, "Rename", "e", 0);
+    ui_menu_add(u, text, "t", s->ctx_ask == CN_TEXT);
+    ui_menu_add(u, "Copy text", "c", 0);
+    ui_menu_add(u, "Export these notes", "x", 0);
+    ui_menu_add(u, cleaned ? "Hear the original" : "Hear the cleaned", "o", 0);
+    ui_menu_add(u, "Move to tape" ELLIPSIS, "", 0);
+    ui_menu_add(u, s->ctx_ask == CN_DELETE ? (last_of_side(a, n) ? "Click again: deletes the side's recording too"
+                                                                  : "Click again to delete")
+                                           : "Delete note", "del", s->ctx_ask == CN_DELETE);
+}
+
+/* The other tapes, in the browser's order. */
+static void move_menu(app *a, libscreen *s)
+{
+    ui *u = &a->ui;
+    int i = note_index(s, s->ctx_id);
+    if (i < 0) return;
+    ui_menu_open(u, MENU_LIB_MOVE, 0, s->ctx_x, s->ctx_y, 0, 0, 0, 0);
+    int k = 0;
+    for (size_t t = 0; t < s->n_tapes; t++) {
+        if (s->tapes[t].id == s->notes[i].tape_id) continue;
+        char count[24];
+        snprintf(count, sizeof count, "%lld", (long long)s->tapes[t].note_count);
+        ui_menu_add(u, s->tapes[t].name, count, 0);
+        k++;
+    }
+    if (!k) ui_menu_add(u, "No other tape", "", 0);
+}
+
+static void ctx_open(app *a, libscreen *s, int menu, int64_t id, float x, float y)
+{
+    s->ctx_id = id;
+    s->ctx_x = x;
+    s->ctx_y = y;
+    s->ctx_ask = -1;
+    if (menu == MENU_LIB_TAPE) tape_menu(a, s);
+    else if (menu == MENU_LIB_MOVE) move_menu(a, s);
+    else note_menu(a, s);
+}
+
+static void move_note(app *a, libscreen *s, int64_t id, int64_t tape_id)
+{
+    int at = s->cur;
+    const lib_tape *t = find_tape(s, tape_id);
+    char name[96];
+    snprintf(name, sizeof name, "%s", t ? t->name : "");
+    int rc = lib_note_move(a->lib, id, tape_id);
+    if (rc != TC_OK) {
+        say(a, s, 5000, "not moved: %s", tc_strerror(rc));
+        return;
+    }
+    app_library_changed(a);
+    if (note_index(s, id) < 0) select_note(a, s, at);      /* it left this list */
+    say(a, s, 4000, "moved to %s", name);
+}
+
+static void ctx_choose(app *a, libscreen *s, int menu, int index)
+{
+    if (menu == MENU_LIB_TAPE) {
+        if (!find_tape(s, s->ctx_id)) return;
+        if (index == CT_RENAME) {
+            rename_start(a, s, s->ctx_id);
+        } else if (index == CT_DELETE) {
+            if (s->ctx_ask != CT_DELETE) {
+                s->ctx_ask = CT_DELETE;
+                tape_menu(a, s);
+            } else {
+                delete_tape(a, s, s->ctx_id);
+            }
+        }
+        return;
+    }
+    int i = note_index(s, s->ctx_id);
+    if (i < 0) return;
+    if (menu == MENU_LIB_MOVE) {
+        int k = 0;
+        for (size_t t = 0; t < s->n_tapes; t++) {
+            if (s->tapes[t].id == s->notes[i].tape_id) continue;
+            if (k++ == index) {
+                move_note(a, s, s->ctx_id, s->tapes[t].id);
+                return;
+            }
+        }
+        return;
+    }
+    set_focus(a, s, LF_CENTRE);
+    select_note(a, s, i);                       /* the actions work on the chosen note */
+    const lib_note *n = &s->notes[i];
+    switch (index) {
+    case CN_PLAY: toggle_play(a, s); break;
+    case CN_RENAME: edit_start(a, s, FD_TITLE); break;
+    case CN_TEXT: {
+        int running = tr_note_state(a->tr, n->id, NULL) != TR_NONE;
+        if (!running && (n->has_transcript || n->transcript_at) && app_has_model(a)) {
+            if (s->ctx_ask != CN_TEXT) {        /* the text is replaced: ask once */
+                s->ctx_ask = CN_TEXT;
+                note_menu(a, s);
+                break;
+            }
+            s->confirm_id = n->id;
+        }
+        text_button(a, s);
+        break;
+    }
+    case CN_COPY: copy_text(a, s); break;
+    case CN_EXPORT: export_ask(a, s); break;
+    case CN_VERSION: app_set_cleaned(a, !(a->has_now ? a->now_cleaned : a->prefer_cleaned)); break;
+    case CN_MOVE: move_menu(a, s); break;
+    case CN_DELETE:
+        if (s->ctx_ask != CN_DELETE) {
+            s->ctx_ask = CN_DELETE;
+            note_menu(a, s);
+        } else {
+            delete_note(a, s, n->id);
+        }
+        break;
+    default: break;
+    }
+}
+
 /* ---- drawing ---- */
 
 static int in_rect(const lib_rect *r, float x, float y)
@@ -897,7 +1216,14 @@ static void draw_browser(app *a, libscreen *s, float x, float y, float w, float 
         const lib_tape *tp = &s->tapes[i];
         if (tp->note_count) snprintf(buf, sizeof buf, "%lld", (long long)tp->note_count);
         else snprintf(buf, sizeof buf, "empty");
-        browse_row(u, rx, ry, rw, tp->name, buf, item_on(s, LI_TAPE, (int)i), 0, LH_TAPE, (int)i, ly0, ly1);
+        if (s->edit == LE_RENAME && tp->id == s->rename_id) {
+            ui_rect(u, rx, ry, rw, ROW, UK(u, K_KEY));
+            tf_draw(u, &s->newtape, b, rx + 10, ry + ROW / 2, rw - 20, UK(u, K_TEXT), 1);
+            hit_band(u, rx, ry, rw, ROW, ly0, ly1, LH_RENAME, 0);
+        } else {
+            browse_row(u, rx, ry, rw, tp->name, buf, item_on(s, LI_TAPE, (int)i), 0, LH_TAPE, (int)i, ly0, ly1);
+            ui_tip(u, "Right click: rename or delete the tape");
+        }
         ry += ROW;
     }
     if (s->edit == LE_NEWTAPE) {
@@ -1194,6 +1520,7 @@ static void draw_table(app *a, libscreen *s, float x, float y, float w, float h)
         fmt_mmss(buf, sizeof buf, note_seconds(n));
         ui_str_r(u, m, c.x[k] + c.w[k], cy, buf, c2);
         hit_band(u, x, ry, w, NROW, ry0, ry0 + avail, LH_ROW, i);
+        ui_tip(u, "Right click: play, rename, move, delete" ELLIPSIS);
     }
     ui_unclip(u);
 }
@@ -1556,6 +1883,12 @@ static int on_key(app *a, libscreen *s, const SDL_Event *e)
         else if (r == TF_BACKTAB) s->field = (s->field + FD_COUNT - 1) % FD_COUNT;
         return 1;
     }
+    if (s->edit == LE_RENAME) {
+        int r = tf_event(&s->newtape, e);
+        if (r == TF_ENTER) rename_end(a, s, 1);
+        else if (r == TF_ESCAPE) rename_end(a, s, 0);
+        return 1;
+    }
     if (s->edit == LE_NEWTAPE) {
         int r = tf_event(&s->newtape, e);
         if (r == TF_ENTER) newtape_commit(a, s);
@@ -1576,8 +1909,10 @@ static int on_key(app *a, libscreen *s, const SDL_Event *e)
         }
         return 1;
     }
+    if (k != SDLK_DELETE && !(k >= SDLK_LCTRL && k <= SDLK_RGUI)) del_clear(s);
     if (mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI)) return 0;
     switch (k) {
+    case SDLK_DELETE: delete_key(a, s); break;
     case SDLK_TAB: {
         int back = (mod & SDL_KMOD_SHIFT) != 0;
         set_focus(a, s, (s->focus + (back ? 2 : 1)) % 3);
@@ -1632,7 +1967,7 @@ static int on_text(app *a, libscreen *s, const SDL_Event *e)
 {
     if (s->edit == LE_LINE) tf_event(&s->line, e);
     else if (s->edit == LE_DETAILS) tf_event(&s->fields[s->field], e);
-    else if (s->edit == LE_NEWTAPE) tf_event(&s->newtape, e);
+    else if (s->edit == LE_NEWTAPE || s->edit == LE_RENAME) tf_event(&s->newtape, e);
     else if (s->focus == LF_SEARCH) {
         if (tf_event(&s->search, e) == TF_CHANGED) apply_search(a, s);
     } else return 0;
@@ -1662,6 +1997,8 @@ static int on_click(app *a, libscreen *s, const SDL_MouseButtonEvent *bt)
     }
     if (s->edit == LE_DETAILS && id != LH_FIELD) edit_commit(a, s);
     if (s->edit == LE_NEWTAPE && id != LH_NEWTAPE) newtape_cancel(a, s);
+    if (s->edit == LE_RENAME && id != LH_RENAME) rename_end(a, s, 1);
+    del_clear(s);
     if (id != LH_TX) s->confirm_id = 0;
     switch (id) {
     case LH_BROWSE: set_focus(a, s, LF_LEFT); break;
@@ -1695,6 +2032,7 @@ static int on_click(app *a, libscreen *s, const SDL_MouseButtonEvent *bt)
         row_click(a, s, arg, bt->clicks);
         break;
     case LH_INSPECT: set_focus(a, s, LF_RIGHT); break;
+    case LH_RENAME: break;
     case LH_FIELD:
         if (s->edit == LE_DETAILS) s->field = arg;
         else edit_start(a, s, arg);
@@ -1722,6 +2060,29 @@ static int on_click(app *a, libscreen *s, const SDL_MouseButtonEvent *bt)
         }
         break;
     default: break;
+    }
+    return 1;
+}
+
+/* Right click: picks what it is on and opens that thing's menu there. */
+static int on_context(app *a, libscreen *s, const SDL_MouseButtonEvent *bt)
+{
+    const ui_hitbox *h = ui_hit_at(&a->ui, bt->x, bt->y);
+    int id = h ? h->id : 0, arg = h ? h->arg : 0;
+    if (s->edit == LE_LINE) line_edit_end(a, s, 1);
+    if (s->edit == LE_DETAILS) edit_commit(a, s);
+    if (s->edit == LE_NEWTAPE) newtape_cancel(a, s);
+    if (s->edit == LE_RENAME && id != LH_RENAME) rename_end(a, s, 1);
+    del_clear(s);
+    s->confirm_id = 0;
+    if ((id == LH_ROW || id == LH_CLIP) && arg >= 0 && arg < (int)s->n_notes) {
+        set_focus(a, s, LF_CENTRE);
+        select_note(a, s, arg);
+        ctx_open(a, s, MENU_LIB_NOTE, s->notes[s->cur].id, bt->x, bt->y);
+    } else if (id == LH_TAPE && arg >= 0 && arg < (int)s->n_tapes) {
+        set_focus(a, s, LF_LEFT);
+        if (!item_on(s, LI_TAPE, arg)) set_view(a, s, LV_TAPE, s->tapes[arg].id, NULL);
+        ctx_open(a, s, MENU_LIB_TAPE, s->tapes[arg].id, bt->x, bt->y);
     }
     return 1;
 }
@@ -1758,7 +2119,8 @@ static int lib_event(app *a, void *st, const SDL_Event *e)
     switch (e->type) {
     case SDL_EVENT_TEXT_INPUT: return on_text(a, s, e);
     case SDL_EVENT_KEY_DOWN: return on_key(a, s, e);
-    case SDL_EVENT_MOUSE_BUTTON_DOWN: return on_click(a, s, &e->button);
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        return e->button.button == SDL_BUTTON_RIGHT ? on_context(a, s, &e->button) : on_click(a, s, &e->button);
     case SDL_EVENT_MOUSE_BUTTON_UP: s->scrubbing = 0; return 1;
     case SDL_EVENT_MOUSE_MOTION:
         if (s->scrubbing) scrub_to(a, s, e->motion.x);
@@ -1805,6 +2167,7 @@ static void lib_tick(app *a, void *st)
     Uint64 now = SDL_GetTicks();
     if (s->confirm_id && (now >= s->confirm_until || !s->n_notes || s->notes[s->cur].id != s->confirm_id))
         s->confirm_id = 0;
+    if (s->del_kind && now >= s->del_until) del_clear(s);
     if (s->status_until && now >= s->status_until) {
         s->status[0] = 0;
         s->status_until = 0;
@@ -1852,8 +2215,8 @@ static void lib_transport(app *a, void *st, int action)
 
 static void lib_choose(app *a, void *st, int id, int arg, int index)
 {
-    (void)st;
-    menu_choose(a, id, arg, index);
+    if (id == MENU_LIB_TAPE || id == MENU_LIB_NOTE || id == MENU_LIB_MOVE) ctx_choose(a, st, id, index);
+    else menu_choose(a, id, arg, index);
 }
 
 static void lib_knob(app *a, void *st, int id, int arg, float v, int reset)
@@ -1913,6 +2276,8 @@ static const help_row lib_help[] = {
     { "o", "original or cleaned sound" },
     { "c", "copy the text" },
     { "x", "export the notes as sound files with their text" },
+    { "right click", "a menu for the note (move it to another tape, delete it) or the tape (rename, delete it)" },
+    { "del", "delete the note, or the tape when the browser has the keys; press it twice" },
 };
 
 const screen library_screen = {
@@ -1976,6 +2341,19 @@ int library_open_menu(app *a, const char *name)
     if (!strcmp(name, "language") && s->r_lang.w > 0) open_dd(a, LH_DD_LANG, &s->r_lang, 0, 0);
     else if (!strcmp(name, "quality") && s->r_quality.w > 0) open_dd(a, LH_DD_QUALITY, &s->r_quality, 0, 0);
     else if (!strcmp(name, "output") && s->r_out.w > 0) open_dd(a, LH_DD_OUT, &s->r_out, 1, 1);
-    else return 0;
+    else if (!strcmp(name, "tape") || !strcmp(name, "note") || !strcmp(name, "move")) {
+        /* as if right clicked on the viewed tape's row, or a little in from the left of the note's */
+        int tape = !strcmp(name, "tape");
+        int id = tape ? LH_TAPE : LH_ROW, arg = tape ? -1 : s->cur;
+        for (size_t i = 0; tape && i < s->n_tapes; i++)
+            if (item_on(s, LI_TAPE, (int)i)) arg = (int)i;
+        const ui_hitbox *h = NULL;
+        for (int i = a->ui.n_hits - 1; i >= 0 && !h; i--)
+            if (a->ui.hits[i].id == id && a->ui.hits[i].arg == arg) h = &a->ui.hits[i];
+        if (!h || (!tape && !s->n_notes)) return 0;
+        float x = h->x + (tape ? 60 : 170), y = h->y + h->h / 2;
+        if (tape) ctx_open(a, s, MENU_LIB_TAPE, s->tapes[arg].id, x, y);
+        else ctx_open(a, s, !strcmp(name, "move") ? MENU_LIB_MOVE : MENU_LIB_NOTE, s->notes[s->cur].id, x, y);
+    } else return 0;
     return 1;
 }

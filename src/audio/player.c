@@ -13,6 +13,7 @@ typedef struct {
     int64_t a, b;
     double start_s, start_frac;
     int paused;
+    double speed;
     uint64_t gen;
 } request;
 
@@ -29,6 +30,7 @@ struct player {
     int stream_rate;            /* input rate configured on the stream */
     SDL_AudioDeviceID dev;      /* 0 = the default */
     float gain;
+    double speed;               /* 0.5..2 */
     /* the audio being played; guarded by the stream lock, read by feed() */
     float *buf;
     int64_t n, fed;
@@ -113,6 +115,7 @@ player *player_create(Uint32 wake_event)
     if (!p) return NULL;
     p->wake = wake_event;
     p->gain = 1;
+    p->speed = 1;
     p->mu = SDL_CreateMutex();
     p->cv = SDL_CreateCondition();
     if (p->mu && p->cv) p->thread = SDL_CreateThread(loader, "player-loader", p);
@@ -172,7 +175,8 @@ void player_load(player *p, const player_src *src)
     p->state = PL_LOADING;
     SDL_LockMutex(p->mu);
     if (p->has_req) free(p->req.path);
-    p->req = (request){ path, src->a, src->b, src->start_s, src->start_frac, src->paused, ++p->gen };
+    p->req = (request){ path, src->a, src->b, src->start_s, src->start_frac, src->paused,
+                         src->speed > 0 ? src->speed : 1, ++p->gen };
     p->has_req = 1;
     SDL_SignalCondition(p->cv);
     SDL_UnlockMutex(p->mu);
@@ -208,6 +212,7 @@ static void install(player *p, result *r)
     p->fed = start;
     p->rate = r->rate;
     SDL_UnlockAudioStream(p->stream);
+    player_set_speed(p, r->rq.speed);
     memcpy(p->peaks, r->peaks, sizeof p->peaks);
     p->has_peaks = 1;
     if (r->rq.paused) {
@@ -301,6 +306,16 @@ void player_set_volume(player *p, int volume)
     if (p->stream) SDL_SetAudioStreamGain(p->stream, p->gain);
 }
 
+void player_set_speed(player *p, double speed)
+{
+    if (!(speed >= 0.5)) speed = 0.5;
+    if (speed > 2) speed = 2;
+    p->speed = speed;
+    if (p->stream) SDL_SetAudioStreamFrequencyRatio(p->stream, (float)speed);
+}
+
+double player_speed(const player *p) { return p->speed; }
+
 int player_set_device(player *p, SDL_AudioDeviceID dev)
 {
     if (dev == p->dev && p->stream) return 0;
@@ -308,6 +323,7 @@ int player_set_device(player *p, SDL_AudioDeviceID dev)
     SDL_AudioStream *ns = SDL_OpenAudioDeviceStream(dev ? dev : SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, feed, p);
     if (!ns) return -1;
     SDL_SetAudioStreamGain(ns, p->gain);
+    SDL_SetAudioStreamFrequencyRatio(ns, (float)p->speed);
     SDL_AudioStream *old = p->stream;
     int64_t pos = 0;
     if (old) {
@@ -342,4 +358,18 @@ float player_level_db(player *p)
     }
     pk *= p->gain;
     return pk > 0 ? 20.0f * log10f(pk) : -200;
+}
+
+float player_rms_db(player *p)
+{
+    if (p->state != PL_PLAYING || !p->buf || p->rate <= 0) return -200;
+    double pos = player_pos(p);
+    int64_t b = (int64_t)(pos * p->rate), a = b - p->rate / 20;
+    if (a < 0) a = 0;
+    if (b > p->n) b = p->n;
+    if (b <= a) return -200;
+    double sq = 0;
+    for (int64_t i = a; i < b; i++) sq += (double)p->buf[i] * p->buf[i];
+    sq = sq / (double)(b - a) * (double)p->gain * p->gain;
+    return sq > 0 ? (float)(10.0 * log10(sq)) : -200;
 }

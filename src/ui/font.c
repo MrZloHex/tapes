@@ -222,7 +222,17 @@ static const glyph *get_glyph(fonts *f, size_cache *c, uint32_t cp)
         }
     }
     if (!gi) {
-        if (cp != 0xFFFD) return get_glyph(f, c, 0xFFFD);
+        if (cp != 0xFFFD) {
+            /* no face has it: nothing is drawn and it takes no room. Only U+FFFD itself,
+             * which is what a stray byte decodes to, keeps a visible marker */
+            glyph none = { 0 };
+            none.key = cp + 1;
+            none.face = (int16_t)c->face;
+            none.page = -1;
+            *g = none;
+            c->count++;
+            return g;
+        }
         face = c->face;
     }
     const stbtt_fontinfo *in = &f->info[face];
@@ -277,7 +287,7 @@ void fonts_metrics(fonts *f, int face, float px, float *ascent, float *descent)
 
 static float kern(fonts *f, const glyph *a, const glyph *b, float px)
 {
-    if (!a || a->face != b->face) return 0;
+    if (!a || a->face != b->face || !a->glyph || !b->glyph) return 0;
     const stbtt_fontinfo *in = &f->info[b->face];
     int k = stbtt_GetGlyphKernAdvance(in, a->glyph, b->glyph);
     return k ? k * stbtt_ScaleForMappingEmToPixels(in, px) : 0;
@@ -344,4 +354,44 @@ int fonts_hit(fonts *f, int face, float px, float ls, const char *s, int n, floa
     int at = 0;
     walk(f, face, px, ls, s, n, 0, 0, (SDL_FColor){ 0 }, 0, dx, &at);
     return at;
+}
+
+/* ---- what can be drawn ---- */
+
+/* Every face's fallback chain ends in Inter or JetBrains Mono, so a codepoint is
+ * drawable if one of those two has it. The tables are read-only once built; the
+ * first caller (any thread) builds them. */
+static stbtt_fontinfo probe[2];
+static int probe_ok;
+static SDL_InitState probe_state;
+
+static void probe_init(void)
+{
+    if (!SDL_ShouldInit(&probe_state)) return;
+    const int faces[2] = { FACE_INTER, FACE_JBMONO };
+    probe_ok = 1;
+    for (int i = 0; i < 2; i++) {
+        const unsigned char *d = FACES[faces[i]].data;
+        if (!stbtt_InitFont(&probe[i], d, stbtt_GetFontOffsetForIndex(d, 0))) probe_ok = 0;
+    }
+    SDL_SetInitialized(&probe_state, 1);
+}
+
+int fonts_has_glyph(uint32_t cp)
+{
+    probe_init();
+    if (!probe_ok) return 1;            /* cannot tell: do not drop anything */
+    if (cp > 0x10FFFF) return 0;
+    return stbtt_FindGlyphIndex(&probe[0], (int)cp) || stbtt_FindGlyphIndex(&probe[1], (int)cp);
+}
+
+int fonts_visible(const char *s)
+{
+    if (!s) return 0;
+    int n = (int)strlen(s);
+    for (int i = 0; i < n;) {
+        uint32_t cp = utf8_decode(s, n, &i);
+        if (cp > ' ' && cp != 0xA0 && fonts_has_glyph(cp)) return 1;
+    }
+    return 0;
 }

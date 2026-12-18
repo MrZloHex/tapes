@@ -12,7 +12,8 @@
 #define MINUS "\xE2\x88\x92"            /* − */
 
 /* menu ids the views share (views use 100 and up) */
-enum { MENU_LANG = 50, MENU_QUALITY, MENU_OUTPUT, MENU_INPUT, MENU_SAVE_FORMAT };
+enum { MENU_LANG = 50, MENU_QUALITY, MENU_OUTPUT, MENU_INPUT, MENU_SAVE,
+       MENU_LIB_TAPE, MENU_LIB_NOTE, MENU_LIB_MOVE };   /* Library's right-click menus */
 
 /* Grid columns as the mockup's tables lay them out: widths > 0 are fixed, 0 takes
  * what is left; gap between columns, pad on both sides. */
@@ -37,6 +38,8 @@ void output_value(const app *a, char *out, size_t cap);
 void input_value(const app *a, char *out, size_t cap);
 
 /* Opens a shared drop-down hanging from the button at x, y, w, h. */
+int lang_cells(const app *a, char cell[][16], int *sel);
+void lang_pick(app *a, int cell);
 void menu_language(app *a, float x, float y, float w, float h, int up, int right);
 void menu_quality(app *a, float x, float y, float w, float h, int up, int right);
 void menu_output(app *a, float x, float y, float w, float h, int up, int right);
