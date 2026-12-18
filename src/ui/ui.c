@@ -560,17 +560,23 @@ uint32_t ui_key_edge(const ui *u)
 /* A segmented control is one framed shape cut into cells by hairlines: only
  * its outer corners are round. Everything is laid out in whole device pixels,
  * so the frame and the dividers are the same width at any display scale. */
-void ui_seg_frame(ui *u, float x, float y, float w, float h, ui_segbox *g)
+static void seg_inside(const ui *u, float x, float y, float w, float h, ui_segbox *g)
 {
-    const ui_theme *t = u->t;
     drect d = dev(u, x, y, w, h);
-    float b = bw(u) * t->sg_pad;
-    gpaint pe = gp_solid(ui_key_edge(u), 1);
-    g_fill_rrect(u->r, d.x, d.y, d.w, d.h, t->r_sg * u->s, &pe);
+    float b = bw(u) * u->t->sg_pad;
     g->x = (d.x + b) / u->s;
     g->y = (d.y + b) / u->s;
     g->w = (d.w - 2 * b) / u->s;
     g->h = (d.h - 2 * b) / u->s;
+}
+
+void ui_seg_frame(ui *u, float x, float y, float w, float h, ui_segbox *g)
+{
+    const ui_theme *t = u->t;
+    drect d = dev(u, x, y, w, h);
+    gpaint pe = gp_solid(ui_key_edge(u), 1);
+    g_fill_rrect(u->r, d.x, d.y, d.w, d.h, t->r_sg * u->s, &pe);
+    seg_inside(u, x, y, w, h, g);
 }
 
 /* Cell i of n: widths in proportion to weight[] (NULL: equal). */
@@ -960,7 +966,13 @@ void ui_icon(ui *u, int icon, float cx, float cy, uint32_t rgb)
 void ui_menu_open(ui *u, int id, int arg, float ax, float ay, float aw, float ah, int up, int right)
 {
     ui_menu *m = &u->menu;
+    int again = m->open && m->panel && m->id == id && m->arg == arg, focus = m->focus, keys = m->keys;
     memset(m, 0, sizeof *m);
+    if (again) {                /* a panel filled anew: the keyboard stays where it was */
+        m->focus = focus;
+        m->keys = keys;
+    }
+    m->toggle = -1;
     m->open = 1;
     m->id = id;
     m->arg = arg;
@@ -990,9 +1002,62 @@ void ui_menu_add(ui *u, const char *name, const char *info, int selected)
 
 void ui_menu_close(ui *u) { u->menu.open = 0; }
 
+void ui_menu_panel(ui *u, int room_seg, int room_toggle, float min_w)
+{
+    ui_menu *m = &u->menu;
+    m->panel = 1;
+    m->room_seg = room_seg;
+    m->room_toggle = room_toggle;
+    m->min_w = min_w;
+}
+
+void ui_menu_seg(ui *u, const char *label, const char *unit, const char *const *cells, int n, int sel)
+{
+    ui_menu *m = &u->menu;
+    if (n > UI_MENU_CELLS) n = UI_MENU_CELLS;
+    snprintf(m->seg_label, sizeof m->seg_label, "%s", label ? label : "");
+    snprintf(m->seg_unit, sizeof m->seg_unit, "%s", unit ? unit : "");
+    for (int i = 0; i < n; i++) snprintf(m->seg_cell[i], sizeof m->seg_cell[i], "%s", cells[i]);
+    m->seg_n = n;
+    m->seg_sel = sel;
+}
+
+void ui_menu_toggle(ui *u, const char *label, int on)
+{
+    ui_menu *m = &u->menu;
+    snprintf(m->toggle_label, sizeof m->toggle_label, "%s", label ? label : "");
+    m->toggle = on != 0;
+}
+
+void ui_menu_reading(ui *u, const char *label, const char *value)
+{
+    ui_menu *m = &u->menu;
+    snprintf(m->read_label, sizeof m->read_label, "%s", label ? label : "");
+    snprintf(m->read_value, sizeof m->read_value, "%s", value ? value : "");
+}
+
 int ui_menu_is_open(const ui *u, int id) { return u->menu.open && u->menu.id == id; }
 
 #define MENU_ROW 24
+/* a panel under its list: a hairline, the setting (label row and switch), the switch, the reading */
+#define PANEL_SEP 9
+#define PANEL_SEG (16 + 26 + 8)
+#define PANEL_TOGGLE 26
+#define PANEL_READ 24
+
+static int has_seg(const ui_menu *m) { return m->seg_n > 0; }
+static int has_toggle(const ui_menu *m) { return m->toggle >= 0; }
+
+/* The height of a panel's part under the list (0: a menu). */
+static float panel_extra(const ui_menu *m)
+{
+    if (!m->panel) return 0;
+    float h = PANEL_SEP + 2;
+    if (has_seg(m) || m->room_seg) h += PANEL_SEG;
+    if (has_toggle(m) || m->room_toggle) h += PANEL_TOGGLE;
+    if (m->read_label[0] || m->read_value[0]) h += PANEL_READ;
+    return h;
+}
 
 static void menu_layout(ui *u)
 {
@@ -1006,21 +1071,32 @@ static void menu_layout(ui *u)
     }
     float w = 20 + nw + (iw > 0 ? 18 + iw : 0) + 2;
     if (w < m->aw) w = m->aw;
+    float extra = panel_extra(m);
+    if (m->panel) {
+        const char *cells[UI_MENU_CELLS];
+        for (int i = 0; i < m->seg_n; i++) cells[i] = m->seg_cell[i];
+        float need[4] = { m->min_w,
+                          has_seg(m) ? 20 + ui_seg_w(u, cells, m->seg_n, UI_MENU_SEG_PAD) : 0,
+                          has_toggle(m) ? 20 + 17 + ui_str_w(u, b, m->toggle_label) : 0,
+                          20 + ui_str_w(u, b, m->read_label) + 18 + ui_str_w(u, b, m->read_value) };
+        for (int i = 0; i < 4; i++)
+            if (need[i] > w) w = need[i];
+    }
     /* as many rows as fit on the side it opens to (the other side if that has more room) */
     float below = u->h - 4 - (m->ay + m->ah + 2), above = m->ay - 2 - 4;
     int up = m->up;
     float room = up ? above : below;
-    if (m->n * MENU_ROW + 8 > room && (up ? below : above) > room) {
+    if (m->n * MENU_ROW + 8 + extra > room && (up ? below : above) > room) {
         up = !up;
         room = up ? above : below;
     }
-    int vis = (int)((room - 8) / MENU_ROW);
+    int vis = (int)((room - 8 - extra) / MENU_ROW);
     if (vis < 1) vis = 1;
     if (vis > m->n) vis = m->n;
     m->vis = vis;
     if (m->top > m->n - vis) m->top = m->n - vis;
     if (m->top < 0) m->top = 0;
-    float h = vis * MENU_ROW + 8;
+    float h = vis * MENU_ROW + 8 + extra;
     float x = m->right ? m->ax + m->aw - w : m->ax;
     float y = up ? m->ay - 2 - h : m->ay + m->ah + 2;
     if (x + w > u->w - 4) x = u->w - 4 - w;
@@ -1029,6 +1105,80 @@ static void menu_layout(ui *u)
     m->y = y;
     m->w = w;
     m->h = h;
+    /* a panel's parts, top down from the list's end */
+    float py = y + 4 + vis * MENU_ROW + 4 + PANEL_SEP;
+    m->seg_w = m->seg_h = m->tog_w = m->tog_h = 0;
+    if (!m->panel) return;
+    if (has_seg(m) || m->room_seg) {
+        if (has_seg(m)) {
+            m->seg_x = x + 10;
+            m->seg_y = py + 16;
+            m->seg_w = w - 20;
+            m->seg_h = 26;
+            ui_segbox g;
+            seg_inside(u, m->seg_x, m->seg_y, m->seg_w, m->seg_h, &g);
+            for (int i = 0; i < m->seg_n; i++) ui_seg_cell(u, &g, NULL, m->seg_n, i, &m->cell_x[i], &m->cell_w[i]);
+        }
+        py += PANEL_SEG;
+    }
+    if (has_toggle(m) || m->room_toggle) {
+        if (has_toggle(m)) {
+            m->tog_x = x + 6;
+            m->tog_y = py;
+            m->tog_w = w - 12;
+            m->tog_h = 22;
+        }
+        py += PANEL_TOGGLE;
+    }
+}
+
+/* The panel under its list: hairline, setting, switch, reading (laid out by menu_layout). */
+static void panel_draw(ui *u)
+{
+    ui_menu *m = &u->menu;
+    ui_font b = ui_body(u);
+    float sep = m->y + 4 + m->vis * MENU_ROW + 4;
+    ui_rect(u, m->x + 1, sep + 4, m->w - 2, 1, UK(u, K_EDGE));
+    float py = sep + PANEL_SEP;
+    uint32_t ring = UK(u, K_ACCENT);
+    if (!has_seg(m) && m->seg_label[0]) {      /* a setting with nothing to choose: its label and text */
+        ui_label(u, m->x + 10, py + 7, m->seg_label, UK(u, K_DIM));
+        ui_str(u, b, m->x + 10, py + 16 + 13, m->seg_unit, UK(u, K_TEXT));
+    }
+    if (has_seg(m)) {
+        ui_label(u, m->x + 10, py + 7, m->seg_label, UK(u, K_DIM));
+        if (m->seg_unit[0]) ui_str_r(u, ui_label_font(u), m->x + m->w - 10, py + 7, m->seg_unit, UK(u, K_DIM));
+        ui_segbox g;
+        ui_seg_frame(u, m->seg_x, m->seg_y, m->seg_w, m->seg_h, &g);
+        ui_font f = { T_SEMI, (uint8_t)u->t->sg_upper, 11, u->t->sg_ls };
+        for (int i = 0; i < m->seg_n; i++) {
+            float cx = m->cell_x[i], cw = m->cell_w[i];
+            int on = i == m->seg_sel;
+            int hov = u->mouse_in && u->mx >= cx && u->mx < cx + cw && u->my >= g.y && u->my < g.y + g.h;
+            uint32_t face = on ? UK(u, K_ACCENT) : UK(u, K_KEY), tc = on ? UK(u, K_ONACCENT) : UK(u, K_KEYTEXT);
+            if (!on && hov) face = ui_bright(face, 1.1f);
+            ui_seg_face(u, &g, cx, cw, face);
+            ui_clip(u, cx, g.y, cw, g.h);
+            ui_str_c(u, f, cx + cw / 2, g.y + g.h / 2, m->seg_cell[i], tc);
+            ui_unclip(u);
+        }
+        if (m->keys && m->focus == 1)
+            ui_frame(u, m->seg_x - 3, m->seg_y - 3, m->seg_w + 6, m->seg_h + 6, u->t->r_sg + 3, ring);
+    }
+    if (has_seg(m) || m->seg_label[0]) py += PANEL_SEG;
+    if (has_toggle(m)) {
+        int hov = u->mouse_in && u->mx >= m->tog_x && u->mx < m->tog_x + m->tog_w && u->my >= m->tog_y &&
+                  u->my < m->tog_y + m->tog_h;
+        if (hov) ui_rect(u, m->x + 1, m->tog_y, m->w - 2, m->tog_h, UK(u, K_KEY));
+        ui_toggle(u, m->x + 10, m->tog_y + m->tog_h / 2, m->toggle_label, NULL, m->toggle, 0, 0, 0);
+        if (m->keys && m->focus == 2) ui_frame(u, m->tog_x, m->tog_y, m->tog_w, m->tog_h, u->t->r_field, ring);
+    }
+    if (has_toggle(m)) py += PANEL_TOGGLE;
+    if (m->read_label[0] || m->read_value[0]) {     /* under what there is; the room kept stays below */
+        float cy = py + PANEL_READ / 2 - 2;
+        ui_str(u, b, m->x + 10, cy, m->read_label, UK(u, K_DIM));
+        ui_str_r(u, b, m->x + m->w - 10, cy, m->read_value, UK(u, K_TEXT));
+    }
 }
 
 static void menu_draw(ui *u)
@@ -1045,16 +1195,19 @@ static void menu_draw(ui *u)
         float ry = m->y + 4 + (i - m->top) * MENU_ROW;
         int hov = u->mouse_in && u->mx >= m->x && u->mx < m->x + m->w && u->my >= ry && u->my < ry + MENU_ROW;
         if (hov) m->hover = i;
-        if (hov || i == m->hover) ui_rect(u, m->x + 1, ry, m->w - 2, MENU_ROW, UK(u, K_KEY));
+        /* a panel marks the keyboard's row only while the keyboard is in the list */
+        if (hov || (i == m->hover && (!m->panel || (m->keys && m->focus == 0))))
+            ui_rect(u, m->x + 1, ry, m->w - 2, MENU_ROW, UK(u, K_KEY));
         uint32_t c = i == m->sel ? UK(u, K_ACCENT) : UK(u, K_TEXT);
         ui_str(u, b, m->x + 10, ry + MENU_ROW / 2, m->item[i].name, c);
         if (m->item[i].info[0]) ui_str_r(u, b, m->x + m->w - 10, ry + MENU_ROW / 2, m->item[i].info, UK(u, K_DIM));
     }
     ui_unclip(u);
     if (m->vis < m->n) {     /* where in the list this is */
-        float th = m->h - 8, bh = th * m->vis / m->n, by = m->y + 4 + th * m->top / m->n;
+        float th = m->vis * MENU_ROW, bh = th * m->vis / m->n, by = m->y + 4 + th * m->top / m->n;
         ui_rrect(u, m->x + m->w - 5, by, 3, bh, 1.5f, UK(u, K_DIM));
     }
+    if (m->panel) panel_draw(u);
 }
 
 static void menu_show(ui_menu *m, int i)
@@ -1063,10 +1216,107 @@ static void menu_show(ui_menu *m, int i)
     if (m->vis > 0 && i >= m->top + m->vis) m->top = i - m->vis + 1;
 }
 
+static int chosen(ui_menu *m, int *id, int *arg, int *index, int i)
+{
+    *id = m->id;
+    *arg = m->arg;
+    *index = i;
+    if (!m->panel) m->open = 0;
+    return 2;
+}
+
+/* The keyboard's next part of a panel (d = +1 / -1), skipping absent ones. */
+static int panel_next(const ui_menu *m, int from, int d)
+{
+    for (int k = 1; k <= 3; k++) {
+        int p = ((from + d * k) % 3 + 3) % 3;
+        if ((p == 0 && m->n > 0) || (p == 1 && has_seg(m)) || (p == 2 && has_toggle(m))) return p;
+    }
+    return from;
+}
+
+static int panel_mouse(ui_menu *m, float x, float y, int *id, int *arg, int *index)
+{
+    if (x < m->x || x >= m->x + m->w || y < m->y || y >= m->y + m->h) {
+        m->open = 0;
+        return 1;
+    }
+    m->keys = 0;
+    if (y >= m->y + 4 && y < m->y + 4 + m->vis * MENU_ROW) {
+        int i = m->top + (int)((y - m->y - 4) / MENU_ROW);
+        if (i >= m->n) return 1;
+        m->focus = 0;
+        m->hover = i;
+        return chosen(m, id, arg, index, i);
+    }
+    if (has_seg(m) && y >= m->seg_y && y < m->seg_y + m->seg_h)
+        for (int i = 0; i < m->seg_n; i++)
+            if (x >= m->cell_x[i] && x < m->cell_x[i] + m->cell_w[i]) {
+                m->focus = 1;
+                return chosen(m, id, arg, index, UI_MENU_SEG + i);
+            }
+    if (has_toggle(m) && x >= m->tog_x && x < m->tog_x + m->tog_w && y >= m->tog_y && y < m->tog_y + m->tog_h) {
+        m->focus = 2;
+        return chosen(m, id, arg, index, UI_MENU_TOGGLE + !m->toggle);
+    }
+    return 1;
+}
+
+static int panel_key(ui_menu *m, const SDL_KeyboardEvent *k, int *id, int *arg, int *index)
+{
+    m->keys = 1;
+    if (m->focus == 1 && !has_seg(m)) m->focus = 0;
+    if (m->focus == 2 && !has_toggle(m)) m->focus = 0;
+    int f = m->focus;
+    switch (k->key) {
+    case SDLK_ESCAPE: m->open = 0; return 1;
+    case SDLK_TAB: m->focus = panel_next(m, f, (k->mod & SDL_KMOD_SHIFT) ? -1 : 1); return 1;
+    case SDLK_UP:
+    case SDLK_DOWN: {
+        int d = k->key == SDLK_DOWN ? 1 : -1;
+        if (f == 0 && m->hover + d >= 0 && m->hover + d < m->n && m->hover >= 0) {
+            m->hover += d;
+            menu_show(m, m->hover);
+            return 1;
+        }
+        int p = panel_next(m, f, d);
+        if (p == 0) m->hover = d > 0 ? 0 : m->n - 1;
+        if (p == 0 && f == 0 && m->hover < 0) m->hover = 0;
+        m->focus = p;
+        if (p == 0) menu_show(m, m->hover);
+        return 1;
+    }
+    case SDLK_LEFT:
+    case SDLK_RIGHT: {
+        int i = m->seg_sel + (k->key == SDLK_RIGHT ? 1 : -1);
+        if (f != 1 || i < 0 || i >= m->seg_n) return 1;
+        return chosen(m, id, arg, index, UI_MENU_SEG + i);
+    }
+    case SDLK_RETURN:
+    case SDLK_KP_ENTER:
+    case SDLK_SPACE:
+        if (f == 0 && m->hover >= 0 && m->hover < m->n) return chosen(m, id, arg, index, m->hover);
+        if (f == 2) return chosen(m, id, arg, index, UI_MENU_TOGGLE + !m->toggle);
+        return 1;
+    default: return 1;
+    }
+}
+
 int ui_menu_event(ui *u, const SDL_Event *e, int *id, int *arg, int *index)
 {
     ui_menu *m = &u->menu;
     if (!m->open) return 0;
+    if (m->panel) {
+        if (m->w <= 0) menu_layout(u);         /* filled anew since it was drawn */
+        switch (e->type) {
+        case SDL_EVENT_MOUSE_BUTTON_DOWN: return panel_mouse(m, e->button.x, e->button.y, id, arg, index);
+        case SDL_EVENT_MOUSE_BUTTON_UP:
+        case SDL_EVENT_MOUSE_WHEEL:
+        case SDL_EVENT_TEXT_INPUT: return 1;
+        case SDL_EVENT_KEY_DOWN: return panel_key(m, &e->key, id, arg, index);
+        default: return 0;
+        }
+    }
     switch (e->type) {
     case SDL_EVENT_MOUSE_BUTTON_DOWN: {
         float x = e->button.x, y = e->button.y;

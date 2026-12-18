@@ -72,7 +72,8 @@ Preferences, **Ctrl +** / **Ctrl −** / **Ctrl 0** the interface size, and
 
 Most settings sit beside the control they are for and are kept at once: the
 options and Live text in Record, **Language** and **Quality** for speech to
-text, **Record from**, **Channel** and **Play through** for the sound devices.
+text, **Record from**, **Channel** and **Play through** for the sound devices,
+**Format** in Review for what a saved side is kept as.
 In Review, **Keep as starting values** makes the Split and Clean values the
 ones every new side starts with (the button then reads "Starting values ✓").
 Knobs turn by dragging sideways or upwards or with the mouse wheel; a double
@@ -109,12 +110,45 @@ Tapes library opens that library.
 
 Each recorded side is kept **untouched** as the original WAV file (24-bit, or
 16-bit if chosen in Preferences; mono, 48 kHz; sides recorded by older
-versions stay 16-bit and work the same).
+versions stay 16-bit and work the same), unless **Format** below keeps it as
+FLAC, MP3, Opus or M4A.
 Only a constant offset from the input (DC, below 5 Hz) is taken out as it is
 recorded, because it is not sound and would upset the level reading;
 the notes are cleaned copies cut from it (16-bit). So nothing is lost if a
 cleaning setting turns out wrong, and the library can play either version (**Original** /
 **Cleaned** in the player, or **o**).
+
+**Format**, in Review beside **Save**, chooses what the original is kept as
+once the side is saved. A side is always recorded as WAV; the choice is made
+at Save, and kept for the next side. Click it for its panel (Esc or a click
+outside closes it; the arrow keys, Tab and Space work too):
+
+| Format | What it is | Its setting (the one first chosen in bold) |
+| --- | --- | --- |
+| **WAV** | As recorded; the same sound. | none: the depth is the recording quality in Preferences |
+| **FLAC** | A smaller file with exactly the same sound (lossless). | **Compression**: Fast, **Normal**, Smallest (they differ by about 1 %) |
+| **MP3** | Small, plays anywhere; not exactly the same sound (lossy). | **Bitrate**: 64, 96, **128**, 192 kbps, mono |
+| **Opus** | The smallest; also lossy. | **Bitrate**: 24, 32, **48**, 64, 96 kbps, mono |
+| **M4A** | Small, for Apple devices (AAC in an MP4 file, as iTunes makes); also lossy. | **Bitrate**: 48, 64, **96**, 128 kbps, mono, constant |
+
+The panel shows about how big this side will be. For a 30-minute side of
+speech over tape hiss (measured on 15 minutes): WAV 259 MB at 24 bit (173 MB
+at 16 bit), FLAC about 190 MB (104 MB), MP3 14 / 22 / 29 / 43 MB, Opus 5 / 7 /
+11 / 15 / 22 MB, M4A 11 / 15 / 22 / 29 MB. Every format stays at 48 kHz.
+
+With MP3, Opus or M4A, **Keep the full-quality copy** (on at first) keeps the
+WAV as the original and writes the smaller file beside it under the same name
+(`…-original.wav` and `…-original.mp3`); the Inspector's **Digitized** line
+names both ("WAV 24 bit + MP3 128 kbps"). Turned off, the smaller file
+becomes the original and the WAV is removed, but only after the new file has
+been read back in full and matches the WAV: no read error, the same length
+(within one codec frame) and the same level (within 1 dB). FLAC is compared sample by sample. If a check fails, the WAV
+stays the original, the side is saved anyway and an orange notice says why.
+A side brought in at a rate the format does not take (MP3: 32, 44.1 or 48 kHz;
+Opus: 48 kHz; M4A: 8 to 96 kHz, the 12 usual rates) stays WAV; the panel says
+so. An M4A file records the encoder's delay and the exact length (an edit list
+and the `iTunSMPB` tag), so Tapes reads it back sample-aligned with the WAV and
+just as long.
 
 The settings file lives in `%APPDATA%\tapes` (Windows),
 `~/Library/Application Support/tapes` (macOS) or `~/.local/share/tapes`
@@ -191,8 +225,12 @@ warn about them once:
 
 You need CMake 3.28 or newer, a C11 compiler and a C++17 compiler (for
 whisper.cpp), and network access at the first configure: CMake downloads
-whisper.cpp 1.9.6 and, where needed, SDL 3.4.22 from their GitHub releases and
-checks them against pinned SHA-256 sums (see `third_party/README.md`).
+whisper.cpp 1.9.6, libFLAC 1.5.0, LAME 3.100 (its MP3 encoder library only),
+libopus 1.6.1, libogg 1.3.6, Fraunhofer FDK AAC 2.0.3 (for M4A; see
+`TAPES_WITH_AAC` below) and, where needed, SDL 3.4.22 from their releases
+(GitHub, Xiph and SourceForge) and checks them against pinned SHA-256 sums (see
+`third_party/README.md`). MP3 files are read with dr_mp3, which is in
+`third_party/`; the MP4 (M4A) file code is Tapes' own.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -219,6 +257,7 @@ Useful options:
 | `TAPES_PORTABLE_CPU=ON` | Build whisper.cpp for a baseline processor (x86-64 with AVX2/FMA/F16C, most PCs from 2015 on) instead of the build machine's. Use it for packages. |
 | `TAPES_STATIC_RUNTIME=ON` | Link the compiler runtime (libstdc++/libgcc, MinGW's winpthread, MSVC's C runtime) into the program. On by default. |
 | `TAPES_WHISPER_DIR=<dir>` | Build whisper.cpp from an unpacked release instead of downloading it. |
+| `TAPES_WITH_AAC=ON/OFF` | M4A with the Fraunhofer FDK AAC library (on by default). Its licence grants no patent licence and sets conditions for passing the program on (see `THIRD-PARTY-NOTICES.txt`). With `OFF` the library is not downloaded or built: Format has no M4A, a saved choice of M4A becomes WAV, and an M4A original says "cannot read this format in this build". |
 | `TAPES_SANITIZE=address,undefined` | Sanitizers for this project's own code (gcc/clang). |
 | `TAPES_TEST_MODEL=<ggml file>` | Run the tests that need a real speech model (see below). |
 | `TAPES_BUNDLE_MODEL=<ggml file>[;<ggml file>…]` | Put these speech models into the package (one for each Quality you want to offer). |
@@ -261,9 +300,12 @@ or `tapes-<version>-macOS-<arch>.dmg`. Every package has the program,
 `tapes-cli` (command line tools: `tapes-cli transcribe <model> <file.wav>` and
 others), the speech detector, a `models` folder (with the bundled model, if any),
 this README and `THIRD-PARTY-NOTICES.txt` with the licences of SDL, SQLite,
-stb_truetype, whisper.cpp/ggml, the Whisper model weights, Silero VAD and the
-typefaces (Inter, JetBrains Mono, DM Sans, DM Mono, Barlow Semi Condensed,
-Share Tech Mono, IBM Plex Sans and Mono, Jost; SIL Open Font License).
+stb_truetype, whisper.cpp/ggml, libFLAC, LAME (LGPL; see the notices for what
+that asks of a program linked with it), libopus, libogg, dr_mp3, Fraunhofer FDK
+AAC (its own licence, with no patent licence; see the notices), the Whisper
+model weights, Silero VAD and the typefaces (Inter, JetBrains Mono, DM Sans,
+DM Mono, Barlow Semi Condensed, Share Tech Mono, IBM Plex Sans and Mono, Jost;
+SIL Open Font License).
 
 With `TAPES_VENDOR_SDL=ON` and the static runtime, the Linux programs need
 only the system's C library (glibc), and of the version they were built

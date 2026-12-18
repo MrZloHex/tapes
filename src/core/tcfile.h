@@ -15,6 +15,11 @@ int tc_fsync(FILE *f);
 /* Cuts an open file to size bytes (flushes first). 0 on success. */
 int tc_ftruncate(FILE *f, long long size);
 
+/* Renames a file, replacing what is at `to` (UTF-8 paths). 0 on success. */
+int tc_rename(const char *from_utf8, const char *to_utf8);
+/* Removes a file (UTF-8 path). 0 on success. */
+int tc_remove(const char *path_utf8);
+
 /* Creates one directory (UTF-8 path). 0 on success or if it already is a
  * directory, -1 otherwise. */
 int tc_mkdir(const char *path_utf8);

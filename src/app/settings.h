@@ -5,6 +5,8 @@
 
 #include <stdint.h>
 
+#include "wav.h"
+
 #define SETTINGS_RECENT 3
 #define SETTINGS_SPEEDS 8
 
@@ -46,6 +48,9 @@ typedef struct {
     char model_path[1024];      /* chosen whisper model file, "" = look for one */
     char language[16];          /* "auto" or a whisper language code */
     int tr_after_save;          /* Review: speech to text after saving */
+    int save_format;            /* Review's Format: a saved side's original as AF_* (wav.h) */
+    int save_value[AF_COUNT];   /* each format's setting (store.h): FLAC level, MP3/Opus kbps */
+    int save_keep_full;         /* MP3, Opus: the WAV stays the original, the file goes beside it */
     split_start split;
     clean_start clean;
     /* measured transcription speed per model file name: audio and wall seconds

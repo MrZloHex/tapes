@@ -576,11 +576,23 @@ int main(void)
     CHECK(search_count(l, "music", NULL) == 0);
     CHECK(lib_note_delete(l, ids[1], NULL) == TC_E_NOTFOUND);
 
-    /* delete a tape: cascades, returns originals and cleaned files */
+    /* delete a tape: cascades, returns originals and cleaned files, and the
+     * MP3 or Opus copies kept beside the originals (those that are there) */
+    {
+        static const char *const there[] = { ROOT "/audio/t1_A.mp3", ROOT "/audio/t1_B.opus" };
+        for (int i = 0; i < 2; i++) {
+            FILE *f = fopen(there[i], "wb");
+            CHECK(f != NULL);
+            if (f) fclose(f);
+        }
+    }
     CHECK(lib_tape_delete(l, t1, &paths) == TC_OK);
-    CHECK(paths.n == 4 && contains(&paths, "audio/n1.wav") && contains(&paths, "audio/t1_A.wav") && contains(&paths, "audio/t1_B.wav") &&
-          contains(&paths, "audio/n4.wav"));
+    CHECK(paths.n == 6 && contains(&paths, "audio/n1.wav") && contains(&paths, "audio/t1_A.wav") &&
+          contains(&paths, "audio/t1_B.wav") && contains(&paths, "audio/n4.wav") && contains(&paths, "audio/t1_A.mp3") &&
+          contains(&paths, "audio/t1_B.opus"));
     lib_paths_free(&paths);
+    remove(ROOT "/audio/t1_A.mp3");
+    remove(ROOT "/audio/t1_B.opus");
     CHECK(lib_notes_all(l, &notes, &nn) == TC_OK && nn == 0);
     lib_notes_free(notes, nn);
     CHECK(lib_tags_list(l, &tags, &ntag, &untagged) == TC_OK && ntag == 0 && untagged == 0);

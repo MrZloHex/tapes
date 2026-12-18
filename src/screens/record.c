@@ -12,6 +12,7 @@
 #include "common.h"
 #include "textfield.h"
 #include "utf8.h"
+#include "store.h"
 #include "wav.h"
 
 #define ROW 24
@@ -548,7 +549,9 @@ static void import_run(void *d)
     j->rc = wav_reader_open(j->src, &r, &info);
     if (j->rc != TC_OK) return;
     j->sample_rate = info.sample_rate;
-    j->rc = wav_writer_open(j->dst, info.sample_rate, &w);
+    /* any format the app reads comes in as a WAV side: 24 bit if the file has
+     * more than 16 (24-bit and float WAV, 24-bit FLAC), else 16 */
+    j->rc = wav_writer_open_bits(j->dst, info.sample_rate, info.bits > 16 ? 24 : 16, &w);
     if (j->rc == TC_OK) {
         float *buf = malloc(65536 * sizeof *buf);
         int64_t got = buf ? 1 : TC_E_NOMEM;
@@ -639,8 +642,20 @@ static void SDLCALL file_chosen(void *ud, const char *const *list, int filter)
 
 void record_choose_import(app *a)
 {
-    static const SDL_DialogFileFilter filters[] = { { "WAV audio", "wav" } };
-    if (a->win) SDL_ShowOpenFileDialog(file_chosen, a, a->win, filters, 1, NULL, false);
+    /* every format the app reads (the list of formats a side is stored in,
+     * so M4A only in a build with it); they are told apart by their content */
+    static char pattern[96];
+    static SDL_DialogFileFilter filters[2] = { { "Audio files", pattern }, { "All files", "*" } };
+    size_t n = 0;
+    pattern[0] = 0;
+    for (int i = 0; i < store_count(); i++) {
+        const store_codec *c = store_codec_at(i);
+        if (!c || !c->ext || c->ext[0] != '.') continue;
+        n += (size_t)snprintf(pattern + n, sizeof pattern - n, "%s%s", n ? ";" : "", c->ext + 1);
+        if (c->format == AF_OPUS) n += (size_t)snprintf(pattern + n, sizeof pattern - n, ";ogg");
+        if (n >= sizeof pattern - 8) break;
+    }
+    if (a->win) SDL_ShowOpenFileDialog(file_chosen, a, a->win, filters, 2, NULL, false);
 }
 
 /* ---- setup actions ---- */
@@ -1325,7 +1340,7 @@ static void draw_file(app *a, recscreen *s, float x, float y, float w, float h, 
                              (a->has_pending && a->pending.path && !strcmp(a->pending.path, s->rel)));
     float top = ui_panel(u, x, y, w, h, "File", locked || (mine && secs > 0) ? size : NULL);
     if (!locked && secs <= 0) {
-        ui_hb(u, x + w - 8, y + UI_STRIP / 2, s->importing ? "Importing" ELLIPSIS : "Import a WAV" ELLIPSIS,
+        ui_hb(u, x + w - 8, y + UI_STRIP / 2, s->importing ? "Importing" ELLIPSIS : "Import a file" ELLIPSIS,
               UK(u, K_ACCENT), s->importing ? 0 : RH_IMPORT, 0);
         ui_tip(u, "Bring in a side that was digitized elsewhere");
     }

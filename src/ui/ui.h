@@ -34,6 +34,11 @@ typedef struct {
 } ui_font;
 
 #define UI_MENU_MAX 128
+#define UI_MENU_CELLS 8
+/* a panel's ui_menu_event index for setting cell i, and for its switch (+ the new state) */
+#define UI_MENU_SEG 1000
+#define UI_MENU_TOGGLE 2000
+#define UI_MENU_SEG_PAD 8           /* a panel's setting cells: room beside their text */
 typedef struct {
     char name[72], info[56];
 } ui_menu_item;
@@ -46,6 +51,21 @@ typedef struct {
     int top, vis;           /* first row shown, rows that fit */
     ui_menu_item item[UI_MENU_MAX];
     float x, y, w, h;       /* where it was drawn */
+    /* a panel (ui_menu_panel) stays open when something in it is chosen and can
+     * have, under its list, a labelled segmented setting, a switch and a reading */
+    int panel;
+    int room_seg, room_toggle;      /* their space is kept when they are absent, so the list stays put */
+    float min_w;
+    char seg_label[32], seg_unit[16];
+    int seg_n, seg_sel;
+    char seg_cell[UI_MENU_CELLS][16];
+    int toggle;                     /* -1: none; else its state */
+    char toggle_label[64];
+    char read_label[32], read_value[64];
+    int focus, keys;                /* keys: 0 the list, 1 the setting, 2 the switch; keys: last used */
+    /* where they were drawn */
+    float seg_x, seg_y, seg_w, seg_h, cell_x[UI_MENU_CELLS], cell_w[UI_MENU_CELLS];
+    float tog_x, tog_y, tog_w, tog_h;
 } ui_menu;
 
 typedef struct ui {
@@ -192,8 +212,20 @@ void ui_menu_open(ui *u, int id, int arg, float ax, float ay, float aw, float ah
 void ui_menu_add(ui *u, const char *name, const char *info, int selected);
 void ui_menu_close(ui *u);
 int ui_menu_is_open(const ui *u, int id);
+/* Makes the open menu a panel; opening it again while it is open keeps the
+ * keyboard's place. room_seg, room_toggle: keep their space; min_w: narrowest. */
+void ui_menu_panel(ui *u, int room_seg, int room_toggle, float min_w);
+/* The panel's setting: a label (and a unit on the right) over a segmented switch;
+ * with no cells (n 0), the unit is a plain line of text where the switch would be. */
+void ui_menu_seg(ui *u, const char *label, const char *unit, const char *const *cells, int n, int sel);
+void ui_menu_toggle(ui *u, const char *label, int on);
+void ui_menu_reading(ui *u, const char *label, const char *value);
 /* Feeds an event to an open menu. Returns 0: not for the menu; 1: used (closed,
- * moved); 2: an item was chosen (*id, *arg, *index). */
+ * moved); 2: an item was chosen (*id, *arg, *index): a list row, or in a panel
+ * UI_MENU_SEG + cell or UI_MENU_TOGGLE + the switch's new state (it stays open).
+ * Panel keys: Up/Down through the rows, the setting and the switch, Tab and
+ * Shift+Tab between them, Left/Right change the setting, Enter/Space choose or
+ * flip, Esc closes. */
 int ui_menu_event(ui *u, const SDL_Event *e, int *id, int *arg, int *index);
 
 /* ---- knobs ---- */

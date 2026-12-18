@@ -32,6 +32,23 @@ FILE *tc_fopen(const char *path, const char *mode)
     return f;
 }
 
+int tc_rename(const char *from, const char *to)
+{
+    wchar_t *wf = from ? widen(from) : NULL, *wt = to ? widen(to) : NULL;
+    int rc = wf && wt && MoveFileExW(wf, wt, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) ? 0 : -1;
+    free(wf);
+    free(wt);
+    return rc;
+}
+
+int tc_remove(const char *path)
+{
+    wchar_t *w = path ? widen(path) : NULL;
+    int rc = w && _wremove(w) == 0 ? 0 : -1;
+    free(w);
+    return rc;
+}
+
 int tc_fsync(FILE *f)
 {
     return fflush(f) == 0 && _commit(_fileno(f)) == 0 ? 0 : -1;
@@ -114,6 +131,16 @@ FILE *tc_fopen(const char *path, const char *mode)
 {
     if (!path || !mode) return NULL;
     return fopen(path, mode);
+}
+
+int tc_rename(const char *from, const char *to)
+{
+    return from && to && rename(from, to) == 0 ? 0 : -1;
+}
+
+int tc_remove(const char *path)
+{
+    return path && remove(path) == 0 ? 0 : -1;
 }
 
 int tc_fsync(FILE *f)

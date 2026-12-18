@@ -21,6 +21,8 @@
 #include "speech.h"
 #include "tcfile.h"
 #include "utf8.h"
+#include "store.h"
+#include "wav.h"
 
 static void live_model_refresh(app *a);
 
@@ -1011,6 +1013,26 @@ static int recording_refuses(app *a, const char *what)
     return 1;
 }
 
+void app_set_save_format(app *a, int format)
+{
+    a->set.save_format = store_codec_of(format) ? format : AF_WAV;
+    save_settings(a);
+}
+
+void app_set_save_value(app *a, int format, int value)
+{
+    const store_codec *c = store_codec_of(format);
+    if (!c || !c->n) return;
+    a->set.save_value[format] = store_value(c, value);
+    save_settings(a);
+}
+
+void app_set_save_keep_full(app *a, int on)
+{
+    a->set.save_keep_full = on != 0;
+    save_settings(a);
+}
+
 int app_set_rec_bits(app *a, int bits)
 {
     if (recording_refuses(a, "the recording quality stays")) return -1;
@@ -1195,6 +1217,7 @@ int app_init(app *a, const app_options *o)
 
 void app_shutdown(app *a)
 {
+    SDL_SetAtomicInt(&a->stopping, 1);
     if (a->lw > 0 && a->lh > 0) {
         a->set.win_w = (int)a->lw;
         a->set.win_h = (int)a->lh;

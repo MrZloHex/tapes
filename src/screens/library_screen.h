@@ -68,6 +68,7 @@ typedef struct libscreen {
     size_t n_segs;
     int side_k, side_n;             /* "note k of n" within its side */
     int orig_ok;                    /* original side file present */
+    char orig_kind[64];             /* what it is: "FLAC 24 bit", "WAV 24 bit + MP3 128 kbps"; "" unreadable */
     int64_t detail_id;
     int tr_cur;
     float tr_scroll, tr_view_h, tr_content_h;

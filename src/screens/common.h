@@ -12,7 +12,7 @@
 #define MINUS "\xE2\x88\x92"            /* − */
 
 /* menu ids the views share (views use 100 and up) */
-enum { MENU_LANG = 50, MENU_QUALITY, MENU_OUTPUT, MENU_INPUT };
+enum { MENU_LANG = 50, MENU_QUALITY, MENU_OUTPUT, MENU_INPUT, MENU_SAVE_FORMAT };
 
 /* Grid columns as the mockup's tables lay them out: widths > 0 are fixed, 0 takes
  * what is left; gap between columns, pad on both sides. */

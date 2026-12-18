@@ -79,6 +79,10 @@ endfunction()
 
 add_library(tapecore STATIC
   src/core/wav.c
+  src/core/flac.c
+  src/core/mp3.c
+  src/core/oggopus.c
+  src/core/store.c
   src/core/dsp.c
   src/core/resample.c
   src/core/split.c
@@ -135,6 +139,166 @@ FetchContent_Declare(whisper
   SYSTEM
   EXCLUDE_FROM_ALL)
 FetchContent_MakeAvailable(whisper)
+
+# ---- FLAC: libFLAC, the reference C library (pinned release, static, C only) ----
+# Originals can be stored as FLAC (src/core/flac.c). Only the library is
+# built: no libFLAC++, programs, Ogg, tests or docs; its settings stay in here.
+set(TAPES_FLAC_VERSION 1.5.0)
+block()
+  foreach(opt BUILD_CXXLIBS BUILD_PROGRAMS BUILD_EXAMPLES BUILD_TESTING BUILD_DOCS BUILD_UTILS
+              INSTALL_MANPAGES INSTALL_PKGCONFIG_MODULES INSTALL_CMAKE_CONFIG_MODULE
+              WITH_OGG ENABLE_MULTITHREADING WITH_FORTIFY_SOURCE WITH_STACK_PROTECTOR)
+    set(${opt} OFF)
+  endforeach()
+  set(CMAKE_C_EXTENSIONS ON)               # built as upstream builds it
+  unset(CMAKE_C_STANDARD)
+  FetchContent_Declare(flac
+    URL https://github.com/xiph/flac/releases/download/${TAPES_FLAC_VERSION}/flac-${TAPES_FLAC_VERSION}.tar.xz
+        https://downloads.xiph.org/releases/flac/flac-${TAPES_FLAC_VERSION}.tar.xz
+    URL_HASH SHA256=f2c1c76592a82ffff8413ba3c4a1299b6c7ab06c734dee03fd88630485c2b920
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    SYSTEM
+    EXCLUDE_FROM_ALL)
+  FetchContent_MakeAvailable(flac)
+endblock()
+if(MSVC)
+  target_compile_options(FLAC PRIVATE /w)  # third-party: its warnings are its own
+else()
+  target_compile_options(FLAC PRIVATE -w)
+endif()
+target_link_libraries(tapecore PRIVATE FLAC::FLAC)
+
+# ---- MP3: LAME's libmp3lame (encoder) and dr_mp3 (decoder) ----
+# LAME has no CMake build: the release is only unpacked here and libmp3lame
+# built by the target below with our config.h (third_party/lame). Only the
+# encoder library: no frontend, no mpglib, no assembler. LGPL (see
+# THIRD-PARTY-NOTICES.txt for what that asks of a package).
+set(TAPES_LAME_VERSION 3.100)
+FetchContent_Declare(lame
+  URL https://downloads.sourceforge.net/project/lame/lame/${TAPES_LAME_VERSION}/lame-${TAPES_LAME_VERSION}.tar.gz
+      https://deb.debian.org/debian/pool/main/l/lame/lame_${TAPES_LAME_VERSION}.orig.tar.gz
+  URL_HASH SHA256=ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+FetchContent_MakeAvailable(lame)           # no CMakeLists.txt in it: unpacked only
+set(_lame ${lame_SOURCE_DIR}/libmp3lame)
+add_library(mp3lame STATIC
+  ${_lame}/VbrTag.c ${_lame}/bitstream.c ${_lame}/encoder.c ${_lame}/fft.c ${_lame}/gain_analysis.c
+  ${_lame}/id3tag.c ${_lame}/lame.c ${_lame}/newmdct.c ${_lame}/presets.c ${_lame}/psymodel.c
+  ${_lame}/quantize.c ${_lame}/quantize_pvt.c ${_lame}/reservoir.c ${_lame}/set_get.c ${_lame}/tables.c
+  ${_lame}/takehiro.c ${_lame}/util.c ${_lame}/vbrquantize.c ${_lame}/version.c)
+target_include_directories(mp3lame SYSTEM PUBLIC ${lame_SOURCE_DIR}/include)
+target_include_directories(mp3lame PRIVATE third_party/lame ${_lame})
+target_compile_definitions(mp3lame PRIVATE HAVE_CONFIG_H)
+if(MSVC)
+  target_compile_options(mp3lame PRIVATE /w)
+  target_compile_definitions(mp3lame PRIVATE _CRT_SECURE_NO_WARNINGS)
+else()
+  target_compile_options(mp3lame PRIVATE -w)
+endif()
+if(NOT WIN32)
+  target_link_libraries(mp3lame PRIVATE m)
+endif()
+
+add_library(dr_mp3 STATIC third_party/dr_mp3/dr_mp3.c)
+target_include_directories(dr_mp3 SYSTEM PUBLIC third_party/dr_mp3)
+if(MSVC)
+  target_compile_options(dr_mp3 PRIVATE /w)
+else()
+  target_compile_options(dr_mp3 PRIVATE -w)
+endif()
+
+# ---- Opus: libopus and libogg (pinned releases, static, C only) ----
+# Opus files are Ogg Opus, written and read by src/core/oggopus.c with these two.
+# libopus: the library only (no programs, tests, DRED/OSCE models or install
+# config). libogg: its two sources built here, so none of its install or CPack
+# rules come along.
+set(TAPES_OPUS_VERSION 1.6.1)
+block()
+  set(BUILD_SHARED_LIBS OFF)
+  foreach(opt OPUS_BUILD_SHARED_LIBRARY OPUS_BUILD_TESTING OPUS_BUILD_PROGRAMS OPUS_CUSTOM_MODES
+              OPUS_DRED OPUS_OSCE OPUS_INSTALL_PKG_CONFIG_MODULE OPUS_INSTALL_CMAKE_CONFIG_MODULE
+              OPUS_FORTIFY_SOURCE OPUS_STACK_PROTECTOR BUILD_TESTING)
+    set(${opt} OFF)
+  endforeach()
+  unset(CMAKE_C_STANDARD)                  # it picks its own
+  FetchContent_Declare(opus
+    URL https://downloads.xiph.org/releases/opus/opus-${TAPES_OPUS_VERSION}.tar.gz
+    URL_HASH SHA256=6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    SYSTEM
+    EXCLUDE_FROM_ALL)
+  FetchContent_MakeAvailable(opus)
+endblock()
+if(MSVC)
+  target_compile_options(opus PRIVATE /w)
+else()
+  target_compile_options(opus PRIVATE -w)
+endif()
+
+set(TAPES_OGG_VERSION 1.3.6)
+FetchContent_Declare(ogg
+  URL https://github.com/xiph/ogg/releases/download/v${TAPES_OGG_VERSION}/libogg-${TAPES_OGG_VERSION}.tar.xz
+      https://downloads.xiph.org/releases/ogg/libogg-${TAPES_OGG_VERSION}.tar.xz
+  URL_HASH SHA256=5c8253428e181840cd20d41f3ca16557a9cc04bad4a3d04cce84808677fa1061
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+  SOURCE_SUBDIR none)                      # its CMakeLists.txt is not used
+FetchContent_MakeAvailable(ogg)
+block()
+  set(INCLUDE_INTTYPES_H 0)
+  set(INCLUDE_STDINT_H 1)
+  set(INCLUDE_SYS_TYPES_H 0)
+  foreach(n 16 32 64)
+    set(SIZE${n} int${n}_t)
+    set(USIZE${n} uint${n}_t)
+  endforeach()
+  configure_file(${ogg_SOURCE_DIR}/include/ogg/config_types.h.in
+                 ${CMAKE_CURRENT_BINARY_DIR}/ogg-include/ogg/config_types.h @ONLY)
+endblock()
+add_library(ogg STATIC ${ogg_SOURCE_DIR}/src/bitwise.c ${ogg_SOURCE_DIR}/src/framing.c)
+target_include_directories(ogg SYSTEM PUBLIC ${ogg_SOURCE_DIR}/include ${CMAKE_CURRENT_BINARY_DIR}/ogg-include)
+if(MSVC)
+  target_compile_options(ogg PRIVATE /w)
+else()
+  target_compile_options(ogg PRIVATE -w)
+endif()
+
+target_link_libraries(tapecore PRIVATE mp3lame dr_mp3 opus ogg)
+
+# ---- M4A: Fraunhofer FDK AAC (encoder and decoder; pinned release, static, C++) ----
+# M4A files are AAC-LC in an MP4 file, written and read by src/core/m4a.c with
+# this library (the MP4 boxes are its own). The FDK licence grants no patent
+# licence and sets conditions on redistribution (THIRD-PARTY-NOTICES.txt):
+# -DTAPES_WITH_AAC=OFF builds without it, and the app then has no M4A (it
+# offers no such format and says it cannot read an M4A file).
+option(TAPES_WITH_AAC "M4A (AAC) with the Fraunhofer FDK AAC library (see its licence)" ON)
+if(TAPES_WITH_AAC)
+  set(TAPES_FDK_AAC_VERSION 2.0.3)
+  FetchContent_Declare(fdkaac
+    URL https://downloads.sourceforge.net/project/opencore-amr/fdk-aac/fdk-aac-${TAPES_FDK_AAC_VERSION}.tar.gz
+    URL_HASH SHA256=829b6b89eef382409cda6857fd82af84fabb63417b08ede9ea7a553f811cb79e
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    SOURCE_SUBDIR none)                    # its CMakeLists.txt (install and CPack rules) is not used
+  FetchContent_MakeAvailable(fdkaac)
+  # The library: every lib*/src/*.cpp, the list in its Makefile.am (the arm/
+  # and mips/ files below them are included by those), its flags; no programs.
+  file(GLOB _fdk_sources ${fdkaac_SOURCE_DIR}/lib*/src/*.cpp)
+  file(GLOB _fdk_includes LIST_DIRECTORIES true ${fdkaac_SOURCE_DIR}/lib*/include)
+  add_library(fdk-aac STATIC ${_fdk_sources})
+  target_include_directories(fdk-aac SYSTEM PUBLIC ${fdkaac_SOURCE_DIR}/libAACdec/include
+                             ${fdkaac_SOURCE_DIR}/libAACenc/include ${fdkaac_SOURCE_DIR}/libSYS/include)
+  target_include_directories(fdk-aac PRIVATE ${_fdk_includes})
+  if(MSVC)
+    target_compile_options(fdk-aac PRIVATE /EHsc /w)
+  else()
+    target_compile_options(fdk-aac PRIVATE -fno-exceptions -fno-rtti -w)
+  endif()
+  if(NOT WIN32)
+    target_link_libraries(fdk-aac PRIVATE m)
+  endif()
+  target_sources(tapecore PRIVATE src/core/m4a.c)
+  target_compile_definitions(tapecore PRIVATE TAPES_WITH_AAC)
+  target_link_libraries(tapecore PRIVATE fdk-aac)
+endif()
 
 # The speech detector whisper.cpp runs before transcribing (Silero VAD, ggml):
 # it sits next to the executables in the build tree; packages put it where

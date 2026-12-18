@@ -8,6 +8,7 @@
 #include <time.h>
 
 #include "sqlite3.h"
+#include "store.h"
 #include "tcfile.h"
 
 #define SCHEMA_VERSION 3
@@ -947,6 +948,26 @@ int lib_note_delete(lib *l, int64_t id, lib_paths *paths)
     return rc;
 }
 
+/* The copies kept beside the originals in paths (store.h), those that are there. */
+static int add_beside(lib *l, lib_paths *paths)
+{
+    size_t originals = paths->n;
+    for (size_t i = 0; i < originals; i++)
+        for (int k = 0; k < store_count(); k++) {
+            char rel[1100], abs[1400];
+            if (!store_beside(paths->v[i], store_codec_at(k)->format, rel, sizeof rel)) continue;
+            snprintf(abs, sizeof abs, "%s/%s", l->root, rel);
+            if (tc_path_kind(abs) != TC_PATH_FILE) continue;
+            char **nv = realloc(paths->v, (paths->n + 1) * sizeof *nv);
+            if (!nv) return TC_E_NOMEM;
+            paths->v = nv;
+            size_t len = strlen(rel) + 1;
+            if (!(paths->v[paths->n] = malloc(len))) return TC_E_NOMEM;
+            memcpy(paths->v[paths->n++], rel, len);
+        }
+    return TC_OK;
+}
+
 int lib_tape_delete(lib *l, int64_t id, lib_paths *paths)
 {
     lib_paths got = { NULL, 0 };
@@ -954,6 +975,7 @@ int lib_tape_delete(lib *l, int64_t id, lib_paths *paths)
     int rc = tx_begin(l);
     if (rc != TC_OK) return rc;
     rc = collect_paths(l, "SELECT original_path FROM side WHERE tape_id=?1", id, &got);
+    if (rc == TC_OK) rc = add_beside(l, &got);
     if (rc == TC_OK)
         rc = collect_paths(l, "SELECT n.cleaned_path FROM note n JOIN side s ON s.id=n.side_id"
                               " WHERE s.tape_id=?1 AND n.cleaned_path IS NOT NULL", id, &got);

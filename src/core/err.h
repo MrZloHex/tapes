@@ -9,7 +9,8 @@ enum {
     TC_E_IO = -3,       /* file read/write failure */
     TC_E_FORMAT = -4,   /* unsupported or corrupt file */
     TC_E_DB = -5,       /* SQLite error */
-    TC_E_NOTFOUND = -6  /* no such row */
+    TC_E_NOTFOUND = -6, /* no such row */
+    TC_E_NOCODEC = -7   /* a sound format this build was made without (M4A) */
 };
 
 static inline const char *tc_strerror(int code)
@@ -22,6 +23,7 @@ static inline const char *tc_strerror(int code)
     case TC_E_FORMAT: return "unsupported or corrupt file";
     case TC_E_DB: return "database error";
     case TC_E_NOTFOUND: return "not found";
+    case TC_E_NOCODEC: return "cannot read this format in this build";
     default: return "unknown error";
     }
 }

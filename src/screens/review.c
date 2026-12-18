@@ -3,7 +3,9 @@
  * The side is read once on the worker (speech levels for the split, waveform
  * peaks, mains hum); it is never held in memory. Splitting again only needs the
  * levels. Cleaned previews are WAV files next to the original (played by the
- * player, reused by Save); the hiss before/after is measured on the worker too. */
+ * player, reused by Save); the hiss before/after is measured on the worker too.
+ * Save can store the original (always a WAV while it waits) as FLAC, MP3 or
+ * Opus instead, or put an MP3 or Opus copy beside it (Format; store.h). */
 #include "review_screen.h"
 
 #include <math.h>
@@ -17,6 +19,7 @@
 #include "library_screen.h"
 #include "record_screen.h"
 #include "split.h"
+#include "store.h"
 #include "textfield.h"
 #include "utf8.h"
 #include "wav.h"
@@ -50,7 +53,7 @@ struct review {
     char stem[700];                     /* relative path of the side without the suffix */
     char err[1300];
     int load_gen;
-    int sr;
+    int sr, bits;                       /* the original's rate and depth (wav.h) */
     int64_t n;
     double *lv;                         /* speech levels per 20 ms (split) */
     int64_t nlv;
@@ -85,7 +88,7 @@ struct review {
     SDL_AtomicInt save_done;
     int visible;
     /* layout of the last frame */
-    float r_lang[4], r_quality[4];
+    float r_lang[4], r_quality[4], r_format[4];
     float wave_x, wave_w;
 };
 
@@ -542,7 +545,7 @@ static void keep_clean(app *a, review *s)
 
 typedef struct {
     char path[1100];
-    int gen, rc, sr, hum;
+    int gen, rc, sr, bits, hum;
     int64_t n, nlv, nnotes;
     double *lv;
     float *fine;
@@ -559,6 +562,7 @@ static void load_run(void *d)
     j->rc = wav_reader_open(j->path, &r, &info);
     if (j->rc != TC_OK) return;
     j->sr = info.sample_rate;
+    j->bits = info.bits;
     j->n = info.frames;
     if (j->n <= 0 || j->sr < 8000) {
         j->rc = TC_E_FORMAT;
@@ -651,6 +655,7 @@ static void load_done(void *ctx, void *d)
         return;
     }
     s->sr = j->sr;
+    s->bits = j->bits;
     s->n = j->n;
     s->hum = j->hum;
     s->lv = j->lv;
@@ -902,7 +907,15 @@ typedef struct {
     save_item *items;
     SDL_AtomicInt *done;
     int written;                        /* files created so far */
+    /* the original in another format (Format; store.h) */
+    store_opts store;
+    int conv;                           /* asked for */
+    int keep;                           /* MP3, Opus with the full-quality copy kept: the WAV stays the original */
+    char conv_rel[800], conv_abs[1100];
+    int conv_rc;                        /* TC_OK: in place and checked; STORE_MISMATCH; TC_E_* */
 } save_job;
+
+static int app_stopping(void *ud) { return SDL_GetAtomicInt(&((app *)ud)->stopping) != 0; }
 
 static void save_run(void *d)
 {
@@ -927,11 +940,16 @@ static void save_run(void *d)
         j->written = i + 1;
         SDL_AddAtomicInt(j->done, 1);
     }
+    if (j->conv && j->rc == TC_OK) {
+        j->conv_rc = store_original(j->src, j->conv_abs, &j->store);
+        SDL_AddAtomicInt(j->done, 1);
+    }
 }
 
 static void remove_written(save_job *j)
 {
     for (int i = 0; i < j->written; i++) SDL_RemovePath(j->items[i].abs);
+    if (j->conv && j->conv_rc == TC_OK) SDL_RemovePath(j->conv_abs);     /* the WAV stays, alone */
 }
 
 static void save_done(void *ctx, void *d)
@@ -961,7 +979,8 @@ static void save_done(void *ctx, void *d)
     side.speed_cms = s->p.speed_cms;
     side.sample_rate = s->sr;
     side.frames = s->n;
-    side.original_path = s->p.path;
+    int conv = j->conv && j->conv_rc == TC_OK;
+    side.original_path = conv && !j->keep ? j->conv_rel : s->p.path;   /* kept: the copy is beside it */
     side.clean = s->cs;
     side.clean.trim_on = s->sp.trim_ends;
     lib_note_new *nn = calloc((size_t)j->n, sizeof *nn);
@@ -981,6 +1000,7 @@ static void save_done(void *ctx, void *d)
         unmark_moving(s);
         say(a, s, K_RED, 15000, "could not save: %s (nothing was saved)", lib_errmsg(a->lib));
     } else {
+        if (conv && !j->keep) SDL_RemovePath(s->orig);     /* the library has the new file now */
         int64_t tape = s->p.tape_id, first = ids[0];
         int count = j->n, queued = 0;
         if (a->set.tr_after_save && app_has_model(a))
@@ -991,8 +1011,20 @@ static void save_done(void *ctx, void *d)
         app_library_changed(a);
         app_set_tab(a, TAB_LIBRARY);
         library_show(a, tape, first);
-        if (queued) app_notice(a, K_TEXT, 6000, "saved %d note%s" DOT "speech to text is running", count,
-                               count == 1 ? "" : "s");
+        const store_codec *c = store_codec_of(j->store.format);
+        char why[120];
+        snprintf(why, sizeof why, j->conv_rc == STORE_MISMATCH ? "the %s copy did not match the recording"
+                                  : j->conv_rc == TC_E_FORMAT  ? "this recording cannot be stored as %s"
+                                                               : "the %s copy could not be written",
+                 c ? c->name : "");
+        if (j->conv && !conv && j->keep)
+            app_notice(a, K_ORANGE, 15000, "saved %d note%s" DOT "only the WAV: %s", count, count == 1 ? "" : "s",
+                       why);
+        else if (j->conv && !conv)
+            app_notice(a, K_ORANGE, 15000, "saved %d note%s" DOT "the original stays WAV: %s", count,
+                       count == 1 ? "" : "s", why);
+        else if (queued) app_notice(a, K_TEXT, 6000, "saved %d note%s" DOT "speech to text is running", count,
+                                    count == 1 ? "" : "s");
         else app_notice(a, K_TEXT, 6000, "saved %d note%s", count, count == 1 ? "" : "s");
     }
     free(nn);
@@ -1017,6 +1049,16 @@ static void save(app *a, review *s)
     j->items = items;
     j->n = k;
     j->done = &s->save_done;
+    const store_codec *codec = store_codec_of(a->set.save_format);
+    j->conv = codec && codec->encode;
+    j->store = (store_opts){ codec ? codec->format : AF_WAV, codec ? a->set.save_value[codec->format] : 0,
+                             app_stopping, a };
+    j->keep = j->conv && !codec->lossless && a->set.save_keep_full;
+    j->conv_rc = TC_E_IO;                   /* not made yet */
+    if (j->conv) {
+        snprintf(j->conv_rel, sizeof j->conv_rel, "%s-original%s", s->stem, codec->ext);
+        app_path(a, j->conv_rel, j->conv_abs, sizeof j->conv_abs);
+    }
     for (int i = 0, m = 0; i < s->n_notes; i++) {
         if (!s->notes[i].keep) continue;
         save_item *it = &items[m++];
@@ -1032,8 +1074,9 @@ static void save(app *a, review *s)
         }
     }
     SDL_SetAtomicInt(&s->save_done, 0);
-    s->save_total = k;
+    s->save_total = k + j->conv;
     s->saving = 1;
+    if (ui_menu_is_open(&a->ui, MENU_SAVE_FORMAT)) ui_menu_close(&a->ui);   /* Format waits for the save */
     jobs_submit(a->jobs, save_run, save_done, j);
 }
 
@@ -1424,6 +1467,79 @@ static void draw_clean(app *a, review *s, float x, float y, float w, float h)
     ui_unclip(u);
 }
 
+/* ---- Format: what the saved side's original is stored as ---- */
+
+/* The field fits its widest text, so the bar does not move as the choice changes. */
+static float format_field_w(app *a)
+{
+    ui *u = &a->ui;
+    ui_font bf = ui_body(u);
+    float w = 0;
+    char t[64];
+    for (int i = 0; i < store_count(); i++) {
+        const store_codec *c = store_codec_at(i);
+        for (int v = 0; v < (c->n ? c->n : 1); v++) {
+            store_describe(c->format, c->values[v], t, sizeof t);
+            w = fmaxf(w, ui_str_w(u, bf, t));
+        }
+    }
+    return ceilf(8 + ui_str_w(u, bf, "Format") + 7 + w + 28);
+}
+
+#define KEEP_LABEL "Keep the full-quality copy"
+
+/* Fills the Format panel (opened, or again after a change in it). */
+static void format_panel(app *a, review *s)
+{
+    ui *u = &a->ui;
+    const float *r = s->r_format;
+    const settings *st = &a->set;
+    ui_menu_open(u, MENU_SAVE_FORMAT, 0, r[0], r[1], r[2], r[3], 1, 0);
+    float min_w = 0;
+    int lossy = 0;
+    for (int i = 0; i < store_count(); i++) {
+        const store_codec *c = store_codec_at(i);
+        ui_menu_add(u, c->name, c->info, c->format == st->save_format);
+        if (c->n) min_w = fmaxf(min_w, 20 + ui_seg_w(u, c->labels, c->n, UI_MENU_SEG_PAD));
+        lossy |= !c->lossless;
+    }
+    ui_menu_panel(u, 1, lossy, min_w);
+    const store_codec *c = store_codec_of(st->save_format);
+    if (!c) return;
+    int value = st->save_value[c->format], keep = !c->lossless && st->save_keep_full;
+    char t[48], size[64];
+    if (c->n) {
+        ui_menu_seg(u, c->setting, c->unit, c->labels, c->n, store_value_index(c, value));
+    } else {                            /* WAV: as it was recorded */
+        if (s->bits == 32) snprintf(t, sizeof t, "32 bit float");
+        else snprintf(t, sizeof t, "%d bit", s->bits);
+        ui_menu_seg(u, "Depth", t, NULL, 0, -1);
+    }
+    if (!c->lossless) ui_menu_toggle(u, KEEP_LABEL, keep);
+    /* this side, with the WAV it keeps; one the format does not take (an imported
+     * rate) stays WAV */
+    int64_t bytes = store_estimate(c->format, value, s->n, s->sr, s->bits);
+    if (keep) bytes += store_estimate(AF_WAV, 0, s->n, s->sr, s->bits);
+    fmt_size(t, sizeof t, bytes);
+    if (store_takes(c->format, s->sr, s->bits)) snprintf(size, sizeof size, "about %s", t);
+    else snprintf(size, sizeof size, "stays WAV");
+    ui_menu_reading(u, "This side", size);
+}
+
+static void format_choose(app *a, review *s, int index)
+{
+    if (s->saving) return;
+    const store_codec *c = store_codec_of(a->set.save_format);
+    if (index >= 0 && index < store_count()) {
+        app_set_save_format(a, store_codec_at(index)->format);
+    } else if (c && index >= UI_MENU_SEG && index < UI_MENU_SEG + c->n) {
+        app_set_save_value(a, c->format, c->values[index - UI_MENU_SEG]);
+    } else if (c && !c->lossless && (index == UI_MENU_TOGGLE || index == UI_MENU_TOGGLE + 1)) {
+        app_set_save_keep_full(a, index - UI_MENU_TOGGLE);
+    }
+    if (ui_menu_is_open(&a->ui, MENU_SAVE_FORMAT)) format_panel(a, s);
+}
+
 static void draw_bar(app *a, review *s, float x, float y, float w, float h)
 {
     ui *u = &a->ui;
@@ -1438,7 +1554,7 @@ static void draw_bar(app *a, review *s, float x, float y, float w, float h)
     snprintf(sum, sizeof sum, "%d %s" DOT "%s kept of %s", k, k == 1 ? "note" : "notes", l1, l2);
     snprintf(goes, sizeof goes, DOT "goes to %s" DOT "side %c", s->tape_name, s->p.side);
 
-    /* from the right: save, discard, quality, language, speech to text */
+    /* from the right: save, discard, format, quality, language, speech to text */
     float r = x + w - 8;
     char save[48];
     if (s->saving) snprintf(save, sizeof save, "Saving %d of %d" ELLIPSIS, SDL_GetAtomicInt(&s->save_done) + 1, s->save_total);
@@ -1453,7 +1569,30 @@ static void draw_bar(app *a, review *s, float x, float y, float w, float h)
     r -= 12 + dw;
     ui_key(u, r, cy - 15, dw, 30, dl, asking ? KEY_REC : KEY_PLAIN, s->saving, s->saving ? 0 : VH_DISCARD, 0);
     ui_tip(u, "Delete this recording without saving");
-    float ddw = 168;
+    char fmt[64];
+    store_describe(a->set.save_format, a->set.save_value[a->set.save_format], fmt, sizeof fmt);
+    /* what gives way when the bar is short: Language and Quality narrow (to 140)
+     * so that the switch keeps its place beside the start of the summary; with
+     * no room for it (a small window at Biggest) they narrow to 100, then Format
+     * is only as wide as its text */
+    const char *after = "Speech to text after saving";
+    float fw = format_field_w(a), ddw = 168, avail = r - 12 - (x + 14);
+    float tw = ui_toggle(u, 0, -100, after, NULL, 0, 0, 0, 0), with = 12 + tw + 120;
+    float over = fw + 2 * (12 + ddw) + with - avail;
+    if (over > 0) ddw = fmaxf(140, ddw - over / 2);
+    int toggle = fw + 2 * (12 + ddw) + with <= avail;
+    if (!toggle) {
+        ddw = 168;
+        if (fw + 2 * (12 + ddw) > avail) ddw = fmaxf(100, (avail - fw) / 2 - 12);
+        if (fw + 2 * (12 + ddw) > avail)
+            fw = ceilf(8 + ui_str_w(u, ui_body(u), "Format") + 7 + ui_str_w(u, ui_body(u), fmt) + 28);
+    }
+    r -= 12 + fw;
+    s->r_format[0] = r;
+    s->r_format[1] = cy - 13;
+    s->r_format[2] = fw;
+    s->r_format[3] = 26;
+    ui_dd(u, r, cy - 13, fw, 26, "Format", fmt, s->saving ? 0 : VH_DD_FORMAT, 0);
     r -= 12 + ddw;
     s->r_quality[0] = r;
     s->r_quality[1] = cy - 13;
@@ -1468,15 +1607,11 @@ static void draw_bar(app *a, review *s, float x, float y, float w, float h)
     s->r_lang[2] = ddw;
     s->r_lang[3] = 26;
     ui_dd(u, r, cy - 13, ddw, 26, "Language", lang, VH_DD_LANG, 0);
-    float tw = ui_toggle(u, 0, -100, "Speech to text after saving", NULL, 0, 0, 0, 0);
-    r -= 12 + tw;
-    int left_room = r > x + 14 + 200;
-    if (left_room) {
-        ui_toggle(u, r, cy, "Speech to text after saving", NULL, a->set.tr_after_save, !app_has_model(a), VH_AFTER, 0);
+    if (toggle) {
+        r -= 12 + tw;
+        ui_toggle(u, r, cy, after, NULL, a->set.tr_after_save, !app_has_model(a), VH_AFTER, 0);
         ui_tip(u, app_has_model(a) ? "The saved notes are turned into text, one after another"
                                    : "No speech to text model: see Quality");
-    } else {
-        r += 12 + tw;
     }
 
     /* the summary, or a message */
@@ -1581,12 +1716,14 @@ static void undo_cuts(app *a, review *s)
 
 static void open_dd(app *a, review *s, int id)
 {
-    if (ui_menu_is_open(&a->ui, id == VH_DD_LANG ? MENU_LANG : MENU_QUALITY)) {
+    int menu = id == VH_DD_LANG ? MENU_LANG : id == VH_DD_FORMAT ? MENU_SAVE_FORMAT : MENU_QUALITY;
+    if (ui_menu_is_open(&a->ui, menu)) {
         ui_menu_close(&a->ui);
         return;
     }
-    const float *r = id == VH_DD_LANG ? s->r_lang : s->r_quality;
+    const float *r = id == VH_DD_LANG ? s->r_lang : id == VH_DD_FORMAT ? s->r_format : s->r_quality;
     if (id == VH_DD_LANG) menu_language(a, r[0], r[1], r[2], r[3], 1, 0);
+    else if (id == VH_DD_FORMAT) format_panel(a, s);
     else menu_quality(a, r[0], r[1], r[2], r[3], 1, 0);
 }
 
@@ -1761,7 +1898,7 @@ static int on_click(app *a, review *s, const SDL_MouseButtonEvent *b)
         a->set.tr_after_save = !a->set.tr_after_save;
         app_save_settings(a);
         break;
-    case VH_DD_LANG: case VH_DD_QUALITY: open_dd(a, s, id); break;
+    case VH_DD_LANG: case VH_DD_QUALITY: case VH_DD_FORMAT: open_dd(a, s, id); break;
     case VH_DISCARD: ask_discard(a, s); break;
     case VH_SAVE: save(a, s); break;
     case VH_GO_RECORD: app_set_tab(a, TAB_RECORD); break;
@@ -1852,8 +1989,8 @@ static void rv_transport(app *a, void *st, int action)
 
 static void rv_choose(app *a, void *st, int id, int arg, int index)
 {
-    (void)st;
-    menu_choose(a, id, arg, index);
+    if (id == MENU_SAVE_FORMAT) format_choose(a, st, index);
+    else menu_choose(a, id, arg, index);
 }
 
 static void rv_info(app *a, void *st, view_info *vi)
@@ -2032,6 +2169,7 @@ int review_open_menu(app *a, const char *name)
     if (!s || !name || s->state != RV_READY) return 0;
     if (!strcmp(name, "language") && s->r_lang[2] > 0) open_dd(a, s, VH_DD_LANG);
     else if (!strcmp(name, "quality") && s->r_quality[2] > 0) open_dd(a, s, VH_DD_QUALITY);
+    else if (!strcmp(name, "format") && s->r_format[2] > 0) open_dd(a, s, VH_DD_FORMAT);
     else return 0;
     return 1;
 }

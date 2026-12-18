@@ -30,7 +30,8 @@ enum {  /* hit ids */
     VH_AFTER,           /* speech to text after saving */
     VH_DD_LANG, VH_DD_QUALITY,
     VH_DISCARD, VH_SAVE,
-    VH_GO_RECORD, VH_IMPORT, VH_GO_LIBRARY
+    VH_GO_RECORD, VH_IMPORT, VH_GO_LIBRARY,
+    VH_DD_FORMAT        /* what the original is saved as */
 };
 enum { VK_PAUSE, VK_QUIET, VK_STRENGTH };
 

@@ -1,5 +1,11 @@
 #include "wav.h"
 
+#include "flac.h"
+#ifdef TAPES_WITH_AAC
+#include "m4a.h"
+#endif
+#include "mp3.h"
+#include "oggopus.h"
 #include "tcfile.h"
 
 #include <math.h>
@@ -33,6 +39,12 @@ static void wr32(uint8_t *p, uint32_t v)
 
 struct wav_reader {
     FILE *f;
+    flac_reader *fl;                    /* a FLAC, MP3, Opus or M4A file: everything goes there */
+    mp3_reader *mp;
+    oggopus_reader *op;
+#ifdef TAPES_WITH_AAC
+    m4a_reader *m4;
+#endif
     wav_info info;
     int is_float;
     int bytes_per_frame;
@@ -77,6 +89,7 @@ static int parse_header(wav_reader *r)
             if (r->info.channels < 1 || r->info.channels > MAX_CHANNELS || r->info.sample_rate <= 0)
                 return TC_E_FORMAT;
             r->bytes_per_frame = r->info.channels * (r->info.bits / 8);
+            r->info.format = AF_WAV;
             have_fmt = 1;
         } else if (!memcmp(c, "data", 4)) {
             if (!have_fmt) return TC_E_FORMAT;
@@ -92,6 +105,69 @@ static int parse_header(wav_reader *r)
     }
 }
 
+/* What the first n (4 to 8) bytes say the file is (AF_WAV: anything else, for
+ * parse_header). An MP4 file starts with its ftyp box: a size, then "ftyp". */
+static int sniff(const unsigned char *m, size_t n)
+{
+    if (!memcmp(m, "fLaC", 4)) return AF_FLAC;
+    if (!memcmp(m, "OggS", 4)) return AF_OPUS;
+    if (!memcmp(m, "ID3", 3) || (m[0] == 0xFF && (m[1] & 0xE0) == 0xE0)) return AF_MP3;
+    if (n >= 8 && memcmp(m, "RIFF", 4) && !memcmp(m + 4, "ftyp", 4)) return AF_M4A;
+    return AF_WAV;
+}
+
+int wav_probe(const char *path, wav_info *info)
+{
+    if (!path || !info) return TC_E_ARG;
+    memset(info, 0, sizeof *info);
+    FILE *f = tc_fopen(path, "rb");
+    if (!f) return TC_E_IO;
+    unsigned char m[8];
+    size_t got = fread(m, 1, 8, f);
+    int kind = got >= 4 ? sniff(m, got) : -1, rc = TC_OK, vbr = 0;
+    info->format = kind;
+    info->frames = -1;
+    if (kind == AF_M4A) {
+#ifdef TAPES_WITH_AAC
+        rc = m4a_probe(f, info);
+#else
+        rc = TC_E_NOCODEC;
+#endif
+    } else if (kind == AF_MP3) {
+        info->kbps = mp3_probe_kbps(f, &vbr);
+        info->channels = 1;
+        if (!info->kbps) rc = TC_E_FORMAT;
+    } else if (kind == AF_OPUS) {
+        info->kbps = oggopus_probe_kbps(f);
+        info->sample_rate = OPUS_RATE;
+        info->channels = 1;
+    } else if (kind == AF_FLAC) {
+        /* STREAMINFO: rate (20 bits), channels - 1 (3), bits - 1 (5) */
+        unsigned char si[18];
+        if (SEEK64(f, 4, SEEK_SET) != 0 || fread(si, 1, sizeof si, f) != sizeof si) rc = TC_E_FORMAT;
+        else {
+            const unsigned char *b = si + 4;
+            info->sample_rate = (int)((uint32_t)b[10] << 12 | (uint32_t)b[11] << 4 | b[12] >> 4);
+            info->channels = ((b[12] >> 1) & 7) + 1;
+            info->bits = ((b[12] & 1) << 4 | b[13] >> 4) + 1;
+        }
+    } else if (kind == AF_WAV) {
+        wav_reader *r = calloc(1, sizeof *r);
+        if (!r) rc = TC_E_NOMEM;
+        else {
+            r->f = f;
+            rc = parse_header(r);
+            *info = r->info;
+            info->frames = -1;
+            free(r);
+        }
+    } else {
+        rc = TC_E_FORMAT;
+    }
+    fclose(f);
+    return rc;
+}
+
 int wav_reader_open(const char *path, wav_reader **out, wav_info *info)
 {
     if (!path || !out) return TC_E_ARG;
@@ -99,8 +175,25 @@ int wav_reader_open(const char *path, wav_reader **out, wav_info *info)
     if (!r) return TC_E_NOMEM;
     r->f = tc_fopen(path, "rb");
     if (!r->f) { free(r); return TC_E_IO; }
-    int rc = parse_header(r);
-    if (rc != TC_OK) { fclose(r->f); free(r); return rc; }
+    unsigned char magic[8];
+    size_t got = fread(magic, 1, 8, r->f);
+    int rc, kind = got >= 4 ? sniff(magic, got) : AF_WAV;
+    if (kind != AF_WAV) {
+        /* the codec reader takes the file */
+        rc = kind == AF_FLAC ? flac_reader_open(r->f, &r->fl, &r->info)
+           : kind == AF_MP3  ? mp3_reader_open(r->f, &r->mp, &r->info)
+           : kind == AF_OPUS ? oggopus_reader_open(r->f, &r->op, &r->info)
+#ifdef TAPES_WITH_AAC
+                             : m4a_reader_open(r->f, &r->m4, &r->info);
+#else
+                             : (fclose(r->f), TC_E_NOCODEC);
+#endif
+        r->f = NULL;
+        if (rc != TC_OK) { free(r); return rc; }
+    } else {
+        rc = parse_header(r);
+        if (rc != TC_OK) { fclose(r->f); free(r); return rc; }
+    }
     if (info) *info = r->info;
     *out = r;
     return TC_OK;
@@ -109,6 +202,12 @@ int wav_reader_open(const char *path, wav_reader **out, wav_info *info)
 int wav_reader_seek(wav_reader *r, int64_t frame)
 {
     if (!r || frame < 0 || frame > r->info.frames) return TC_E_ARG;
+    if (r->fl) return flac_reader_seek(r->fl, frame);
+    if (r->mp) return mp3_reader_seek(r->mp, frame);
+    if (r->op) return oggopus_reader_seek(r->op, frame);
+#ifdef TAPES_WITH_AAC
+    if (r->m4) return m4a_reader_seek(r->m4, frame);
+#endif
     if (SEEK64(r->f, r->data_off + frame * r->bytes_per_frame, SEEK_SET) != 0) return TC_E_IO;
     r->pos = frame;
     return TC_OK;
@@ -141,6 +240,12 @@ static float decode_frame(const wav_reader *r, const uint8_t *p)
 int64_t wav_reader_read(wav_reader *r, float *out, int64_t n)
 {
     if (!r || !out || n < 0) return TC_E_ARG;
+    if (r->fl) return flac_reader_read(r->fl, out, n);
+    if (r->mp) return mp3_reader_read(r->mp, out, n);
+    if (r->op) return oggopus_reader_read(r->op, out, n);
+#ifdef TAPES_WITH_AAC
+    if (r->m4) return m4a_reader_read(r->m4, out, n);
+#endif
     if (n > r->info.frames - r->pos) n = r->info.frames - r->pos;
     int64_t done = 0;
     while (done < n) {
@@ -157,7 +262,13 @@ int64_t wav_reader_read(wav_reader *r, float *out, int64_t n)
 void wav_reader_close(wav_reader *r)
 {
     if (!r) return;
-    fclose(r->f);
+    if (r->fl) flac_reader_close(r->fl);
+    else if (r->mp) mp3_reader_close(r->mp);
+    else if (r->op) oggopus_reader_close(r->op);
+#ifdef TAPES_WITH_AAC
+    else if (r->m4) m4a_reader_close(r->m4);
+#endif
+    else fclose(r->f);
     free(r);
 }
 
@@ -196,6 +307,7 @@ int wav_read(const char *path, float **data, int64_t *frames, int *sample_rate)
 
 struct wav_writer {
     FILE *f;
+    flac_writer *fl;      /* a FLAC file: everything goes there */
     int sample_rate;
     int bytes;            /* per frame (mono): 2 or 3 */
     int64_t frames;
@@ -241,28 +353,47 @@ int wav_writer_open(const char *path, int sample_rate, wav_writer **out)
     return wav_writer_open_bits(path, sample_rate, 16, out);
 }
 
-/* One sample to little-endian PCM of `bytes` bytes, rounded to the nearest step
- * (ties to even) and clipped to full scale. */
-static void put_sample(uint8_t *p, float x, int bytes)
+int wav_writer_open_format(const char *path, int sample_rate, int bits, int format, wav_writer **out)
 {
-    if (bytes == 2) {
+    if (format == AF_WAV) return wav_writer_open_bits(path, sample_rate, bits, out);
+    if (format != AF_FLAC || !out) return TC_E_ARG;
+    wav_writer *w = calloc(1, sizeof *w);
+    if (!w) return TC_E_NOMEM;
+    int rc = flac_writer_open(path, sample_rate, bits, &w->fl);
+    if (rc != TC_OK) { free(w); return rc; }
+    w->sample_rate = sample_rate;
+    w->bytes = bits / 8;
+    *out = w;
+    return TC_OK;
+}
+
+int32_t wav_sample(float x, int bits)
+{
+    if (bits == 16) {
         float v = x * 32768.0f;
         if (!(v > -32768.0f)) v = -32768.0f;    /* also catches NaN */
         if (v > 32767.0f) v = 32767.0f;
-        wr16(p, (unsigned)(int16_t)lrintf(v) & 0xFFFF);
-    } else {
-        float v = x * 8388608.0f;               /* exact: a power of two */
-        if (!(v > -8388608.0f)) v = -8388608.0f;
-        if (v > 8388607.0f) v = 8388607.0f;
-        uint32_t u = (uint32_t)(int32_t)lrintf(v);
-        p[0] = u & 255; p[1] = (u >> 8) & 255; p[2] = (u >> 16) & 255;
+        return (int32_t)lrintf(v);
     }
+    float v = x * 8388608.0f;                   /* exact: a power of two */
+    if (!(v > -8388608.0f)) v = -8388608.0f;
+    if (v > 8388607.0f) v = 8388607.0f;
+    return (int32_t)lrintf(v);
+}
+
+/* One sample to little-endian PCM of `bytes` bytes (wav_sample). */
+static void put_sample(uint8_t *p, float x, int bytes)
+{
+    uint32_t u = (uint32_t)wav_sample(x, 8 * bytes);
+    p[0] = u & 255; p[1] = (u >> 8) & 255;
+    if (bytes == 3) p[2] = (u >> 16) & 255;
 }
 
 int wav_writer_append(wav_writer *w, const float *x, int64_t n)
 {
     uint8_t buf[CHUNK_FRAMES * 3];
     if (!w || (n > 0 && !x) || n < 0) return TC_E_ARG;
+    if (w->fl) return flac_writer_append(w->fl, x, n);
     int b = w->bytes;
     if ((w->frames + n) * b + 1 > 0xFFFFFFFFLL - 36) return TC_E_ARG; /* RIFF size limit */
     for (int64_t done = 0; done < n;) {
@@ -279,11 +410,22 @@ int wav_writer_append(wav_writer *w, const float *x, int64_t n)
     return TC_OK;
 }
 
-int64_t wav_writer_frames(const wav_writer *w) { return w ? w->frames : 0; }
+int64_t wav_writer_frames(const wav_writer *w)
+{
+    if (w && w->fl) return flac_writer_frames(w->fl);
+    return w ? w->frames : 0;
+}
+
+int64_t wav_writer_bytes(const wav_writer *w)
+{
+    if (w && w->fl) return flac_writer_bytes(w->fl);
+    return w ? 44 + w->frames * w->bytes : 0;
+}
 
 int wav_writer_truncate(wav_writer *w, int64_t frames)
 {
     if (!w || frames < 0) return TC_E_ARG;
+    if (w->fl) return flac_writer_truncate(w->fl, frames);
     if (frames >= w->frames) return TC_OK;
     if (tc_ftruncate(w->f, 44 + frames * w->bytes) != 0 || SEEK64(w->f, 0, SEEK_END) != 0) {
         w->failed = 1;
@@ -297,6 +439,11 @@ int wav_writer_close(wav_writer *w)
 {
     uint8_t h[44];
     if (!w) return TC_E_ARG;
+    if (w->fl) {
+        int frc = flac_writer_close(w->fl);
+        free(w);
+        return frc;
+    }
     int rc = w->failed ? TC_E_IO : TC_OK;
     uint32_t data = (uint32_t)(w->frames * w->bytes);
     /* RIFF chunks are word-aligned: an odd data chunk (24 bit) gets a pad byte */

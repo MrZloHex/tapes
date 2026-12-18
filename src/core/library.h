@@ -142,7 +142,9 @@ void lib_transcript_free(lib_segment *v, size_t n);
  * word matches as a prefix. Any text is accepted. *ids is malloc'd (NULL if none). */
 int lib_search(lib *l, const char *query, int64_t **ids, size_t *n);
 
-/* ---- delete: rows only; returned relative paths are for the caller to remove ---- */
+/* ---- delete: rows only; returned relative paths are for the caller to remove ----
+ * A tape's paths are its sides' originals, the copies kept beside them (store.h,
+ * those that are there) and its notes' cleaned copies. */
 typedef struct { char **v; size_t n; } lib_paths;
 void lib_paths_free(lib_paths *p);
 int lib_note_delete(lib *l, int64_t id, lib_paths *paths);    /* paths may be NULL */

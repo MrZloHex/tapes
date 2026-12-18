@@ -125,6 +125,7 @@ struct app {
     Uint64 wake_at;             /* views may ask for a redraw at this tick (0 = none) */
     int text_input;
     int quit;
+    SDL_AtomicInt stopping;     /* set as the app shuts down: long jobs end early */
     int dialog;                 /* DLG_*: Help or Preferences over the view */
     int pref_confirm;           /* Preferences: a Reset key clicked once (1 + its arg), 0 none */
     Uint64 pref_confirm_until;
@@ -289,6 +290,12 @@ double app_model_speed(app *a, const char *path);
 /* "about 3× real time" / "not measured yet" */
 void fmt_speed(char *out, size_t cap, double speed);
 void app_set_language(app *a, const char *code);
+/* Review's Format: what a saved side's original is stored as (AF_*, wav.h),
+ * each format's setting (store.h; a value it does not offer: its default) and
+ * whether MP3/Opus keep the WAV as the original; kept in the settings. */
+void app_set_save_format(app *a, int format);
+void app_set_save_value(app *a, int format, int value);
+void app_set_save_keep_full(app *a, int on);
 /* Queues a note (its cleaned version if it has one). 0 if queued. */
 int app_transcribe(app *a, int64_t note_id);
 int app_transcribe_cancel(app *a, int64_t note_id);

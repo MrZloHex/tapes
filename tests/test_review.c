@@ -3,16 +3,23 @@
  * recording (24-bit originals), the auto-stop at the end of the side, the log,
  * a stereo input on Auto, quitting while recording, restart with a waiting
  * side, discard, import, the Split knobs, cut / join / undo my cuts, titles,
- * keep, the cleaned preview and saving; last a 16-bit original from before. */
+ * keep, the cleaned preview and saving; a 16-bit original from before; last
+ * the Save bar's Format: the bar and the Format panel at 1100 x 700, FLAC
+ * stored and checked, a FLAC that cannot be written keeping the WAV, and MP3,
+ * Opus and M4A (in a build with AAC) with the full-quality copy kept and not
+ * (and failing). */
 #include <stdlib.h>
 #include <string.h>
 
 #include <SDL3/SDL.h>
 
 #include "app.h"
+#include "common.h"
 #include "library_screen.h"
 #include "record_screen.h"
+#include "resample.h"
 #include "review_screen.h"
+#include "store.h"
 #include "testutil.h"
 #include "wav.h"
 
@@ -102,15 +109,15 @@ static void make_side(void)
 
 /* ---- the app ---- */
 
-static void start_app(void)
+static void start_app_at(int w, int h)
 {
     app_options o;
     memset(&o, 0, sizeof o);
     o.library = ROOT;
     o.settings_path = SETTINGS;
     o.headless = 1;
-    o.width = 1440;
-    o.height = 900;
+    o.width = w;
+    o.height = h;
     o.scale = 1;
     o.save_settings = 1;
     o.virtual_input = 1;               /* audio comes from recorder_feed */
@@ -119,6 +126,8 @@ static void start_app(void)
         exit(1);
     }
 }
+
+static void start_app(void) { start_app_at(1440, 900); }
 
 static void step(void) { app_step(&A, 0); }
 
@@ -157,6 +166,13 @@ static int has_hit(int id, int arg)
     return 0;
 }
 
+/* Window coordinates of a logical one (events come in those; Bigger and Biggest scale). */
+static float win_px(float v)
+{
+    float d = A.win ? SDL_GetWindowPixelDensity(A.win) : 1;
+    return v * A.scale / (d > 0 ? d : 1);
+}
+
 static int click_n(int id, int arg, int clicks)
 {
     for (int i = A.ui.n_hits - 1; i >= 0; i--) {
@@ -168,8 +184,8 @@ static int click_n(int id, int arg, int clicks)
         e.button.button = SDL_BUTTON_LEFT;
         e.button.down = true;
         e.button.clicks = (Uint8)clicks;
-        e.button.x = h->x + h->w / 2;
-        e.button.y = h->y + h->h / 2;
+        e.button.x = win_px(h->x + h->w / 2);
+        e.button.y = win_px(h->y + h->h / 2);
         push(&e);
         e.type = SDL_EVENT_MOUSE_BUTTON_UP;
         e.button.down = false;
@@ -182,6 +198,22 @@ static int click_n(int id, int arg, int clicks)
 }
 
 static int click(int id, int arg) { return click_n(id, arg, 1); }
+
+static void click_at(float x, float y)
+{
+    SDL_Event e;
+    SDL_zero(e);
+    e.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    e.button.button = SDL_BUTTON_LEFT;
+    e.button.down = true;
+    e.button.clicks = 1;
+    e.button.x = win_px(x);
+    e.button.y = win_px(y);
+    push(&e);
+    e.type = SDL_EVENT_MOUSE_BUTTON_UP;
+    e.button.down = false;
+    push(&e);
+}
 
 /* Turns a knob by the mouse wheel, one step per notch. */
 static void knob_wheel(int id, int arg, int notches)
@@ -276,6 +308,52 @@ static void feed_left(double sound)
     step();
 }
 
+/* AF_WAV or AF_FLAC by the file's content, -1 if it cannot be read. */
+static int file_format(const char *path)
+{
+    wav_reader *r = NULL;
+    wav_info info;
+    if (wav_reader_open(path, &r, &info) != TC_OK) return -1;
+    wav_reader_close(r);
+    return info.format;
+}
+
+static int loaded(void) { return player_state(A.pl) != PL_LOADING; }
+
+/* The Save bar's controls: inside the view, side by side, none on another;
+ * the switch may give way only to Discard asking or Bigger and Biggest. */
+static int bar_switch_may_go = 1;
+
+static void check_bar(const char *where)
+{
+    static const int ids[] = { VH_AFTER, VH_DD_LANG, VH_DD_QUALITY, VH_DD_FORMAT, VH_DISCARD, VH_SAVE };
+    enum { N = (int)(sizeof ids / sizeof *ids) };
+    const ui_hitbox *hb[N];
+    float right = A.lw - APP_METER - 16;              /* the view's right edge */
+    for (int i = 0; i < N; i++) {
+        hb[i] = NULL;
+        for (int k = 0; k < A.ui.n_hits; k++)
+            if (A.ui.hits[k].id == ids[i]) hb[i] = &A.ui.hits[k];
+        if (!hb[i]) {
+            if (ids[i] != VH_AFTER || !bar_switch_may_go) printf("%s: control %d missing\n", where, ids[i]);
+            CHECK(ids[i] == VH_AFTER && bar_switch_may_go);     /* the switch goes when there is no room */
+            continue;
+        }
+        int in = hb[i]->x >= 8 + 14 && hb[i]->x + hb[i]->w <= right && hb[i]->y >= 0 && hb[i]->y + hb[i]->h <= A.lh;
+        if (!in) printf("%s: control %d at %.0f..%.0f, the view ends at %.0f\n", where, ids[i], hb[i]->x,
+                        hb[i]->x + hb[i]->w, right);
+        CHECK(in);
+    }
+    for (int i = 0; i < N; i++)
+        for (int k = i + 1; k < N; k++) {
+            const ui_hitbox *p = hb[i], *q = hb[k];
+            if (!p || !q) continue;
+            int over = p->x < q->x + q->w && q->x < p->x + p->w && p->y < q->y + q->h && q->y < p->y + p->h;
+            if (over) printf("%s: controls %d and %d overlap\n", where, ids[i], ids[k]);
+            CHECK(!over && p->x < q->x);                /* in this order, left to right */
+        }
+}
+
 /* Bits per sample of a WAV file, -1 if it cannot be read. */
 static int wav_bits(const char *path)
 {
@@ -284,6 +362,124 @@ static int wav_bits(const char *path)
     if (wav_reader_open(path, &r, &info) != TC_OK) return -1;
     wav_reader_close(r);
     return info.bits;
+}
+
+/* ---- Format ---- */
+
+static int codec_row(int format)
+{
+    for (int i = 0; i < store_count(); i++)
+        if (store_codec_at(i)->format == format) return i;
+    return -1;
+}
+
+static const ui_menu *open_format(void)
+{
+    step();
+    if (!ui_menu_is_open(&A.ui, MENU_SAVE_FORMAT)) click(VH_DD_FORMAT, 0);
+    step();
+    return &A.ui.menu;
+}
+
+static void panel_row(int i)
+{
+    const ui_menu *m = &A.ui.menu;
+    click_at(m->x + m->w / 2, m->y + 4 + (float)(i - m->top) * 24 + 12);
+}
+
+static void panel_cell(int i)
+{
+    const ui_menu *m = &A.ui.menu;
+    click_at(m->cell_x[i] + m->cell_w[i] / 2, m->seg_y + m->seg_h / 2);
+}
+
+static void panel_toggle(void)
+{
+    const ui_menu *m = &A.ui.menu;
+    click_at(m->tog_x + m->tog_w / 2, m->tog_y + m->tog_h / 2);
+}
+
+static int inside(float x, float y, float w, float h, float X, float Y, float W, float H)
+{
+    return w > 0 && h > 0 && x >= X && y >= Y && x + w <= X + W && y + h <= Y + H;
+}
+
+/* The panel and all it holds: in the window, its parts in it and apart. */
+static void check_panel(const char *where)
+{
+    const ui_menu *m = &A.ui.menu;
+    int ok = m->open && m->panel && inside(m->x, m->y, m->w, m->h, 0, 0, A.lw, A.lh) && m->vis == m->n;
+    for (int i = 0; i < m->n; i++) ok &= inside(m->x, m->y + 4 + (float)i * 24, m->w, 24, m->x, m->y, m->w, m->h);
+    float list_end = m->y + 4 + (float)m->vis * 24;
+    if (m->seg_n) {
+        ok &= inside(m->seg_x, m->seg_y, m->seg_w, m->seg_h, m->x, m->y, m->w, m->h) && m->seg_y >= list_end;
+        for (int i = 0; i < m->seg_n; i++) {
+            ok &= inside(m->cell_x[i], m->seg_y, m->cell_w[i], m->seg_h, m->seg_x, m->seg_y, m->seg_w, m->seg_h) &&
+                  m->cell_w[i] >= 24;
+            if (i) ok &= m->cell_x[i] >= m->cell_x[i - 1] + m->cell_w[i - 1];
+        }
+    }
+    if (m->toggle >= 0)
+        ok &= inside(m->tog_x, m->tog_y, m->tog_w, m->tog_h, m->x, m->y, m->w, m->h) &&
+              m->tog_y >= (m->seg_n ? m->seg_y + m->seg_h : list_end);
+    if (!ok)
+        printf("%s: panel %.0f,%.0f %.0fx%.0f in %.0fx%.0f, setting %.0f,%.0f %.0fx%.0f, switch %.0f,%.0f %.0fx%.0f\n",
+               where, m->x, m->y, m->w, m->h, A.lw, A.lh, m->seg_x, m->seg_y, m->seg_w, m->seg_h, m->tog_x, m->tog_y,
+               m->tog_w, m->tog_h);
+    CHECK(ok);
+}
+
+static int drawn(const char *s)
+{
+    A.ui.trace_on = 1;
+    step();
+    int found = A.ui.trace && strstr(A.ui.trace, s);
+    A.ui.trace_on = 0;
+    if (!found) {
+        printf("not on the screen: %s\n", s);
+        for (const char *l = A.ui.trace; l && *l;) {
+            const char *e = strchr(l, '\n');
+            int n = e ? (int)(e - l) : (int)strlen(l);
+            char line[256];
+            snprintf(line, sizeof line, "%.*s", n, l);
+            if (strstr(line, "kbps") || strstr(line, "bit")) printf("  drawn: %s\n", line);
+            l = e ? e + 1 : l + n;
+        }
+    }
+    return found;
+}
+
+static unsigned char *slurp(const char *path, size_t *len)
+{
+    return SDL_LoadFile(path, len);
+}
+
+/* A recorded side waiting for Review, as Record leaves one: 48 kHz, 24 bit, 20 s
+ * with two notes of voice, on a new tape of its own. */
+static int64_t make_pending(const char *name, char *rel, size_t cap)
+{
+    int64_t t = 0;
+    CHECK(lib_tape_create(A.lib, name, "MC-60", &t) == TC_OK);
+    char dir[1100], abs[1100];
+    snprintf(rel, cap, "audio/tape-%lld", (long long)t);
+    app_path(&A, rel, dir, sizeof dir);
+    CHECK(SDL_CreateDirectory(dir));
+    snprintf(rel, cap, "audio/tape-%lld/side-A-20261218-120000-original.wav", (long long)t);
+    app_path(&A, rel, abs, sizeof abs);
+    int64_t n = 20 * REC_RATE;
+    float *x = calloc((size_t)n, sizeof *x);
+    add_noise(x, 0, n, -60);
+    add_voice(x, REC_RATE, 2, 8, 0.3);
+    add_voice(x, REC_RATE, 12, 18, 0.3);
+    wav_writer *w;
+    CHECK(wav_writer_open_bits(abs, REC_RATE, 24, &w) == TC_OK && wav_writer_append(w, x, n) == TC_OK &&
+          wav_writer_close(w) == TC_OK);
+    free(x);
+    lib_pending p = { t, 'A', 2.4, rel, REC_RATE, 0 };
+    CHECK(lib_pending_set(A.lib, &p) == TC_OK);
+    app_pending_reload(&A);
+    app_library_changed(&A);
+    return t;
 }
 
 static int64_t abs_frames_of_pending(void)
@@ -634,6 +830,332 @@ int main(void)
         click(VH_DISCARD, 0);
         click(VH_DISCARD, 0);
         CHECK(!A.has_pending && !exists(old_abs));
+    }
+
+    /* Format FLAC at Save: a side recorded (as WAV, as always) and kept as a
+     * FLAC of its depth, read back equal; the WAV goes */
+    key(SDLK_2, 0);
+    record_select(&A, tape, 'A', 0);
+    CHECK(A.cur == TAB_RECORD && rstate() == REC_MONITORING);
+    key(SDLK_R, 0);
+    CHECK(rstate() == REC_RECORDING && A.pending.path && strstr(A.pending.path, "-original.wav"));
+    char wrel[600], wabs[1100], frel[600], fabs_[1100];
+    snprintf(wrel, sizeof wrel, "%s", A.pending.path ? A.pending.path : "");
+    app_path(&A, wrel, wabs, sizeof wabs);
+    snprintf(frel, sizeof frel, "%.*s-original.flac", (int)(strlen(wrel) - strlen("-original.wav")), wrel);
+    app_path(&A, frel, fabs_, sizeof fabs_);
+    feed(7, 4);
+    feed(7, 31);                                                   /* the auto-stop */
+    CHECK(rstate() == REC_OFF && A.has_pending && file_format(wabs) == AF_WAV && wav_bits(wabs) == 24);
+    float *ref = NULL;
+    int64_t nref = 0;
+    CHECK(wav_read(wabs, &ref, &nref, NULL) == TC_OK && nref > 15 * REC_RATE);
+    click(RH_OPEN_REVIEW, 0);
+    CHECK(A.cur == TAB_REVIEW && wait_for(ready, 20000) && review_note_count(&A) == 2);
+
+    /* the bar at the smallest window: every style, Normal and Biggest, Discard asking */
+    app_shutdown(&A);
+    start_app_at(1100, 700);
+    key(SDLK_3, 0);
+    CHECK(wait_for(ready, 20000));
+    for (int st = 0; st < STYLE_COUNT; st++)
+        for (int sz = 0; sz <= 2; sz += 2) {
+            app_set_style(&A, st);
+            app_set_size(&A, sz);
+            for (int ask = 0; ask < 2; ask++) {
+                if (ask) click(VH_DISCARD, 0);
+                step();
+                bar_switch_may_go = ask || sz > 0;
+                char where[64];
+                snprintf(where, sizeof where, "1100 x 700, style %d, size %d%s", st, sz, ask ? ", asking" : "");
+                check_bar(where);
+            }
+            key(SDLK_ESCAPE, 0);
+            CHECK(review_confirm(&A) == 0 && A.has_pending);
+            /* the Format panel with each format chosen: in the window, nothing outside it */
+            for (int f = 0; f < store_count(); f++) {
+                open_format();
+                panel_row(f);
+                step();
+                char where[64];
+                snprintf(where, sizeof where, "Format panel, 1100 x 700, style %d, size %d, %s", st, sz,
+                         store_codec_at(f)->name);
+                CHECK(A.set.save_format == store_codec_at(f)->format);
+                check_panel(where);
+                bar_switch_may_go = sz > 0;
+                check_bar(where);
+            }
+            key(SDLK_ESCAPE, 0);
+            CHECK(!A.ui.menu.open);
+        }
+    app_set_style(&A, STYLE_DECK);
+    app_set_size(&A, 0);
+    app_set_save_format(&A, AF_WAV);
+    app_shutdown(&A);
+    start_app();
+    key(SDLK_3, 0);
+    CHECK(wait_for(ready, 20000) && review_note_count(&A) == 2);
+
+    /* the Format panel: WAV until FLAC is chosen (it stays open); its setting;
+     * Esc, a click outside; kept */
+    step();
+    CHECK(A.set.save_format == AF_WAV && drawn("Format\nWAV\n"));
+    open_format();
+    CHECK(A.ui.menu.open && A.ui.menu.id == MENU_SAVE_FORMAT && A.ui.menu.n == store_count() && A.ui.menu.panel);
+    CHECK(A.ui.menu.seg_n == 0 && A.ui.menu.toggle < 0 && !strcmp(A.ui.menu.seg_unit, "24 bit"));
+    CHECK(!strncmp(A.ui.menu.read_value, "about ", 6));
+    panel_row(codec_row(AF_FLAC));
+    CHECK(A.ui.menu.open && A.set.save_format == AF_FLAC);
+    step();
+    CHECK(A.ui.menu.seg_n == 3 && A.ui.menu.seg_sel == 1 && A.ui.menu.toggle < 0);     /* Normal; no switch */
+    panel_cell(2);
+    CHECK(A.set.save_value[AF_FLAC] == 8 && A.ui.menu.open && drawn("FLAC \xC2\xB7 Smallest"));
+    panel_cell(1);
+    CHECK(A.set.save_value[AF_FLAC] == 5);
+    key(SDLK_ESCAPE, 0);
+    CHECK(!A.ui.menu.open && drawn("FLAC \xC2\xB7 Normal"));
+    open_format();
+    click_at(4, 4);                                                 /* outside: closes, nothing else */
+    CHECK(!A.ui.menu.open && A.set.save_format == AF_FLAC && A.cur == TAB_REVIEW);
+    key(SDLK_W, 0);
+    CHECK(wait_for(in_library, 60000));
+    CHECK(!A.has_pending && !exists(wabs) && exists(fabs_) && file_format(fabs_) == AF_FLAC && wav_bits(fabs_) == 24);
+    {
+        char part[1200];
+        snprintf(part, sizeof part, "%s.part", fabs_);
+        CHECK(!exists(part));
+    }
+    float *got = NULL;
+    int64_t ngot = 0;
+    CHECK(wav_read(fabs_, &got, &ngot, NULL) == TC_OK && ngot == nref && got && ref &&
+          !memcmp(got, ref, (size_t)nref * sizeof *ref));         /* the same samples */
+    free(got);
+    CHECK(lib_notes_of_tape(A.lib, tape, &notes, &nn) == TC_OK);
+    int on_flac = 0;
+    int64_t fa = 0, fb = 0;
+    for (size_t i = 0; i < nn; i++)
+        if (!strcmp(notes[i].original_path, frel)) {
+            if (!on_flac++) { fa = notes[i].start_frame; fb = notes[i].end_frame; }
+            CHECK(notes[i].cleaned_path && strstr(notes[i].cleaned_path, "-note-") && strstr(notes[i].cleaned_path, ".wav"));
+        }
+    CHECK(on_flac == 2);
+    lib_notes_free(notes, nn);
+    /* speech to text reads it as it reads a WAV */
+    {
+        float *pcm = NULL;
+        int64_t m = 0;
+        CHECK(fb > fa && resample_wav_16k(fabs_, fa, fb, &pcm, &m, NULL, NULL) == TC_OK);
+        CHECK(m > 0 && m >= (fb - fa) / 3 - 2 && m <= (fb - fa) / 3 + 2);
+        free(pcm);
+    }
+    /* the library: described by what it is; the note plays, cleaned and original */
+    {
+        libscreen *ls = A.state[TAB_LIBRARY];
+        CHECK(ls->n_notes > 0 && !strcmp(ls->notes[ls->cur].original_path, frel));
+        A.ui.trace_on = 1;
+        step();
+        CHECK(A.ui.trace && strstr(A.ui.trace, " \xC2\xB7 FLAC 24 bit\n"));   /* Digitized: the date and the file */
+        A.ui.trace_on = 0;
+        key(SDLK_RETURN, 0);
+        CHECK(wait_for(playing, 10000));
+        key(SDLK_SPACE, 0);
+        key(SDLK_O, 0);
+        CHECK(wait_for(loaded, 10000));
+        CHECK(A.now_cleaned == 0 && player_state(A.pl) == PL_PAUSED);
+        CHECK_NEAR(player_len(A.pl), (double)(fb - fa) / REC_RATE, 0.001);
+        double p0 = app_now_pos(&A);
+        click(HIT_TP, TP_PLAY);
+        Uint64 until = SDL_GetTicks() + 10000;
+        while (app_now_pos(&A) < p0 + 0.2 && SDL_GetTicks() < until) app_step(&A, 10);
+        CHECK(playing() && app_now_pos(&A) >= p0 + 0.2);             /* the original from the FLAC */
+        key(SDLK_SPACE, 0);
+    }
+    free(ref);
+
+    /* a FLAC that cannot be written (its temporary name taken by a folder): the
+     * side is saved with its WAV, and the notice says so */
+    SDL_Event fe2;
+    SDL_zero(fe2);
+    fe2.type = A.ev_file;
+    fe2.user.data1 = SDL_strdup(SIDE_WAV);
+    key(SDLK_2, 0);
+    push(&fe2);
+    CHECK(wait_for(ready, 20000) && A.cur == TAB_REVIEW && A.has_pending && review_note_count(&A) == 3);
+    char irel[600], iabs[1100], ipart[1200];
+    snprintf(irel, sizeof irel, "%s", A.pending.path ? A.pending.path : "");
+    app_path(&A, irel, iabs, sizeof iabs);
+    snprintf(ipart, sizeof ipart, "%.*s-original.flac.part", (int)(strlen(iabs) - strlen("-original.wav")), iabs);
+    CHECK(SDL_CreateDirectory(ipart));
+    step();
+    key(SDLK_W, 0);
+    CHECK(wait_for(in_library, 20000));
+    CHECK(!A.has_pending && exists(iabs) && file_format(iabs) == AF_WAV);
+    CHECK(app_notice_text(&A) && strstr(app_notice_text(&A), "the original stays WAV"));
+    CHECK(lib_notes_of_tape(A.lib, tape, &notes, &nn) == TC_OK);
+    int on_wav = 0;
+    for (size_t i = 0; i < nn; i++) on_wav += !strcmp(notes[i].original_path, irel);
+    CHECK(on_wav == 3);
+    lib_notes_free(notes, nn);
+    SDL_RemovePath(ipart);
+
+    /* MP3, Opus and M4A: chosen in the panel (by mouse, by keys), with the
+     * full-quality copy kept (the WAV stays the original, the copy beside it;
+     * deleting the tape takes both) and not (the copy is the original and plays,
+     * the WAV goes); then failing (the WAV stays, the notice says so) */
+    static const int lossy[] = { AF_MP3, AF_MP3, AF_OPUS, AF_OPUS, AF_MP3, AF_OPUS, AF_M4A, AF_M4A, AF_M4A, AF_M4A };
+    for (int c = 0; c < (store_codec_of(AF_M4A) ? 10 : 6); c++) {
+        int fmt = lossy[c], keep = c % 2 == 0, fail = c == 4 || c == 5 || c >= 8;
+        const store_codec *codec = store_codec_of(fmt);
+        int kbps = fmt == AF_MP3 ? 64 : fmt == AF_OPUS ? 32 : 64;
+        char name[32], rel[600], abs[1100], lrel[600], labs[1100], kind[64];
+        snprintf(name, sizeof name, "Lossy %d", c);
+        int64_t t = make_pending(name, rel, sizeof rel);
+        app_path(&A, rel, abs, sizeof abs);
+        CHECK(store_beside(rel, fmt, lrel, sizeof lrel));
+        app_path(&A, lrel, labs, sizeof labs);
+        size_t wlen = 0;
+        unsigned char *wbytes = slurp(abs, &wlen);
+        float *wref = NULL;
+        int64_t nw = 0;
+        CHECK(wbytes && wav_read(abs, &wref, &nw, NULL) == TC_OK && nw == 20 * REC_RATE);
+        key(SDLK_3, 0);
+        CHECK(wait_for(ready, 20000) && A.cur == TAB_REVIEW && review_note_count(&A) == 2);
+        const ui_menu *m = open_format();
+        if (c % 2 == 0) {                                           /* the mouse */
+            panel_row(codec_row(fmt));
+            step();
+            CHECK(m->open && A.set.save_format == fmt && m->seg_n == codec->n && m->toggle >= 0);
+            panel_cell(store_value_index(codec, kbps));
+            if (m->toggle != keep) panel_toggle();
+        } else {                                                    /* the keys: rows, Tab, arrows, Space */
+            int from = codec_row(A.set.save_format), to = codec_row(fmt);
+            keys(to > from ? SDLK_DOWN : SDLK_UP, to > from ? to - from : from - to);
+            key(SDLK_RETURN, 0);
+            CHECK(m->open && A.set.save_format == fmt);
+            key(SDLK_TAB, 0);
+            CHECK(m->focus == 1);
+            while (A.set.save_value[fmt] > kbps && m->open) key(SDLK_LEFT, 0);
+            while (A.set.save_value[fmt] < kbps && m->open) key(SDLK_RIGHT, 0);
+            key(SDLK_TAB, 0);
+            CHECK(m->focus == 2);
+            if (m->toggle != keep) key(SDLK_SPACE, 0);
+        }
+        step();
+        CHECK(m->open && A.set.save_value[fmt] == kbps && A.set.save_keep_full == keep && m->toggle == keep);
+        CHECK(!strncmp(m->read_value, "about ", 6));
+        key(SDLK_W, 0);                                             /* the panel has the keys */
+        CHECK(m->open && A.has_pending && !review_working(&A));
+        key(SDLK_ESCAPE, 0);
+        CHECK(!m->open);
+        snprintf(kind, sizeof kind, "%s \xC2\xB7 %d kbps", codec->name, kbps);
+        CHECK(drawn(kind));                                         /* the field */
+        char part[1200];
+        snprintf(part, sizeof part, "%s.part", labs);
+        if (fail) CHECK(SDL_CreateDirectory(part));
+        key(SDLK_W, 0);
+        if (review_working(&A)) CHECK(!has_hit(VH_DD_FORMAT, 0));   /* locked while it saves */
+        CHECK(wait_for(in_library, 60000));
+        CHECK(!A.has_pending);
+        lib_note *ln;
+        size_t lc;
+        CHECK(lib_notes_of_tape(A.lib, t, &ln, &lc) == TC_OK && lc == 2);
+        const char *want_orig = keep || fail ? rel : lrel;
+        int on = 0;
+        int64_t na = 0, nb = 0;
+        for (size_t i = 0; i < lc; i++)
+            if (!strcmp(ln[i].original_path, want_orig) && !on++) { na = ln[i].start_frame; nb = ln[i].end_frame; }
+        CHECK(on == 2);
+        lib_notes_free(ln, lc);
+        wav_info info = { 0 };
+        if (fail) {
+            CHECK(exists(abs) && !exists(labs) && app_notice_text(&A));
+            CHECK(strstr(app_notice_text(&A), keep ? "only the WAV" : "the original stays WAV") != NULL);
+            SDL_RemovePath(part);
+        } else if (keep) {
+            size_t len2 = 0;
+            unsigned char *after = slurp(abs, &len2);
+            CHECK(after && len2 == wlen && !memcmp(after, wbytes, wlen));     /* the WAV untouched */
+            SDL_free(after);
+            CHECK(wav_probe(labs, &info) == TC_OK && info.format == fmt && info.kbps == kbps);
+            snprintf(kind, sizeof kind, "WAV 24 bit + %s %d kbps\n", codec->name, kbps);
+            CHECK(drawn(kind));                                     /* the Inspector's Digitized row */
+            /* deleting the tape gives both files (and the cleaned notes) to remove */
+            lib_paths paths = { NULL, 0 };
+            CHECK(lib_tape_delete(A.lib, t, &paths) == TC_OK);
+            int has_wav = 0, has_copy = 0;
+            for (size_t i = 0; i < paths.n; i++) {
+                has_wav += !strcmp(paths.v[i], rel);
+                has_copy += !strcmp(paths.v[i], lrel);
+                char p[1100];
+                app_path(&A, paths.v[i], p, sizeof p);
+                SDL_RemovePath(p);
+            }
+            CHECK(has_wav == 1 && has_copy == 1 && paths.n == 4 && !exists(abs) && !exists(labs));
+            lib_paths_free(&paths);
+            app_library_changed(&A);
+            step();
+        } else {
+            CHECK(!exists(abs) && exists(labs) && wav_probe(labs, &info) == TC_OK && info.format == fmt);
+            snprintf(kind, sizeof kind, " \xC2\xB7 %s %d kbps\n", codec->name, kbps);
+            CHECK(drawn(kind));
+            /* the copy reads back as long as the WAV, close to it */
+            float *y = NULL;
+            int64_t ny = 0;
+            CHECK(wav_read(labs, &y, &ny, NULL) == TC_OK && ny == nw);
+            double e = 0, s2 = 0;
+            for (int64_t i = 0; y && i < ny && i < nw; i++) {
+                e += (double)(y[i] - wref[i]) * (y[i] - wref[i]);
+                s2 += (double)wref[i] * wref[i];
+            }
+            printf("%s %d kbps as the original: %lld frames, the difference from the WAV %.1f dB under its level\n",
+                   codec->name, kbps, (long long)ny, -10 * log10(e / s2));
+            free(y);
+            /* speech to text reads it */
+            float *pcm = NULL;
+            int64_t pm = 0;
+            CHECK(nb > na && resample_wav_16k(labs, na, nb, &pcm, &pm, NULL, NULL) == TC_OK);
+            CHECK(pm >= (nb - na) / 3 - 2 && pm <= (nb - na) / 3 + 2);
+            free(pcm);
+            /* the note plays; the original plays and goes on */
+            libscreen *ls = A.state[TAB_LIBRARY];
+            CHECK(ls->n_notes > 0 && !strcmp(ls->notes[ls->cur].original_path, lrel));
+            app_set_cleaned(&A, 1);
+            key(SDLK_RETURN, 0);
+            CHECK(wait_for(playing, 10000));
+            key(SDLK_SPACE, 0);
+            key(SDLK_O, 0);
+            CHECK(wait_for(loaded, 10000));
+            CHECK(A.now_cleaned == 0 && player_state(A.pl) == PL_PAUSED);
+            CHECK_NEAR(player_len(A.pl), (double)(nb - na) / REC_RATE, 0.001);
+            double p0 = app_now_pos(&A);
+            click(HIT_TP, TP_PLAY);
+            Uint64 until = SDL_GetTicks() + 10000;
+            while (app_now_pos(&A) < p0 + 0.2 && SDL_GetTicks() < until) app_step(&A, 10);
+            CHECK(playing() && app_now_pos(&A) >= p0 + 0.2);
+            key(SDLK_SPACE, 0);
+        }
+        SDL_free(wbytes);
+        free(wref);
+    }
+
+    /* import takes the other formats too, told by their content: the same side
+     * as a FLAC comes in as a WAV side with its three notes */
+    {
+        static const char fl[] = ROOT "/in/side.flac";
+        store_opts so = { AF_FLAC, 0, NULL, NULL };
+        CHECK(store_original(SIDE_WAV, fl, &so) == TC_OK);
+        CHECK(!A.has_pending);
+        SDL_Event fe3;
+        SDL_zero(fe3);
+        fe3.type = A.ev_file;
+        fe3.user.data1 = SDL_strdup(fl);
+        key(SDLK_2, 0);
+        push(&fe3);
+        CHECK(wait_for(ready, 20000) && A.cur == TAB_REVIEW && A.has_pending);
+        CHECK(A.pending.sample_rate == SR && review_side_frames(&A) == 52 * SR && review_note_count(&A) == 3);
+        char p[1100];
+        app_path(&A, A.pending.path ? A.pending.path : "", p, sizeof p);
+        CHECK(file_format(p) == AF_WAV && wav_bits(p) == 16);
     }
 
     app_shutdown(&A);

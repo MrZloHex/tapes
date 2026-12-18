@@ -20,6 +20,7 @@
 #include "library_screen.h"
 #include "record_screen.h"
 #include "review_screen.h"
+#include "store.h"
 #include "testutil.h"
 #include "theme.h"
 #include "wav.h"
@@ -439,6 +440,17 @@ static void test_prefs(void)
     click(HIT_PREF_SIZE, 1);
     CHECK(A.set.style == STYLE_LIGHT && A.set.size == 1 && A.scale == 1.15f);
     click(HIT_PREF_BITS, 1);
+    app_set_save_format(&A, AF_FLAC);
+    CHECK(file_has("save_format=flac\n"));
+    app_set_save_format(&A, AF_OPUS);
+    app_set_save_value(&A, AF_OPUS, 24);
+    app_set_save_value(&A, AF_MP3, 999);             /* not offered: the default */
+    app_set_save_value(&A, AF_FLAC, 8);
+    app_set_save_value(&A, AF_M4A, 64);             /* in a build without AAC: nothing */
+    app_set_save_keep_full(&A, 0);
+    CHECK(file_has("save_format=opus\n") && file_has("save_opus_kbps=24\n") && file_has("save_mp3_kbps=128\n") &&
+          file_has("save_flac_level=8\n") && file_has("save_keep_full=0\n"));
+    CHECK(store_codec_of(AF_M4A) ? file_has("save_m4a_kbps=64\n") : !file_has("save_m4a_kbps"));
     app_set_volume(&A, 20);
     app_set_language(&A, "ru");
     A.set.live_text = 0;
@@ -457,12 +469,18 @@ static void test_prefs(void)
         settings_default(&d);
         CHECK(A.pref_confirm == 0 && A.dialog == DLG_PREFS);
         CHECK(A.set.style == STYLE_DECK && A.ui.t->id == STYLE_DECK && A.set.size == 0 && A.scale == 1);
-        CHECK(A.set.volume == d.volume && !strcmp(A.set.language, "auto") && A.set.rec_bits == 24);
+        CHECK(A.set.volume == d.volume && !strcmp(A.set.language, "auto") && A.set.rec_bits == 24 &&
+              A.set.save_format == AF_WAV && A.set.save_keep_full == 1 && A.set.save_value[AF_OPUS] == 48 &&
+              A.set.save_value[AF_MP3] == 128 && A.set.save_value[AF_FLAC] == 5 &&
+              A.set.save_value[AF_M4A] == d.save_value[AF_M4A]);
         CHECK(A.set.live_text == 1 && A.set.rec_wait == 0 && A.set.rec_channel == REC_CH_AUTO && A.set.n_speed == 0);
         CHECK(!memcmp(&A.set.split, &d.split, sizeof d.split) && !A.set.input[0] && !A.input_missing[0]);
         CHECK(!strcmp(A.set.root, ROOT) && !strcmp(A.root, ROOT) && A.set.n_recent >= 1 && A.set.recent_id[0] == 5);
     }
     CHECK(file_has("style=deck\n") && file_has("size=0\n") && file_has("rec_bits=24\n") && file_has("root=" ROOT "\n"));
+    CHECK(file_has("save_format=wav\n") && file_has("save_keep_full=1\n") && file_has("save_opus_kbps=48\n") &&
+          file_has("save_flac_level=5\n"));
+    if (store_codec_of(AF_M4A)) CHECK(file_has("save_m4a_kbps=96\n"));
     check_prefs_layout("after Reset all settings");
     CHECK(drawn("all settings are back to the factory values"));
 
@@ -830,6 +848,83 @@ int main(void)
         CHECK(settings_load(&st, SETTINGS) == 0 && st.rec_bits == 24 && st.style == STYLE_L400);
     }
 
+    /* Review's Format (what a saved original is): every format and every value
+     * each offers round-trips, and the switch; missing or anything else loads
+     * as the default */
+    {
+        settings def;
+        settings_default(&def);
+        CHECK(def.save_format == AF_WAV && def.save_keep_full == 1 && def.save_value[AF_FLAC] == 5 &&
+              def.save_value[AF_MP3] == 128 && def.save_value[AF_OPUS] == 48 &&
+              def.save_value[AF_M4A] == (store_codec_of(AF_M4A) ? 96 : 0));
+        /* the formats this build has: five, M4A last (four without AAC) */
+        CHECK(store_count() == (store_codec_of(AF_M4A) ? 5 : 4) && store_codec_at(store_count() - 1) &&
+              store_codec_at(store_count() - 1)->format == (store_codec_of(AF_M4A) ? AF_M4A : AF_OPUS));
+        for (int i = 0; i < store_count(); i++) {
+            const store_codec *c = store_codec_at(i);
+            for (int v = 0; v < (c->n ? c->n : 1); v++)
+                for (int keep = 0; keep <= 1; keep++) {
+                    char want[64];
+                    st.save_format = c->format;
+                    st.save_keep_full = keep;
+                    if (c->n) st.save_value[c->format] = c->values[v];
+                    snprintf(want, sizeof want, "save_format=%s\n", c->id);
+                    CHECK(settings_save(&st, SETTINGS) == 0 && file_has(want) &&
+                          file_has(keep ? "save_keep_full=1\n" : "save_keep_full=0\n"));
+                    if (c->n) {
+                        snprintf(want, sizeof want, "%s=%d\n", c->key, c->values[v]);
+                        CHECK(file_has(want));
+                    }
+                    settings back;
+                    CHECK(settings_load(&back, SETTINGS) == 0 && back.save_format == c->format &&
+                          back.save_keep_full == keep && back.style == st.style &&
+                          !memcmp(back.save_value, st.save_value, sizeof st.save_value));
+                }
+        }
+    }
+    static const char *const badf[] = { "", "save_format=FLAC\n", "save_format=flac \n", "save_format=ogg\n",
+                                        "save_format=\n", "save_format\n", "save_format=1\n", "save_format=M4A\n",
+                                        "save_format=aac\n" };
+    for (size_t i = 0; i < sizeof badf / sizeof *badf; i++) {
+        char txt[128];
+        snprintf(txt, sizeof txt, "# tapes settings\nstyle=l400\n%s", badf[i]);
+        CHECK(SDL_SaveFile(SETTINGS, txt, strlen(txt)));
+        st.save_format = AF_FLAC;
+        CHECK(settings_load(&st, SETTINGS) == 0 && st.save_format == AF_WAV && st.style == STYLE_L400);
+    }
+    /* M4A: itself; in a build without AAC, WAV (and its setting is left alone) */
+    {
+        const char *txt = "# tapes settings\nsave_format=m4a\nsave_m4a_kbps=48\n";
+        CHECK(SDL_SaveFile(SETTINGS, txt, strlen(txt)));
+        settings_default(&st);
+        CHECK(settings_load(&st, SETTINGS) == 0);
+        if (store_codec_of(AF_M4A)) CHECK(st.save_format == AF_M4A && st.save_value[AF_M4A] == 48);
+        else CHECK(st.save_format == AF_WAV && st.save_value[AF_M4A] == 0);
+    }
+    /* a setting a format does not offer, or not a number: its default; the switch is on unless 0 */
+    static const struct { const char *line; int format, value; } badv[] = {
+        { "save_flac_level=3\n", AF_FLAC, 5 },     { "save_flac_level=-1\n", AF_FLAC, 5 },
+        { "save_flac_level=8x\n", AF_FLAC, 5 },    { "save_flac_level=\n", AF_FLAC, 5 },
+        { "save_flac_level=1\n", AF_FLAC, 1 },     { "save_mp3_kbps=320\n", AF_MP3, 128 },
+        { "save_mp3_kbps=0x40\n", AF_MP3, 128 },   { "save_mp3_kbps= 64\n", AF_MP3, 128 },
+        { "save_mp3_kbps=64\n", AF_MP3, 64 },      { "save_opus_kbps=128\n", AF_OPUS, 48 },
+        { "save_opus_kbps=99999999999\n", AF_OPUS, 48 }, { "save_opus_kbps=24\n", AF_OPUS, 24 },
+        { "save_m4a_kbps=256\n", AF_M4A, 96 },      { "save_m4a_kbps=-48\n", AF_M4A, 96 },
+        { "save_m4a_kbps=48.0\n", AF_M4A, 96 },     { "save_m4a_kbps=48\n", AF_M4A, 48 },
+    };
+    for (size_t i = 0; i < sizeof badv / sizeof *badv; i++) {
+        if (!store_codec_of(badv[i].format)) continue;         /* M4A without AAC */
+        char txt[160];
+        snprintf(txt, sizeof txt, "# tapes settings\nsave_format=mp3\nsave_keep_full=%s\n%s",
+                 i % 3 == 0 ? "0" : i % 3 == 1 ? "yes" : "", badv[i].line);
+        CHECK(SDL_SaveFile(SETTINGS, txt, strlen(txt)));
+        settings_default(&st);
+        st.save_value[badv[i].format] = 77;
+        CHECK(settings_load(&st, SETTINGS) == 0 && st.save_format == AF_MP3 &&
+              st.save_value[badv[i].format] == badv[i].value && st.save_keep_full == (i % 3 != 0));
+    }
+    settings_default(&st);
+
     /* the resets: exactly a fresh install's values; the library folder and its
      * recent notes stay (all), everything but split and clean stays (those) */
     {
@@ -849,6 +944,12 @@ int main(void)
         mod.rec_wait = 1;
         mod.rec_channel = REC_CH_LEFT;
         mod.rec_bits = 16;
+        mod.save_format = AF_MP3;
+        mod.save_value[AF_MP3] = 64;
+        mod.save_value[AF_OPUS] = 96;
+        mod.save_value[AF_FLAC] = 1;
+        mod.save_value[AF_M4A] = 128;
+        mod.save_keep_full = 0;
         snprintf(mod.model_path, sizeof mod.model_path, "models/ggml-base.bin");
         snprintf(mod.language, sizeof mod.language, "ru");
         mod.tr_after_save = 0;
@@ -880,6 +981,9 @@ int main(void)
         CHECK(memcmp(&got, &want, sizeof got) == 0);
         CHECK(!strcmp(got.root, "somewhere/Tapes") && got.n_recent == 2 && got.recent_id[0] == 9 &&
               got.recent_at[1] == 100 && got.style == STYLE_DECK && got.rec_bits == 24 && got.n_speed == 0);
+        CHECK(got.save_format == AF_WAV && got.save_keep_full == 1 && got.save_value[AF_MP3] == 128 &&
+              got.save_value[AF_OPUS] == 48 && got.save_value[AF_FLAC] == 5 &&
+              got.save_value[AF_M4A] == (store_codec_of(AF_M4A) ? 96 : 0));
     }
 
     test_prefs();

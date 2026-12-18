@@ -10,6 +10,7 @@
 #include "common.h"
 #include "record_screen.h"
 #include "speech.h"
+#include "store.h"
 #include "tcfile.h"
 #include "utf8.h"
 #include "wav.h"
@@ -88,6 +89,18 @@ static double note_start_s(const lib_note *n)
 
 /* Loads the selected note's text and side facts. The same note again (after any
  * library change) keeps the text's place. */
+/* What a sound file is, by its content: "WAV 24 bit", "FLAC 16 bit", "MP3 128 kbps". 0 if unreadable. */
+static int kind_of(const char *path, char *out, size_t cap)
+{
+    wav_info info;
+    const store_codec *c = wav_probe(path, &info) == TC_OK ? store_codec_of(info.format) : NULL;
+    if (!c) return 0;
+    if (info.format == AF_WAV && info.bits == 32) snprintf(out, cap, "WAV float");
+    else if (c->lossless) snprintf(out, cap, "%s %d bit", c->name, info.bits);
+    else snprintf(out, cap, "%s %d kbps", c->name, info.kbps);
+    return 1;
+}
+
 static void load_detail(app *a, libscreen *s)
 {
     int64_t id = s->n_notes ? s->notes[s->cur].id : 0;
@@ -97,6 +110,7 @@ static void load_detail(app *a, libscreen *s)
     s->n_segs = 0;
     s->side_k = s->side_n = 0;
     s->orig_ok = 0;
+    s->orig_kind[0] = 0;
     s->detail_id = id;
     s->live_dirty = 1;
     if (!same) {
@@ -136,6 +150,16 @@ static void load_detail(app *a, libscreen *s)
     FILE *f = tc_fopen(path, "rb");
     s->orig_ok = f != NULL;
     if (f) fclose(f);
+    if (s->orig_ok) kind_of(path, s->orig_kind, sizeof s->orig_kind);
+    /* and a copy kept beside it: "WAV 24 bit + MP3 128 kbps" */
+    for (int i = 0; s->orig_ok && i < store_count(); i++) {
+        char beside[1100], k[40];
+        size_t at = strlen(s->orig_kind);
+        if (store_beside(path, store_codec_at(i)->format, beside, sizeof beside) &&
+            tc_path_kind(beside) == TC_PATH_FILE && kind_of(beside, k, sizeof k) &&
+            at + 3 + strlen(k) < sizeof s->orig_kind)
+            snprintf(s->orig_kind + at, sizeof s->orig_kind - at, "%s%s", at ? " + " : "", k);
+    }
 }
 
 static void select_note(app *a, libscreen *s, int i)
@@ -1289,7 +1313,15 @@ static void draw_inspector(app *a, libscreen *s, float x, float y, float w, floa
     cy += 24 + 6;
     ui_str(u, b, cx, cy + 8, "Digitized", UK(u, K_DIM));
     fmt_date(b2, sizeof b2, n->digitized_at);
-    ui_str_fit(u, b, vx, cy + 8, vw, b2, UK(u, K_TEXT));
+    if (s->orig_kind[0]) snprintf(buf, sizeof buf, "%s" DOT "%s", b2, s->orig_kind);   /* and the original's file */
+    else snprintf(buf, sizeof buf, "%s", b2);
+    if (s->orig_kind[0] && ui_str_w(u, b, buf) > vw) {      /* too long for one line: the files under the date */
+        ui_str_fit(u, b, vx, cy + 8, vw, b2, UK(u, K_TEXT));
+        cy += 16;
+        ui_str_fit(u, b, vx, cy + 8, vw, s->orig_kind, UK(u, K_TEXT));
+    } else {
+        ui_str_fit(u, b, vx, cy + 8, vw, buf, UK(u, K_TEXT));
+    }
     cy += 16 + 6;
     ui_str(u, b, cx, cy + 8, "Sound", UK(u, K_DIM));
     if (!s->orig_ok) snprintf(buf, sizeof buf, "%s", n->cleaned_path ? "cleaned copy" DOT "original missing" : "original missing");

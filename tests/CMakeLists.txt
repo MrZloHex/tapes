@@ -1,10 +1,11 @@
-foreach(name wav dsp split peaks library)
+foreach(name wav flac lossy dsp split peaks library)
   add_executable(test_${name} test_${name}.c)
   target_link_libraries(test_${name} PRIVATE tapecore)
   target_compile_definitions(test_${name} PRIVATE _POSIX_C_SOURCE=200809L)
   project_warnings(test_${name})
   add_test(NAME ${name} COMMAND test_${name})
 endforeach()
+target_link_libraries(test_lossy PRIVATE mp3lame)   # it makes a stereo MP3 with LAME itself
 
 # Library driven headless through synthetic SDL events (dummy video and audio).
 add_executable(test_ui test_ui.c)

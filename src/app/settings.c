@@ -6,8 +6,10 @@
 #include <string.h>
 
 #include "recorder.h"
+#include "store.h"
 #include "tcfile.h"
 #include "theme.h"
+#include "wav.h"
 
 void split_start_default(split_start *s)
 {
@@ -45,6 +47,21 @@ void settings_default(settings *s)
     s->rec_bits = REC_BITS;
     snprintf(s->language, sizeof s->language, "auto");
     s->tr_after_save = 1;
+    s->save_format = AF_WAV;
+    for (int i = 0; i < store_count(); i++) {
+        const store_codec *c = store_codec_at(i);
+        s->save_value[c->format] = c->def;
+    }
+    s->save_keep_full = 1;
+}
+
+/* A whole decimal number (nothing else on the line), or -1. */
+static int whole(const char *v)
+{
+    char *end;
+    errno = 0;
+    long n = strtol(v, &end, 10);
+    return *v >= '0' && *v <= '9' && !*end && !errno && n >= 0 && n < 100000 ? (int)n : -1;
 }
 
 void settings_reset_split_clean(settings *s)
@@ -148,6 +165,17 @@ int settings_load(settings *s, const char *path)
             snprintf(s->language, sizeof s->language, "%s", *v ? v : "auto");
         } else if (!strcmp(k, "transcribe_after_save")) {
             s->tr_after_save = atoi(v) != 0;
+        } else if (!strcmp(k, "save_format")) {
+            const store_codec *c = store_codec_by_id(v);
+            s->save_format = c ? c->format : AF_WAV;                    /* anything else: WAV */
+        } else if (!strcmp(k, "save_keep_full")) {
+            s->save_keep_full = strcmp(v, "0") != 0;                   /* anything but 0: kept */
+        } else if (!strncmp(k, "save_", 5)) {
+            /* a format's setting: one of the values it offers, or its default */
+            for (int i = 0; i < store_count(); i++) {
+                const store_codec *c = store_codec_at(i);
+                if (c->key && !strcmp(k, c->key)) s->save_value[c->format] = store_value(c, whole(v));
+            }
         } else if (!strcmp(k, "speed")) {
             /* audio:wall:model file name */
             double au, wa;
@@ -194,8 +222,13 @@ int settings_save(const settings *s, const char *path)
             s->rec_bits == 16 ? 16 : REC_BITS, s->live_text);
     fprintf(f, "split=%.2f:%.1f:%d:%d\nclean=%d:%d:%d:%d:%d\n", s->split.pause_s, s->split.quiet_db, s->split.trim,
             s->split.one_note, s->clean.hiss, s->clean.strength, s->clean.hum, s->clean.hum_hz, s->clean.even);
-    fprintf(f, "model_path=%s\nlanguage=%s\ntranscribe_after_save=%d\n",
-            s->model_path, s->language, s->tr_after_save);
+    const store_codec *fmt = store_codec_of(s->save_format);
+    fprintf(f, "model_path=%s\nlanguage=%s\ntranscribe_after_save=%d\nsave_format=%s\nsave_keep_full=%d\n",
+            s->model_path, s->language, s->tr_after_save, fmt ? fmt->id : "wav", s->save_keep_full ? 1 : 0);
+    for (int i = 0; i < store_count(); i++) {
+        const store_codec *c = store_codec_at(i);
+        if (c->key) fprintf(f, "%s=%d\n", c->key, store_value(c, s->save_value[c->format]));
+    }
     for (int i = 0; i < s->n_speed; i++)
         fprintf(f, "speed=%.3f:%.3f:%s\n", s->speed[i].audio_s, s->speed[i].wall_s, s->speed[i].model);
     int rc = ferror(f) ? -1 : 0;
