@@ -13,7 +13,7 @@
 #define MIN_POS 0.1             /* ... less: the knob picks a place between hiss (0) and speech (1) */
 #define BLIP_FRAMES 6           /* a noise of up to 120 ms inside a pause (the REC button's click,
                                    a bump of the recorder) does not end the pause ... */
-#define BLIP_SIDE 25            /* ... when 0.5 s of quiet lies on each side of it */
+#define BLIP_SIDE 5             /* ... when 0.1 s of quiet lies on each side of it */
 
 void split_params_default(split_params *p)
 {
