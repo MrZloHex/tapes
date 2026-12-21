@@ -12,7 +12,8 @@
 #define CLEAN_DIST_DB 50.0      /* hiss this far under the speech or more: the knob is plain dB */
 #define MIN_POS 0.1             /* ... less: the knob picks a place between hiss (0) and speech (1) */
 #define BLIP_FRAMES 6           /* a noise of up to 120 ms inside a pause (the REC button's click,
-                                   a bump of the recorder) does not end the pause */
+                                   a bump of the recorder) does not end the pause ... */
+#define BLIP_SIDE 25            /* ... when 0.5 s of quiet lies on each side of it */
 
 void split_params_default(split_params *p)
 {
@@ -201,8 +202,13 @@ int split_notes_levels(const double *db, int64_t nf, int64_t n, int sr, const sp
         if (quiet[i]) { i++; continue; }
         int64_t j = i;
         while (j < nf && !quiet[j]) j++;
-        if (j < nf && quiet[i - 1] && j - i <= BLIP_FRAMES)
-            for (int64_t k = i; k < j; k++) pq[k] = 1;
+        if (j < nf && quiet[i - 1] && j - i <= BLIP_FRAMES) {
+            int64_t l = 0, r = 0;           /* a real pause on both sides of it, not flicker in noise */
+            while (l < BLIP_SIDE && i - 1 - l >= 0 && quiet[i - 1 - l]) l++;
+            while (r < BLIP_SIDE && j + r < nf && quiet[j + r]) r++;
+            if (l == BLIP_SIDE && r == BLIP_SIDE)
+                for (int64_t k = i; k < j; k++) pq[k] = 1;
+        }
         i = j;
     }
 
@@ -223,14 +229,43 @@ int split_notes_levels(const double *db, int64_t nf, int64_t n, int sr, const sp
     }
     bound[nb++] = nf;
 
+    /* the stretches that hold sound: [fa, fb) with its first and last sound frame */
+    int64_t ns = 0;
+    int64_t *sfa = malloc((size_t)nb * sizeof(int64_t)), *sfb = malloc((size_t)nb * sizeof(int64_t));
+    int64_t *sfirst = malloc((size_t)nb * sizeof(int64_t)), *slast = malloc((size_t)nb * sizeof(int64_t));
+    if (!sfa || !sfb || !sfirst || !slast) { free(sfa); free(sfb); free(sfirst); free(slast); rc = TC_E_NOMEM; goto done; }
     for (int64_t s = 0; s + 1 < nb; s++) {
         int64_t fa = bound[s], fb = bound[s + 1], first = -1, last = -1;
         for (int64_t i = fa; i < fb; i++)
             if (!quiet[i] && !inpause[i]) { if (first < 0) first = i; last = i; }
         if (first < 0) continue;                                   /* only silence */
-        if (!p->no_split && (double)(last - first + 1) * FRAME_S < p->shortest_note_s) continue;
-
-        int64_t a = fa * flen, b = fb * flen < n ? fb * flen : n;
+        sfa[ns] = fa; sfb[ns] = fb; sfirst[ns] = first; slast[ns] = last;
+        ns++;
+    }
+    /* a stretch shorter than the shortest note joins the neighbour across the shorter
+     * pause (the only one at the side's ends), so no sound is dropped */
+    while (!p->no_split && ns > 1) {
+        int64_t w = -1;
+        for (int64_t i = 0; i < ns; i++)
+            if ((double)(slast[i] - sfirst[i] + 1) * FRAME_S < p->shortest_note_s &&
+                (w < 0 || slast[i] - sfirst[i] < slast[w] - sfirst[w]))
+                w = i;
+        if (w < 0) break;
+        int64_t to;
+        if (w == 0) to = 1;
+        else if (w == ns - 1) to = ns - 2;
+        else to = sfirst[w] - slast[w - 1] <= sfirst[w + 1] - slast[w] ? w - 1 : w + 1;
+        int64_t lo = to < w ? to : w, hi = to < w ? w : to;
+        sfb[lo] = sfb[hi];
+        slast[lo] = slast[hi];
+        for (int64_t i = hi; i + 1 < ns; i++) {
+            sfa[i] = sfa[i + 1]; sfb[i] = sfb[i + 1]; sfirst[i] = sfirst[i + 1]; slast[i] = slast[i + 1];
+        }
+        ns--;
+    }
+    for (int64_t s = 0; s < ns; s++) {
+        int64_t first = sfirst[s], last = slast[s];
+        int64_t a = sfa[s] * flen, b = sfb[s] * flen < n ? sfb[s] * flen : n;
         if (p->trim_ends) {
             int64_t ta = first * flen - pad, tb = (last + 1) * flen + pad;
             if (ta > a) a = ta;
@@ -240,6 +275,7 @@ int split_notes_levels(const double *db, int64_t nf, int64_t n, int sr, const sp
         out[nout].end_frame = b;
         nout++;
     }
+    free(sfa); free(sfb); free(sfirst); free(slast);
 
 done:
     free(sorted); free(quiet); free(pq); free(inpause); free(bound);

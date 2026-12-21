@@ -217,6 +217,37 @@ int main(void)
     free(db);
     free(x);
 
+    /* a short burst is never dropped: it joins the neighbour across the shorter pause */
+    {
+        const double mid[3][2] = { { 2, 12 }, { 16, 18 }, { 30, 42 } };     /* pauses of 4 s and 12 s */
+        x = make_side(SEC(45), mid, 3);
+        split_params_default(&p);
+        p.pause_longer_than_s = 3.0;
+        CHECK(split_notes(x, SEC(45), SR, &p, &notes, &cnt) == TC_OK && cnt == 2);
+        if (cnt == 2) {
+            CHECK_NEAR((double)notes[0].start_frame / SR, 1.85, 0.2);
+            CHECK_NEAR((double)notes[0].end_frame / SR, 18.15, 0.2);        /* the 2 s burst is inside it */
+            CHECK_NEAR((double)notes[1].start_frame / SR, 29.85, 0.2);
+            CHECK_NEAR((double)notes[1].end_frame / SR, 42.15, 0.2);
+        }
+        free(notes);
+        free(x);
+        const double first[2][2] = { { 2, 4 }, { 14, 24 } };                /* at the start: the only neighbour */
+        x = make_side(SEC(27), first, 2);
+        CHECK(split_notes(x, SEC(27), SR, &p, &notes, &cnt) == TC_OK && cnt == 1);
+        if (cnt == 1) {
+            CHECK_NEAR((double)notes[0].start_frame / SR, 1.85, 0.2);
+            CHECK_NEAR((double)notes[0].end_frame / SR, 24.15, 0.2);
+        }
+        free(notes);
+        free(x);
+        const double lone[1][2] = { { 3, 5 } };                             /* all the sound is short: one note */
+        x = make_side(SEC(10), lone, 1);
+        CHECK(split_notes(x, SEC(10), SR, &p, &notes, &cnt) == TC_OK && cnt == 1);
+        free(notes);
+        free(x);
+    }
+
     /* ten minutes of speech with short dips, five real pauses between the recordings (5 to 9 s of
      * hiss; two of them with the click of the REC button in the middle): the default cuts at the
      * five pauses and nowhere else, however the dips fall; a look at the 2 s the default had */

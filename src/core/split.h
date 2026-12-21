@@ -9,7 +9,8 @@ typedef struct {
     double quieter_than_db;     /* silent = this far below speech level (on a hissy side:
                                    a place between hiss and speech); 10..60, default 30 */
     double pause_longer_than_s; /* pause length that splits notes; 0.5..10, default 4 */
-    double shortest_note_s;     /* shorter notes are dropped; >= 0, default 5 */
+    double shortest_note_s;     /* a stretch of sound shorter than this joins the neighbour
+                                   across the shorter pause; >= 0, default 5 */
     int trim_ends;              /* trim silence around each note, keeping 150 ms; default 1 */
     int no_split;               /* one note for the whole side */
 } split_params;
@@ -32,7 +33,11 @@ int split_scale_of(double pause_s, double quieter_db);
 /* A pause is quiet frames for at least pause_longer_than_s; a noise of up to 120 ms
  * inside it (a click of the REC button) does not end it, and is no part of the notes
  * on either side. The default pause is longer than the dips and breaths of
- * continuous speech, so those are not cut; notes are cut at the real pauses. */
+ * continuous speech, so those are not cut; notes are cut at the real pauses.
+ * No sound is ever dropped: a stretch shorter than shortest_note_s is merged into
+ * the neighbouring note across the shorter pause (the only neighbour at the side's
+ * ends), pause included. A side whose whole sound is shorter than that is one short
+ * note; there are no notes only when there is no sound. */
 
 /* Allocates *notes (free() it); *count may be 0 with *notes NULL. */
 int split_notes(const float *x, int64_t n, int sample_rate, const split_params *p,
