@@ -18,16 +18,19 @@
 #include "wav.h"
 
 #define ROW 24
-#define SIDE_W 240
-#define SIDE_R_W 264                    /* the right column: Live text and the dock */
-#define TOP_H 168
-#define TRACK_H 150
-#define LEVEL_H 153
-#define WARN_H 64                       /* room under Side for the line about a side that has audio */
-#define LIVE_MIN_H 150
+#define LEFT_W 262                      /* default widths of the left and right columns; the centre takes the rest */
+#define LEFT_MIN 240
+#define RIGHT_W 300
+#define RIGHT_MIN 210
+#define CENTRE_MIN 600
+#define NOTE_H 60                       /* the line under Side: room for the "already has audio" warning and its keys */
+#define DECK_BODY_H 164                 /* the Deck: cassette and counter, then a row of keys */
+#define KEYS_H 84
+#define DECK_H (UI_STRIP + 1 + DECK_BODY_H + KEYS_H)
+#define SIDE_H 116                      /* Side so far */
+#define LEVEL_H 76                      /* the level row at the bottom of Input */
+#define INPUT_MIN (UI_STRIP + 1 + 8 + 42 + 18 + LEVEL_H)
 #define TRACK_COL (REC_RATE / 2)        /* track lane: one peak per 0.5 s, as the trend */
-#define DOCK_H 330                      /* the dock panel in the right column */
-#define DOCK_LIVE_MIN 120               /* Live text keeps at least this much beside it */
 #define CHK_MAX 256
 
 enum { V_NONE, V_NOSOUND, V_QUIET, V_GOOD, V_LOUD, V_CLIP };
@@ -186,7 +189,6 @@ static double side_has(const recscreen *s, char side)
 
 /* The cassette switch, left to right: as stored, and as it reads. */
 static const char *const CASS[3] = { "MC-30", "MC-60", "MC-90" };
-static const char *const CASS_LABEL[3] = { "30 min", "60 min", "90 min" };
 
 /* The cassette in the recorder: the chosen tape's, or the one picked for the first tape. */
 static const char *cassette(const recscreen *s)
@@ -964,11 +966,49 @@ static void fmt_db(char *out, size_t cap, float db)
     else snprintf(out, cap, "%s%.1f", db < -0.05f ? MINUS : "", fabsf(db));
 }
 
-/* Height of what the tape panel holds under the tape list: Side, the line
- * about it, Cassette and Speed. */
-static float tape_rest(void)
+/* Lines of msg wrapped to w and drawn right-aligned, the first at centre cy; what does not
+ * fit in `lines` lines is cut with an ellipsis. */
+static void str_r_wrap(ui *u, ui_font f, float right, float cy, float w, float lh, int lines, const char *msg,
+                       uint32_t rgb)
 {
-    return 4 + (14 + 5) + (24 + 5) + WARN_H + (14 + 5) + (24 + 8) + (14 + 5) + 24 + 8;
+    ui_span sp[6];
+    int nl = ui_wrap(u, f, msg, w, sp, 6);
+    if (nl > 6) nl = 6;
+    for (int l = 0; l < nl && l < lines; l++) {
+        char buf[200];
+        const char *p = msg + sp[l].start;
+        int n = sp[l].len;
+        if (l == lines - 1 && l < nl - 1) {                 /* more follows: this one takes the rest, cut */
+            ui_str_fit(u, f, right - w, cy + l * lh, w, p, rgb);
+            break;
+        }
+        if (n > (int)sizeof buf - 1) n = (int)sizeof buf - 1;
+        memcpy(buf, p, (size_t)n);
+        buf[n] = 0;
+        ui_str_r(u, f, right, cy + l * lh, buf, rgb);
+    }
+}
+
+/* ---- the left column: Tape, On the recorder, Options ---- */
+
+/* "A 11:08 · B 13:20" for tape i: what is digitized per side ("A review" while it waits in
+ * Review), or a dash. */
+static void side_lengths(app *a, const recscreen *s, size_t i, char *out, size_t cap)
+{
+    const lib_tape *t = &s->tapes[i];
+    size_t n = 0;
+    out[0] = 0;
+    for (int sd = 0; sd < 2; sd++) {
+        char v[24];
+        if (waiting(a, t->id, sd ? 'B' : 'A')) snprintf(v, sizeof v, "%c review", sd ? 'B' : 'A');
+        else if (i < 64 && s->side_s[i][sd] > 0) {
+            char len[16];
+            fmt_len(len, sizeof len, s->side_s[i][sd]);
+            snprintf(v, sizeof v, "%c %s", sd ? 'B' : 'A', len);
+        } else continue;
+        n += (size_t)snprintf(out + n, cap - n, "%s%s", n ? DOT : "", v);
+    }
+    if (!n) snprintf(out, cap, DASH);
 }
 
 /* The line under Side: the copy that runs, a side waiting in Review, or the
@@ -996,20 +1036,36 @@ static void draw_side_note(app *a, recscreen *s, float x, float y, float w, int 
         ui_key(u, x, by, bw, 22, "New tape", KEY_PLAIN, 0, RH_WARN_NEW, 0);
         ui_key(u, x + bw + 6, by, bw, 22, "Other side", KEY_PLAIN, 0, RH_WARN_OTHER, 0);
     } else {
-        ui_str_fit(u, f, x, y + 7, w, "nothing copied from this side yet", UK(u, K_DIM));
+        char msg[64];
+        snprintf(msg, sizeof msg, "Nothing copied from side %c yet", s->side);
+        ui_str_fit(u, f, x, y + 7, w, msg, UK(u, K_DIM));
     }
 }
+
+static float tape_min_h(void) { return UI_STRIP + 1 + 4 + 2 * ROW + 4 + (24 + 6) + NOTE_H + 6; }
+/* the tape panel's default: the list up to 7 rows, then the Side switch and the note */
+static float tape_h(const recscreen *s)
+{
+    size_t rows = s->n_tapes + 1;
+    return UI_STRIP + 1 + 4 + (float)(rows > 7 ? 7 : rows) * ROW + 4 + (24 + 6) + NOTE_H + 6;
+}
+static float recorder_h(int dock) { return UI_STRIP + 1 + 10 + (dock ? 4 : 3) * 32 + 4 + 14 + 8; }
+static float options_min_h(void) { return UI_STRIP + 1 + 8 + 2 * 24 + 4 + 14 + 5 + 24 + 10; }
 
 static void draw_tape_panel(app *a, recscreen *s, float x, float y, float w, float h, int locked)
 {
     ui *u = &a->ui;
-    float top = ui_panel(u, x, y, w, h, "Tape in the recorder", locked ? "locked" : "");
+    float top = ui_panel(u, x, y, w, h, "Tape", locked ? "locked" : NULL);
     ui_hit(u, x, y, w, h, RH_TAPEPANEL, 0);
-    ui_font b = ui_body(u), m = ui_f(T_MONO, 12);
+    if (!locked) {
+        ui_hb(u, x + w - 6, y + UI_STRIP / 2 + 0.5f, "+ New tape", UK(u, K_ACCENT), RH_NEWTAPE, 1);
+        ui_tip(u, "The tape is made when the copy starts");
+    }
+    ui_font b = ui_body(u), m = ui_f(T_MONO, 11);
     float cy = top + 4, rx = x + 1, rw = w - 2;
-    /* the list: "+ New tape" first (the default), then the tapes of the library; it
-     * keeps the room the rest leaves, and scrolls to the one chosen */
-    int fit = (int)((y + h - tape_rest() - cy) / ROW);
+    /* the list: the new tape first (the default), then the tapes of the library with what is
+     * digitized of each side; it keeps the room the rest leaves, and scrolls to the one chosen */
+    int fit = (int)((y + h - (4 + 24 + 6 + NOTE_H + 6) - cy) / ROW);
     if (fit < 2) fit = 2;
     int rows = (int)s->n_tapes + 1, ti = tape_index(s, s->tape_id) + 1, first = 0;
     if (rows > fit) first = ti - fit + 1 > 0 ? ti - fit + 1 : 0;
@@ -1020,20 +1076,19 @@ static void draw_tape_panel(app *a, recscreen *s, float x, float y, float w, flo
             ui_rect(u, rx, cy, rw, ROW, UK(u, K_KEY));
             ui_rect(u, rx, cy, 3, ROW, UK(u, K_ACCENT));
         }
-        char info[32];
-        const char *name;
+        char info[48], name[48];
         if (r == 0) {
-            name = "+ New tape";
-            new_tape_name(s, info, sizeof info);
+            new_tape_name(s, name, sizeof name);
+            snprintf(info, sizeof info, DASH);
         } else {
-            const lib_tape *t = &s->tapes[r - 1];
-            name = t->name;
-            if (t->note_count) snprintf(info, sizeof info, "%lld notes", (long long)t->note_count);
-            else snprintf(info, sizeof info, "empty");
+            snprintf(name, sizeof name, "%s", s->tapes[r - 1].name);
+            side_lengths(a, s, (size_t)r - 1, info, sizeof info);
         }
         float iw = ui_str_w(u, m, info);
-        uint32_t fg = on ? UK(u, K_ACCENT) : r == 0 ? UK(u, K_DIM) : UK(u, K_TEXT);
-        ui_str_fit(u, b, rx + 12, cy + ROW / 2, rw - 32 - iw, name, fg);
+        uint32_t fg = on ? UK(u, K_ACCENT) : UK(u, K_TEXT);
+        float nw = rw - 32 - iw;
+        float used = ui_str_fit(u, b, rx + 12, cy + ROW / 2, nw, name, fg);
+        if (r == 0 && used + 36 < nw) ui_str(u, b, rx + 12 + used + 6, cy + ROW / 2, "new", UK(u, K_DIM));
         ui_str(u, m, rx + rw - 10 - iw, cy + ROW / 2, info, UK(u, K_DIM));
         if (!locked) ui_hit(u, rx, cy, rw, ROW, r == 0 ? RH_NEWTAPE : RH_TAPE, r == 0 ? 0 : r - 1);
         cy += ROW;
@@ -1041,30 +1096,60 @@ static void draw_tape_panel(app *a, recscreen *s, float x, float y, float w, flo
     cy += 4;
 
     float px = x + 10, pw = w - 20;
-    int dim = 0;                    /* locked: the whole panel fades (rec_draw) */
-    ui_label(u, px, cy + 7, "Side", UK(u, K_DIM));
-    cy += 14 + 5;
     const char *sides[2] = { "Side A", "Side B" };
-    ui_seg(u, px, cy, pw, 24, sides, 2, s->side == 'B', dim, locked ? 0 : RH_SIDE);
-    cy += 24 + 5;
+    ui_seg(u, px, cy, pw, 24, sides, 2, s->side == 'B', 0, locked ? 0 : RH_SIDE);
+    cy += 24 + 6;
     draw_side_note(a, s, px, cy, pw, locked);
-    cy += WARN_H;
-    ui_label(u, px, cy + 7, "Cassette", UK(u, K_DIM));
-    cy += 14 + 5;
-    ui_seg(u, px, cy, pw, 24, CASS_LABEL, 3, cass_cell(s), dim, locked ? 0 : RH_CASSETTE);
-    cy += 24 + 8;
-    ui_label(u, px, cy + 7, "Speed switch on the recorder", UK(u, K_DIM));
-    cy += 14 + 5;
-    const char *speeds[2] = { "2.4 cm/s", "1.2 cm/s" };
-    ui_seg(u, px, cy, pw, 24, speeds, 2, s->speed < 1.8, dim, locked ? 0 : RH_SPEED);
+}
+
+/* One row of On the recorder: a label and a segmented switch. */
+static void rec_row(ui *u, float px, float pw, float lw, float cy, const char *label, const char *const *cells, int n,
+                    int sel, int dim, int id, const char *tip)
+{
+    ui_str_fit(u, ui_f(T_SANS, 12), px, cy + 12, lw - 2, label, UK(u, K_KEYTEXT));
+    ui_seg(u, px + lw, cy, pw - lw, 24, cells, n, sel, dim, id);
+    if (tip && id) ui_tip(u, tip);
+}
+
+static void draw_recorder_panel(app *a, recscreen *s, float x, float y, float w, float h, int locked)
+{
+    ui *u = &a->ui;
+    float top = ui_panel(u, x, y, w, h, "On the recorder", NULL);
+    float px = x + 10, pw = w - 20, cy = top + 10;
+    float lw = ui_str_w(u, ui_f(T_SANS, 12), "MAN " DOT " REMOTE") + 12;
+    if (pw - lw < 112) lw = pw - 112;
+    int dock = dock_here(s), on[3];
+    chk_state(s, on);
+    int lk = locked ? -1 : 0;
+    static const char *const cass[3] = { "30", "60", "90 min" };
+    rec_row(u, px, pw, lw, cy, "Cassette", cass, 3, cass_cell(s), lk, locked ? 0 : RH_CASSETTE,
+            "The cassette in the recorder: sets how long a side is");
+    cy += 32;
+    static const char *const speeds[2] = { "2.4 cm/s", "1.2" };
+    /* with a dock the speed counts as set once it was chosen here for this tape */
+    int sp = s->speed < 1.8 ? 1 : 0;
+    rec_row(u, px, pw, lw, cy, "Speed switch", speeds, 2, dock && !on[1] ? -1 : sp, lk, locked ? 0 : RH_SPEED,
+            "The recorder's speed switch. With a dock, choose it once for the tape: Copy whole tape needs it");
+    cy += 32;
+    static const char *const ar[2] = { "Off", "On" };
+    rec_row(u, px, pw, lw, cy, "Auto reverse", ar, 2, on[2] - 1, 0, RH_DOCK_AUTOREV,
+            "The recorder's auto reverse, as you set it on the recorder. On: when side A ends the recorder turns over and side B follows, all in one recording that ends after 30 s of silence.");
+    cy += 32;
+    if (dock) {
+        static const char *const rm[2] = { "MAN", "REMOTE" };
+        rec_row(u, px, pw, lw, cy, "MAN " DOT " REMOTE", rm, 2, on[0], 0, RH_REMOTE,
+                "The recorder's MAN / HOLD" DOT "REMOTE switch must be on REMOTE for the dock's keys to work. The dock cannot move it.");
+        cy += 32;
+    }
+    ui_str_fit(u, ui_f(T_SANS, 11), px, cy + 3 + 7, pw, "Set these on the L400 itself.", UK(u, K_DIM));
 }
 
 static void draw_options(app *a, float x, float y, float w, float h, int locked)
 {
     ui *u = &a->ui;
     float top = ui_panel(u, x, y, w, h, "Options", NULL);
-    static const char *const title[RO_COUNT] = { "stop at the end", "", "start with the sound" };
-    static const char *const note[RO_COUNT] = { DOT "30 s of silence", "", DOT "waits" };
+    static const char *const title[RO_COUNT] = { "Stop at the end", "", "Start with the sound" };
+    static const char *const note[RO_COUNT] = { DOT "30 s of silence", "", "" };
     static const char *const tip[RO_COUNT] = { "Stops by itself after 30 s of silence at the end of the side", "",
                                                "Recording begins when the sound does" };
     int on[RO_COUNT] = { a->set.rec_autostop, 0, a->set.rec_wait };
@@ -1083,66 +1168,33 @@ static void draw_options(app *a, float x, float y, float w, float h, int locked)
     cy += 14 + 5;
     static const char *const when[3] = { "Off", "Recording", "Always" };
     ui_seg(u, x + 10, cy, w - 20, 24, when, 3, a->set.rec_speakers, 0, RH_LISTEN);
+    ui_tip(u, "Hear the input through the speakers (the M key goes round)");
 }
 
-static void draw_digitized(app *a, recscreen *s, float x, float y, float w, float h)
-{
-    ui *u = &a->ui;
-    float top = ui_panel(u, x, y, w, h, "Digitized", "length per side");
-    cols c;
-    float spec[3] = { 0, 56, 56 };
-    cols_layout(&c, x + 1, w - 2, spec, 3, 10, 10);
-    const char *heads[3] = { "Tape", "Side A", "Side B" };
-    table_head(u, x + 1, top, w - 2, &c, heads, 0);
-    ui_label(u, c.x[1] + c.w[1] - ui_label_w(u, "Side A"), top + 12, "", UK(u, K_DIM));
-    ui_font b = ui_body(u), m = ui_f(T_MONO, 12);
-    float cy = top + 24, bottom = y + h - 1;
-    ui_clip(u, x + 1, cy, w - 2, bottom - cy);
-    for (size_t i = 0; i < s->n_tapes && cy + ROW <= bottom; i++) {   /* whole rows only */
-        const lib_tape *t = &s->tapes[i];
-        ui_rect(u, x + 1, cy + ROW - 1, w - 2, 1, UK(u, K_ROWLINE));
-        ui_str_fit(u, b, c.x[0], cy + ROW / 2, c.w[0], t->name, t->id == s->tape_id ? UK(u, K_ACCENT) : UK(u, K_TEXT));
-        for (int sd = 0; sd < 2; sd++) {
-            char v[16];
-            uint32_t col;
-            if (waiting(a, t->id, sd ? 'B' : 'A')) {
-                snprintf(v, sizeof v, "review");
-                col = UK(u, K_ACCENT);
-            } else if (i < 64 && s->side_s[i][sd] > 0) {
-                fmt_mmss(v, sizeof v, s->side_s[i][sd]);
-                col = UK(u, K_TEXT);
-            } else {
-                snprintf(v, sizeof v, DASH);
-                col = UK(u, K_FAINT);
-            }
-            ui_str_r(u, m, c.x[1 + sd] + c.w[1 + sd], cy + ROW / 2, v, col);
-        }
-        cy += ROW;
-    }
-    ui_unclip(u);
-}
+/* ---- the centre column: Deck (below), Side so far, Input ---- */
 
-static void draw_cassette_panel(app *a, recscreen *s, float x, float y, float w, float h, const rec_status *st)
-{
-    ui *u = &a->ui;
-    const lib_tape *t = chosen_tape(s);
-    double total = side_total(s), secs = (double)(s->ended ? s->ended_frames : st->frames) / REC_RATE;
-    char title[128], meta[48];
-    snprintf(title, sizeof title, "%s" DOT "side %c", t ? t->name : "New tape", s->side);
-    snprintf(meta, sizeof meta, "%.1f / %.1f m", secs * s->speed / 100, total * s->speed / 100);
-    float top = ui_panel(u, x, y, w, h, title, meta);
-    ui_rect(u, x + 1, top, w - 2, y + h - 1 - top, UK(u, K_APP));
-    cass_pose p;
-    cass_pose_at(secs, total, s->speed, lib_cassette_minutes(cassette(s)), &p);
-    float bh = y + h - 1 - top, cw = 196, ch = 138;
-    ui_cassette(u, x + (w - cw) / 2, top + (bh - ch) / 2, cw, ch, &p, st->state == REC_RECORDING);
-}
-
-/* What the counter's headline says. */
+/* What the Deck's headline says. */
 static void headline(app *a, recscreen *s, const rec_status *st, const char **head, int *k, char *sub, size_t cap,
                      int *open_review)
 {
     *open_review = 0;
+    if (ct_running(&s->ct)) {                           /* Copy whole tape: the copy is in charge */
+        int on[3];
+        chk_state(s, on);
+        if (on[2] == 2 && s->side == 'A') snprintf(sub, cap, "Copy whole tape" DOT "side A, then B (auto reverse)");
+        else snprintf(sub, cap, "Copy whole tape" DOT "side %c", s->side);
+        if (busy(st->state)) {
+            *head = "COPYING";
+            *k = K_RED;
+        } else if (s->ct.state == CT_REWIND) {
+            *head = "REWINDING";
+            *k = K_ORANGE;
+        } else {
+            *head = "STARTING";
+            *k = K_ORANGE;
+        }
+        return;
+    }
     switch (st->state) {
     case REC_RECORDING:
         *head = "RECORDING";
@@ -1150,7 +1202,7 @@ static void headline(app *a, recscreen *s, const rec_status *st, const char **he
         if (!a->set.rec_autostop) snprintf(sub, cap, "auto-stop off");
         else if (st->heard && st->silent >= 5 * REC_RATE)
             snprintf(sub, cap, "silence" DOT "stops in %lld s", (long long)(REC_AUTOSTOP_S - st->silent / REC_RATE));
-        else snprintf(sub, cap, "auto-stop after 30 s of silence");
+        else snprintf(sub, cap, "stops after 30 s of silence");
         return;
     case REC_ARMED:
         *head = "WAITING";
@@ -1186,97 +1238,22 @@ static void headline(app *a, recscreen *s, const rec_status *st, const char **he
     }
 }
 
-static void draw_counter(app *a, recscreen *s, float x, float y, float w, float h, const rec_status *st)
-{
-    ui *u = &a->ui;
-    const ui_theme *t = u->t;
-    double total = side_total(s), secs = (double)(s->ended ? s->ended_frames : st->frames) / REC_RATE;
-    char meta[96], tot[16], buf[64];
-    fmt_mmss(tot, sizeof tot, total);
-    /* a narrow counter says it shorter */
-    snprintf(meta, sizeof meta, w < 400 ? "%s" DOT "%.1f cm/s" DOT "%s a side" : "%s" DOT "%.1f cm/s" DOT "about %s a side",
-             CASS_LABEL[cass_cell(s)], s->speed, tot);
-    float top = ui_panel(u, x, y, w, h, "Counter", meta);
-    float px = x + 14, pw = w - 28, py = top + 10, bot = y + h - 1 - 12;
-
-    /* headline */
-    const char *head;
-    int k, open;
-    char sub[96];
-    headline(a, s, st, &head, &k, sub, sizeof sub, &open);
-    ui_font hf = { T_SEMI, 0, 15, 0.06f };
-    float hw = ui_str(u, hf, px, py + 15, head, UK(u, k));
-    float right = px + pw;
-    if (open) {
-        float bw = ui_key_w(u, "Open in Review");
-        right -= bw;
-        ui_key(u, right, py, bw, 30, "Open in Review", KEY_GO, 0, RH_OPEN_REVIEW, 0);
-        right -= 12;
-    }
-    ui_str_fit(u, ui_body(u), px + hw + 12, py + 15, right - px - hw - 12, sub, UK(u, K_DIM));
-
-    /* the counter and what is left */
-    float barh = 8, cy1 = bot - barh;
-    float lcd_h = 56 + (t->lcd ? 10 : 0), ly = cy1 - 8 - lcd_h;
-    uint32_t tc = s->ended ? UK(u, K_LCDEND) : UK(u, K_ACCENT);
-    if (t->lcd) tc = ui_lcd(u, px, ly, pw, lcd_h, tc);
-    float inx = px + (t->lcd ? 12 : 0), inw = pw - (t->lcd ? 24 : 0), base_y = ly + lcd_h - (t->lcd ? 4 : 0);
-    ui_font cf = { T_MONO, 0, 56, -0.02f };
-    fmt_mmss(buf, sizeof buf, secs);
-    float ca = ui_ascent(u, cf);
-    float cw = ui_str(u, cf, inx, base_y - ca * 0.42f, buf, tc);
-    ui_font lf = ui_label_font(u), mf = ui_f(T_MONO, 22);
-    fmt_mmss(buf, sizeof buf, total - secs > 0 ? total - secs : 0);
-    /* a narrow counter keeps the big digits clear: the label shortens */
-    const char *left = cw + 14 + ui_str_w(u, lf, "Left on this side") <= inw ? "Left on this side" : "Left";
-    ui_str_r(u, lf, inx + inw, base_y - 24 - 2 - 7, left, t->lcd ? tc : UK(u, K_DIM));
-    ui_str_r(u, mf, inx + inw, base_y - 12, buf, t->lcd ? tc : UK(u, K_TEXT));
-
-    /* how far along the side */
-    double f = total > 0 ? secs / total : 0;
-    if (f > 1) f = 1;
-    ui_box(u, px, cy1, pw, barh, 2, UK(u, K_WELL), UK(u, K_EDGE));
-    if (f > 0) ui_rrect(u, px + 1, cy1 + 1, (float)((pw - 2) * f), barh - 2, 1, UK(u, K_ACCENT));
-}
-
-static void draw_track(app *a, recscreen *s, float x, float y, float w, float h, const rec_status *st)
+/* Side so far: the track of the recording (waveform so far, the playhead, the ruler). */
+static void draw_side(app *a, recscreen *s, float x, float y, float w, float h, const rec_status *st)
 {
     ui *u = &a->ui;
     double total = side_total(s), secs = (double)(s->ended ? s->ended_frames : st->frames) / REC_RATE;
-    char meta[96], a1[16], a2[16];
+    int bits = s->rel[0] ? s->bits : a->set.rec_bits;
+    char title[48], meta[160], a1[16], a2[16];
     fmt_mmss(a1, sizeof a1, secs);
     fmt_mmss(a2, sizeof a2, total);
-    snprintf(meta, sizeof meta, "Recorded so far: %s of about %s", a1, a2);
-    float top = ui_panel(u, x, y, w, h, "Track" DOT "this side so far", meta);
-    float bh = y + h - 1 - top;
+    snprintf(title, sizeof title, "Side %c so far", s->side);
+    snprintf(meta, sizeof meta, "%s of about %s" DOT "%s" DOT "%.0f MB", a1, a2, format_text(bits), file_mb(secs, bits));
+    float top = ui_panel(u, x, y, w, h, title, meta);
 
-    /* the track head: tape, input, size */
-    float hx = x + 1, hw = 132;
-    ui_rect(u, hx, top, hw, bh, UK(u, K_BAR));
-    ui_rect(u, hx + hw - 1, top, 1, bh, UK(u, K_EDGE));
-    char buf[128];
-    char nm[64];
-    tape_label(s, nm, sizeof nm);
-    float cy = top + 10;
-    ui_str_fit(u, ui_f(T_SEMI, (float)u->t->base_px), hx + 10, cy + 8, hw - 20, nm, UK(u, K_TEXT));
-    cy += 16 + 4;
-    snprintf(buf, sizeof buf, "side %c", s->side);
-    ui_str(u, ui_f(T_SANS, 11), hx + 10, cy + 8, buf, UK(u, K_DIM));
-    cy += 16 + 6;
-    char in[64];
-    input_value(a, in, sizeof in);
-    snprintf(buf, sizeof buf, "%s" DOT "mono", in);
-    ui_str_fit(u, ui_f(T_SANS, 11), hx + 10, cy + 8, hw - 20, buf, UK(u, K_DIM));
-    cy += 16 + 6;
-    snprintf(buf, sizeof buf, "%.1f MB", file_mb(secs, s->rel[0] ? s->bits : a->set.rec_bits));
-    ui_str(u, ui_f(T_MONO, 10), hx + 10, cy + 7, buf, UK(u, K_DIM));
-    cy += 14 + 2;
-    ui_str_fit(u, ui_f(T_SANS, 10), hx + 10, cy + 7, hw - 20, format_text(s->rel[0] ? s->bits : a->set.rec_bits), UK(u, K_DIM));
-
-    /* the lane with the time ruler */
-    float lx = hx + hw, lw = x + w - 1 - lx;
-    ui_rect(u, lx, top, lw, bh, UK(u, K_WELL));
-    ui_rect(u, lx, top + 18, lw, 1, UK(u, K_EDGE));
+    float lx = x + 10, lw = w - 20, ly = top + 8, lh = h - 1 - (ly - y) - 22;
+    if (lh < 20) lh = 20;
+    ui_rrect(u, lx, ly, lw, lh, 3, UK(u, K_WELL));
     ui_font tf = ui_f(T_MONO, 10);
     /* minutes between labels: the smallest step that leaves room for them */
     static const int steps[] = { 5, 10, 15, 30 };
@@ -1286,24 +1263,24 @@ static void draw_track(app *a, recscreen *s, float x, float y, float w, float h,
             step = steps[k];
             break;
         }
-    float lbw = ui_str_w(u, tf, "00:00");
+    float lbw = ui_str_w(u, tf, "00:00"), ty = ly + lh + 11;
     for (int m = 0; m * 60 <= total + 1; m += step) {
         float fx = lx + (float)(m * 60 / total) * lw;
         char lb[16];
         snprintf(lb, sizeof lb, "%d:00", m);
         int last = m * 60 >= total - 1, end_label = (int)lround(total) % (step * 60) < 2;
-        if (m == 0) ui_str(u, tf, fx + 8, top + 9, lb, UK(u, K_DIM));
-        else if (last) ui_str_r(u, tf, fx - 8, top + 9, lb, UK(u, K_DIM));
+        if (m == 0) ui_str(u, tf, fx, ty, lb, UK(u, K_DIM));
+        else if (last) ui_str_r(u, tf, fx, ty, lb, UK(u, K_DIM));
         else if (!end_label || fx + lbw / 2 < lx + lw - 8 - lbw - 8)       /* clear of the end's label */
-            ui_str_c(u, tf, fx, top + 9, lb, UK(u, K_DIM));
-        ui_rect(u, floorf(fx), top + 14, 1, 4, UK(u, K_LEDOFF));
+            ui_str_c(u, tf, fx, ty, lb, UK(u, K_DIM));
+        ui_rect(u, floorf(fx), ly + lh, 1, 3, UK(u, K_LEDOFF));
     }
     float f = total > 0 ? (float)(secs / total) : 0;
     if (f > 1) f = 1;
     float pxp = lx + f * lw;
-    ui_hatch(u, pxp, top + 19, lx + lw - pxp, bh - 19);
+    ui_hatch(u, pxp, ly, lx + lw - pxp, lh);
     if (pxp - lx >= 1) {
-        float ry = top + 23, rh = bh - 23 - 4;
+        float ry = ly + 4, rh = lh - 8;
         ui_rrect(u, lx, ry, pxp - lx, rh, 2, UK(u, K_ACCENTDIM));
         int cols = s->n_track;
         if (cols > 0) {
@@ -1332,42 +1309,7 @@ static void draw_track(app *a, recscreen *s, float x, float y, float w, float h,
             }
         }
     }
-    if (st->state != REC_OFF || s->ended || secs > 0) ui_rect(u, pxp - 1, top, 2, bh, UK(u, K_RED));
-}
-
-static void draw_scope(app *a, recscreen *s, float x, float y, float w, float h, const rec_status *st)
-{
-    ui *u = &a->ui;
-    (void)s;
-    float top = ui_panel(u, x, y, w, h, "Input scope" DOT "last 60 s", MINUS "48 " ELLIPSIS " 0 dB");
-    float bh = y + h - 1 - top - 18, bx = x + 1, bw = w - 2;
-    ui_rect(u, bx, top, bw, bh, UK(u, K_WELL));
-    for (int k = 1; k < 4; k++) ui_rect(u, floorf(bx + bw * k / 4), top, 1, bh, UK(u, K_GRID));
-    ui_rect(u, bx, top + floorf(bh * 0.04f), bw, 1, UK(u, K_LIMIT));
-    ui_rect(u, bx, top + bh - floorf(bh * 0.04f) - 1, bw, 1, UK(u, K_LIMIT));
-    ui_rect(u, bx, top + floorf(bh / 2), bw, 1, UK(u, K_STRIP));
-    int live = st->state != REC_OFF;
-    float ix = bx + 6, iw = bw - 12, gap = 1, cw = (iw - (REC_TREND - 1) * gap) / REC_TREND;
-    for (int i = 0; i < REC_TREND; i++) {
-        float v = live ? (st->trend[i] - REC_METER_MIN) / -REC_METER_MIN : 0;
-        if (v < 0.02f) v = 0.02f;
-        if (v > 1) v = 1;
-        float hh = fmaxf(2, v * bh);
-        uint32_t c = v >= 0.96f ? UK(u, K_RED) : (i >= REC_TREND - 6 && st->state == REC_RECORDING) ? UK(u, K_ACCENT)
-                   : UK(u, K_SCOPE);
-        ui_rect(u, ix + i * (cw + gap), top + (bh - hh) / 2, cw, hh, c);
-    }
-    ui_str(u, ui_f(T_MONO, 10), bx + 8, top + 12, "limit", UK(u, K_RED));
-    float fy = top + bh;
-    ui_rect(u, bx, fy, bw, 1, UK(u, K_EDGE));
-    ui_font tf = ui_f(T_MONO, 10);
-    const char *ticks[5] = { MINUS "60 s", MINUS "45 s", MINUS "30 s", MINUS "15 s", "now" };
-    for (int k = 0; k < 5; k++) {
-        float fx = bx + 8 + (bw - 16) * k / 4;
-        if (k == 0) ui_str(u, tf, fx, fy + 9.5f, ticks[k], UK(u, K_DIM));
-        else if (k == 4) ui_str_r(u, tf, fx, fy + 9.5f, ticks[k], UK(u, K_DIM));
-        else ui_str_c(u, tf, fx, fy + 9.5f, ticks[k], UK(u, K_DIM));
-    }
+    if (st->state != REC_OFF || s->ended || secs > 0) ui_rect(u, pxp - 1, ly, 2, lh, UK(u, K_RED));
 }
 
 /* The Channel drop-down's value: the setting, and what Auto uses now. */
@@ -1383,42 +1325,86 @@ static void channel_value(app *a, const rec_status *st, char *out, size_t cap)
     else snprintf(out, cap, "%s", name[m]);
 }
 
-static void draw_level(app *a, recscreen *s, float x, float y, float w, float h, const rec_status *st)
+/* Width of a drop-down button with this label and value (cut to max). */
+static float dd_w(ui *u, const char *label, const char *value, float max)
+{
+    ui_font b = ui_body(u);
+    float w = 8 + ui_str_w(u, b, label) + 7 + ui_str_w(u, b, value) + 26;
+    return w > max ? max : w;
+}
+
+/* Input: the sound's source and channel in the header, the scope of the last minute, and
+ * the verdict with the meter and the readings. */
+static void draw_input(app *a, recscreen *s, float x, float y, float w, float h, const rec_status *st)
 {
     ui *u = &a->ui;
-    float top = ui_panel(u, x, y, w, h, "Input level", "target " MINUS "24 " ELLIPSIS " " MINUS "4 dB");
-    float px = x + 12, pw = w - 24, cy = top + 8;
-    float ddw = pw > 520 ? 250 : 200, mw = pw - ddw - 14, dx = px + pw - ddw;
+    float top = ui_panel(u, x, y, w, h, "Input", NULL);
 
-    /* where the sound comes from: the input, and the side of it (over the
-     * meter and the readings, in the same two columns) */
-    char in[300];
+    /* where the sound comes from: the input and the side of it, in the header; both are set
+     * before recording */
+    char in[300], ch[48];
     input_value(a, in, sizeof in);
-    s->r_input[0] = px;
-    s->r_input[1] = cy;
-    s->r_input[2] = mw;
-    s->r_input[3] = 26;
-    /* both are set before recording */
-    int rec_on = busy(st->state);
-    ui_dd(u, px, cy, mw, 26, "Record from", in, rec_on ? 0 : RH_DD_INPUT, 0);
-    if (rec_on) ui_rrect_a(u, px + 1, cy + 1, mw - 2, 24, u->t->r_field - 1, UK(u, K_WELL), 0.55f);
-    char ch[48];
     channel_value(a, st, ch, sizeof ch);
-    /* nothing to choose on a mono input */
+    int rec_on = busy(st->state);
     int ch_off = rec_on || st->channels == 1;
-    s->r_channel[0] = dx;
-    s->r_channel[1] = cy;
-    s->r_channel[2] = ddw;
-    s->r_channel[3] = 26;
-    ui_dd(u, dx, cy, ddw, 26, "Channel", ch, ch_off ? 0 : RH_DD_CHANNEL, 0);
+    float dh = 20, dy = y + (UI_STRIP - dh) / 2 + 0.5f;
+    float chw = dd_w(u, "Channel", ch, w * 0.3f), inw = dd_w(u, "From", in, w * 0.5f - 10);
+    float chx = x + w - 6 - chw, inx = chx - 6 - inw;
+    s->r_input[0] = inx;
+    s->r_input[1] = dy;
+    s->r_input[2] = inw;
+    s->r_input[3] = dh;
+    ui_dd(u, inx, dy, inw, dh, "From", in, rec_on ? 0 : RH_DD_INPUT, 0);
+    if (rec_on) ui_rrect_a(u, inx + 1, dy + 1, inw - 2, dh - 2, u->t->r_field - 1, UK(u, K_WELL), 0.55f);
+    s->r_channel[0] = chx;
+    s->r_channel[1] = dy;
+    s->r_channel[2] = chw;
+    s->r_channel[3] = dh;
+    ui_dd(u, chx, dy, chw, dh, "Channel", ch, ch_off ? 0 : RH_DD_CHANNEL, 0);
     if (ch_off) {
-        ui_rrect_a(u, dx + 1, cy + 1, ddw - 2, 24, u->t->r_field - 1, UK(u, K_WELL), 0.55f);
-        ui_hit(u, dx, cy, ddw, 26, RH_NONE_TIP, 0);             /* only to say why */
+        ui_rrect_a(u, chx + 1, dy + 1, chw - 2, dh - 2, u->t->r_field - 1, UK(u, K_WELL), 0.55f);
+        ui_hit(u, chx, dy, chw, dh, RH_NONE_TIP, 0);             /* only to say why */
         ui_tip(u, rec_on ? "Locked while recording" : "This input has one channel: there is nothing to choose");
     } else ui_tip(u, "The side of a stereo input that is recorded; Auto finds the one with the sound");
-    cy += 26 + 8;
 
-    /* the verdict */
+    /* the scope: the last 60 s */
+    float bx = x + 10, bw = w - 20, sy = top + 8;
+    float sbot = y + h - 1 - LEVEL_H;                          /* the level row below */
+    float sh = sbot - sy - 18;
+    if (sh < 24) sh = 24;
+    ui_rrect(u, bx, sy, bw, sh, 3, UK(u, K_WELL));
+    for (int k = 1; k < 4; k++) ui_rect(u, floorf(bx + bw * k / 4), sy, 1, sh, UK(u, K_GRID));
+    ui_rect(u, bx, sy + floorf(sh * 0.04f), bw, 1, UK(u, K_LIMIT));
+    ui_rect(u, bx, sy + sh - floorf(sh * 0.04f) - 1, bw, 1, UK(u, K_LIMIT));
+    ui_rect(u, bx, sy + floorf(sh / 2), bw, 1, UK(u, K_STRIP));
+    int live = st->state != REC_OFF;
+    float ix = bx + 6, iw = bw - 12, gap = 1, cw = (iw - (REC_TREND - 1) * gap) / REC_TREND;
+    for (int i = 0; i < REC_TREND; i++) {
+        float v = live ? (st->trend[i] - REC_METER_MIN) / -REC_METER_MIN : 0;
+        if (v < 0.02f) v = 0.02f;
+        if (v > 1) v = 1;
+        float hh = fmaxf(2, v * sh);
+        uint32_t c = v >= 0.96f ? UK(u, K_RED) : (i >= REC_TREND - 6 && st->state == REC_RECORDING) ? UK(u, K_ACCENT)
+                   : UK(u, K_SCOPE);
+        ui_rect(u, ix + i * (cw + gap), sy + (sh - hh) / 2, cw, hh, c);
+    }
+    ui_str(u, ui_f(T_MONO, 10), bx + 8, sy + 12, "limit", UK(u, K_RED));
+    ui_hit(u, bx, sy, bw, sh, RH_NONE_TIP, 0);
+    ui_tip(u, "The input of the last 60 s, " MINUS "48 " ELLIPSIS " 0 dB; red is the limit");
+    float fy = sy + sh + 4;
+    ui_font tf = ui_f(T_MONO, 10);
+    const char *ticks[5] = { MINUS "60 s", MINUS "45 s", MINUS "30 s", MINUS "15 s", "now" };
+    for (int k = 0; k < 5; k++) {
+        float fx = bx + 8 + (bw - 16) * k / 4;
+        if (k == 0) ui_str(u, tf, fx, fy + 6.5f, ticks[k], UK(u, K_DIM));
+        else if (k == 4) ui_str_r(u, tf, fx, fy + 6.5f, ticks[k], UK(u, K_DIM));
+        else ui_str_c(u, tf, fx, fy + 6.5f, ticks[k], UK(u, K_DIM));
+    }
+
+    /* the level: the verdict, the meter and the readings */
+    float px = x + 10, pw = w - 20, cy = sbot + 6;
+    float rb = pw > 520 ? 90 : 72, rc = pw > 520 ? 64 : 52, rtot = 2 * rb + rc + 16;
+    float mw = pw - rtot - 14, rx = px + pw - rtot;
     int v = verdict_of(a, st);
     static const char *const head[] = { "NO READING", "NO SOUND", "TOO QUIET", "GOOD", "TOO LOUD", "TOO LOUD" };
     static const int col[] = { K_DIM, K_RED, K_ORANGE, K_GREEN, K_RED, K_RED };
@@ -1452,42 +1438,41 @@ static void draw_level(app *a, recscreen *s, float x, float y, float w, float h,
     }
     ui_font hf = { T_SEMI, 0, 15, 0.06f };
     float hw = ui_str(u, hf, px, cy + 11, head[v], UK(u, col[v]));
-    ui_str_fit(u, ui_body(u), px + hw + 12, cy + 11, pw - hw - 12, fix, UK(u, K_TEXT));
-    cy += 22 + 6;
+    ui_str_fit(u, ui_body(u), px + hw + 12, cy + 11, mw - hw - 12, fix, UK(u, K_TEXT));
+    ui_hit(u, px, cy, mw, 22, RH_NONE_TIP, 0);
+    ui_tip(u, "Peaks between " MINUS "24 and " MINUS "4 dB are good for a tape");
+    cy += 22 + 4;
 
     /* the meter with its scale */
-    int live = st->state != REC_OFF;
-    /* fractions of the 48 dB scale */
-    float lv = live ? (st->level_db - REC_METER_MIN) / -REC_METER_MIN : 0;
+    float lv = live ? (st->level_db - REC_METER_MIN) / -REC_METER_MIN : 0;      /* fractions of the 48 dB scale */
     float rm = live && st->rms_db > REC_METER_MIN ? (st->rms_db - REC_METER_MIN) / -REC_METER_MIN : 0;
     float hd = live ? (st->hold_db - REC_METER_MIN) / -REC_METER_MIN : -1;
-    ui_meter_h(u, px, cy, mw, 24, lv, rm, hd);
-    ui_font tf = ui_f(T_MONO, 10);
+    ui_meter_h(u, px, cy, mw, 18, lv, rm, hd);
     const char *sc[5] = { MINUS "48", MINUS "36", MINUS "24", MINUS "12", "0 dB" };
     for (int k = 0; k < 5; k++) {
         float fx = px + mw * k / 4;
-        if (k == 0) ui_str(u, tf, fx, cy + 24 + 3 + 7, sc[k], UK(u, K_DIM));
-        else if (k == 4) ui_str_r(u, tf, fx, cy + 24 + 3 + 7, sc[k], UK(u, K_DIM));
-        else ui_str_c(u, tf, fx, cy + 24 + 3 + 7, sc[k], UK(u, K_DIM));
+        if (k == 0) ui_str(u, tf, fx, cy + 18 + 3 + 6, sc[k], UK(u, K_DIM));
+        else if (k == 4) ui_str_r(u, tf, fx, cy + 18 + 3 + 6, sc[k], UK(u, K_DIM));
+        else ui_str_c(u, tf, fx, cy + 18 + 3 + 6, sc[k], UK(u, K_DIM));
     }
 
-    /* peak, average, clips: as tall as the meter with its scale, and level with them */
-    float cx = dx, cw3 = (ddw - 12) / 2.7f;
-    cy -= 6;
+    /* peak, average, clips: level with the verdict and the meter */
     const char *lb[3] = { "Peak", "Average", "Clip" };
     char val[3][16];
     fmt_db(val[0], sizeof val[0], live ? st->peak_db : -200);
     fmt_db(val[1], sizeof val[1], live ? st->avg_db : -200);
     snprintf(val[2], sizeof val[2], "%d", live ? st->clips : 0);
+    float bxk = rx, by = sbot + 6 + 4;
     for (int k = 0; k < 3; k++) {
-        float cwk = k == 2 ? cw3 * 0.7f : cw3;
-        ui_box(u, cx, cy, cwk, 48, u->t->r_field, UK(u, K_WELL), UK(u, K_EDGE));
-        ui_label(u, cx + 10, cy + 6 + 7, lb[k], UK(u, K_DIM));
+        float cwk = k == 2 ? rc : rb;
+        ui_box(u, bxk, by, cwk, 48, u->t->r_field, UK(u, K_WELL), UK(u, K_EDGE));
+        ui_label(u, bxk + 8, by + 6 + 7, lb[k], UK(u, K_DIM));
         uint32_t c = k == 2 && live && st->clips > 0 ? UK(u, K_RED) : UK(u, K_TEXT);
-        ui_str_fit(u, ui_f(T_MONO, 16), cx + 10, cy + 6 + 14 + 10, cwk - 14, val[k], c);
-        cx += cwk + 6;
+        ui_str_fit(u, ui_f(T_MONO, 16), bxk + 8, by + 6 + 14 + 10, cwk - 12, val[k], c);
+        bxk += cwk + 8;
     }
 }
+
 
 static void draw_live(app *a, recscreen *s, float x, float y, float w, float h, const rec_status *st)
 {
@@ -1645,8 +1630,8 @@ static const char *copy_blocked(app *a, recscreen *s)
     if (a->has_pending) return "a side is waiting in Review: save or discard it first";
     if (s->importing) return "a file is being imported";
     if (!a->n_inputs) return "no sound input: plug in the cable";
-    if (!a->set.rec_autostop) return "turn on \"stop at the end\" in Options: the copy ends by itself";
-    if (!on[0] || !on[1]) return "tick the REMOTE switch and the speed switch first";
+    if (!a->set.rec_autostop) return "turn on \"Stop at the end\" in Options: the copy ends by itself";
+    if (!on[0] || !on[1]) return "set MAN " DOT " REMOTE to REMOTE and the Speed switch under On the recorder first";
     return NULL;
 }
 
@@ -1898,136 +1883,9 @@ int record_dock_demo(app *a, const char *name)
     return 0;
 }
 
-/* ---- the dock: drawing ---- */
+/* ---- the Deck: the cassette, the counter, and the recorder's keys ---- */
 
-static int copy_line(app *a, recscreen *s, const rec_status *st, char *out, size_t n);
-static void draw_dock(app *a, recscreen *s, const rec_status *st, float x, float y, float w, float h)
-{
-    ui *u = &a->ui;
-    const dock_status *d = &s->dst;
-    char meta[64];
-    snprintf(meta, sizeof meta, "firmware %s", d->version[0] ? d->version : "?");
-    float top = ui_panel(u, x, y, w, h, "Dock", meta);
-    ui_font b = ui_body(u);
-    float px = x + 10, pw = w - 20, cy = top + 8;
-    int running = ct_running(&s->ct);
-    ui_clip(u, x + 1, top, w - 2, y + h - 1 - top);
-
-    /* status: connected, and the port (or what went wrong) */
-    ui_led(u, px + 4, cy + 9, 1, UK(u, K_GREEN), 1);
-    ui_str(u, ui_f(T_SEMI, 13), px + 17, cy + 9, "Connected", UK(u, K_TEXT));
-    cy += 18;
-    if (d->error[0]) {
-        ui_str_fit(u, ui_f(T_SANS, 11), px, cy + 7, pw, d->error, UK(u, K_RED));
-    } else {
-        char pt[SERIAL_PATH];
-        fmt_middle(pt, sizeof pt, d->port, 38);
-        ui_str_fit(u, ui_f(T_MONO, 10), px, cy + 7, pw, pt, UK(u, K_DIM));
-        ui_hit(u, px, cy, pw, 14, RH_NONE_TIP, 0);
-        ui_tip(u, d->port);
-    }
-    cy += 14 + 6;
-
-    /* what the remote cannot set: ticked per tape */
-    char lbl[96];
-    const lib_tape *t = chosen_tape(s);
-    snprintf(lbl, sizeof lbl, "On the recorder" DOT "%s", t ? t->name : "new tape");
-    ui_str_fit(u, ui_label_font(u), px, cy + 7, pw, lbl, UK(u, K_DIM));
-    cy += 14 + 5;
-    int on[3];
-    chk_state(s, on);
-    char sw[48];
-    snprintf(sw, sizeof sw, "Speed switch at %.1f cm/s", s->speed);
-    const char *name[2] = { "Switch on REMOTE", sw };
-    static const char *const tip[2] = {
-        "The recorder's MAN / HOLD" DOT "REMOTE switch must be on REMOTE for the dock's keys to work. The dock cannot move it.",
-        "The speed switch is on the recorder; the dock cannot set it. This follows the Speed setting on the left."
-    };
-    for (int i = 0; i < 2; i++) {
-        ui_toggle(u, px, cy + 11, name[i], NULL, on[i], 0, RH_DOCK_CHECK, i);
-        ui_tip(u, tip[i]);
-        cy += 22;
-    }
-    /* auto reverse is a choice, not a requirement: with it on, side B follows side A in the same recording */
-    ui_str(u, b, px + 17, cy + 11, "Auto reverse", UK(u, K_TEXT));
-    static const char *const ar[2] = { "Off", "On" };
-    ui_seg(u, px + pw - 84, cy + 1, 84, 20, ar, 2, on[2] - 1, 0, RH_DOCK_AUTOREV);
-    ui_tip(u, "The recorder's auto reverse, as you set it on the recorder. On: when side A ends the recorder turns over and side B follows, all in one recording that ends after 30 s of silence.");
-    cy += 22;
-    cy += 6;
-
-    /* the dock's keys; REC is red and asks twice */
-    int armed = dock_rec_armed(&s->recg, ms_now());
-    float gap = 4, kw = (pw - 3 * gap) / 4, kx = px;
-    ui_key(u, kx, cy, kw, 26, "REVIEW", KEY_PLAIN, running, running ? 0 : RH_DOCK_REVIEW, 0);
-    if (!running) ui_tip(u, "Rewind. Hold it down to rewind while you hold; a quick click rewinds for the whole Rewind time (STOP ends it)");
-    kx += kw + gap;
-    ui_key(u, kx, cy, kw, 26, "PLAY", KEY_PLAIN, running, running ? 0 : RH_DOCK_PLAY, 0);
-    kx += kw + gap;
-    ui_key(u, kx, cy, kw, 26, "STOP", KEY_PLAIN, 0, RH_DOCK_STOP, 0);
-    if (running) ui_tip(u, "Stops the recorder and ends the copy");
-    kx += kw + gap;
-    ui_key(u, kx, cy, kw, 26, armed ? "SURE?" : "REC", KEY_REC, running, running ? 0 : RH_DOCK_REC, 0);
-    if (!running) ui_tip(u, "REC records over what is on the tape. It asks every time");
-    cy += 26 + 5;
-
-    /* what the dock sent: not what the tape does (the recorder gives no feedback) */
-    char pr[64];
-    if (!d->pressed_known) snprintf(pr, sizeof pr, "The dock pressed: " DASH);
-    else if (d->review) snprintf(pr, sizeof pr, "The dock pressed: REVIEW (held)");
-    else snprintf(pr, sizeof pr, "The dock pressed: %s", dock_pos_name(d->pressed));
-    uint32_t pc = d->pressed_known && d->pressed == DOCK_POS_REC ? UK(u, K_RED) : UK(u, K_TEXT);
-    if (!armed) {
-        ui_str_fit(u, b, px, cy + 8, pw, pr, pc);
-        ui_hit(u, px, cy, pw, 16, RH_NONE_TIP, 0);
-        ui_tip(u, "What the dock last sent to the recorder, not what the tape is doing: the recorder gives no feedback");
-    } else {
-        ui_span sp[3];
-        const char *msg = "REC records over the tape. Press again to confirm";
-        int nl = ui_wrap(u, ui_f(T_SEMI, 11), msg, pw, sp, 3);
-        if (nl > 2) nl = 2;
-        for (int l = 0; l < nl; l++) ui_strn(u, ui_f(T_SEMI, 11), px, cy + 6 + l * 14, msg + sp[l].start, sp[l].len, UK(u, K_RED));
-    }
-    cy += 32;
-
-    /* how long REVIEW is held for a copy and for a quick click */
-    char rw[16];
-    fmt_mmss(rw, sizeof rw, rewind_s(a, s));
-    ui_label(u, px, cy + 11, "Rewind", UK(u, K_DIM));
-    float bx = px + pw, aw = 40;
-    bx -= aw;
-    ui_key(u, bx, cy, aw, 22, "Auto", a->set.dock_rewind_s == 0 ? KEY_ON : KEY_PLAIN, 0, RH_DOCK_REW_AUTO, 0);
-    ui_tip(u, "Worked out from the cassette: its tape over the recorder's rewind speed, with some to spare");
-    bx -= 4 + 24;
-    ui_key(u, bx, cy, 24, 22, "+", KEY_PLAIN, 0, RH_DOCK_REW_INC, 0);
-    ui_tip(u, "10 s longer");
-    bx -= 4 + 46;
-    ui_str_c(u, ui_f(T_MONO, 13), bx + 23, cy + 11, rw, UK(u, K_TEXT));
-    ui_hit(u, bx, cy, 46, 22, RH_NONE_TIP, 0);
-    ui_tip(u, "How long REVIEW is held before a copy starts. Longer than needed does no harm: the tape just stops at its start");
-    bx -= 4 + 24;
-    ui_key(u, bx, cy, 24, 22, MINUS, KEY_PLAIN, 0, RH_DOCK_REW_DEC, 0);
-    ui_tip(u, "10 s shorter");
-    cy += 22 + 6;
-
-    /* Copy whole tape */
-    if (running) {
-        ui_key(u, px, cy, pw, 28, "Cancel", KEY_PLAIN, 0, RH_DOCK_COPY, 0);
-        ui_tip(u, "Stops the recorder and ends the copy; what was copied is kept for Review");
-    } else {
-        ui_key(u, px, cy, pw, 28, "Copy whole tape", KEY_GO, copy_blocked(a, s) != NULL, RH_DOCK_COPY, 0);
-        ui_tip(u, "Rewinds, starts the recording, presses PLAY and waits for the end of the side. It never presses REC");
-    }
-    cy += 28 + 8;
-
-    /* where the copy is: one line */
-    char line[160];
-    int lk = copy_line(a, s, st, line, sizeof line);
-    ui_str_fit(u, ui_body(u), px, cy + 8, pw, line, UK(u, lk));
-    ui_unclip(u);
-}
-
-/* The one line about Copy whole tape in the dock panel; returns its colour. */
+/* The one line about Copy whole tape under its button; returns its colour. */
 static int copy_line(app *a, recscreen *s, const rec_status *st, char *out, size_t n)
 {
     char t[16];
@@ -2044,7 +1902,7 @@ static int copy_line(app *a, recscreen *s, const rec_status *st, char *out, size
         return K_TEXT;
     case CT_COPYING:
         fmt_mmss(t, sizeof t, secs);
-        snprintf(out, n, "Copying" DOT "%s", t);
+        snprintf(out, n, "Copying" DOT "side %c" DOT "%s", s->side, t);
         return K_TEXT;
     case CT_DONE:
         snprintf(out, n, "Done" DOT "side waiting in Review");
@@ -2062,28 +1920,306 @@ static int copy_line(app *a, recscreen *s, const rec_status *st, char *out, size
     return why ? K_ORANGE : K_DIM;
 }
 
-/* No dock: a line saying so and where it was looked for. */
-static void draw_dock_missing(app *a, recscreen *s, float x, float y, float w, float h)
+/* The dock's state at the right of the Deck's header: connected with its port and firmware (or
+ * what went wrong), or not there, with Search. */
+static void draw_dock_status(app *a, recscreen *s, float x, float y, float w)
 {
     ui *u = &a->ui;
     const dock_status *d = &s->dst;
-    ui_box(u, x, y, w, h, a->ui.t->r_panel, UK(u, K_PANEL), UK(u, K_EDGE));
-    char buf[300];
-    snprintf(buf, sizeof buf, "looked in %s", d->searched[0] ? d->searched : "no port");
-    ui_hit(u, x, y, w, h, RH_NONE_TIP, 0);
-    ui_tip(u, buf);
-    ui_led(u, x + 14, y + 14, 0, UK(u, K_GREEN), 1);
-    ui_str(u, ui_f(T_SEMI, 12), x + 26, y + 14, "Dock: not connected", UK(u, K_DIM));
-    float kw = ui_key_w(u, "Search");
-    if (a->dock) {
-        ui_key(u, x + w - 8 - kw, y + 4, kw, 20, "Search", KEY_PLAIN, 0, RH_DOCK_SCAN, 0);
-        ui_tip(u, "Look for the dock again now (it is searched for every few seconds anyway)");
+    float cy = y + UI_STRIP / 2 + 0.5f, right = x + w - 10, maxw = w * 0.55f;
+    ui_font mf = ui_f(T_MONO, 11);
+    char buf[480];
+    if (dock_here(s)) {
+        uint32_t c = UK(u, K_DIM);
+        if (d->error[0]) {
+            snprintf(buf, sizeof buf, "Dock" DOT "%s", d->error);
+            c = UK(u, K_RED);
+        } else {
+            const char *port = strrchr(d->port, '/');
+            snprintf(buf, sizeof buf, "Dock" DOT "%s" DOT "firmware %s", port ? port + 1 : d->port,
+                     d->version[0] ? d->version : "?");
+        }
+        float tw = fminf(ui_str_w(u, mf, buf), maxw - 16);
+        ui_str_fit(u, mf, right - tw, cy, tw, buf, c);
+        ui_led(u, right - tw - 15, cy, 1, UK(u, K_GREEN), 1);
+        ui_hit(u, right - tw - 15, y + 2, tw + 15, UI_STRIP - 4, RH_NONE_TIP, 0);
+        ui_tip(u, d->error[0] ? d->error : d->port);
+        return;
     }
-    ui_span sp[3];
-    ui_font sf = ui_f(T_SANS, 10);
-    int nl = ui_wrap(u, sf, buf, w - 36, sp, 3);
-    if (nl > 2) nl = 2;
-    for (int l = 0; l < nl; l++) ui_strn(u, sf, x + 26, y + 33 + l * 12, buf + sp[l].start, sp[l].len, UK(u, K_FAINT));
+    float left = right;
+    if (a->dock) {
+        float bw = ui_hb(u, right + 4, cy, "Search", UK(u, K_ACCENT), RH_DOCK_SCAN, 0);
+        ui_tip(u, "Look for the dock again now (it is searched for every few seconds anyway)");
+        left = right + 4 - bw;
+    }
+    float tw = ui_str_w(u, mf, "No dock" DOT);
+    ui_str_r(u, mf, left, cy, "No dock" DOT, UK(u, K_DIM));
+    ui_led(u, left - tw - 15, cy, 0, UK(u, K_GREEN), 1);
+    snprintf(buf, sizeof buf, "looked in %s", d->searched[0] ? d->searched : "no port");
+    ui_hit(u, left - tw - 15, y + 2, tw + 15, UI_STRIP - 4, RH_NONE_TIP, 0);
+    ui_tip(u, buf);
+}
+
+/* A hardware-style key of the dock: a vector glyph over its name. lit: the dock pressed this one
+ * last (an LED dot); red: REC; armed: REC asking for its second press. */
+static void hw_key(ui *u, float x, float y, float w, float h, int icon, const char *label, int red, int lit, int dim,
+                   int armed, int id)
+{
+    const ui_theme *t = u->t;
+    int hover = !dim && id && ui_hover(u, x, y, w, h);
+    ui_key_face(u, x, y, w, h, armed ? KEY_REC : KEY_PLAIN, hover);
+    if (red && !armed) ui_frame(u, x, y, w, h, t->r_key, ui_mix(ui_key_edge(u), UK(u, K_RED), 0.55f));
+    if (lit) ui_frame(u, x, y, w, h, t->r_key, UK(u, K_ACCENT));
+    uint32_t face = armed ? UK(u, K_RECBG) : UK(u, K_KEY);
+    uint32_t ic = armed ? 0xFFFFFF : red ? UK(u, K_RED) : UK(u, K_TEXT);
+    uint32_t tc = armed ? 0xFFFFFF : UK(u, K_KEYTEXT);
+    if (dim) {
+        ic = ui_mix(ic, face, 0.6f);
+        tc = ui_mix(tc, face, 0.6f);
+    }
+    ui_icon_k(u, icon, x + w / 2, y + h / 2 - 8, 1.45f, ic);
+    ui_clip(u, x + 2, y, w - 4, h);
+    ui_str_c(u, (ui_font){ T_SEMI, 0, 10, 0.12f }, x + w / 2, y + h - 14, label, tc);
+    ui_unclip(u);
+    if (lit) {
+        ui_circle_a(u, x + w - 10, y + 10, 5.5f, UK(u, K_ACCENT), 0.25f);
+        ui_circle(u, x + w - 10, y + 10, 3, UK(u, K_ACCENT));
+    }
+    if (!id || dim) u->tip_off = 1;
+    else ui_hit(u, x, y, w, h, id, 0);
+}
+
+/* A key with a vector icon before its name; returns its width (w <= 0: fits it). */
+static float icon_key(ui *u, float x, float y, float w, float h, int icon, uint32_t icol, const char *label, int kind,
+                      int dim, int id)
+{
+    const ui_theme *t = u->t;
+    ui_font f = { T_SEMI, (uint8_t)t->key_upper, t->base_px, t->key_ls };
+    float tw = ui_str_w(u, f, label);
+    if (w <= 0) w = 14 + 16 + tw + 16;
+    int hover = !dim && id && ui_hover(u, x, y, w, h);
+    ui_key_face(u, x, y, w, h, kind, hover);
+    uint32_t face = kind == KEY_RECREADY ? UK(u, K_RECREADY) : UK(u, K_KEY);
+    uint32_t tc = kind == KEY_RECREADY ? 0xFFFFFF : UK(u, K_TEXT);
+    if (dim) {
+        tc = ui_mix(tc, face, 0.6f);
+        icol = ui_mix(icol, face, 0.6f);
+    }
+    float cx = x + (w - (16 + tw)) / 2;
+    ui_icon_k(u, icon, cx + 5, y + h / 2, 0.85f, icol);
+    ui_str(u, f, cx + 16, y + h / 2, label, tc);
+    if (!id || dim) u->tip_off = 1;
+    else ui_hit(u, x, y, w, h, id, 0);
+    return w;
+}
+
+static void draw_deck(app *a, recscreen *s, float x, float y, float w, float h, const rec_status *st)
+{
+    ui *u = &a->ui;
+    const ui_theme *t = u->t;
+    const dock_status *d = &s->dst;
+    char title[128], nm[64];
+    tape_label(s, nm, sizeof nm);
+    snprintf(title, sizeof title, "Deck" DOT "%s" DOT "side %c", nm, s->side);
+    float top = ui_panel(u, x, y, w, h, title, NULL);
+    draw_dock_status(a, s, x, y, w);
+    int dock = dock_here(s);
+    s->dock_drawn = dock;
+    double total = side_total(s), secs = (double)(s->ended ? s->ended_frames : st->frames) / REC_RATE;
+
+    /* the cassette */
+    const lib_tape *tp = chosen_tape(s);
+    cass_pose p;
+    cass_pose_at(secs, total, s->speed, lib_cassette_minutes(cassette(s)), &p);
+    float cx0 = x + 16, cy0 = top + 12, ch = 140, cw = 199;
+    ui_cassette(u, cx0, cy0, cw, ch, &p, st->state == REC_RECORDING);
+    char lab[96];
+    snprintf(lab, sizeof lab, "%s" DOT "%c", tp ? tp->name : nm, s->side);
+    ui_cassette_label(u, cx0, cy0, cw, ch, lab);
+
+    /* the state, the counter and what is left */
+    float rx = cx0 + cw + 18, rw = x + w - 16 - rx, bot = cy0 + ch;
+    const char *head;
+    int k, open;
+    char sub[128], buf[64];
+    headline(a, s, st, &head, &k, sub, sizeof sub, &open);
+    ui_font hf = { T_SEMI, 0, 15, 0.06f };
+    float hw = ui_str(u, hf, rx, cy0 + 13, head, UK(u, k));
+    float right = rx + rw;
+    if (open) {
+        float bw = ui_key_w(u, "Open in Review");
+        right -= bw;
+        ui_key(u, right, cy0, bw, 26, "Open in Review", KEY_GO, 0, RH_OPEN_REVIEW, 0);
+        right -= 12;
+    }
+    ui_str_fit(u, ui_body(u), rx + hw + 12, cy0 + 13, right - rx - hw - 12, sub, UK(u, K_DIM));
+
+    float barh = 8, by = bot - barh;
+    double f = total > 0 ? secs / total : 0;
+    if (f > 1) f = 1;
+    ui_box(u, rx, by, rw, barh, 2, UK(u, K_WELL), UK(u, K_EDGE));
+    if (f > 0) ui_rrect(u, rx + 1, by + 1, (float)((rw - 2) * f), barh - 2, 1, UK(u, K_ACCENT));
+
+    ui_font lf = ui_label_font(u), mf = ui_f(T_MONO, 28);
+    char left_t[16];
+    fmt_mmss(left_t, sizeof left_t, total - secs > 0 ? total - secs : 0);
+    float inset = t->lcd ? 12 : 0, inw = rw - 2 * inset;
+    /* the digits take what the "left" block leaves, at most 76 px tall */
+    const char *left_l = "Left on this side";
+    float blk = fmaxf(ui_str_w(u, lf, left_l), ui_str_w(u, mf, left_t));
+    ui_font c56 = { T_MONO, 0, 56, -0.02f };
+    fmt_mmss(buf, sizeof buf, secs);
+    float w56 = ui_str_w(u, c56, buf);
+    if (w56 * 76 / 56 + 14 + blk > inw) {
+        left_l = "Left";
+        blk = fmaxf(ui_str_w(u, lf, left_l), ui_str_w(u, mf, left_t));
+    }
+    float fs = 76;
+    if (w56 * fs / 56 + 14 + blk > inw) fs = fmaxf(36, 56 * (inw - 14 - blk) / w56);
+    float lcd_h = fs + (t->lcd ? 10 : 0), ly = by - 8 - lcd_h;
+    uint32_t tc = s->ended ? UK(u, K_LCDEND) : UK(u, K_ACCENT);
+    if (t->lcd) tc = ui_lcd(u, rx, ly, rw, lcd_h, tc);
+    float base_y = ly + lcd_h - (t->lcd ? 4 : 0);
+    ui_font cf = { T_MONO, 0, fs, -0.02f };
+    float ca = ui_ascent(u, cf);
+    ui_str(u, cf, rx + inset, base_y - ca * 0.42f, buf, tc);
+    ui_str_r(u, lf, rx + inset + inw, base_y - 14 - 20, left_l, t->lcd ? tc : UK(u, K_DIM));
+    ui_str_r(u, mf, rx + inset + inw, base_y - 14, left_t, t->lcd ? tc : UK(u, K_TEXT));
+
+    /* the keys */
+    float sy = top + DECK_BODY_H;
+    ui_rect(u, x + 1, sy, w - 2, 1, UK(u, K_EDGE));
+    float ky = sy + 1 + 10, kh = 62, kx = x + 16, kend = x + w - 16;
+    char line[200];
+    int running = ct_running(&s->ct);
+    if (dock) {
+        int armed = dock_rec_armed(&s->recg, ms_now());
+        float gap = 8, rwb = 146, actmin = 150;
+        float kw = (kend - kx - rwb - 16 - actmin - 16 - 3 * gap) / 4;
+        kw = fminf(86, fmaxf(56, kw));
+        int pr = d->pressed_known ? (int)d->pressed : (int)DOCK_POS_UNKNOWN;
+        hw_key(u, kx, ky, kw, kh, ICON_REWIND, "REVIEW", 0, d->review, running, 0, running ? 0 : RH_DOCK_REVIEW);
+        if (!running) ui_tip(u, "Rewind. Hold it down to rewind while you hold; a quick click rewinds for the whole Rewind time (STOP ends it)");
+        kx += kw + gap;
+        hw_key(u, kx, ky, kw, kh, ICON_PLAY, "PLAY", 0, !d->review && pr == DOCK_POS_PLAY, running, 0,
+               running ? 0 : RH_DOCK_PLAY);
+        if (!running) ui_tip(u, "Presses PLAY on the recorder. The lit dot marks the key the dock pressed last, not what the tape is doing: the recorder gives no feedback");
+        kx += kw + gap;
+        hw_key(u, kx, ky, kw, kh, ICON_STOP, "STOP", 0, !d->review && pr == DOCK_POS_STOP, 0, 0, RH_DOCK_STOP);
+        ui_tip(u, running ? "Stops the recorder and ends the copy" : "Presses STOP on the recorder");
+        kx += kw + gap;
+        hw_key(u, kx, ky, kw, kh, ICON_RECORD, armed ? "SURE?" : "REC", 1, !d->review && pr == DOCK_POS_REC, running,
+               armed, running ? 0 : RH_DOCK_REC);
+        if (!running) ui_tip(u, "REC records over what is on the tape. It asks every time");
+        kx += kw + 16;
+
+        /* how long REVIEW is held for a copy and for a quick click */
+        char rwt[16];
+        fmt_mmss(rwt, sizeof rwt, rewind_s(a, s));
+        ui_label(u, kx, ky + 12, "Rewind", UK(u, K_DIM));
+        float bx = kx, cyr = ky + 26;
+        ui_key(u, bx, cyr, 24, 22, MINUS, KEY_PLAIN, 0, RH_DOCK_REW_DEC, 0);
+        ui_tip(u, "10 s shorter");
+        bx += 24 + 4;
+        ui_str_c(u, ui_f(T_MONO, 13), bx + 23, cyr + 11, rwt, UK(u, K_TEXT));
+        ui_hit(u, bx, cyr, 46, 22, RH_NONE_TIP, 0);
+        ui_tip(u, "How long REVIEW is held before a copy starts. Longer than needed does no harm: the tape just stops at its start");
+        bx += 46 + 4;
+        ui_key(u, bx, cyr, 24, 22, "+", KEY_PLAIN, 0, RH_DOCK_REW_INC, 0);
+        ui_tip(u, "10 s longer");
+        bx += 24 + 4;
+        ui_key(u, bx, cyr, 40, 22, "Auto", a->set.dock_rewind_s == 0 ? KEY_ON : KEY_PLAIN, 0, RH_DOCK_REW_AUTO, 0);
+        ui_tip(u, "Worked out from the cassette: its tape over the recorder's rewind speed, with some to spare");
+        kx = bx + 40 + 16;
+
+        /* Copy whole tape, and where the copy is: one line */
+        float aw = kend - kx;
+        if (running) {
+            float bw = fmaxf(ui_key_w(u, "Cancel copy"), 120);
+            ui_key(u, kend - bw, ky + 2, bw, 34, "Cancel copy", KEY_PLAIN, 0, RH_DOCK_COPY, 0);
+            ui_tip(u, "Stops the recorder and ends the copy; what was copied is kept for Review");
+        } else {
+            float bw = fmaxf(ui_key_w(u, "Copy whole tape"), 120);
+            ui_key(u, kend - bw, ky + 2, bw, 34, "Copy whole tape", KEY_GO, copy_blocked(a, s) != NULL, RH_DOCK_COPY, 0);
+            ui_tip(u, "Rewinds, starts the recording, presses PLAY and waits for the end of the side. It never presses REC");
+        }
+        if (armed) {
+            str_r_wrap(u, ui_f(T_SEMI, 11), kend, ky + 48, aw, 13, 2,
+                       aw >= 200 ? "REC records over the tape. Press again to confirm" : "Records over the tape. Press REC again.",
+                       UK(u, K_RED));
+        } else {
+            int lk = copy_line(a, s, st, line, sizeof line);
+            str_r_wrap(u, ui_body(u), kend, ky + 48, aw, 15, 2, line, UK(u, lk));
+        }
+    } else {
+        /* no dock: the recorder's own keys, and Tapes' own recording */
+        int recording = busy(st->state);
+        int can_rec = st->state == REC_MONITORING && !a->has_pending && a->n_inputs && !s->importing;
+        float bw = fmaxf(150, icon_key(u, 0, -100, 0, 34, ICON_STOP, 0, "Stop (S)", KEY_PLAIN, 0, 0));
+        float tx_w = fmaxf(120, kend - bw - 16 - kx);
+        ui_span sp[3];
+        ui_font f1 = ui_f(T_SANS, 12), f2 = ui_f(T_SANS, 11);
+        const char *m2 = "Rewind with REVIEW, start here (R), then press PLAY on the recorder.";
+        ui_str_fit(u, f1, kx, ky + 12, tx_w, "No dock: use the recorder's own keys.", UK(u, K_TEXT));
+        int nl = ui_wrap(u, f2, m2, tx_w, sp, 3);
+        if (nl > 3) nl = 3;
+        for (int l = 0; l < nl; l++) ui_strn(u, f2, kx, ky + 32 + l * 14, m2 + sp[l].start, sp[l].len, UK(u, K_DIM));
+        if (recording) {
+            icon_key(u, kend - bw, ky + 2, bw, 34, ICON_STOP, UK(u, K_TEXT), "Stop (S)", KEY_PLAIN, 0, RH_REC_STOP);
+            ui_tip(u, "Stops the recording and opens it in Review");
+        } else {
+            icon_key(u, kend - bw, ky + 2, bw, 34, ICON_RECORD, UK(u, K_RED), "Record (R)", KEY_PLAIN, !can_rec,
+                     can_rec ? RH_REC_START : 0);
+            if (can_rec) ui_tip(u, "Starts recording here; then press PLAY on the recorder");
+        }
+        char tt[16];
+        fmt_mmss(tt, sizeof tt, secs);
+        int sk = K_DIM;
+        switch (st->state) {
+        case REC_RECORDING: snprintf(line, sizeof line, "Recording" DOT "%s", tt); sk = K_TEXT; break;
+        case REC_PAUSED: snprintf(line, sizeof line, "Paused" DOT "%s", tt); sk = K_ORANGE; break;
+        case REC_ARMED: snprintf(line, sizeof line, "Waiting for the sound"); sk = K_ORANGE; break;
+        default:
+            if (s->ended) { snprintf(line, sizeof line, "Side finished" DOT "%s", tt); sk = K_GREEN; }
+            else if (a->has_pending) { snprintf(line, sizeof line, "A side is waiting in Review"); sk = K_ORANGE; }
+            else if (!a->n_inputs) { snprintf(line, sizeof line, "No sound input"); sk = K_RED; }
+            else snprintf(line, sizeof line, "Ready");
+        }
+        str_r_wrap(u, ui_body(u), kend, ky + 48, bw + 40, 15, 2, line, UK(u, sk));
+    }
+}
+
+/* ---- the columns ---- */
+
+static void draw_left(app *a, recscreen *s, float x, float y, float w, float h, int locked)
+{
+    int dock = dock_here(s);
+    float th = tape_h(s), rh = recorder_h(dock);
+    lay_spec col = { LAY_COL, 8, 3, {
+        { .weight = th, .min = tape_min_h() },
+        { .weight = rh, .min = rh },
+        { .weight = fmaxf(options_min_h(), h - 16 - th - rh), .min = options_min_h() },
+    } };
+    lay_rect r[3];
+    lay_resolve(&a->lay, &a->set.layout[LAY_RECORD], 2, &col, x, y, w, h, r);
+    draw_tape_panel(a, s, r[0].x, r[0].y, r[0].w, r[0].h, locked);
+    if (locked) ui_rrect_a(&a->ui, r[0].x, r[0].y, r[0].w, r[0].h, a->ui.t->r_panel, UK(&a->ui, K_APP), 0.45f);
+    draw_recorder_panel(a, s, r[1].x, r[1].y, r[1].w, r[1].h, locked);
+    draw_options(a, r[2].x, r[2].y, r[2].w, r[2].h, locked);
+}
+
+static void draw_centre(app *a, recscreen *s, float x, float y, float w, float h, const rec_status *st)
+{
+    lay_spec col = { LAY_COL, 8, 3, {
+        { .weight = DECK_H, .min = DECK_H, .max = DECK_H + 60 },
+        { .weight = SIDE_H, .min = SIDE_H, .max = SIDE_H + 40 },
+        { .weight = fmaxf(INPUT_MIN, h - 16 - DECK_H - SIDE_H), .min = INPUT_MIN },
+    } };
+    lay_rect r[3];
+    lay_resolve(&a->lay, &a->set.layout[LAY_RECORD], 1, &col, x, y, w, h, r);
+    draw_deck(a, s, r[0].x, r[0].y, r[0].w, r[0].h, st);
+    draw_side(a, s, r[1].x, r[1].y, r[1].w, r[1].h, st);
+    draw_input(a, s, r[2].x, r[2].y, r[2].w, r[2].h, st);
 }
 
 static void rec_draw(app *a, void *st_, float x, float y, float w, float h)
@@ -2092,45 +2228,22 @@ static void rec_draw(app *a, void *st_, float x, float y, float w, float h)
     rec_status st;
     recorder_status(a->rec, &st);
     int locked = busy(st.state);
-
-    /* left */
-    float lx = x, lw = SIDE_W;
-    float tape_h = UI_STRIP + 1 + 4 + ROW * ((float)(s->n_tapes < 6 ? s->n_tapes : 6) + 1) + tape_rest() + 4;
-    float opt_h = UI_STRIP + 1 + 8 + 2 * 24 + 4 + 14 + 5 + 24 + 10;
-    if (tape_h > h - opt_h - 8 - 120) tape_h = h - opt_h - 8 - 120;
-    draw_tape_panel(a, s, lx, y, lw, tape_h, locked);
-    if (locked) ui_rrect_a(&a->ui, lx, y, lw, tape_h, a->ui.t->r_panel, UK(&a->ui, K_APP), 0.45f);
-    draw_options(a, lx, y + tape_h + 8, lw, opt_h, locked);
-    float dy = y + tape_h + 8 + opt_h + 8;
-    draw_digitized(a, s, lx, dy, lw, y + h - dy);
-
-    /* right */
-    float rx = x + w - SIDE_R_W;
     s->dock_drawn = 0;
-    if (dock_here(s)) {
-        /* a dock: its panel under Live text */
-        float dock_h = DOCK_H;
-        if (dock_h > h - DOCK_LIVE_MIN - 8) dock_h = h - DOCK_LIVE_MIN - 8;
-        float live_h = h - dock_h - 8;
-        draw_live(a, s, rx, y, SIDE_R_W, live_h, &st);
-        draw_dock(a, s, &st, rx, y + live_h + 8, SIDE_R_W, dock_h);
-        s->dock_drawn = 1;
-    } else {
-        float miss_h = 54;                              /* "Dock: not connected" under Live text */
-        float live_h = h - miss_h - 8;
-        draw_live(a, s, rx, y, SIDE_R_W, live_h, &st);
-        draw_dock_missing(a, s, rx, y + h - miss_h, SIDE_R_W, miss_h);
-    }
-
-    /* middle */
-    float mx = x + SIDE_W + 8, mw = w - SIDE_W - SIDE_R_W - 16;
-    draw_cassette_panel(a, s, mx, y, 226, TOP_H, &st);
-    draw_counter(a, s, mx + 226 + 8, y, mw - 226 - 8, TOP_H, &st);
-    draw_track(a, s, mx, y + TOP_H + 8, mw, TRACK_H, &st);
-    float sy = y + TOP_H + 8 + TRACK_H + 8, sh = h - (TOP_H + 8 + TRACK_H + 8) - LEVEL_H - 8;
-    draw_scope(a, s, mx, sy, mw, sh, &st);
-    draw_level(a, s, mx, y + h - LEVEL_H, mw, LEVEL_H, &st);
+    /* left | centre | right; by default the centre takes what the sides leave. For a tabs mode
+     * (narrow windows) these are three tabs: draw_left, draw_centre and draw_live each take a
+     * rectangle of their own. */
+    lay_spec root = { LAY_ROW, 8, 3, {
+        { .weight = LEFT_W, .min = LEFT_MIN },
+        { .weight = fmaxf(CENTRE_MIN, w - 16 - LEFT_W - RIGHT_W), .min = CENTRE_MIN },
+        { .weight = RIGHT_W, .min = RIGHT_MIN },
+    } };
+    lay_rect r[3];
+    lay_resolve(&a->lay, &a->set.layout[LAY_RECORD], 0, &root, x, y, w, h, r);
+    draw_left(a, s, r[0].x, r[0].y, r[0].w, r[0].h, locked);
+    draw_centre(a, s, r[1].x, r[1].y, r[1].w, r[1].h, &st);
+    draw_live(a, s, r[2].x, r[2].y, r[2].w, r[2].h, &st);
 }
+
 
 /* ---- input ---- */
 
@@ -2244,6 +2357,11 @@ static int on_click(app *a, recscreen *s, const SDL_MouseButtonEvent *b)
         s->speed = arg ? 1.2 : 2.4;
         a->set.rec_slow = arg ? 1 : 0;
         app_save_settings(a);
+        if (dock_here(s)) {                             /* with a dock: this is the speed the recorder is set to */
+            dock_chk *c = chk_ensure(s, s->tape_id);
+            c->speed10 = (unsigned char)speed10(s);
+            if (s->tape_id) chk_save(a, s);
+        }
         break;
     case RH_OPTION: toggle_option(a, arg); break;
     case RH_LISTEN:
@@ -2259,7 +2377,14 @@ static int on_click(app *a, recscreen *s, const SDL_MouseButtonEvent *b)
         if (ct_running(&s->ct)) copy_cancel(a, s);
         else record_dock_copy(a);
         break;
-    case RH_DOCK_CHECK: chk_toggle(a, s, arg); break;
+    case RH_REMOTE: {
+        int on[3];
+        chk_state(s, on);
+        if (on[0] != (arg == 1)) chk_toggle(a, s, 0);
+        break;
+    }
+    case RH_REC_START: rec_transport(a, s, TP_REC); break;
+    case RH_REC_STOP: rec_transport(a, s, TP_STOP); break;
     case RH_DOCK_AUTOREV: chk_toggle(a, s, 2 + arg); break;
     case RH_DOCK_REW_DEC: rewind_nudge(a, s, -10); break;
     case RH_DOCK_REW_INC: rewind_nudge(a, s, 10); break;
@@ -2538,11 +2663,11 @@ static void rec_destroy(app *a, void *st)
 
 static const help_row rec_help[] = {
     { "1", "Cable from EAR on the recorder to LINE IN on this computer." },
-    { "2", "Play a loud bit and set the volume wheel until the level says GOOD. Rewind." },
-    { "3", "Choose the tape (the list starts on a new tape) and the side, then press r or the record key." },
+    { "2", "Play a loud bit and set the volume wheel until Input says GOOD. Rewind." },
+    { "3", "Choose the tape (the list starts on a new tape) and the side, then press r or Record on the Deck." },
     { "4", "Press PLAY on the recorder. It stops by itself at the end of the side." },
     { "5", "Review the notes and save them." },
-    { "dock", "With the dock connected its panel appears under Live text: tick the switches you set on the recorder, then Copy whole tape rewinds, records, presses PLAY and waits for the end." },
+    { "dock", "With the dock connected the Deck has its keys REVIEW, PLAY, STOP and REC (REC asks twice), and On the recorder gets MAN \xC2\xB7 REMOTE: set the switches there as you set them on the recorder, then Copy whole tape rewinds, records, presses PLAY and waits for the end." },
     { "r", "record" },
     { "space", "pause or go on" },
     { "s", "stop and review" },

@@ -135,6 +135,28 @@ static int wait_for(int (*cond)(void), int ms)
     return cond();
 }
 
+/* Every control and warning Record had before the Deck: all of them are reachable (drawn with a hit
+ * box) with or without a dock, and nothing is clickable outside the window. */
+static void check_controls(int dock)
+{
+    for (int i = 0; i < 3; i++) CHECK(has_hit(RH_CASSETTE, i));
+    for (int i = 0; i < 2; i++) CHECK(has_hit(RH_SIDE, i) && has_hit(RH_SPEED, i) && has_hit(RH_DOCK_AUTOREV, i));
+    CHECK(has_hit(RH_NEWTAPE, 0) && has_hit(RH_NEWTAPE, 1) && has_hit(RH_TAPE, 0));        /* the list and "+ New tape" */
+    CHECK(has_hit(RH_OPTION, RO_AUTOSTOP) && has_hit(RH_OPTION, RO_WAIT));
+    for (int i = 0; i < 3; i++) CHECK(has_hit(RH_LISTEN, i));
+    CHECK(has_hit(RH_DD_INPUT, 0) && has_hit(RH_LIVE, 0) && has_hit(RH_DD_LANG, 0));
+    CHECK(has_hit(RH_DOCK_SCAN, 0) == !dock);
+    CHECK(has_hit(RH_REC_START, 0) == !dock);
+    CHECK(has_hit(RH_REMOTE, 0) == dock && has_hit(RH_REMOTE, 1) == dock);
+    CHECK(has_hit(RH_DOCK_REVIEW, 0) == dock && has_hit(RH_DOCK_PLAY, 0) == dock && has_hit(RH_DOCK_STOP, 0) == dock);
+    CHECK(has_hit(RH_DOCK_REC, 0) == dock && has_hit(RH_DOCK_COPY, 0) == dock);
+    CHECK(has_hit(RH_DOCK_REW_DEC, 0) == dock && has_hit(RH_DOCK_REW_INC, 0) == dock && has_hit(RH_DOCK_REW_AUTO, 0) == dock);
+    for (int i = 0; i < A.ui.n_hits; i++) {
+        const ui_hitbox *h = &A.ui.hits[i];
+        CHECK(h->x >= -0.5f && h->y >= -0.5f && h->x + h->w <= A.lw + 0.5f && h->y + h->h <= A.lh + 0.5f);
+    }
+}
+
 static int copying(void) { return record_dock_copy_state(&A) == CT_COPYING; }
 static int rewinding(void) { return record_dock_copy_state(&A) == CT_REWIND; }
 static int copy_done(void) { return record_dock_copy_state(&A) == CT_DONE; }
@@ -201,14 +223,22 @@ int main(void)
     CHECK(A.cur == TAB_RECORD);
     step();
     CHECK(!record_dock_shown(&A));
-    CHECK(!has_hit(RH_DOCK_COPY, 0) && !has_hit(RH_DOCK_REC, 0) && !has_hit(RH_DOCK_CHECK, 0));
-    CHECK(has_hit(RH_DOCK_SCAN, 0));                         /* "Dock: not connected" with its Search */
+    CHECK(!has_hit(RH_DOCK_COPY, 0) && !has_hit(RH_DOCK_REC, 0) && !has_hit(RH_REMOTE, 0) && !has_hit(RH_REMOTE, 1));
+    CHECK(has_hit(RH_DOCK_SCAN, 0));                         /* "No dock" in the Deck's header, with its Search */
+    CHECK(has_hit(RH_REC_START, 0) && !has_hit(RH_REC_STOP, 0));      /* Record (R) instead of the dock's keys */
+    check_controls(0);
     dock_status st;
     dock_get(A.dock, &st);
     CHECK(!st.connected && strstr(st.searched, "Tapes") != NULL);
     CHECK(record_dock_action(&A, "copy") == -1);
     key(SDLK_C);                                             /* no dock: the key does nothing */
     CHECK(record_dock_copy_state(&A) == CT_IDLE);
+    click(RH_REC_START, 0);                                  /* Record (R) on the Deck records; it becomes Stop (S) */
+    CHECK(rstate() == REC_RECORDING);
+    step();
+    CHECK(has_hit(RH_REC_STOP, 0) && !has_hit(RH_REC_START, 0));
+    click(RH_REC_STOP, 0);
+    CHECK(rstate() != REC_RECORDING);
     app_shutdown(&A);
 
     /* ---- a dock: the panel ---- */
@@ -219,8 +249,8 @@ int main(void)
     pump(100);
     CHECK(record_dock_shown(&A));
     CHECK(has_hit(RH_DOCK_REVIEW, 0) && has_hit(RH_DOCK_PLAY, 0) && has_hit(RH_DOCK_STOP, 0) && has_hit(RH_DOCK_REC, 0));
-    CHECK(has_hit(RH_DOCK_COPY, 0) && has_hit(RH_DOCK_CHECK, 0) && has_hit(RH_DOCK_CHECK, 1) && has_hit(RH_DOCK_AUTOREV, 0) && has_hit(RH_DOCK_AUTOREV, 1));
-    CHECK(!has_hit(RH_DOCK_SCAN, 0) );
+    CHECK(has_hit(RH_DOCK_COPY, 0) && has_hit(RH_REMOTE, 0) && has_hit(RH_REMOTE, 1) && has_hit(RH_CASSETTE, 1) && has_hit(RH_SPEED, 1) && has_hit(RH_DOCK_AUTOREV, 0) && has_hit(RH_DOCK_AUTOREV, 1));
+    check_controls(1);
     dock_get(A.dock, &st);
     CHECK(!strcmp(st.version, "0.1.0") && st.pressed == DOCK_POS_STOP);
 
@@ -283,10 +313,21 @@ int main(void)
     snprintf(want, sizeof want, "tape %lld 1 24 1", (long long)t1);
     CHECK(!strncmp(line, want, strlen(want)));
     CHECK(record_dock_checks(&A) == 7);
-    click(RH_SPEED, 1);                                      /* 1.2 cm/s: the speed tick was for 2.4 */
-    CHECK(record_dock_checks(&A) == 5);
-    CHECK(record_dock_action(&A, "copy") == -1);             /* not all checked: no copy */
+    click(RH_SPEED, 1);                                      /* choosing the speed says what the switch is at: 1.2 now */
+    CHECK(record_dock_checks(&A) == 7 && A.set.rec_slow == 1);
     click(RH_SPEED, 0);
+    CHECK(record_dock_checks(&A) == 7 && A.set.rec_slow == 0);
+    record_dock_action(&A, "check1");                        /* the speed not said */
+    CHECK(record_dock_checks(&A) == 5);
+    CHECK(record_dock_action(&A, "copy") == -1);             /* not all set: no copy */
+    click(RH_SPEED, 0);
+    CHECK(record_dock_checks(&A) == 7);
+    click(RH_REMOTE, 0);                                     /* MAN: the keys of the dock do not work */
+    CHECK(record_dock_checks(&A) == 6);
+    CHECK(record_dock_action(&A, "copy") == -1);
+    click(RH_REMOTE, 0);                                     /* it is MAN already: nothing changes */
+    CHECK(record_dock_checks(&A) == 6);
+    click(RH_REMOTE, 1);
     CHECK(record_dock_checks(&A) == 7);
     click(RH_TAPE, 1);                                       /* Beta: nothing ticked there */
     step();
@@ -410,10 +451,20 @@ int main(void)
     CHECK(record_dock_shown(&A) && has_hit(RH_DOCK_COPY, 0) && has_hit(RH_DOCK_REC, 0));
     for (int i = 0; i < A.ui.n_hits; i++) {                  /* everything clickable is on the screen */
         const ui_hitbox *h = &A.ui.hits[i];
-        if (h->id >= RH_DOCK_REVIEW && h->id <= RH_DOCK_REW_AUTO) {
-            CHECK(h->x >= 0 && h->y >= 0 && h->x + h->w <= A.lw + 0.5f && h->y + h->h <= A.lh + 0.5f);
-        }
+        CHECK(h->x >= 0 && h->y >= 0 && h->x + h->w <= A.lw + 0.5f && h->y + h->h <= A.lh + 0.5f);
     }
+    check_controls(1);
+    app_shutdown(&A);
+    start_app(1100, 700, 0);                                 /* and without a dock */
+    key(SDLK_2);
+    step();
+    check_controls(0);
+    app_shutdown(&A);
+    start_app(800, 500, 1);                                  /* far below the minimum: nothing breaks */
+    key(SDLK_2);
+    CHECK(wait_for(connected, 5000));
+    pump(100);
+    CHECK(record_dock_shown(&A));
     app_shutdown(&A);
 
     rm_tree(ROOT);

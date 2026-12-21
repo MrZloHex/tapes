@@ -1113,9 +1113,9 @@ void ui_bars(ui *u, float x, float y, float w, float h, const float *v, int n, f
     }
 }
 
-void ui_icon(ui *u, int icon, float cx, float cy, uint32_t rgb)
+void ui_icon_k(ui *u, int icon, float cx, float cy, float k, uint32_t rgb)
 {
-    float s = u->s, X = cx * s, Y = cy * s;
+    float s = u->s * k, X = cx * u->s, Y = cy * u->s;
     gpaint p = gp_solid(rgb, 1);
 #define PT(a, b) (gpt){ X + (a) * s, Y + (b) * s }
     switch (icon) {
@@ -1279,10 +1279,19 @@ void ui_icon(ui *u, int icon, float cx, float cy, uint32_t rgb)
         if (icon == ICON_ZOOM_IN) g_line(u->r, X - 1 * s, Y - 3.4f * s, X - 1 * s, Y + 1.4f * s, 1.3f * s, &p, 0);
         break;
     }
+    case ICON_REWIND: {     /* two triangles pointing left */
+        gpt a[3] = { PT(-1, -5), PT(-1, 5), PT(-8, 0) };
+        gpt b[3] = { PT(7, -5), PT(7, 5), PT(0, 0) };
+        g_fill_path(u->r, a, 3, &p, 1);
+        g_fill_path(u->r, b, 3, &p, 1);
+        break;
+    }
     default: break;
     }
 #undef PT
 }
+
+void ui_icon(ui *u, int icon, float cx, float cy, uint32_t rgb) { ui_icon_k(u, icon, cx, cy, 1, rgb); }
 
 /* ---- drop-down menus ---- */
 

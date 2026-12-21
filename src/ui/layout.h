@@ -63,7 +63,7 @@ typedef struct { float x, y, w, h; } lay_rect;
 typedef struct { float w[LAY_SPLITS][LAY_SLOTS]; } lay_state;
 
 /* The views that keep a layout; the order of the settings' layout array. */
-enum { LAY_LIBRARY, LAY_REVIEW, LAY_VIEWS };
+enum { LAY_LIBRARY, LAY_REVIEW, LAY_RECORD, LAY_VIEWS };
 
 /* ---- solving ---- */
 

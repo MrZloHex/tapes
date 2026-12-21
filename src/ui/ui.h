@@ -231,8 +231,12 @@ enum { ICON_PREV, ICON_NEXT, ICON_PLAY, ICON_PAUSE, ICON_STOP, ICON_RECORD, ICON
        ICON_CHECK, ICON_SEARCH, ICON_PLUS, ICON_MARK,
        /* Review's editing and deck keys */
        ICON_CUT, ICON_JOIN, ICON_UNDO, ICON_RESPLIT, ICON_START, ICON_END, ICON_NUDGE_L, ICON_NUDGE_R,
-       ICON_BACK, ICON_FWD, ICON_LOOP, ICON_ZOOM_IN, ICON_ZOOM_OUT };
+       ICON_BACK, ICON_FWD, ICON_LOOP, ICON_ZOOM_IN, ICON_ZOOM_OUT,
+       /* Record's deck keys: two triangles pointing left */
+       ICON_REWIND };
 void ui_icon(ui *u, int icon, float cx, float cy, uint32_t rgb);
+/* The same, k times the size (the deck keys use bigger ones). */
+void ui_icon_k(ui *u, int icon, float cx, float cy, float k, uint32_t rgb);
 
 /* ---- drop-down menus ---- */
 void ui_menu_open(ui *u, int id, int arg, float ax, float ay, float aw, float ah, int up, int right);

@@ -305,7 +305,12 @@ static void test_text(void)
     lay_state_reset(&st);
     char t[256];
     CHECK(lay_state_format(&st, LAY_LIBRARY, t, sizeof t) == 0 && !t[0]);   /* nothing changed: nothing written */
-    CHECK(!strcmp(lay_view_key(LAY_LIBRARY), "layout_library") && !strcmp(lay_view_key(LAY_REVIEW), "layout_review"));
+    CHECK(!strcmp(lay_view_key(LAY_LIBRARY), "layout_library") && !strcmp(lay_view_key(LAY_REVIEW), "layout_review") &&
+          !strcmp(lay_view_key(LAY_RECORD), "layout_record"));
+    {   /* Record: three splits of three */
+        lay_state rs;
+        CHECK(lay_state_parse(&rs, LAY_RECORD, "1,2,3;1,1,2;0") && !lay_state_parse(&rs, LAY_RECORD, "1,2,3;1,1,2"));
+    }
 
     st.w[0][0] = 340; st.w[0][1] = 684; st.w[0][2] = 320;
     CHECK(lay_state_format(&st, LAY_LIBRARY, t, sizeof t) > 0);

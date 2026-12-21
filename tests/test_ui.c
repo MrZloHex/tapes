@@ -299,17 +299,17 @@ static void test_cassette(void)
     A.ui.trace_on = 1;
     key(SDLK_2, 0);
     CHECK(A.cur == TAB_RECORD);
-    CHECK(drawn("\n30 min\n") && drawn("\n60 min\n") && drawn("\n90 min\n"));
-    CHECK(drawn("60 min \xC2\xB7 2.4 cm/s \xC2\xB7 about 30:00 a side"));         /* the default */
+    CHECK(drawn("\n30\n") && drawn("\n60\n") && drawn("\n90 min\n") && drawn("\nCassette\n") && drawn("\nSpeed switch\n"));
+    CHECK(drawn("of about 30:00 \xC2\xB7 48 kHz"));         /* the default */
 
     /* 30 min before there is a tape: a 15-minute side, 30 at 1.2 cm/s */
     click(RH_CASSETTE, 0, 1);
-    CHECK(drawn("30 min \xC2\xB7 2.4 cm/s \xC2\xB7 about 15:00 a side") && drawn("left 15:00\n") &&
-          drawn("of about 15:00\n"));
+    CHECK(drawn("of about 15:00 \xC2\xB7 48 kHz") && drawn("left 15:00\n") &&
+          drawn("of about 15:00 \xC2\xB7"));
     step();
     CHECK(A.ui.trace && strstr(A.ui.trace, "\n10:00\n") && !strstr(A.ui.trace, "\n20:00\n"));   /* the ruler ends at 15 */
     click(RH_SPEED, 1, 1);
-    CHECK(drawn("30 min \xC2\xB7 1.2 cm/s \xC2\xB7 about 30:00 a side") && drawn("left 30:00\n"));
+    CHECK(drawn("of about 30:00 \xC2\xB7 48 kHz") && drawn("left 30:00\n"));
     click(RH_SPEED, 0, 1);
     lib_tape *t;
     size_t n = 9;
@@ -329,23 +329,23 @@ static void test_cassette(void)
         Uint64 end = SDL_GetTicks() + 5000;
         while (recorder_backlog(A.rec) > 0 && SDL_GetTicks() < end) SDL_Delay(1);
     }
-    CHECK(drawn("left 14:57\n") && drawn("about 15:00 a side"));
+    CHECK(drawn("left 14:57\n") && drawn("of about 15:00 \xC2\xB7"));
     record_discard(&A);
     CHECK(!app_recording(&A) && !A.has_pending && one_tape("MC-30"));
 
     /* each cell sets the tape and the side's length */
     step();
     click(RH_CASSETTE, 1, 1);
-    CHECK(one_tape("MC-60") && drawn("60 min \xC2\xB7 2.4 cm/s \xC2\xB7 about 30:00 a side") && drawn("\n20:00\n"));
+    CHECK(one_tape("MC-60") && drawn("of about 30:00 \xC2\xB7 48 kHz") && drawn("\n20:00\n"));
     click(RH_CASSETTE, 2, 1);
-    CHECK(one_tape("MC-90") && drawn("90 min \xC2\xB7 2.4 cm/s \xC2\xB7 about 45:00 a side") && drawn("of about 45:00\n"));
+    CHECK(one_tape("MC-90") && drawn("of about 45:00 \xC2\xB7 48 kHz") && drawn("of about 45:00 \xC2\xB7"));
     click(RH_SPEED, 1, 1);
-    CHECK(drawn("90 min \xC2\xB7 1.2 cm/s \xC2\xB7 about 90:00 a side"));
+    CHECK(drawn("of about 90:00 \xC2\xB7 48 kHz"));
     click(RH_CASSETTE, 1, 1);
-    CHECK(one_tape("MC-60") && drawn("60 min \xC2\xB7 1.2 cm/s \xC2\xB7 about 60:00 a side"));
+    CHECK(one_tape("MC-60") && drawn("of about 60:00 \xC2\xB7 48 kHz"));
     click(RH_SPEED, 0, 1);
     click(RH_CASSETTE, 0, 1);
-    CHECK(one_tape("MC-30") && drawn("30 min \xC2\xB7 2.4 cm/s \xC2\xB7 about 15:00 a side"));
+    CHECK(one_tape("MC-30") && drawn("of about 15:00 \xC2\xB7 48 kHz"));
     click(RH_CASSETTE, 0, 1);                                                   /* the same again: no change */
     CHECK(one_tape("MC-30"));
 
@@ -417,7 +417,7 @@ static void test_record_steps(void)
     CHECK(A.cur == TAB_RECORD);
 
     /* a new tape is the choice; no Steps panel, no file, log or R/M */
-    CHECK(drawn("Tape 03 (new)") && drawn("nothing copied from this side yet") && !shows("already has"));
+    CHECK(drawn("Tape 03 (new)") && drawn("nothing copied from side") && !shows("already has"));
     CHECK(!shows("Check the level") && !shows("Rewind the tape") && !shows("Start the copy") && !shows("It stops by itself"));
     CHECK(!shows("Steps"));
     CHECK(!shows("\nFile\n") && !shows("\nLog\n") && !shows("Import a file") && !shows("\nR\n"));
@@ -428,13 +428,13 @@ static void test_record_steps(void)
     CHECK(drawn("already has 1:21") && drawn("added after it"));
     CHECK(hit(RH_WARN_NEW, 0) && hit(RH_WARN_OTHER, 0));
     click(RH_WARN_OTHER, 0, 1);
-    CHECK(drawn("nothing copied from this side yet") && !shows("already has"));
+    CHECK(drawn("nothing copied from side") && !shows("already has"));
     click(RH_SIDE, 0, 1);
     CHECK(drawn("already has 1:21"));
     click(RH_WARN_NEW, 0, 1);
     CHECK(drawn("Tape 03 (new)") && !shows("already has") && tape_count() == 2);
     click(RH_TAPE, 1, 1);                                           /* a click on Beta picks Beta */
-    CHECK(drawn("nothing copied from this side yet") && !shows("(new)"));
+    CHECK(drawn("nothing copied from side") && !shows("(new)"));
     click(RH_NEWTAPE, 0, 1);
     CHECK(drawn("Tape 03 (new)"));
 

@@ -1,26 +1,25 @@
-/* Record: the tape in the recorder, the options and what is digitized on the
- * left; the small moving cassette, the counter, the track of this side, the
- * input scope and the input level (with the input and its channel) in the
- * middle; the live text draft (and the dock, if there is one) on the right.
- * Recording goes through the app's recorder and the toolbar's transport; a
- * finished side waits in Review.
+/* Record: three columns with draggable borders (src/ui/layout.h, LAY_RECORD).
+ * Left: Tape (the tape list with what is digitized per side, Side A / B, and the line about a
+ * side that already has audio), On the recorder (cassette, speed switch, auto reverse, and with
+ * a dock MAN / REMOTE: what is set on the L400 itself) and Options. Centre: the Deck (the
+ * cassette, the state, the counter and what is left; the dock's four keys REVIEW / PLAY / STOP /
+ * REC, the rewind time and Copy whole tape, or without a dock Record / Stop of Tapes' own
+ * recording; the dock's state in its header), Side so far (the track of the recording) and Input
+ * (source and channel, the scope, the level verdict, meter and readings). Right: Live text.
+ * Recording goes through the app's recorder and the toolbar's transport; a finished side waits
+ * in Review.
  *
- * The tape is chosen on purpose: the list starts on "+ New tape", which is only
- * a choice; the tape becomes a row of the library when a copy (or an import
- * with no tape chosen) starts, and goes again if that fails. Only
- * record_select (the Library's "record this tape") or a click on a tape picks
- * an existing one. When the chosen side already has audio, a line says a new
- * copy is added after it, with the quick choices New tape and Other side.
+ * The tape is chosen on purpose: the list starts on the new tape, which is only a choice; the
+ * tape becomes a row of the library when a copy (or an import with no tape chosen) starts, and
+ * goes again if that fails. Only record_select (the Library's "record this tape") or a click on
+ * a tape picks an existing one. When the chosen side already has audio, a line says a new copy
+ * is added after it, with the quick choices New tape and Other side.
  *
- * The dock (src/dock, firmware/): when the ESP32 dock on the recorder's REMOTE
- * jack is connected, the right column shows its panel under Live text:
- * status, the checklist of what the remote cannot set (the MAN/HOLD*REMOTE
- * switch, the speed switch, auto reverse; ticked per tape, kept in
- * <library>/dock.txt), the keys REVIEW / PLAY / STOP / REC (REC asks twice),
- * the rewind time, and Copy whole tape with one status line about its progress.
- * Without a dock the column is Live text and a line "Dock: not connected".
- * Level and input problems are said on the input level panel; disk, write,
- * lost-frames and clipping problems as notices and in the status bar. */
+ * The dock (src/dock, firmware/): when the ESP32 dock on the recorder's REMOTE jack is
+ * connected, what the remote cannot set is said here instead: MAN / REMOTE and the speed switch
+ * (chosen once per tape), and auto reverse (kept per tape in <library>/dock.txt). Copy whole
+ * tape needs REMOTE and the speed. REC asks twice. Level and input problems are said on Input;
+ * disk, write, lost-frames and clipping problems as notices and in the status bar. */
 #ifndef SCREENS_RECORD_SCREEN_H
 #define SCREENS_RECORD_SCREEN_H
 
@@ -47,7 +46,8 @@ enum {  /* hit ids */
     RH_DOCK_REVIEW,                   /* REVIEW: held while pressed; a quick click rewinds for the Rewind time */
     RH_DOCK_PLAY, RH_DOCK_STOP, RH_DOCK_REC,
     RH_DOCK_COPY,                     /* Copy whole tape / Cancel */
-    RH_DOCK_CHECK,                    /* arg 0 switch on REMOTE, 1 speed switch */
+    RH_REMOTE,                        /* On the recorder: arg 0 MAN, 1 REMOTE (the recorder's MAN / HOLD-REMOTE switch) */
+    RH_REC_START, RH_REC_STOP,        /* without a dock: Record (R) / Stop (S) on the Deck */
     RH_DOCK_AUTOREV,                  /* arg 0 auto reverse off, 1 on (the recorder's switch, as set) */
     RH_DOCK_REW_DEC, RH_DOCK_REW_INC, RH_DOCK_REW_AUTO,
     RH_DOCK_SCAN                      /* "Search again" while no dock is there */
