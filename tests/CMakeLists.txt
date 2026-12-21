@@ -88,3 +88,24 @@ project_warnings(test_ui_model)
 add_test(NAME ui_model COMMAND test_ui_model)
 set_tests_properties(ui_model PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600
   ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy;${model_env}")
+
+# The dock: protocol, finding the port, the copy-a-tape steps, REC asking twice,
+# against a pseudo-terminal that plays the dock (no SDL, no hardware). POSIX only:
+# the fake dock is a pty.
+if(NOT WIN32)
+  # The dock: protocol, finding the port, the copy-a-tape steps, REC asking twice,
+  # against a pseudo-terminal that plays the dock (no SDL, no hardware).
+  add_executable(test_dock test_dock.c)
+  target_link_libraries(test_dock PRIVATE tapedock)
+  project_warnings(test_dock)
+  add_test(NAME dock COMMAND test_dock)
+  set_tests_properties(dock PROPERTIES TIMEOUT 120)
+
+  # The dock's panel on Record, driven through the UI with a fake dock: hidden
+  # without a dock, the checklist per tape, REC asking twice, Copy whole tape.
+  add_executable(test_dock_ui test_dock_ui.c)
+  target_link_libraries(test_dock_ui PRIVATE tapesapp)
+  project_warnings(test_dock_ui)
+  add_test(NAME dock_ui COMMAND test_dock_ui)
+  set_tests_properties(dock_ui PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 180)
+endif()

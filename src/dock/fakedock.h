@@ -1,0 +1,31 @@
+/* A dock that is not there: a pseudo-terminal that answers the dock's command
+ * protocol (firmware/README.md, "Command port"), for the tests and for
+ * `tapes --fake-dock`. POSIX only: elsewhere fakedock_create returns NULL. */
+#ifndef DOCK_FAKEDOCK_H
+#define DOCK_FAKEDOCK_H
+
+typedef struct fakedock fakedock;
+
+typedef struct {
+    int deaf;                   /* reads and never answers (a serial port of something else) */
+    int reply_delay_ms;         /* before each reply */
+    int watchdog_ms;            /* like the firmware: STOP when nothing was heard this long while not STOP; 0 off */
+    const char *version;        /* "0.1.0" */
+    const char *fail;           /* this command (upper case) is answered with "ERR relay fault" */
+    const char *slow;           /* this command is answered only after 800 ms (past the program's timeout) */
+} fakedock_options;
+
+fakedock *fakedock_create(const fakedock_options *o);
+void fakedock_destroy(fakedock *f);
+/* The port to open (the slave side of the pseudo-terminal). */
+const char *fakedock_path(const fakedock *f);
+
+/* What the program asked for, oldest first; returns how many there were in total. */
+int fakedock_commands(fakedock *f, char (*out)[48], int max);
+int fakedock_count(fakedock *f, const char *cmd);          /* how many times this exact command came */
+int fakedock_saw_rec(fakedock *f);                         /* REC was ever asked for */
+/* The state the fake dock is in: "STOP", "PLAY" or "REC"; review 0/1. */
+void fakedock_state(fakedock *f, char *name, int cap, int *review);
+int fakedock_watchdog_fired(fakedock *f);
+
+#endif

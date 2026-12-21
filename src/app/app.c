@@ -1126,6 +1126,42 @@ int app_open_models_folder(app *a)
 
 /* ---- init / shutdown ---- */
 
+/* The dock thread tells the loop its status changed. */
+static void dock_changed(void *ctx)
+{
+    app *a = ctx;
+    SDL_Event e;
+    SDL_zero(e);
+    e.type = a->ev_wake;
+    SDL_PushEvent(&e);
+}
+
+/* Starts looking for the dock. A screenshot never opens a serial port (as it
+ * never opens a sound input): it only says where it would look. */
+static void dock_start(app *a, const app_options *o)
+{
+    dock_options d;
+    memset(&d, 0, sizeof d);
+    d.on_change = dock_changed;
+    d.ctx = a;
+    const char *port[1], *only = o->dock_port;
+    if (o->fake_dock) {
+        fakedock_options fo;
+        memset(&fo, 0, sizeof fo);
+        a->fake_dock = fakedock_create(&fo);
+        if (!a->fake_dock) fprintf(stderr, "tapes: --fake-dock needs a POSIX system\n");
+        else only = fakedock_path(a->fake_dock);
+    }
+    if (only) {
+        port[0] = only;
+        d.ports = port;
+        d.n_ports = 1;
+    } else if (o->headless) {
+        d.offline = 1;
+    }
+    a->dock = dock_create(&d);
+}
+
 static void live_tap(void *ud, const float *x, int64_t n, int64_t frame) { live_feed(ud, x, n, frame); }
 
 int app_init(app *a, const app_options *o)
@@ -1199,6 +1235,7 @@ int app_init(app *a, const app_options *o)
     a->tr = tr_create(a->ev_wake);
     a->live = live_create(a->ev_wake);
     if (!a->jobs || !a->pl || !a->rec || !a->tr || !a->live) { fprintf(stderr, "tapes: out of memory\n"); return -1; }
+    dock_start(a, o);
     if (o->model) snprintf(a->model_cli, sizeof a->model_cli, "%s", o->model);
     beside_program(TAPES_VAD_FILE, 0, a->vad_path, sizeof a->vad_path);
     tr_set_vad(a->tr, a->vad_path);
@@ -1236,6 +1273,10 @@ void app_shutdown(app *a)
     if (a->lib) save_settings(a);
     if (a->tr) tr_cancel_all(a->tr); /* quitting cancels the transcription; nothing is stored */
     if (a->n_screens && a->state[TAB_RECORD]) record_stop_keep(a);   /* a recording is never lost */
+    dock_destroy(a->dock);           /* presses STOP: the recorder is not left running */
+    a->dock = NULL;
+    fakedock_destroy(a->fake_dock);
+    a->fake_dock = NULL;
     if (a->win) SDL_HideWindow(a->win);   /* gone at once, while whisper ends the step it is in */
     if (a->rec) recorder_set_tap(a->rec, NULL, NULL);
     live_destroy(a->live);

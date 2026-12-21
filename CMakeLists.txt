@@ -98,6 +98,22 @@ if(NOT WIN32)
 endif()
 project_warnings(tapecore)
 
+# ---- the dock: serial port, its command protocol and the copy-a-tape steps (no SDL) ----
+add_library(tapedock STATIC
+  src/dock/serial.c
+  src/dock/dock.c
+  src/dock/copy_tape.c
+  src/dock/fakedock.c)
+target_include_directories(tapedock PUBLIC src/dock)
+if(NOT WIN32)
+  target_compile_definitions(tapedock PRIVATE _POSIX_C_SOURCE=200809L)
+endif()
+target_link_libraries(tapedock PUBLIC Threads::Threads)
+if(WIN32)
+  target_link_libraries(tapedock PUBLIC advapi32)          # the COM ports are listed from the registry
+endif()
+project_warnings(tapedock)
+
 # ---- speech: whisper.cpp (pinned release; third-party, its warnings are its own) ----
 # -DTAPES_WHISPER_DIR=<path> builds from a local whisper.cpp source tree instead of
 # downloading the release below.
@@ -428,7 +444,7 @@ add_library(tapesapp STATIC
   ${FONT_SOURCES})
 target_include_directories(tapesapp PUBLIC src/app src/ui src/audio src/screens)
 target_compile_definitions(tapesapp PRIVATE TAPES_VERSION="${PROJECT_VERSION}" TAPES_APP_ID="${TAPES_BUNDLE_ID}")
-target_link_libraries(tapesapp PUBLIC tapecore tapespeech SDL3::SDL3 stb_truetype)
+target_link_libraries(tapesapp PUBLIC tapecore tapespeech tapedock SDL3::SDL3 stb_truetype)
 project_warnings(tapesapp)
 
 add_executable(tapes src/app/main.c)

@@ -11,6 +11,8 @@
 #include <stdint.h>
 #include <SDL3/SDL.h>
 
+#include "dock.h"
+#include "fakedock.h"
 #include "jobs.h"
 #include "library.h"
 #include "live.h"
@@ -98,6 +100,8 @@ typedef struct {
     int virtual_input;          /* never open a capture device: audio only through
                                    recorder_feed (tests, screenshots) */
     const char *model;          /* --model: whisper model file, NULL = settings or search */
+    const char *dock_port;      /* the dock's serial port: only this one (tests); NULL = look for it */
+    int fake_dock;              /* --fake-dock: a pseudo-terminal that plays the dock (POSIX) */
 } app_options;
 
 typedef struct {
@@ -168,6 +172,8 @@ struct app {
     char output_missing[256];
     char output_name[256];
     recorder *rec;
+    dock *dock;                 /* the dock on the recorder's REMOTE jack (NULL: none looked for) */
+    fakedock *fake_dock;        /* --fake-dock */
     live *live;                 /* draft speech to text while recording */
     int quit_armed;             /* Ctrl+Q once while recording: the next one stops and quits */
 

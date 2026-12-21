@@ -1,0 +1,108 @@
+/* The ESP32 dock on the recorder's REMOTE jack, as the program sees it: finds
+ * its serial port (the dock answers PING with "OK TAPES-DOCK x.y.z"), keeps
+ * it open, sends the transport commands (STOP, PLAY, REC, REVIEW) and a PING
+ * every 1.5 s while anything is pressed, so the dock's watchdog (firmware/README.md)
+ * knows the program is alive. Everything runs on one background thread: the
+ * calls here only queue a command or copy the last status, and never wait for
+ * the port. No SDL.
+ *
+ * The recorder gives no feedback. `pressed` is what the DOCK last pressed, not
+ * what the tape is doing. */
+#ifndef DOCK_DOCK_H
+#define DOCK_DOCK_H
+
+#include <stddef.h>
+
+#include "serial.h"
+
+typedef enum { DOCK_POS_UNKNOWN, DOCK_POS_STOP, DOCK_POS_PLAY, DOCK_POS_REC } dock_pos;
+typedef enum { DOCK_CMD_STOP, DOCK_CMD_PLAY, DOCK_CMD_REC, DOCK_CMD_REVIEW_ON, DOCK_CMD_REVIEW_OFF,
+               DOCK_CMD_REVIEW_MS /* arg = ms, 1..60000 */ } dock_cmd;
+
+#define DOCK_REPLY_MS 500           /* longest wait for one reply */
+
+/* ---- the protocol (pure) ---- */
+
+typedef struct {
+    int ok;                         /* 1 "OK ...", 0 "ERR ..." */
+    char text[120];                 /* the rest of the line after OK / ERR */
+    char version[32];               /* "OK TAPES-DOCK 0.1.0": the version, else "" */
+    int is_dock;                    /* it was the PING reply of a dock */
+    dock_pos state;                 /* "OK STATE PLAY ...": DOCK_POS_UNKNOWN if the line has none */
+    int has_review, review;         /* REVIEW=0|1 of STATE?, or the answer to REVIEW ON / OFF / <ms> */
+    int review_ms;                  /* > 0 for "OK REVIEW <ms>" */
+    int has_level;
+    float level_db;                 /* "OK LEVEL -12.3" */
+} dock_reply;
+
+/* Parses one reply line. 0 if it is a reply (OK or ERR), -1 if it is not. */
+int dock_parse_reply(const char *line, dock_reply *r);
+/* The command line (without the line ending) for a command; "" for a bad one. */
+void dock_command_line(dock_cmd c, int arg, char *out, size_t cap);
+const char *dock_pos_name(dock_pos p);
+
+/* ---- finding the dock ---- */
+
+/* Opens each port in turn and sends PING; the first that answers with
+ * "OK TAPES-DOCK" wins. Returns its index in paths, or -1. `tried` (may be
+ * NULL) is how many paths were looked at. `quit` (may be NULL) is polled
+ * between ports. */
+int dock_find(const char *const *paths, size_t n, int reply_ms, char *version, size_t vcap, size_t *tried,
+              const volatile int *quit);
+
+/* ---- the dock ---- */
+
+typedef struct {
+    int connected;
+    char port[SERIAL_PATH];         /* the port in use, or "" */
+    char version[32];               /* firmware version, or "" */
+    char searched[200];             /* where it looks while not connected */
+    int pressed_known;
+    dock_pos pressed;               /* what the dock last pressed (STOP / PLAY / REC) */
+    int review;                     /* the dock holds REVIEW (it may have ended by itself: timed) */
+    char error[160];                /* the last problem ("" none): ERR reply, no reply, port lost */
+    unsigned long gen;              /* changes whenever anything above does */
+} dock_status;
+
+typedef struct {
+    const char *const *ports;       /* these ports only (tests, --fake-dock); NULL: the system's */
+    size_t n_ports;
+    int rescan_ms;                  /* between searches while not connected; 0 = 2000 */
+    int keepalive_ms;               /* PING while not stopped; 0 = 1500 */
+    int reply_ms;                   /* 0 = DOCK_REPLY_MS */
+    int offline;                    /* never opens a port: only says where it would look (screenshots) */
+    void (*on_change)(void *ctx);   /* the status changed (called on the dock thread) */
+    void *ctx;
+} dock_options;
+
+typedef struct dock dock;
+
+dock *dock_create(const dock_options *o);
+/* Presses STOP on the dock, closes the port and ends the thread. */
+void dock_destroy(dock *d);
+void dock_get(dock *d, dock_status *out);
+/* Queues a command. 0 if queued, -1 if no dock is connected or the queue is full.
+ * STOP goes first and throws away what was waiting. */
+int dock_send(dock *d, dock_cmd c, int arg);
+/* Searches again now instead of at the next rescan (a no-op while connected). */
+void dock_rescan(dock *d);
+
+/* ---- REC asks every time ---- */
+
+typedef struct { long long armed_until; } dock_rec_guard;
+#define DOCK_REC_CONFIRM_MS 5000
+/* A press of the REC button: returns 1 when it confirms an earlier press
+ * (send REC), 0 when it only arms it (ask the user). */
+int dock_rec_press(dock_rec_guard *g, long long now_ms);
+int dock_rec_armed(const dock_rec_guard *g, long long now_ms);
+void dock_rec_disarm(dock_rec_guard *g);
+
+/* ---- rewinding ---- */
+
+/* Seconds REVIEW is held to wind a whole side back: the tape's length
+ * (a side of this cassette at 2.4 cm/s: 15, 30 or 45 minutes) over the
+ * recorder's rewind speed (assumed 15 times play speed), with a margin. The
+ * speed switch does not change it: the rewind goes over the same tape. */
+int dock_auto_rewind_s(int cassette_minutes);
+
+#endif

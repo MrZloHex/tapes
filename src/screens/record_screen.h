@@ -16,11 +16,21 @@
  * monitoring), 2 rewind (words only), 3 start the copy then PLAY on the
  * recorder (ticks when sound has arrived), 4 the auto-stop (progress; ticks when
  * it ends the side, then Open in Review). What went wrong shows as one line on
- * the step it belongs to. */
+ * the step it belongs to.
+ *
+ * The dock (src/dock, firmware/): when the ESP32 dock on the recorder's REMOTE
+ * jack is connected, the right column shows its panel under Live text, in
+ * place of the Steps panel (the same four steps are listed small inside it):
+ * status, the checklist of what the remote cannot set (the MAN/HOLD*REMOTE
+ * switch, the speed switch, auto reverse; ticked per tape, kept in
+ * <library>/dock.txt), the keys REVIEW / PLAY / STOP / REC (REC asks twice),
+ * the rewind time, and Copy whole tape. Without a dock the column is as it was
+ * with a line "Dock: not connected" under Steps. */
 #ifndef SCREENS_RECORD_SCREEN_H
 #define SCREENS_RECORD_SCREEN_H
 
 #include "app.h"
+#include "copy_tape.h"
 
 extern const screen record_screen;
 
@@ -39,7 +49,13 @@ enum {  /* hit ids */
     RH_START,                         /* Start, on the third step */
     RH_DD_CHANNEL,                    /* which side of a stereo input */
     RH_LISTEN,                        /* arg = 0 off, 1 while recording, 2 always */
-    RH_NONE_TIP                       /* only carries a tooltip; a click does nothing */
+    RH_NONE_TIP,                      /* only carries a tooltip; a click does nothing */
+    RH_DOCK_REVIEW,                   /* REVIEW: held while pressed; a quick click rewinds for the Rewind time */
+    RH_DOCK_PLAY, RH_DOCK_STOP, RH_DOCK_REC,
+    RH_DOCK_COPY,                     /* Copy whole tape / Cancel */
+    RH_DOCK_CHECK,                    /* arg 0 switch on REMOTE, 1 speed switch, 2 auto reverse off */
+    RH_DOCK_REW_DEC, RH_DOCK_REW_INC, RH_DOCK_REW_AUTO,
+    RH_DOCK_SCAN                      /* "Search again" while no dock is there */
 };
 enum { RO_AUTOSTOP, RO_SPEAKERS, RO_WAIT, RO_COUNT };
 enum { MENU_CHANNEL = 100 };          /* rows in REC_CH_* order */
@@ -73,6 +89,22 @@ int record_feed_wav(app *a, const char *path, double seconds);
 void record_feed_end(app *a);
 /* Which Steps are ticked: bit 0 is step 1 (tests). */
 unsigned record_steps_done(app *a);
+/* The dock panel's actions, as the keys do them: "review" (a quick press),
+ * "play", "stop", "rec" (twice to send it), "copy", "cancel", "check0".."check2",
+ * "scan". 0 if done (or asked), -1 if there is no such action or no dock. */
+int record_dock_action(app *a, const char *name);
+/* Which ticks of the checklist are on for the chosen tape: bit 0 switch on REMOTE,
+ * bit 1 speed switch (at the chosen speed), bit 2 auto reverse off. */
+unsigned record_dock_checks(app *a);
+/* The copy-a-tape machine's state (CT_IDLE if none). */
+ct_state record_dock_copy_state(app *a);
+/* The dock panel was drawn in the last frame. */
+int record_dock_shown(app *a);
+/* Screenshot mode: waits for the (fake) dock and puts the view in a state:
+ * "idle" (some checks ticked), "copy" (Copy whole tape running, recording),
+ * "rec" (REC asked once). Returns 1 if a recording was started (record_discard
+ * ends it), 0 otherwise, -1 if no dock came. */
+int record_dock_demo(app *a, const char *name);
 /* Screenshot mode: opens a drop-down of the view by name ("input", "channel",
  * "language"). 1 if there is one. */
 int record_open_menu(app *a, const char *name);
