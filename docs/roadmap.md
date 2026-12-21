@@ -19,15 +19,16 @@ Instructions read: "Record → Start, then press PLAY on the recorder."
 ## Round 1 (in progress)
 
 - **Record**: the tape is chosen on purpose (a new tape by default, a warning when
-  the side already has audio); a Steps panel (check level, rewind, start + PLAY,
-  stops by itself) replaces the log; no R/M buttons, no file box, no import.
+  the side already has audio); no log, no Steps panel (tried, removed: warnings
+  go to Input level and the status bar); no R/M buttons, no file box, no import.
 - **Review**: Clean presets Off / Light / Strong, and one "Fewer ↔ More notes"
   slider for Split, both above the single knobs, which are always visible; a
   knob moved by hand shows Custom; the splitter stops cutting continuous speech
   at short dips.
 - **Library**: the chosen note's text, click a line to hear it, at every window size.
-- **Dock panel** in Record (being built now): the connection, STOP / PLAY / REC /
-  REVIEW, what the dock pressed, and *Copy whole tape*.
+- **Dock panel** in Record (done, not yet tried on the hardware): the connection,
+  STOP / PLAY / REC / REVIEW, what the dock pressed, the switches to check, and
+  *Copy whole tape*; the dock stops the recorder when Tapes goes away.
 
 ## Round 2
 

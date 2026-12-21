@@ -33,21 +33,20 @@ runs on your own processor.
    The **Input level** panel should say **GOOD**; turn the wheel down when it
    says TOO LOUD, up when it says TOO QUIET. NO SOUND means silence or a
    loose cable: push the plugs in fully at both ends, or choose another input.
-4. **Rewind** the tape (REVIEW on the recorder), press **Start** in Tapes
-   first, then **PLAY** on the recorder. Tapes stops by itself after 30
+4. **Rewind** the tape (REVIEW on the recorder), press record in Tapes
+   (the record key or `r`) first, then **PLAY** on the recorder. Tapes stops by itself after 30
    seconds of silence at the end of the side; **Open in Review** then takes
    the side to Review.
 
 ### Recording a side
 
-The **Record** view walks you through it. First you choose the tape on purpose:
+In the **Record** view you first choose the tape on purpose:
 the list starts on **+ New tape**, and the tape is only made when the
 recording starts. When the tape and side you chose already have audio, a line says so
 and offers **New tape** or **Other side**, so nothing is recorded over by
-mistake. The **Steps** panel then ticks off the way: check the level, rewind,
-start recording and press PLAY, and the end, which comes by itself. A warning
-(clipping, no sound, lost sound, the disk running out) shows on the step it
-belongs to. Two more options: start only when the sound begins, and
+mistake. Problems with the sound (too quiet, too loud, clipping, nothing
+arriving) show in the **Input level** panel; the others (lost sound, the disk
+running out, a file that cannot be written) in the status bar. Two more options: start only when the sound begins, and
 **Listen**, which plays the input through the computer's speakers: Off,
 Recording (the default: only while a side records) or Always.
 
@@ -68,7 +67,7 @@ left on the side, and how much tape the little cassette shows on its reels.
 The speed switch is remembered for the next time; a new tape gets the cassette
 length of the tape chosen.
 
-While a side records, the steps say so when less than 10 minutes of room
+While a side records, the status bar says so when less than 10 minutes of room
 are left on the disk; with one minute left the side ends by itself and waits
 in Review, before the disk is full. The recording file is kept whole as it
 grows (its length is written into it every 30 seconds), so even after a
@@ -76,6 +75,27 @@ power cut it opens, in Tapes and in any other program. When the input gives
 exact digital silence for 10 seconds (no tape hiss at all), Input level says
 where to allow the microphone: a Mac or Windows that blocks it hands the
 program silence, not an error.
+
+### The dock (optional)
+
+When the ESP32 dock is plugged into the recorder's REMOTE jack, Record shows a
+**Dock** panel under Live text. Tick the two switches the dock cannot set (the
+side switch on REMOTE, and the speed switch), say whether auto reverse is on or
+off (remembered per tape), then use **REVIEW**, **PLAY**, **STOP** and **REC**
+or **Copy whole tape** (key `c`). REC records over the tape, so it asks
+every time: press it again within 5 seconds. "The dock pressed: PLAY" is what
+the dock sent, not what the tape does: the recorder gives no feedback.
+
+Copy whole tape rewinds (for the **Rewind** time: Auto works it out from the
+cassette, − and + set it), presses STOP, starts the recording, presses PLAY and
+ends on 30 seconds of silence; one line in the panel shows how far it is. It
+never presses REC. With auto reverse on, side B follows side A in the same
+recording. A command the dock does not confirm ends the copy with STOP and a
+reason. If Tapes quits or the cable comes out, the dock stops the recorder.
+
+The dock is found when it names itself "Tapes" on USB; any other serial port
+has to be given with `tapes --dock-port PATH` or `dock_port=` in the settings.
+Without a dock the panel is one line, "Dock: not connected", with a Search key.
 
 ### The window
 
@@ -91,7 +111,7 @@ the view; hovering over a control says what it does.
 | View | What it is for | Main keys |
 | --- | --- | --- |
 | **Library** | Your tapes and notes: browse tapes and tags, search, play, edit titles, tags and text, speech to text, export, move notes to another tape, delete. Click a column head to sort the notes (again: the other way, a third time: as on the tape); **No text**, **With text** and **Untitled** narrow the list. Ctrl-click (Cmd-click on a Mac) or Shift-click picks several notes: the Inspector then tags, moves, exports, turns into text or deletes them together. A note's tags show as chips (a click lists that tag's notes); typing a tag offers the ones in use (Tab takes the first). The chosen note's text is shown at every window size: under the notes where the window is tall enough, in the Inspector where it is not, with the search's words lit in it. Click a line of the text to hear the note from there; double-click it to correct it. Above the notes, the tape's two sides are drawn as lanes with each note where it sits on the side; outside a tape's own view they show the selected note's tape, its notes that are not in the list dimmed (a click on one opens the tape there). The Inspector then shows the cassette wound to where the note sits on its side, the reels turning as it plays. Right-click a note or a tape for its menu. | ↑↓ choose (shift: pick), Ctrl A pick all, esc back to one, enter play, space pause, / search, e edit, t speech to text, o original or cleaned, c copy the text, x export, del delete (twice) |
-| **Record** | Choose the tape, the side and the input, check the level, record a side. The Steps panel guides you; Live text shows a draft of what is said while it records. | r record, space pause, s stop and review, m listen through the speakers |
+| **Record** | Choose the tape, the side and the input, check the level, record a side, and with the dock control the recorder. Live text shows a draft of what is said while it records. | r record, space pause, s stop and review, m listen through the speakers |
 | **Review** | The side you just recorded, or one waiting: split it into notes, clean it (hiss, hum, volume, speed), cut, join, name, keep or drop notes, set the volume you hear, then save them to the library with the format and speech to text you choose in **Save options**. | enter play, `\` cut at the line, j join, u undo my cuts, `[` `]` start and end here, `,` `.` 5 s back and on, `+` `−` zoom, l loop, x keep or drop, e name, o original or cleaned, w save |
 
 Everywhere: **1**–**3** switch views, **?** or **F1** help, **Ctrl ,**
