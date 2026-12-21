@@ -18,7 +18,9 @@
 #include "live.h"
 #include "player.h"
 #include "recorder.h"
+#include "layout.h"
 #include "settings.h"
+#include "splitter.h"
 #include "transcribe.h"
 #include "ui.h"
 
@@ -77,7 +79,7 @@ enum {
     HIT_PREF_LIBRARY,           /* Change folder */
     HIT_PREF_BITS,              /* arg 0 = 24 bit, 1 = 16 bit */
     HIT_PREF_MODELS,            /* Open folder (the speech to text files) */
-    HIT_PREF_RESET,             /* arg 0 = split and clean, 1 = all settings */
+    HIT_PREF_RESET,             /* arg 0 = split and clean, 1 = all settings, 2 = layout */
     HIT_PREF_OUTPUT,            /* the Play through drop-down */
     HIT_PREF_INFO               /* a folder shown, for its tooltip: arg 0 library, 1 speech files */
 };
@@ -121,6 +123,7 @@ struct app {
     SDL_Surface *surface;       /* headless target */
     fonts *fonts;
     ui ui;
+    lay_frame lay;              /* the panel splits of the last frame and the drag in progress */
     float base_scale;           /* the display's: device pixels per logical pixel at Normal */
     float scale;                /* base_scale times the interface size */
     float lw, lh;               /* logical size of the last frame */
@@ -232,6 +235,9 @@ void app_set_size(app *a, int size);
 int app_set_rec_bits(app *a, int bits);
 int app_reset_split_clean(app *a);
 int app_reset_all(app *a);
+/* Preferences: every view's panels back to their default sizes (not refused while
+ * recording: it touches nothing of the recording). */
+void app_reset_layout(app *a);
 /* Preferences: opens the folder the speech to text files are read from in the
  * file manager, creating it if needed (not headless). 0 on success. */
 int app_open_models_folder(app *a);

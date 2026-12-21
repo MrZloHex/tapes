@@ -7,6 +7,15 @@ foreach(name wav flac lossy dsp split peaks library)
 endforeach()
 target_link_libraries(test_lossy PRIVATE mp3lame)   # it makes a stereo MP3 with LAME itself
 
+# The shared panel layout (no SDL): weights, minimums, dragging, saving as text.
+add_executable(test_layout test_layout.c ${CMAKE_SOURCE_DIR}/src/ui/layout.c)
+target_include_directories(test_layout PRIVATE ${CMAKE_SOURCE_DIR}/src/ui)
+if(NOT WIN32)
+  target_link_libraries(test_layout PRIVATE m)
+endif()
+project_warnings(test_layout)
+add_test(NAME layout COMMAND test_layout)
+
 # Library driven headless through synthetic SDL events (dummy video and audio).
 add_executable(test_ui test_ui.c)
 target_link_libraries(test_ui PRIVATE tapesapp)
@@ -28,6 +37,13 @@ target_link_libraries(test_settings PRIVATE tapesapp)
 project_warnings(test_settings)
 add_test(NAME settings COMMAND test_settings)
 set_tests_properties(settings PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 120)
+
+# Dragging the borders between panels (Library, Review): saved, restored, reset.
+add_executable(test_layout_ui test_layout_ui.c)
+target_link_libraries(test_layout_ui PRIVATE tapesapp)
+project_warnings(test_layout_ui)
+add_test(NAME layout_ui COMMAND test_layout_ui)
+set_tests_properties(layout_ui PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 120)
 
 # Quitting while whisper is stuck in a step ends the process after at most 2 s.
 add_executable(test_quit test_quit.c)

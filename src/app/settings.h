@@ -5,6 +5,7 @@
 
 #include <stdint.h>
 
+#include "layout.h"
 #include "wav.h"
 
 #define SETTINGS_RECENT 3
@@ -66,6 +67,7 @@ typedef struct {
     int save_keep_full;         /* MP3, Opus: the WAV stays the original, the file goes beside it */
     split_start split;
     clean_start clean;
+    lay_state layout[LAY_VIEWS];    /* where the borders between panels were dragged, per view */
     /* measured transcription speed per model file name: audio and wall seconds
      * of the notes done, older runs counting half each time a new one is added */
     int n_speed;
@@ -80,6 +82,8 @@ void clean_start_default(clean_start *c);
  * stay. */
 void settings_reset_split_clean(settings *s);
 void settings_reset_all(settings *s);
+/* Preferences' Reset layout: every view's panels back to their default sizes. */
+void settings_reset_layout(settings *s);
 /* Missing file: defaults and 0; returns -1 only for a file that cannot be read. */
 int settings_load(settings *s, const char *path);
 int settings_save(const settings *s, const char *path);

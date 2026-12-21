@@ -1062,6 +1062,13 @@ int app_reset_split_clean(app *a)
     return 0;
 }
 
+void app_reset_layout(app *a)
+{
+    settings_reset_layout(&a->set);
+    save_settings(a);
+    app_notice(a, K_TEXT, 6000, "the panels are back to their default sizes");
+}
+
 int app_reset_all(app *a)
 {
     if (recording_refuses(a, "the settings stay")) return -1;
@@ -1292,6 +1299,7 @@ void app_shutdown(app *a)
     free(a->queue);
     free(a->peaks);
     lib_close(a->lib);
+    splitter_shutdown();
     ui_free(&a->ui);
     fonts_destroy(a->fonts);
     if (a->ren) SDL_DestroyRenderer(a->ren);
@@ -1372,6 +1380,7 @@ static void open_dialog(app *a, int which)
     a->pref_confirm = 0;
     a->dialog_notice_gen = a->notice_gen;
     a->dialog = next;
+    lay_release(&a->lay);
 }
 
 static void close_dialog(app *a)
@@ -1391,7 +1400,7 @@ static void prefs_change_folder(app *a)
 static void prefs_reset(app *a, int which)
 {
     Uint64 now = SDL_GetTicks();
-    if (recording_refuses(a, "the settings stay")) {
+    if (which != 2 && recording_refuses(a, "the settings stay")) {
         a->pref_confirm = 0;
         return;
     }
@@ -1403,7 +1412,8 @@ static void prefs_reset(app *a, int which)
     }
     a->pref_confirm = 0;
     if (which == 0) app_reset_split_clean(a);
-    else app_reset_all(a);
+    else if (which == 1) app_reset_all(a);
+    else app_reset_layout(a);
 }
 
 /* Clicks and keys while Help or Preferences is open. 1 = used. */
@@ -1547,6 +1557,13 @@ void app_handle_event(app *a, SDL_Event *e)
     if (k) {
         const screen *sc = a->screens[a->cur];
         if (k >= 2 && sc->knob) sc->knob(a, a->state[a->cur], id, arg, kv, k == 3);
+        return;
+    }
+
+    /* the borders between panels */
+    int sp = splitter_event(&a->lay, e);
+    if (sp) {
+        if (sp == 2) save_settings(a);
         return;
     }
 
@@ -1909,7 +1926,7 @@ static void dim_all(app *a)
 #define PF_LW 330           /* Preferences: the left column (style, size) */
 #define PF_RW 420           /* the right one (folders, recording, reset) */
 #define PF_GAP 28
-#define PF_BODY 420         /* the height of the right column */
+#define PF_BODY 458         /* the height of the right column */
 
 /* A folder as a readout: shortened as the Library shows it, the whole path in
  * its tooltip. */
@@ -2056,6 +2073,12 @@ static void draw_prefs(app *a)
         ui_key(u, rx + (float)i * (bw_ + 12), cy, bw_, 30, asking ? "Reset? Click again" : rl[i],
                asking ? KEY_REC : KEY_PLAIN, rec, HIT_PREF_RESET, i);
     }
+    cy += 30 + 8;
+    {
+        int asking = a->pref_confirm == 3;
+        ui_key(u, rx, cy, bw_, 30, asking ? "Reset? Click again" : "Reset layout", asking ? KEY_REC : KEY_PLAIN, 0,
+               HIT_PREF_RESET, 2);
+    }
 }
 
 void app_draw(app *a)
@@ -2077,6 +2100,7 @@ void app_draw(app *a)
     SDL_SetRenderDrawColor(a->ren, 0, 0, 0, 255);
     SDL_RenderClear(a->ren);
     ui_rrect_v(u, 0, 0, a->lw, a->lh, 0, t->app_top, t->app_bot);
+    lay_frame_begin(&a->lay);
     if (a->n_screens) {
         view_info vi;
         memset(&vi, 0, sizeof vi);
@@ -2089,6 +2113,7 @@ void app_draw(app *a)
         float bx = 8, by = APP_TOOLBAR + 8, bw_ = a->lw - 16 - (strip ? APP_METER + 8 : 0),
               bh = a->lh - APP_TOOLBAR - APP_STATUS - 16;
         a->screens[a->cur]->draw(a, a->state[a->cur], bx, by, bw_, bh);
+        splitter_draw(u, &a->lay, !a->dialog && !u->menu.open);
         if (strip) draw_meter(a, a->lw - 8 - APP_METER, by, APP_METER, bh);
         draw_toolbar(a, &vi);
         draw_status(a, &vi);

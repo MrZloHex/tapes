@@ -264,7 +264,7 @@ static void check_prefs_layout(const char *where)
         { HIT_PREF_STYLE, 3 }, { HIT_PREF_STYLE, 4 }, { HIT_PREF_SIZE, 0 }, { HIT_PREF_SIZE, 1 },
         { HIT_PREF_SIZE, 2 }, { HIT_PREF_LIBRARY, 0 }, { HIT_PREF_INFO, 0 }, { HIT_PREF_BITS, 0 },
         { HIT_PREF_BITS, 1 }, { HIT_PREF_MODELS, 0 }, { HIT_PREF_INFO, 1 }, { HIT_PREF_RESET, 0 },
-        { HIT_PREF_RESET, 1 },
+        { HIT_PREF_RESET, 1 }, { HIT_PREF_RESET, 2 },
     };
     enum { N = (int)(sizeof want / sizeof *want) };
     const ui_hitbox *hb[N];
@@ -560,6 +560,49 @@ static void test_prefs(void)
 }
 
 /* The later cleaning knobs in the starting values: round trip, old files, bad values. */
+/* The panel layouts in the settings file: written only when changed, read back, refused when
+ * garbled, kept apart per view, untouched by the old resets, cleared by Reset layout and Reset all. */
+static void test_layout_settings(void)
+{
+    const char *path = "test_settings_layout_tmp.ini";
+    settings a, b, d;
+    settings_default(&a);
+    settings_default(&d);
+    CHECK(settings_save(&a, path) == 0);
+    char *txt = SDL_LoadFile(path, NULL);
+    CHECK(txt && !strstr(txt, "layout_"));
+    SDL_free(txt);
+    a.layout[LAY_LIBRARY].w[0][0] = 3;
+    a.layout[LAY_LIBRARY].w[0][1] = 5;
+    a.layout[LAY_LIBRARY].w[0][2] = 2;
+    a.layout[LAY_REVIEW].w[1][0] = 7;
+    a.layout[LAY_REVIEW].w[1][1] = 1;
+    a.layout[LAY_REVIEW].w[1][2] = 2;
+    CHECK(settings_save(&a, path) == 0 && settings_load(&b, path) == 0);
+    txt = SDL_LoadFile(path, NULL);
+    CHECK(txt && strstr(txt, "layout_library=0.3,0.5,0.2;0\n") && strstr(txt, "layout_review=0;0.7,0.1,0.2\n"));
+    SDL_free(txt);
+    CHECK_NEAR(b.layout[LAY_LIBRARY].w[0][1], 0.5, 1e-4);
+    CHECK_NEAR(b.layout[LAY_REVIEW].w[1][0], 0.7, 1e-4);
+    CHECK(b.layout[LAY_REVIEW].w[0][0] == 0 && b.layout[LAY_LIBRARY].w[1][1] == 0);
+    /* the other resets leave it; Reset layout and Reset all clear it */
+    settings_reset_split_clean(&b);
+    CHECK(b.layout[LAY_LIBRARY].w[0][1] > 0);
+    settings c = b;
+    settings_reset_layout(&c);
+    CHECK(!memcmp(c.layout, d.layout, sizeof d.layout) && c.volume == b.volume);
+    settings_reset_all(&b);
+    CHECK(!memcmp(b.layout, d.layout, sizeof d.layout));
+    /* garbled: refused, the defaults stay; and the rest of the file loads */
+    FILE *f = fopen(path, "wb");
+    if (f) {
+        fputs("layout_library=0.3,0.5;0\nlayout_review=0.3,0.5,0.2;0.1,nan,0.2\nvolume=12\n", f);
+        fclose(f);
+        CHECK(settings_load(&b, path) == 0 && b.volume == 12 && !memcmp(b.layout, d.layout, sizeof d.layout));
+    }
+    remove(path);
+}
+
 static void test_clean_more(void)
 {
     const char *path = "test_settings_clean_more_tmp.ini";
@@ -610,6 +653,7 @@ static void test_clean_more(void)
 int main(void)
 {
     test_clean_more();
+    test_layout_settings();
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
     cleanup();

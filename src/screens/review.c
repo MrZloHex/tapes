@@ -1436,7 +1436,14 @@ static void side_peaks(const review *s, int64_t a, int64_t b, float *out, int m)
  * in groups (editing, then the deck) and the deck's wheel and knobs at the right. */
 #define DECK_H 60
 #define LOW_H 340                       /* Notes, Split, Clean: what their contents need (Clean with its knobs) */
-#define WAVE_MAX 520                    /* the waveform at most */
+/* The panels' default shares (their sizes at 1440 x 900) and the least each needs. */
+#define SIDE_MIN (UI_STRIP + 1 + DECK_H + 100 + 21)     /* the waveform keeps at least 100 */
+#define LOW_MIN LOW_H                   /* below this Clean's rows run into each other */
+#define NOTES_MIN 320
+#define SPLIT_MIN 250
+#define CLEAN_MIN 380
+#define SPLIT_MAX 380                   /* what the contents of Split and Clean can use: Notes gets the rest */
+#define CLEAN_MAX 560
 #define PAD 14                          /* inside the Split and Clean panels */
 
 #define IKEY 30                         /* an icon key, square */
@@ -2267,20 +2274,27 @@ static void rv_draw(app *a, void *st, float x, float y, float w, float h)
         draw_empty(a, s, x, y, w, h);
         return;
     }
-    /* the lower panels take what they need (LOW_H, less when the window is low:
-     * the waveform gives way first, down to 100); the waveform takes the rest */
-    float fixed = 8 + 46 + 8 + UI_STRIP + 1 + DECK_H + 21;
-    float wh = h - fixed - LOW_H;
-    if (wh < 100) wh = fmaxf(100, h - fixed - 284);
-    if (wh > WAVE_MAX) wh = WAVE_MAX;
-    float sh = UI_STRIP + 1 + DECK_H + wh + 21;
-    draw_side(a, s, x, y, w, sh, wh);
-    float my = y + sh + 8, mh = h - sh - 8 - 46 - 8;
-    float spw = 250, clw = 2 * PAD + TOOL_COLS * TOOL_CELL;     /* Clean: as wide as its knobs */
-    draw_notes(a, s, x, my, w - spw - clw - 16, mh);
-    draw_split(a, s, x + w - spw - clw - 8, my, spw, mh);
-    draw_clean(a, s, x + w - clw, my, clw, mh);
-    draw_bar(a, s, x, y + h - 46, w, 46);
+    /* the waveform over the lower row, then the bar (a fixed height); both borders of the
+     * lower row can be dragged, and the one between the waveform and the lower row */
+    lay_spec col = { LAY_COL, 8, 3, {
+        { .weight = 409, .min = SIDE_MIN },
+        { .weight = LOW_H, .min = LOW_MIN },
+        { .fixed = 46 },
+    } };
+    lay_rect cr[3];
+    lay_resolve(&a->lay, &a->set.layout[LAY_REVIEW], 0, &col, x, y, w, h, cr);
+    draw_side(a, s, cr[0].x, cr[0].y, cr[0].w, cr[0].h, cr[0].h - (UI_STRIP + 1 + DECK_H + 21));
+    lay_spec low = { LAY_ROW, 8, 3, {
+        { .weight = 682, .min = NOTES_MIN },
+        { .weight = 250, .min = SPLIT_MIN, .max = SPLIT_MAX },
+        { .weight = 2 * PAD + TOOL_COLS * TOOL_CELL, .min = CLEAN_MIN, .max = CLEAN_MAX },
+    } };
+    lay_rect lr[3];
+    lay_resolve(&a->lay, &a->set.layout[LAY_REVIEW], 1, &low, cr[1].x, cr[1].y, cr[1].w, cr[1].h, lr);
+    draw_notes(a, s, lr[0].x, lr[0].y, lr[0].w, lr[0].h);
+    draw_split(a, s, lr[1].x, lr[1].y, lr[1].w, lr[1].h);
+    draw_clean(a, s, lr[2].x, lr[2].y, lr[2].w, lr[2].h);
+    draw_bar(a, s, cr[2].x, cr[2].y, cr[2].w, cr[2].h);
 }
 
 /* ---- input ---- */

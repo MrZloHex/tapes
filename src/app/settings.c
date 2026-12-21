@@ -84,6 +84,11 @@ void settings_reset_split_clean(settings *s)
     clean_start_default(&s->clean);
 }
 
+void settings_reset_layout(settings *s)
+{
+    for (int v = 0; v < LAY_VIEWS; v++) lay_state_reset(&s->layout[v]);
+}
+
 void settings_reset_all(settings *s)
 {
     char root[sizeof s->root];
@@ -171,6 +176,10 @@ int settings_load(settings *s, const char *path)
                 c->gate = ga != 0;
                 c->gate_db = clampd(gt, CLEAN_GATE_MIN, CLEAN_GATE_MAX);
             }
+        } else if (!strncmp(k, "layout_", 7)) {
+            /* a view's panel proportions; anything that does not fit leaves the defaults */
+            for (int vw = 0; vw < LAY_VIEWS; vw++)
+                if (!strcmp(k, lay_view_key(vw))) lay_state_parse(&s->layout[vw], vw, v);
         } else if (!strcmp(k, "window")) {
             int w, h;
             if (sscanf(v, "%dx%d", &w, &h) == 2 && w > 0 && h > 0 && w < 20000 && h < 20000) {
@@ -275,6 +284,10 @@ int settings_save(const settings *s, const char *path)
     fprintf(f, "clean_more=%.1f:%d:%d:%d:%d:%d:%d:%.1f:%d:%d:%d:%.1f\n", cm->level_db, cm->hum_strength, cm->lowcut,
             cm->lowcut_hz, cm->highcut, cm->highcut_hz, cm->clarity, cm->clarity_db, cm->click, cm->click_strength,
             cm->gate, cm->gate_db);
+    for (int v = 0; v < LAY_VIEWS; v++) {
+        char lay[16 * LAY_SLOTS * LAY_SPLITS];
+        if (lay_state_format(&s->layout[v], v, lay, sizeof lay)) fprintf(f, "%s=%s\n", lay_view_key(v), lay);
+    }
     const store_codec *fmt = store_codec_of(s->save_format);
     fprintf(f, "model_path=%s\nlanguage=%s\ntranscribe_after_save=%d\nsave_format=%s\nsave_keep_full=%d\n",
             s->model_path, s->language, s->tr_after_save, fmt ? fmt->id : "wav", s->save_keep_full ? 1 : 0);

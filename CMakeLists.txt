@@ -430,6 +430,8 @@ add_library(tapesapp STATIC
   src/ui/gfx.c
   src/ui/font.c
   src/ui/theme.c
+  src/ui/layout.c
+  src/ui/splitter.c
   src/ui/ui.c
   src/ui/textfield.c
   src/ui/cassette.c

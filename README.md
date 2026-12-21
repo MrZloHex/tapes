@@ -183,6 +183,15 @@ speed) and, at the right, the mains where the tape was made (50 or 60 Hz, for th
 hum).
 Every change makes the cleaned note again, so you can hear it with **Cleaned**.
 
+**Panel sizes.** In the Library and in Review the panels are sized by
+proportion, so they grow with the window, and the borders between them can be
+dragged (the pointer turns into a resize arrow, and a line shows which border):
+the Library's browser, middle and inspector, and Notes over Text; Review's
+waveform over the lower row, and Notes, Split and Clean side by side. A panel
+never gets smaller than what its contents need; a double click on a border puts
+that part back to its usual sizes, and **Reset layout** in Preferences all of
+them. The sizes are kept between runs.
+
 **Preferences** (the gear, or Ctrl , ; Cmd , on a Mac): five styles (Dark studio, Light desk,
 Tape deck, Classic editor and Pearlcorder L400; Tape deck is the default;
 each draws the level meters its own way: glowing tube segments, printed ink,
@@ -192,10 +201,11 @@ three interface sizes, the **library folder** (**Change folder**), the
 **recording quality** of new recordings (24 bit, or 16 bit for files a third
 smaller), **Playback** (**Play through**: the speakers or headphones the
 notes play on, the same setting as in the Library's player), which **speech to text** qualities are installed (**Open folder**
-opens the folder they are read from), and two resets: **Reset split and
+opens the folder they are read from), and three resets: **Reset split and
 clean** puts the Split and Clean starting values back to the factory ones,
-**Reset all settings** every setting but the library folder. Each reset asks
-for a second click; neither touches tapes, notes or recordings. While a
+**Reset all settings** every setting but the library folder, **Reset layout**
+the panel sizes (see below). Each reset asks for a second click; none touches
+tapes, notes or recordings. While a
 recording runs, the library folder, the recording quality and the resets stay
 as they are.
 Screenshots of every view in every style are in

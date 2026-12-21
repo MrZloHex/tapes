@@ -21,8 +21,14 @@
 #define RQUOTE "\xE2\x80\x9D"
 
 #define PLAYER_H 76
+/* The columns' default shares (the widths they had at 1440 px) and the least each needs; the
+ * middle column's Notes and Text share what its head leaves. */
 #define BROWSE_W 240
 #define INSPECT_W 320
+#define MIDDLE_W 784
+#define BROWSE_MIN 220
+#define INSPECT_MIN 290
+#define MIDDLE_MIN 460
 #define ROW 24                          /* browser rows */
 #define NROW 26                         /* table rows */
 #define LANE_H 52
@@ -2166,15 +2172,18 @@ static void draw_centre(app *a, libscreen *s, float x, float y, float w, float h
     if (maps) draw_lanes(a, s, x + 14, top + 12 + 30 + 10, w - 28);
 
     /* the notes, and under them the chosen note's text where there is room */
-    float ny = y + hh + 8, nh = h - hh - 8, th = 0;
     float least = least_list, need = UI_STRIP + 1 + 24 + (float)s->n_notes * NROW + 2;
-    s->text_centre = s->n_notes && nh >= least + 8 + TEXT_MIN;
-    if (s->text_centre) {
-        float lh = fminf(need, fmaxf(least, nh * 0.55f));
-        if (nh - 8 - lh < TEXT_MIN) lh = nh - 8 - TEXT_MIN;
-        th = nh - 8 - lh;
-        nh = lh;
-    }
+    s->text_centre = s->n_notes && h - hh - 8 >= least + 8 + TEXT_MIN;
+    /* the head is as tall as its content; Notes and Text share the rest (Notes never need more
+     * than their rows), and the border between them can be dragged */
+    lay_spec col = { LAY_COL, 8, 3, {
+        { .fixed = hh },
+        { .weight = 55, .min = least, .max = s->text_centre ? need : 0 },
+        { .weight = 45, .min = TEXT_MIN, .hidden = !s->text_centre },
+    } };
+    lay_rect cr[3];
+    lay_resolve(&a->lay, &a->set.layout[LAY_LIBRARY], 1, &col, x, y, w, h, cr);
+    float ny = cr[1].y, nh = cr[1].h, th = cr[2].h;
     char hint[64] = "";
     if (group(s)) snprintf(hint, sizeof hint, "%u picked", (unsigned)s->n_picks);
     else if (s->n_notes) snprintf(hint, sizeof hint, "%d of %u", s->cur + 1, (unsigned)s->n_notes);
@@ -2187,7 +2196,7 @@ static void draw_centre(app *a, libscreen *s, float x, float y, float w, float h
     if (!s->text_centre) return;
 
     const lib_note *n = &s->notes[s->cur];
-    float ty = ny + nh + 8;
+    float ty = cr[2].y;
     size_t ns;
     shown_segs(s, &ns);
     char tmeta[300];
@@ -2741,10 +2750,18 @@ static void draw_player(app *a, libscreen *s, float x, float y, float w, float h
 static void lib_draw(app *a, void *st, float x, float y, float w, float h)
 {
     libscreen *s = st;
-    float mh = h - PLAYER_H - 8, cw = w - BROWSE_W - INSPECT_W - 16;
-    draw_browser(a, s, x, y, BROWSE_W, mh);
-    draw_centre(a, s, x + BROWSE_W + 8, y, cw, mh);
-    draw_inspector(a, s, x + w - INSPECT_W, y, INSPECT_W, mh);
+    float mh = h - PLAYER_H - 8;
+    /* browser | middle | inspector, borders draggable; the player bar under them is a fixed height */
+    lay_spec row = { LAY_ROW, 8, 3, {
+        { .weight = BROWSE_W, .min = BROWSE_MIN },
+        { .weight = MIDDLE_W, .min = MIDDLE_MIN },
+        { .weight = INSPECT_W, .min = INSPECT_MIN },
+    } };
+    lay_rect r[3];
+    lay_resolve(&a->lay, &a->set.layout[LAY_LIBRARY], 0, &row, x, y, w, mh, r);
+    draw_browser(a, s, r[0].x, r[0].y, r[0].w, r[0].h);
+    draw_centre(a, s, r[1].x, r[1].y, r[1].w, r[1].h);
+    draw_inspector(a, s, r[2].x, r[2].y, r[2].w, r[2].h);
     draw_player(a, s, x, y + mh + 8, w, PLAYER_H);
 }
 
