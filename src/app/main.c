@@ -21,7 +21,7 @@ static int usage(void)
           "              [--feed-wav FILE.wav] [--feed-end] [--dock-demo idle|copy|rec]\n"
           "             [--fake-dock] [--dock-port PATH]\n"
           "              [--cleaned] [--transcribing-demo PERCENT] [--menu NAME] [--help-overlay]\n"
-          "              [--preferences [--reset-asking 0|1]] [--tip]]\n"
+          "              [--preferences [--reset-asking 0|1]] [--dialog-scroll PX] [--tip]]\n"
           "--size is the logical window size; a screenshot is size x scale x interface\n"
           "size pixels. --style (studio, light, deck, classic, l400) and --ui-size\n"
           "(0 normal, 1 bigger, 2 biggest) apply to this run only; without them the\n"
@@ -66,6 +66,7 @@ int main(int argc, char **argv)
     double playing_at = -1, feed = 0;
     const char *import = NULL, *feed_wav = NULL, *dock_demo = NULL;
     int feed_end = 0;
+    float dlg_scroll = 0;
     int tab = -1, cleaned = 0, listen = 0, tr_demo = -1, help = 0, prefs = 0, tip = 0, asking = -1;
     for (int i = 1; i < argc; i++) {
         const char *k = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
@@ -127,6 +128,7 @@ int main(int argc, char **argv)
             i++;
         }
         else if (!strcmp(k, "--tip")) tip = 1;
+        else if (!strcmp(k, "--dialog-scroll") && v) { dlg_scroll = (float)atof(v); i++; }
         else if (!strcmp(k, "--tab") && v) {
             tab = !strcmp(v, "library") ? TAB_LIBRARY : !strcmp(v, "record") ? TAB_RECORD
                 : !strcmp(v, "review") ? TAB_REVIEW : -2;
@@ -209,6 +211,7 @@ int main(int argc, char **argv)
         if (!ok) fprintf(stderr, "tapes: no menu \"%s\" on this view\n", menu);
     }
     a.dialog = help ? DLG_HELP : prefs ? DLG_PREFS : DLG_NONE;
+    a.dlg_scroll = dlg_scroll;            /* a dialog taller than the window, scrolled */
     if (prefs && asking >= 0) {
         a.pref_confirm = asking + 1;
         a.pref_confirm_until = SDL_GetTicks() + 60000;

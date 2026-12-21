@@ -20,12 +20,16 @@
 #define LQUOTE "\xE2\x80\x9C"
 #define RQUOTE "\xE2\x80\x9D"
 
+#define INSP_TEXT_MIN 110               /* the inspector's text: its least height, below which the panel scrolls */
 #define PLAYER_H 76
+#define PLAYER_FULL_W 960               /* a narrower player bar has two rows */
 /* The columns' default shares (the widths they had at 1440 px) and the least each needs; the
  * middle column's Notes and Text share what its head leaves. */
 #define BROWSE_W 240
 #define INSPECT_W 320
 #define MIDDLE_W 784
+/* the tabs of the three columns, when the window is too narrow for them side by side */
+enum { LTAB_TAPES, LTAB_NOTES, LTAB_DETAILS };
 #define BROWSE_MIN 220
 #define INSPECT_MIN 290
 #define MIDDLE_MIN 460
@@ -515,6 +519,19 @@ static void set_focus(app *a, libscreen *s, int f)
     app_text_input(a, f == LF_SEARCH || s->edit != LE_NONE);
 }
 
+/* Brings a column up when the window shows them as tabs (item: LTAB_TAPES, LTAB_NOTES, LTAB_DETAILS). */
+static void show_tab(app *a, int item)
+{
+    lay_show(&a->lay, &a->set.layout[LAY_LIBRARY], 0, item);
+}
+
+/* The tab where the keyboard's focus is. */
+static void show_focus(app *a, const libscreen *s)
+{
+    show_tab(a, s->focus == LF_LEFT || s->focus == LF_SEARCH ? LTAB_TAPES
+              : s->focus == LF_RIGHT && !s->text_centre ? LTAB_DETAILS : LTAB_NOTES);
+}
+
 static void set_view(app *a, libscreen *s, int view, int64_t tape, const char *tag)
 {
     s->view = view;
@@ -595,6 +612,7 @@ static void edit_start(app *a, libscreen *s, int field)
     s->edit = LE_DETAILS;
     s->field = field;
     set_focus(a, s, LF_RIGHT);
+    show_tab(a, LTAB_DETAILS);
 }
 
 static void edit_cancel(app *a, libscreen *s)
@@ -843,6 +861,7 @@ static void line_edit_start(app *a, libscreen *s, int k)
     s->edit = LE_LINE;
     s->tr_follow = 0;
     set_focus(a, s, LF_RIGHT);
+    show_focus(a, s);
     seg_move(a, s, k);
 }
 
@@ -1424,6 +1443,7 @@ static void grouptag_start(app *a, libscreen *s)
     tf_set(&s->grouptag, "");
     s->edit = LE_GROUPTAG;
     set_focus(a, s, LF_RIGHT);
+    show_tab(a, LTAB_DETAILS);
 }
 
 static void grouptag_end(app *a, libscreen *s, int save)
@@ -2144,7 +2164,8 @@ static void draw_centre(app *a, libscreen *s, float x, float y, float w, float h
     meta_line(s, meta, sizeof meta);
     float lanes_h = 2 * LANE_H + 4 + 16 + 10, head_h = UI_STRIP + 1 + 12 + 30 + 10;
     float least_list = UI_STRIP + 1 + 24 + 5 * NROW + 2;
-    int maps = s->n_tapes && (s->view == LV_TAPE || (s->map_tape > 0 && h - head_h - lanes_h - 8 >= least_list));
+    int room = h - head_h - lanes_h - 8 >= least_list;      /* the lanes only where the notes keep their rows */
+    int maps = s->n_tapes && room && (s->view == LV_TAPE || s->map_tape > 0);
     float hh = head_h + (maps ? lanes_h : 0);
     float top = ui_panel(u, x, y, w, hh, strip, meta);
     ui_hit(u, x, y, w, hh, LH_LIST, 0);
@@ -2542,9 +2563,17 @@ static void draw_inspector(app *a, libscreen *s, float x, float y, float w, floa
     if (!n) {
         ui_str(u, b, cx, cy + 8, "No note selected", UK(u, K_DIM));
         s->r_text = (lib_rect){ 0, 0, 0, 0 };
+        s->insp_max = 0;
         return;
     }
     const lib_tape *tp = find_tape(s, n->tape_id);
+    /* too tall for the panel (a short window): the content scrolls under the title strip */
+    s->r_insp = (lib_rect){ x, y, w, h };
+    int first_hit = u->n_hits;
+    ui_clip(u, x + 1, top, w - 2, y + h - 1 - top);
+    if (s->insp_scroll > s->insp_max) s->insp_scroll = s->insp_max;
+    if (s->insp_scroll < 0) s->insp_scroll = 0;
+    cy -= s->insp_scroll;
 
     /* title, editable in place */
     ui_font tf = ui_f(T_SEMI, 16);
@@ -2666,11 +2695,86 @@ static void draw_inspector(app *a, libscreen *s, float x, float y, float w, floa
         cy += 16;
     }
 
-    if (s->text_centre) {
-        draw_on_tape(a, s, n, cx, draw_text_about(a, s, n, cx, cy, cw, bottom), cw, bottom);
-        return;
+    /* the text keeps a height of its own however short the panel: what does not fit scrolls */
+    int over = bottom - (cy + s->insp_scroll) < INSP_TEXT_MIN;
+    if (over) bottom = cy + INSP_TEXT_MIN;
+    s->insp_max = over ? fmaxf(0, bottom + 12 + s->insp_scroll - (y + h - 1)) : 0;
+    if (s->text_centre) draw_on_tape(a, s, n, cx, draw_text_about(a, s, n, cx, cy, cw, bottom), cw, bottom);
+    else draw_text(a, s, n, x, w, cx, cy, cw, bottom);
+    ui_unclip(u);
+    ui_hits_clip(u, first_hit, x, top, w, y + h - top);
+    if (s->insp_max > 0) {              /* a thin bar at the edge: there is more below */
+        float vh = y + h - 6 - top, th = vh * vh / (vh + s->insp_max);
+        ui_rrect_a(u, x + w - 6, top + 2 + (vh - th) * s->insp_scroll / s->insp_max, 3, th, 1.5f, UK(u, K_DIM), 0.6f);
     }
-    draw_text(a, s, n, x, w, cx, cy, cw, bottom);
+}
+
+/* The player bar in two rows, for a bar too narrow for everything in one: the note and its
+ * waveform above; the version, Play through and the volume below. */
+static void draw_player_compact(app *a, libscreen *s, float x, float y, float w, float h, int loaded,
+                                const lib_note *n, const char *tape)
+{
+    ui *u = &a->ui;
+    ui_font b = ui_body(u), bs = ui_f(T_SEMI, (float)u->t->base_px), m = ui_f(T_MONO, 12);
+    float cx = x + 14, right = x + w - 14, cy1 = y + 24, cy2 = y + h - 19;
+    char buf[300];
+
+    /* the second row, right to left: volume, then the version and Play through */
+    float ks = 30, kx = right - ks;
+    ui_knob_sized(u, kx, cy2 - ks / 2, ks, a->set.volume / 100.0f, 20, LH_VOLUME, 0);
+    ui_tip(u, "Volume \xC2\xB7 drag or turn; double click: 67 %");
+    snprintf(buf, sizeof buf, "%d %%", a->set.volume);
+    float pw = ui_str_w(u, m, "100 %");
+    ui_str_r(u, m, kx - 8, cy2, buf, UK(u, K_TEXT));
+    const char *ver[2] = { "Original", "Cleaned" };
+    float sw = ui_seg_w(u, ver, 2, 10);
+    int has_clean = n && n->cleaned_path;
+    int on_clean = loaded ? a->now_cleaned : (a->prefer_cleaned && has_clean);
+    ui_seg(u, cx, cy2 - 12, sw, 24, ver, 2, on_clean, has_clean ? 0 : 2, LH_VERSION);
+    ui_tip(u, "Original or cleaned \xC2\xB7 O");
+    float dx = cx + sw + 10, dw = kx - 8 - pw - 12 - dx;
+    char out[256];
+    output_value(a, out, sizeof out);
+    if (dw > 60) {
+        s->r_out = (lib_rect){ dx, cy2 - 13, dw, 26 };
+        ui_dd(u, dx, cy2 - 13, dw, 26, dw >= 190 ? "Play through" : "", out, LH_DD_OUT, 0);
+        ui_tip(u, "Play through: the speakers or headphones the notes play on");
+    }
+
+    /* the first row: what plays, the position, the waveform, the length */
+    double pos = loaded ? app_now_pos(a) : 0, len = loaded ? app_now_len(a) : 0;
+    if (len <= 0 && n) len = note_seconds(n);
+    float tw = fminf(190, (w - 28) * 0.34f);
+    if (n) {
+        ui_str_fit(u, bs, cx, cy1 - 8, tw, *n->title ? n->title : "Untitled note", UK(u, K_TEXT));
+        snprintf(buf, sizeof buf, "%s" DOT "side %c", tape, n->side);
+        ui_str_fit(u, b, cx, cy1 + 8, tw, buf, UK(u, K_DIM));
+    } else {
+        ui_str(u, b, cx, cy1, "Nothing picked", UK(u, K_DIM));
+    }
+    fmt_mmss(buf, sizeof buf, pos);
+    float px = cx + tw + 14;
+    float pw1 = ui_str(u, m, px, cy1, buf, UK(u, K_TEXT));
+    fmt_mmss(buf, sizeof buf, len);
+    float lw_ = ui_str_w(u, m, buf), lx = right - lw_;
+    ui_str(u, m, lx, cy1, buf, UK(u, K_DIM));
+    float wx = px + pw1 + 12, ww = lx - 12 - wx;
+    if (ww > 20) {
+        ui_box(u, wx, cy1 - 16, ww, 32, u->t->r_lane, UK(u, K_WELL), UK(u, K_EDGE));
+        s->r_scrub = (lib_rect){ wx, cy1 - 16, ww, 32 };
+        const float *pk = loaded ? player_peaks(a->pl) : NULL;
+        if (!pk && n) pk = app_peaks(a, n, 1);
+        if (pk) {
+            int played = len > 0 ? (int)lround(pos / len * PLAYER_PEAKS) : 0;
+            ui_bars(u, wx + 5, cy1 - 12, ww - 10, 24, pk, PLAYER_PEAKS, 1, played, UK(u, K_ACCENT), UK(u, K_DIM));
+        }
+        if (n) {
+            ui_hit(u, wx, cy1 - 16, ww, 32, LH_SCRUB, 0);
+            ui_tip(u, "Click or drag to move in the note");
+        }
+    } else {
+        s->r_scrub = (lib_rect){ 0, 0, 0, 0 };
+    }
 }
 
 static void draw_player(app *a, libscreen *s, float x, float y, float w, float h)
@@ -2684,6 +2788,11 @@ static void draw_player(app *a, libscreen *s, float x, float y, float w, float h
     if (!loaded && n) {
         const lib_tape *t = find_tape(s, n->tape_id);
         tape = t ? t->name : "";
+    }
+    s->r_out = s->r_scrub = (lib_rect){ 0, 0, 0, 0 };
+    if (w < PLAYER_FULL_W) {
+        draw_player_compact(a, s, x, y, w, h, loaded, n, tape);
+        return;
     }
     ui_font b = ui_body(u), bs = ui_f(T_SEMI, (float)u->t->base_px), m = ui_f(T_MONO, 12);
     float cy = y + h / 2, cx = x + 14, right = x + w - 14;
@@ -2756,12 +2865,16 @@ static void lib_draw(app *a, void *st, float x, float y, float w, float h)
         { .weight = BROWSE_W, .min = BROWSE_MIN },
         { .weight = MIDDLE_W, .min = MIDDLE_MIN },
         { .weight = INSPECT_W, .min = INSPECT_MIN },
-    } };
+    }, .tabs = 1, .tab_def = LTAB_NOTES, .label = { "Tapes", "Notes", "Details" } };
     lay_rect r[3];
+    /* what a panel that is not on screen (behind another tab) had drawn is forgotten */
+    s->r_browse = s->r_list = s->r_text = s->r_lang = s->r_quality = s->r_lanes = s->r_move = s->r_insp =
+        (lib_rect){ 0, 0, 0, 0 };
     lay_resolve(&a->lay, &a->set.layout[LAY_LIBRARY], 0, &row, x, y, w, mh, r);
-    draw_browser(a, s, r[0].x, r[0].y, r[0].w, r[0].h);
-    draw_centre(a, s, r[1].x, r[1].y, r[1].w, r[1].h);
-    draw_inspector(a, s, r[2].x, r[2].y, r[2].w, r[2].h);
+    if (r[1].w <= 0) s->text_centre = 0;          /* no Notes panel to show the text under: the Details have it */
+    if (r[0].w > 0) draw_browser(a, s, r[0].x, r[0].y, r[0].w, r[0].h);
+    if (r[1].w > 0) draw_centre(a, s, r[1].x, r[1].y, r[1].w, r[1].h);
+    if (r[2].w > 0) draw_inspector(a, s, r[2].x, r[2].y, r[2].w, r[2].h);
     draw_player(a, s, x, y + mh + 8, w, PLAYER_H);
 }
 
@@ -2840,12 +2953,14 @@ static int on_key(app *a, libscreen *s, const SDL_Event *e)
     if (s->focus == LF_SEARCH) {
         if (k == SDLK_DOWN || k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_TAB) {
             set_focus(a, s, LF_CENTRE);
+            show_focus(a, s);
             return 1;
         }
         int r = tf_event(&s->search, e);
         if (r == TF_ESCAPE) {
             search_clear(a, s);
             set_focus(a, s, LF_CENTRE);
+            show_focus(a, s);
         } else if (r == TF_CHANGED) {
             apply_search(a, s);
         }
@@ -2867,9 +2982,10 @@ static int on_key(app *a, libscreen *s, const SDL_Event *e)
     case SDLK_TAB: {
         int back = (mod & SDL_KMOD_SHIFT) != 0;
         set_focus(a, s, (s->focus + (back ? 2 : 1)) % 3);
+        show_focus(a, s);
         break;
     }
-    case SDLK_SLASH: set_focus(a, s, LF_SEARCH); break;
+    case SDLK_SLASH: set_focus(a, s, LF_SEARCH); show_focus(a, s); break;
     case SDLK_E:
         if (s->focus == LF_RIGHT && s->n_segs) line_edit_start(a, s, s->tr_cur);
         else edit_start(a, s, FD_TITLE);
@@ -2969,10 +3085,11 @@ static int on_click(app *a, libscreen *s, const SDL_MouseButtonEvent *bt)
     switch (id) {
     case LH_BROWSE: set_focus(a, s, LF_LEFT); break;
     case LH_SEARCH: set_focus(a, s, LF_SEARCH); break;
-    case LH_ALL: set_focus(a, s, LF_LEFT); set_view(a, s, LV_ALL, 0, NULL); break;
+    case LH_ALL: set_focus(a, s, LF_LEFT); set_view(a, s, LV_ALL, 0, NULL); show_tab(a, LTAB_NOTES); break;
     case LH_TAPE:
         set_focus(a, s, LF_LEFT);
         if (!item_on(s, LI_TAPE, arg)) set_view(a, s, LV_TAPE, s->tapes[arg].id, NULL);
+        show_tab(a, LTAB_NOTES);
         break;
     case LH_NEWTAPE:
         if (s->edit != LE_NEWTAPE) newtape_start(a, s);
@@ -2980,8 +3097,9 @@ static int on_click(app *a, libscreen *s, const SDL_MouseButtonEvent *bt)
     case LH_TAG:
         set_focus(a, s, LF_LEFT);
         if (!item_on(s, LI_TAG, arg)) set_view(a, s, LV_TAG, 0, s->tags[arg].name);
+        show_tab(a, LTAB_NOTES);
         break;
-    case LH_UNTAGGED: set_focus(a, s, LF_LEFT); set_view(a, s, LV_UNTAGGED, 0, NULL); break;
+    case LH_UNTAGGED: set_focus(a, s, LF_LEFT); set_view(a, s, LV_UNTAGGED, 0, NULL); show_tab(a, LTAB_NOTES); break;
     case LH_RECORD:
         if (s->view == LV_TAPE) record_select(a, s->view_tape, 0, 0);
         app_set_tab(a, TAB_RECORD);
@@ -3066,6 +3184,7 @@ static int on_click(app *a, libscreen *s, const SDL_MouseButtonEvent *bt)
                 if (!utf8_cmp_ci(s->tags[i].name, t)) {
                     set_focus(a, s, LF_LEFT);
                     set_view(a, s, LV_TAG, 0, s->tags[i].name);
+                    show_tab(a, LTAB_NOTES);
                     break;
                 }
         }
@@ -3186,6 +3305,8 @@ static int on_wheel(app *a, libscreen *s, const SDL_MouseWheelEvent *w)
     } else if (in_rect(&s->r_text, mx, my)) {
         s->tr_scroll -= (float)(steps * 3 * LINE_H);
         s->tr_follow = 0;
+    } else if (in_rect(&s->r_insp, mx, my) && s->insp_max > 0) {
+        s->insp_scroll -= (float)(steps * 3 * ROW);
     } else if (in_rect(&s->r_scrub, mx, my) && a->has_now) {
         app_seek(a, app_now_pos(a) - steps * 5);
     }

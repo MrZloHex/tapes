@@ -1379,6 +1379,7 @@ static void open_dialog(app *a, int which)
     }
     a->pref_confirm = 0;
     a->dialog_notice_gen = a->notice_gen;
+    a->dlg_scroll = 0;
     a->dialog = next;
     lay_release(&a->lay);
 }
@@ -1448,12 +1449,19 @@ static int dialog_event(app *a, SDL_Event *e)
         }
         return 1;
     }
-    case SDL_EVENT_MOUSE_BUTTON_UP: case SDL_EVENT_MOUSE_WHEEL: case SDL_EVENT_TEXT_INPUT:
+    case SDL_EVENT_MOUSE_WHEEL:
+        a->dlg_scroll -= e->wheel.y * 48;          /* a dialog taller than the window scrolls */
+        return 1;
+    case SDL_EVENT_MOUSE_BUTTON_UP: case SDL_EVENT_TEXT_INPUT:
         return 1;
     case SDL_EVENT_KEY_DOWN: {
         SDL_Keycode k = e->key.key;
         if (k == SDLK_ESCAPE && a->pref_confirm) a->pref_confirm = 0;     /* takes the question back */
         else if (k == SDLK_ESCAPE || k == SDLK_RETURN) close_dialog(a);
+        else if (k == SDLK_PAGEDOWN || (a->dialog == DLG_HELP && k == SDLK_DOWN)) a->dlg_scroll += k == SDLK_DOWN ? 48 : a->lh * 0.6f;
+        else if (k == SDLK_PAGEUP || (a->dialog == DLG_HELP && k == SDLK_UP)) a->dlg_scroll -= k == SDLK_UP ? 48 : a->lh * 0.6f;
+        else if (k == SDLK_HOME) a->dlg_scroll = 0;
+        else if (k == SDLK_END) a->dlg_scroll = 1e6f;
         else if (a->dialog == DLG_PREFS && (k == SDLK_UP || k == SDLK_LEFT))
             app_set_style(a, (a->set.style + STYLE_COUNT - 1) % STYLE_COUNT);
         else if (a->dialog == DLG_PREFS && (k == SDLK_DOWN || k == SDLK_RIGHT))
@@ -1608,6 +1616,7 @@ void app_handle_event(app *a, SDL_Event *e)
         }
     }
     if (a->n_screens) a->screens[a->cur]->event(a, a->state[a->cur], e);
+    if (!a->lay.dragging && lay_take_changed(&a->lay)) save_settings(a);     /* a key brought up another tab */
 }
 
 int app_busy(app *a)
@@ -1664,6 +1673,41 @@ static void tp_key(app *a, float x, float y, float w, int icon, uint32_t icol, i
     ui_tip(u, tip);
 }
 
+/* How much of the toolbar there is room for. Level 0 is the full one (the logo with its name, the
+ * counter with its label and the line after it, the chips as text); level 1 drops the logo's name
+ * and the counter's second line and turns the chips into dots with tooltips; level 2 also drops the
+ * counter's label and narrows the view switch, the transport and the counter's digits. */
+typedef struct {
+    int mark_text, tc_label, tc_sub, dots;
+    float tab_pad, key[5], tc_px;
+} tb_level;
+
+static const tb_level TB_LEVEL[3] = {
+    { 1, 1, 1, 0, 32, { 34, 44, 34, 34, 34 }, 20 },
+    { 0, 1, 0, 1, 32, { 34, 44, 34, 34, 34 }, 20 },
+    { 0, 0, 0, 1, 18, { 30, 38, 30, 30, 30 }, 16 },
+};
+
+/* Where the toolbar's left part (to the end of the counter) ends at a level. */
+static float toolbar_left_end(app *a, const view_info *vi, const tb_level *lv, const char *rv)
+{
+    ui *u = &a->ui;
+    const ui_theme *t = u->t;
+    float x = 12;
+    if (lv->mark_text) x += 32 + ui_str_w(u, (ui_font){ T_SEMI, 0, 12, 0.16f }, "TAPES") + 14 + 8;
+    else x += 24 + 8;
+    const char *labels[3] = { "Library", "Record", rv };
+    ui_font nf = { T_SEMI, (uint8_t)t->sg_upper, 12, t->sg_ls };
+    float total = 2 * t->sg_pad + 2;
+    for (int i = 0; i < 3; i++) total += ui_str_w(u, nf, labels[i]) + lv->tab_pad;
+    x += total + 14 + 10;
+    x += lv->key[0] + lv->key[1] + lv->key[2] + lv->key[3] + lv->key[4] + 4 * 4 + 14;
+    ui_font lf = ui_label_font(u), vf = ui_f(T_MONO, lv->tc_px), sf = ui_f(T_MONO, 11);
+    float bw_ = 12 + (lv->tc_label ? ui_str_w(u, lf, vi->tc_label) + 10 : 0) + ui_str_w(u, vf, vi->tc) +
+                (lv->tc_sub && vi->tc_sub[0] ? 10 + ui_str_w(u, sf, vi->tc_sub) : 0) + 12;
+    return x + bw_;
+}
+
 static void draw_toolbar(app *a, const view_info *vi)
 {
     ui *u = &a->ui;
@@ -1673,21 +1717,30 @@ static void draw_toolbar(app *a, const view_info *vi)
     ui_rect(u, 0, h - 1, w, 1, t->tb_edge);
     u->band = 1;
 
-    /* mark */
-    float x = 12, cy = h / 2;
-    ui_icon(u, ICON_MARK, x + 12, cy, t->tb_mark);
-    ui_font mark = { T_SEMI, 0, 12, 0.16f };
-    x += 32 + ui_str(u, mark, x + 32, cy, "TAPES", t->tb_mark) + 14 + 8;
-
-    /* view switch */
     char rv[32];
     if (a->has_pending && !app_recording(a)) snprintf(rv, sizeof rv, "Review \xC2\xB7 1");
     else snprintf(rv, sizeof rv, "Review");
+    /* the fullest level whose left part and the two buttons on the right fit */
+    int level = 0;
+    while (level < 2 && toolbar_left_end(a, vi, &TB_LEVEL[level], rv) + 18 + 82 > w) level++;
+    const tb_level *lv = &TB_LEVEL[level];
+
+    /* mark */
+    float x = 12, cy = h / 2;
+    ui_icon(u, ICON_MARK, x + 12, cy, t->tb_mark);
+    if (lv->mark_text) {
+        ui_font mark = { T_SEMI, 0, 12, 0.16f };
+        x += 32 + ui_str(u, mark, x + 32, cy, "TAPES", t->tb_mark) + 14 + 8;
+    } else {
+        x += 24 + 8;
+    }
+
+    /* view switch */
     const char *labels[3] = { "Library", "Record", rv };
     ui_font nf = { T_SEMI, (uint8_t)t->sg_upper, 12, t->sg_ls };
     float pad = t->sg_pad, ny = 9;
     float tw[3], total = 2 * pad + 2;
-    for (int i = 0; i < 3; i++) total += tw[i] = ui_str_w(u, nf, labels[i]) + 32;
+    for (int i = 0; i < 3; i++) total += tw[i] = ui_str_w(u, nf, labels[i]) + lv->tab_pad;
     ui_segbox sg;
     ui_seg_frame(u, x, ny, total, 28 + 2 * pad, &sg);
     for (int i = 0; i < 3; i++) {
@@ -1704,26 +1757,28 @@ static void draw_toolbar(app *a, const view_info *vi)
 
     /* the transport */
     uint32_t ic = UK(u, K_TEXT);
-    tp_key(a, x, 9, 34, ICON_PREV, ic, KEY_PLAIN, !vi->nav_ok, TP_PREV, "Previous note");
-    x += 38;
-    tp_key(a, x, 9, 44, vi->playing ? ICON_PAUSE : ICON_PLAY, vi->playing ? UK(u, K_ACCENT) : ic, KEY_PLAIN,
+    tp_key(a, x, 9, lv->key[0], ICON_PREV, ic, KEY_PLAIN, !vi->nav_ok, TP_PREV, "Previous note");
+    x += lv->key[0] + 4;
+    tp_key(a, x, 9, lv->key[1], vi->playing ? ICON_PAUSE : ICON_PLAY, vi->playing ? UK(u, K_ACCENT) : ic, KEY_PLAIN,
            !vi->play_ok, TP_PLAY, "Play / pause \xC2\xB7 Space");
-    x += 48;
-    tp_key(a, x, 9, 34, ICON_STOP, ic, KEY_PLAIN, 0, TP_STOP, "Stop \xC2\xB7 S");
-    x += 38;
-    tp_key(a, x, 9, 34, ICON_NEXT, ic, KEY_PLAIN, !vi->nav_ok, TP_NEXT, "Next note");
-    x += 38;
+    x += lv->key[1] + 4;
+    tp_key(a, x, 9, lv->key[2], ICON_STOP, ic, KEY_PLAIN, 0, TP_STOP, "Stop \xC2\xB7 S");
+    x += lv->key[2] + 4;
+    tp_key(a, x, 9, lv->key[3], ICON_NEXT, ic, KEY_PLAIN, !vi->nav_ok, TP_NEXT, "Next note");
+    x += lv->key[3] + 4;
     rec_status rs;
     recorder_status(a->rec, &rs);
     int recording = rs.state == REC_RECORDING || rs.state == REC_ARMED;
-    tp_key(a, x, 9, 34, ICON_RECORD, recording ? 0xFFFFFF : UK(u, K_RED),
+    tp_key(a, x, 9, lv->key[4], ICON_RECORD, recording ? 0xFFFFFF : UK(u, K_RED),
            recording ? KEY_REC : vi->rec_ready ? KEY_RECREADY : KEY_PLAIN, 0, TP_REC, "Record \xC2\xB7 R");
-    x += 34 + 14;
+    x += lv->key[4] + 14;
 
     /* time display */
-    ui_font lf = ui_label_font(u), vf = ui_f(T_MONO, 20), sf = ui_f(T_MONO, 11);
-    float lw_ = ui_str_w(u, lf, vi->tc_label), vw = ui_str_w(u, vf, vi->tc), sw = vi->tc_sub[0] ? ui_str_w(u, sf, vi->tc_sub) : 0;
-    float bw_ = 12 + lw_ + 10 + vw + (sw > 0 ? 10 + sw : 0) + 12;
+    ui_font lf = ui_label_font(u), vf = ui_f(T_MONO, lv->tc_px), sf = ui_f(T_MONO, 11);
+    float lw_ = lv->tc_label ? ui_str_w(u, lf, vi->tc_label) : 0, vw = ui_str_w(u, vf, vi->tc);
+    float sw = lv->tc_sub && vi->tc_sub[0] ? ui_str_w(u, sf, vi->tc_sub) : 0;
+    float lgap = lv->tc_label ? 10 : 0;
+    float bw_ = 12 + lw_ + lgap + vw + (sw > 0 ? 10 + sw : 0) + 12;
     float tc_end = x + bw_;
     uint32_t lcd = ui_lcd(u, x, 8, bw_, 32, UK(u, K_ACCENT));
     float a20, base;
@@ -1731,10 +1786,10 @@ static void draw_toolbar(app *a, const view_info *vi)
     base = 8 + 1 + 4 + 2 + a20 * 0.86f;
     {
         /* the three on one baseline: centre each on its own cap height */
-        float cy_v = base - a20 * 0.36f;
-        ui_str(u, lf, x + 12, cy_v + 1, vi->tc_label, t->lcd ? lcd : UK(u, K_DIM));
-        ui_str(u, vf, x + 12 + lw_ + 10, cy_v, vi->tc, lcd);
-        if (sw > 0) ui_str(u, sf, x + 12 + lw_ + 10 + vw + 10, cy_v + 2, vi->tc_sub, t->lcd ? lcd : UK(u, K_DIM));
+        float cy_v = lv->tc_px == 20 ? base - a20 * 0.36f : base - a20 * 0.36f + 1;
+        if (lv->tc_label) ui_str(u, lf, x + 12, cy_v + 1, vi->tc_label, t->lcd ? lcd : UK(u, K_DIM));
+        ui_str(u, vf, x + 12 + lw_ + lgap, cy_v, vi->tc, lcd);
+        if (sw > 0) ui_str(u, sf, x + 12 + lw_ + lgap + vw + 10, cy_v + 2, vi->tc_sub, t->lcd ? lcd : UK(u, K_DIM));
     }
 
     /* right: Help and Preferences, then the chips right to left */
@@ -1749,6 +1804,27 @@ static void draw_toolbar(app *a, const view_info *vi)
     ui_tip(u, "Preferences \xC2\xB7 " UI_CMD "+,");
     r -= 18;
     float left = tc_end + 18;
+
+    /* the chips: text where there is room, else a dot with its text as the tooltip (the tooltip
+     * outlives this function, so the texts are kept) */
+    static char chip_tip[4][96];
+    int nchip = 0;
+#define CHIP(round, led, text, tcol, id)                                                                    \
+    do {                                                                                                    \
+        const char *txt_ = (text);                                                                          \
+        float cw_ = lv->dots ? 9 : chip_w(a, txt_);                                                          \
+        if (r - cw_ >= left) {                                                                              \
+            if (lv->dots) {                                                                                 \
+                snprintf(chip_tip[nchip], sizeof chip_tip[nchip], "%.90s", txt_);                              \
+                ui_led(u, r - cw_, cy, 1, (led), (round));                                                  \
+                ui_hit(u, r - cw_ - 4, cy - 12, cw_ + 8, 24, (id), 0);                                     \
+                ui_tip(u, chip_tip[nchip++]);                                                               \
+            } else {                                                                                        \
+                led_chip(a, r - cw_, cy, (round), (led), txt_, (tcol), (id));                               \
+            }                                                                                               \
+            r -= cw_ + (lv->dots ? 14 : 18);                                                                \
+        }                                                                                                   \
+    } while (0)
 
     /* input */
     char in[300];
@@ -1769,42 +1845,26 @@ static void draw_toolbar(app *a, const view_info *vi)
         /* only the state: the device is named in the status bar (and in Record) */
         snprintf(in, sizeof in, "Input \xC2\xB7 %s", state);
     }
-    float iw = chip_w(a, in);
-    if (r - iw >= left) {
-        led_chip(a, r - iw, cy, 1, in_led, in, t->tb_dim, 0);
-        r -= iw + 18;
-    }
+    CHIP(1, in_led, in, t->tb_dim, 0);
     /* a side waiting (while recording, the pending side is the recording) */
     int busy = rs.state == REC_RECORDING || rs.state == REC_PAUSED || rs.state == REC_ARMED;
-    if (a->has_pending && !busy && a->cur != TAB_REVIEW) {
-        const char *q = "1 side waiting in review";
-        float qw = chip_w(a, q);
-        if (r - qw >= left) {
-            led_chip(a, r - qw, cy, 0, UK(u, K_ACCENT), q, t->tb_text, HIT_GO_REVIEW);
-            r -= qw + 18;
-        }
-    }
+    if (a->has_pending && !busy && a->cur != TAB_REVIEW) CHIP(0, UK(u, K_ACCENT), "1 side waiting in review", t->tb_text, HIT_GO_REVIEW);
     /* speech to text */
     int ti = 0, tn = 0, tp = 0;
     if (a->tr && tr_busy(a->tr, &ti, &tn, &tp)) {
         char j[96];
         snprintf(j, sizeof j, "speech to text \xC2\xB7 note %d of %d", ti, tn);
-        float jw = chip_w(a, j);
-        if (r - jw >= left) {
-            led_chip(a, r - jw, cy, 0, UK(u, K_ACCENT), j, t->tb_text, 0);
-            r -= jw + 18;
-        }
+        CHIP(0, UK(u, K_ACCENT), j, t->tb_text, 0);
     }
     /* recording (a way back to it from the other views) */
     if (busy) {
         char c[64], mm[16];
         fmt_mmss(mm, sizeof mm, (double)rs.frames / REC_RATE);
         snprintf(c, sizeof c, "%s %s", rs.state == REC_PAUSED ? "paused at" : "recording", mm);
-        float cw = chip_w(a, c);
-        if (r - cw >= left)
-            led_chip(a, r - cw, cy, 1, rs.state == REC_PAUSED ? UK(u, K_ORANGE) : UK(u, K_RED), c, t->tb_text,
-                     a->cur != TAB_RECORD ? HIT_GO_RECORD : 0);
+        CHIP(1, rs.state == REC_PAUSED ? UK(u, K_ORANGE) : UK(u, K_RED), c, t->tb_text,
+             a->cur != TAB_RECORD ? HIT_GO_RECORD : 0);
     }
+#undef CHIP
     u->band = 0;
 }
 
@@ -1871,12 +1931,14 @@ static void draw_status(app *a, const view_info *vi)
     float cy = y + APP_STATUS / 2 + 0.5f, x = 12;
     ui_font f = ui_f(T_SANS, 11), fs = ui_f(T_SEMI, 11), lb = ui_label_font(u);
 
-    /* right: readouts and the version */
+    /* left: the view's chip first, so the room for the rest is known */
+    float left_end = x + 15 + ui_str_w(u, fs, vi->chip) + 12;
+
+    /* right: readouts and the version; whatever does not fit is left out, the version first and then
+     * In, Out, the format and Disk (the status text has what is left, and is cut with an ellipsis) */
     float r = w - 12;
     ui_font vm = ui_f(T_MONO, 10);
-    r -= ui_str_w(u, vm, TAPES_VERSION);
-    ui_str(u, vm, r, cy, TAPES_VERSION, UK(u, K_DIM));
-    r -= 16;
+    float verw = ui_str_w(u, vm, TAPES_VERSION);
     char disk[48], dv[32];
     int64_t fb = app_disk_free(a);
     if (fb >= 0) {
@@ -1890,10 +1952,24 @@ static void draw_status(app *a, const view_info *vi)
     fmt_middle(outn, sizeof outn, a->output_sel >= 0 ? a->output_name : "none", 30);
     const char *keys[4] = { "Disk", "48 kHz", "Out", "In" };
     const char *vals[4] = { disk, a->set.rec_bits == 16 ? "16 bit \xC2\xB7 mono" : "24 bit \xC2\xB7 mono", outn, inn };
-    float min_left = x + 360;
+    /* at the full width the status text keeps 360 px, as it always had; narrower, what it needs to say something */
+    float min_left = w >= 1100 ? x + 360 : left_end + 150;
+    int shown = 0;
+    float used = w >= 1100 ? verw + 16 : 0;
     for (int i = 0; i < 4; i++) {
+        float need = ui_str_w(u, f, vals[i]) + 5 + ui_str_w(u, lb, keys[i]) + 16;
+        if (w - 12 - used - need + 16 < min_left) break;
+        used += need;
+        shown++;
+    }
+    int ver = w >= 1100 || w - 12 - used - verw - 16 >= min_left;
+    if (ver) {
+        r -= verw;
+        ui_str(u, vm, r, cy, TAPES_VERSION, UK(u, K_DIM));
+        r -= 16;
+    }
+    for (int i = 0; i < shown; i++) {
         float vw = ui_str_w(u, f, vals[i]), kw = ui_str_w(u, lb, keys[i]);
-        if (r - vw - 5 - kw < min_left) break;
         r -= vw;
         ui_str(u, f, r, cy, vals[i], UK(u, K_DIM));
         r -= 5 + kw;
@@ -1905,15 +1981,22 @@ static void draw_status(app *a, const view_info *vi)
     ui_led(u, x, cy, 1, UK(u, vi->chip_k), 1);
     x += 15;
     x += ui_str(u, fs, x, cy, vi->chip, UK(u, K_TEXT)) + 12;
-    ui_clip(u, x, y, r - x, APP_STATUS);
+    float room = r - x;
     const char *n = app_notice_text(a);
     if (n) {
-        ui_str(u, f, x, cy, n, UK(u, a->notice_k));
+        ui_str_fit(u, f, x, cy, room, n, UK(u, a->notice_k));
     } else {
-        float sw = ui_str(u, f, x, cy, vi->status, UK(u, K_TEXT));
-        if (vi->status_sub[0]) ui_str(u, f, x + sw + 8, cy, vi->status_sub, UK(u, K_DIM));
+        float sw = ui_str_w(u, f, vi->status);
+        if (sw > room) {
+            ui_str_fit(u, f, x, cy, room, vi->status, UK(u, K_TEXT));
+        } else {
+            ui_str(u, f, x, cy, vi->status, UK(u, K_TEXT));
+            if (vi->status_sub[0]) {
+                float left = room - sw - 8;
+                if (left > 40) ui_str_fit(u, f, x + sw + 8, cy, left, vi->status_sub, UK(u, K_DIM));
+            }
+        }
     }
-    ui_unclip(u);
 }
 
 static void dim_all(app *a)
@@ -1927,6 +2010,7 @@ static void dim_all(app *a)
 #define PF_RW 420           /* the right one (folders, recording, reset) */
 #define PF_GAP 28
 #define PF_BODY 458         /* the height of the right column */
+#define PF_LEFT_H 308       /* the left column's (style, size, the last message) when it is above the right one */
 
 /* A folder as a readout: shortened as the Library shows it, the whole path in
  * its tooltip. */
@@ -1948,7 +2032,22 @@ static void draw_prefs(app *a)
     if (a->pref_confirm && SDL_GetTicks() >= a->pref_confirm_until) a->pref_confirm = 0;
     int rec = app_recording(a);
     dim_all(a);
-    float w = 14 + PF_LW + PF_GAP + PF_RW + 14, h = UI_STRIP + 1 + 14 + PF_BODY + 16;
+    /* two columns where there is room; else one under the other, and the dialog scrolls where it is too tall */
+    int stacked = 14 + PF_LW + PF_GAP + PF_RW + 14 > a->lw - 24;
+    float lwid = PF_LW, rwid = PF_RW;
+    if (stacked) {
+        rwid = fminf(PF_RW, a->lw - 24 - 28);
+        lwid = rwid;
+    }
+    const char *notice = a->notice_gen != a->dialog_notice_gen ? app_notice_text(a) : NULL;
+    float left_h = PF_LEFT_H + (notice ? 42 : 0);      /* stacked: the left column ends with the last message */
+    float bodyh = stacked ? left_h + 14 + PF_BODY : PF_BODY;
+    float w = stacked ? 14 + rwid + 14 : 14 + lwid + PF_GAP + rwid + 14, h = UI_STRIP + 1 + 14 + bodyh + 16;
+    float full = h;
+    if (h > a->lh - 40) h = a->lh - 40;
+    a->dlg_max = full - h;
+    if (a->dlg_scroll > a->dlg_max) a->dlg_scroll = a->dlg_max;
+    if (a->dlg_scroll < 0) a->dlg_scroll = 0;
     float x = roundf((a->lw - w) / 2), y = roundf((a->lh - h) / 2);
     ui_shade sh = { 16, 48, 0.6f, 0x000000 };
     ui_shadow(u, x, y, w, h, u->t->r_panel, &sh);
@@ -1956,7 +2055,9 @@ static void draw_prefs(app *a)
     ui_hit(u, x, y, w, h, HIT_DIALOG, 0);
     ui_hb(u, x + w - 8, y + UI_STRIP / 2, "Close", UK(u, K_ACCENT), HIT_DIALOG_CLOSE, 0);
     ui_font b = ui_body(u);
-    float body_top = top + 14, body_bot = body_top + PF_BODY;
+    float body_top = top + 14 - a->dlg_scroll, body_bot = body_top + (stacked ? left_h : PF_BODY);
+    int first_hit = u->n_hits;
+    ui_clip(u, x, top, w, y + h - top);
 
     /* left: style and size */
     float cx = x + 14, cy = body_top;
@@ -1967,16 +2068,16 @@ static void draw_prefs(app *a)
         const ui_theme *t = theme_get(i);
         int on = i == a->set.style;
         float ry = cy + i * 44;
-        int hov = ui_hover(u, cx - 6, ry, PF_LW + 12, 40);
-        if (on || hov) ui_rrect(u, cx - 6, ry, PF_LW + 12, 40, u->t->r_field, on ? UK(u, K_KEY) : UK(u, K_WELLHOVER));
+        int hov = ui_hover(u, cx - 6, ry, lwid + 12, 40);
+        if (on || hov) ui_rrect(u, cx - 6, ry, lwid + 12, 40, u->t->r_field, on ? UK(u, K_KEY) : UK(u, K_WELLHOVER));
         /* a small picture of the style: ground, a panel, the accent */
         float sx = cx + 4, sy = ry + 6;
         ui_box(u, sx, sy, 52, 28, 3, t->swatch[0], UK(u, K_EDGE));
         ui_rrect(u, sx + 5, sy + 5, 28, 18, 2, t->swatch[1]);
         ui_rrect(u, sx + 37, sy + 8, 10, 12, 2, t->swatch[2]);
         ui_str(u, nf, sx + 66, ry + 20, t->name, on ? UK(u, K_ACCENT) : UK(u, K_TEXT));
-        ui_led(u, cx + PF_LW - 18, ry + 20, on, UK(u, K_ACCENT), 1);
-        ui_hit(u, cx - 6, ry, PF_LW + 12, 40, HIT_PREF_STYLE, i);
+        ui_led(u, cx + lwid - 18, ry + 20, on, UK(u, K_ACCENT), 1);
+        ui_hit(u, cx - 6, ry, lwid + 12, 40, HIT_PREF_STYLE, i);
     }
     cy += STYLE_COUNT * 44 + 18;
     ui_label(u, cx, cy + 7, "Size", UK(u, K_DIM));
@@ -1985,36 +2086,43 @@ static void draw_prefs(app *a)
     int nofit = 0;      /* a size too big for this screen is shown dimmed */
     for (int i = 0; i < 3; i++)
         if (!app_size_fits(a, i)) nofit |= 1 << i;
-    ui_seg(u, cx, cy, PF_LW, 30, sizes, 3, a->set.size, nofit, HIT_PREF_SIZE);
+    ui_seg(u, cx, cy, lwid, 30, sizes, 3, a->set.size, nofit, HIT_PREF_SIZE);
 
     /* under it: what the last action here did (or why it did not), two lines at most */
-    const char *n = a->notice_gen != a->dialog_notice_gen ? app_notice_text(a) : NULL;
+    const char *n = notice;
     if (n) {
         ui_span sp[2];
-        int nl = ui_wrap(u, b, n, PF_LW, sp, 2);
+        int nl = ui_wrap(u, b, n, lwid, sp, 2);
         float ly = body_bot - 8 - (nl > 1 ? 16 : 0);
         uint32_t c = UK(u, a->notice_k);
         if (nl <= 1) {
-            ui_str_fit(u, b, cx, ly, PF_LW, n, c);
+            ui_str_fit(u, b, cx, ly, lwid, n, c);
         } else {
             ui_strn(u, b, cx, ly, n + sp[0].start, sp[0].len, c);
-            ui_str_fit(u, b, cx, ly + 16, PF_LW, n + sp[1].start, c);
+            ui_str_fit(u, b, cx, ly + 16, lwid, n + sp[1].start, c);
         }
     }
-    ui_rect(u, cx + PF_LW + PF_GAP / 2, body_top, 1, PF_BODY, UK(u, K_ROWLINE));
+    float rx = cx + lwid + PF_GAP;
+    if (stacked) {
+        rx = cx;
+        cy = body_top + left_h + 7;
+        ui_rect(u, cx, cy, rwid, 1, UK(u, K_ROWLINE));
+        cy += 7;
+    } else {
+        ui_rect(u, cx + lwid + PF_GAP / 2, body_top, 1, PF_BODY, UK(u, K_ROWLINE));
+        cy = body_top;
+    }
 
     /* right: library folder */
-    float rx = cx + PF_LW + PF_GAP;
-    cy = body_top;
     ui_label(u, rx, cy + 7, "Library folder", UK(u, K_DIM));
     cy += 14 + 6;
     float kw = ui_key_w(u, "Change folder");
-    ui_key(u, rx + PF_RW - kw, cy, kw, 30, "Change folder", KEY_PLAIN, rec, HIT_PREF_LIBRARY, 0);
-    folder_readout(a, rx, cy + 15, PF_RW - kw - 12, a->root, 0);
+    ui_key(u, rx + rwid - kw, cy, kw, 30, "Change folder", KEY_PLAIN, rec, HIT_PREF_LIBRARY, 0);
+    folder_readout(a, rx, cy + 15, rwid - kw - 12, a->root, 0);
     cy += 30 + 2;
     char line[160];
     app_free_text(a, line, sizeof line);
-    ui_str_fit(u, ui_f(T_SANS, 11), rx, cy + 8, PF_RW, line, UK(u, K_DIM));
+    ui_str_fit(u, ui_f(T_SANS, 11), rx, cy + 8, rwid, line, UK(u, K_DIM));
     cy += 16 + 18;
 
     /* recording quality of new originals, with what a side takes */
@@ -2026,7 +2134,7 @@ static void draw_prefs(app *a)
     char sz[32];
     fmt_size(sz, sizeof sz, (int64_t)REC_RATE * (a->set.rec_bits == 16 ? 2 : 3) * 30 * 60);
     snprintf(line, sizeof line, "30 minutes: about %s", sz);
-    ui_str_fit(u, b, rx + sw + 12, cy + 15, PF_RW - sw - 12, line, UK(u, K_DIM));
+    ui_str_fit(u, b, rx + sw + 12, cy + 15, rwid - sw - 12, line, UK(u, K_DIM));
     cy += 30 + 18;
 
     /* where the library and Review play to (also Library's Play through) */
@@ -2034,7 +2142,7 @@ static void draw_prefs(app *a)
     cy += 14 + 6;
     char out[256];
     output_value(a, out, sizeof out);
-    ui_dd(u, rx, cy, PF_RW, 30, "Play through", out, HIT_PREF_OUTPUT, 0);
+    ui_dd(u, rx, cy, rwid, 30, "Play through", out, HIT_PREF_OUTPUT, 0);
     ui_tip(u, "The speakers or headphones the notes play on; remembered");
     cy += 30 + 18;
 
@@ -2054,20 +2162,20 @@ static void draw_prefs(app *a)
         } else {
             snprintf(line, sizeof line, "not installed");
         }
-        ui_str_r(u, b, rx + PF_RW, ly, line, UK(u, K_DIM));
+        ui_str_r(u, b, rx + rwid, ly, line, UK(u, K_DIM));
         cy += 26;
     }
     cy += 4;
     float ow = ui_key_w(u, "Open folder");
-    ui_key(u, rx + PF_RW - ow, cy, ow, 30, "Open folder", KEY_PLAIN, 0, HIT_PREF_MODELS, 0);
-    folder_readout(a, rx, cy + 15, PF_RW - ow - 12, a->model_dirs[0], 1);
+    ui_key(u, rx + rwid - ow, cy, ow, 30, "Open folder", KEY_PLAIN, 0, HIT_PREF_MODELS, 0);
+    folder_readout(a, rx, cy + 15, rwid - ow - 12, a->model_dirs[0], 1);
     cy += 30 + 18;
 
     /* reset: each key asks once */
     ui_label(u, rx, cy + 7, "Reset", UK(u, K_DIM));
     cy += 14 + 6;
     const char *rl[2] = { "Reset split and clean", "Reset all settings" };
-    float bw_ = (PF_RW - 12) / 2;
+    float bw_ = (rwid - 12) / 2;
     for (int i = 0; i < 2; i++) {
         int asking = a->pref_confirm == i + 1;
         ui_key(u, rx + (float)i * (bw_ + 12), cy, bw_, 30, asking ? "Reset? Click again" : rl[i],
@@ -2078,6 +2186,12 @@ static void draw_prefs(app *a)
         int asking = a->pref_confirm == 3;
         ui_key(u, rx, cy, bw_, 30, asking ? "Reset? Click again" : "Reset layout", asking ? KEY_REC : KEY_PLAIN, 0,
                HIT_PREF_RESET, 2);
+    }
+    ui_unclip(u);
+    ui_hits_clip(u, first_hit, x, top, w, y + h - top);
+    if (a->dlg_max > 0) {
+        float vh = y + h - 4 - top, th = vh * vh / (vh + a->dlg_max);
+        ui_rrect_a(u, x + w - 6, top + (vh - th) * a->dlg_scroll / a->dlg_max, 3, th, 1.5f, UK(u, K_DIM), 0.6f);
     }
 }
 
@@ -2109,7 +2223,7 @@ void app_draw(app *a)
         if (a->screens[a->cur]->info) a->screens[a->cur]->info(a, a->state[a->cur], &vi);
         /* Record has its own input meter, so it gets the strip's width; so does an
          * Review with no side yet (or one still loading): nothing plays there */
-        int strip = a->cur != TAB_RECORD && !(a->cur == TAB_REVIEW && !review_ready(a));
+        int strip = a->cur != TAB_RECORD && !(a->cur == TAB_REVIEW && !review_ready(a)) && a->lw >= APP_METER_MIN_W;
         float bx = 8, by = APP_TOOLBAR + 8, bw_ = a->lw - 16 - (strip ? APP_METER + 8 : 0),
               bh = a->lh - APP_TOOLBAR - APP_STATUS - 16;
         a->screens[a->cur]->draw(a, a->state[a->cur], bx, by, bw_, bh);

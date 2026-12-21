@@ -60,6 +60,8 @@ typedef struct libscreen {
     size_t n_tags;
     int64_t n_untagged;
     float browse_scroll, browse_h;
+    float insp_scroll, insp_max;    /* the inspector, when its content is taller than the panel (short windows) */
+    lib_rect r_insp;
 
     /* the listed notes */
     int view;

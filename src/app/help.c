@@ -36,10 +36,18 @@ static float rows(ui *u, const help_row *r, int n, float x, float y, float w, in
     return cy - y;
 }
 
+/* A thin bar at the right edge when the dialog is scrolled. */
+static void scroll_bar(ui *u, float x, float y, float h, const app *a)
+{
+    if (a->dlg_max <= 0) return;
+    float total = h + a->dlg_max, th = h * h / total, ty = y + (h - th) * a->dlg_scroll / a->dlg_max;
+    ui_rrect_a(u, x, ty, 3, th, 1.5f, UK(u, K_DIM), 0.6f);
+}
+
 void help_draw(app *a, const screen *sc)
 {
     ui *u = &a->ui;
-    float w = 560, inner = w - 28;
+    float w = a->lw - 24 < 560 ? a->lw - 24 : 560, inner = w - 28;
     float h1 = rows(u, sc->help, sc->n_help, 0, 0, inner, 0);
     float h2 = rows(u, help_common, help_common_n, 0, 0, inner, 0);
     float h = UI_STRIP + 1 + 14 + h1 + 8 + 1 + 12 + h2 + 14 - GAP;
@@ -58,7 +66,12 @@ void help_draw(app *a, const screen *sc)
             if (m < best) { best = m; split = k; h = UI_STRIP + 1 + 14 + m + 14; }
         }
     }
+    /* still too tall: it scrolls (wheel, Page Up and Down, Home, End) */
+    float full = h;
     if (h > a->lh - 40) h = a->lh - 40;
+    a->dlg_max = full - h;
+    if (a->dlg_scroll > a->dlg_max) a->dlg_scroll = a->dlg_max;
+    if (a->dlg_scroll < 0) a->dlg_scroll = 0;
     float x = (float)(int)((a->lw - w) / 2), y = (float)(int)((a->lh - h) / 2);
     ui_shade sh = { 16, 48, 0.6f, 0x000000 };
     ui_shadow(u, x, y, w, h, u->t->r_panel, &sh);
@@ -68,7 +81,7 @@ void help_draw(app *a, const screen *sc)
     ui_hit(u, x, y, w, h, HIT_DIALOG, 0);
     ui_hb(u, x + w - 8, y + UI_STRIP / 2, "Close", UK(u, K_ACCENT), HIT_DIALOG_CLOSE, 0);
     ui_clip(u, x, top, w, h - (top - y));
-    float cy = top + 14;
+    float cy = top + 14 - a->dlg_scroll;
     if (split > 0) {
         float x2 = x + 14 + cw + 24;
         rows(u, sc->help, split, x + 14, cy, cw, 1);
@@ -78,6 +91,7 @@ void help_draw(app *a, const screen *sc)
         ui_rect(u, x2, c2, cw, 1, UK(u, K_ROWLINE));
         rows(u, help_common, help_common_n, x2, c2 + 13, cw, 1);
         ui_unclip(u);
+        scroll_bar(u, x + w - 6, top, y + h - 4 - top, a);
         return;
     }
     cy += rows(u, sc->help, sc->n_help, x + 14, cy, inner, 1);
@@ -86,4 +100,5 @@ void help_draw(app *a, const screen *sc)
     cy += 12;
     rows(u, help_common, help_common_n, x + 14, cy, inner, 1);
     ui_unclip(u);
+    scroll_bar(u, x + w - 6, top, y + h - 4 - top, a);
 }

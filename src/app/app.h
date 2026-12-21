@@ -87,8 +87,9 @@ enum {
 #define APP_TOOLBAR 48
 #define APP_STATUS 24
 #define APP_METER 54
-#define APP_MIN_W 1100
-#define APP_MIN_H 700
+#define APP_MIN_W 640           /* the smallest window everything is laid out for */
+#define APP_MIN_H 480
+#define APP_METER_MIN_W 1100    /* narrower than this the level meter on the right is left out */
 
 typedef struct {
     const char *library;        /* --library, NULL = settings or <Documents>/Tapes */
@@ -139,6 +140,7 @@ struct app {
     int pref_confirm;           /* Preferences: a Reset key clicked once (1 + its arg), 0 none */
     Uint64 pref_confirm_until;
     unsigned notice_gen, dialog_notice_gen;   /* notices so far; at the dialog's opening */
+    float dlg_scroll, dlg_max;  /* a dialog taller than the window: how far it is scrolled, and the most it can be */
 
     /* data */
     lib *lib;

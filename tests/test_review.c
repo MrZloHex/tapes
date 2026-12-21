@@ -326,7 +326,7 @@ static void check_bar(const char *where)
     static const int ids[] = { VH_DD_SAVE, VH_DISCARD, VH_SAVE };
     enum { N = (int)(sizeof ids / sizeof *ids) };
     const ui_hitbox *hb[N];
-    float right = A.lw - APP_METER - 16;              /* the view's right edge */
+    float right = A.lw - (A.lw >= APP_METER_MIN_W ? APP_METER + 16 : 8);   /* the view's right edge */
     for (int i = 0; i < N; i++) {
         hb[i] = NULL;
         for (int k = 0; k < A.ui.n_hits; k++)
@@ -412,7 +412,7 @@ static void check_controls(const char *where)
     for (size_t i = 0; i < sizeof knobs / sizeof *knobs; i++) need[nn++] = knobs[i];
     const int N = nn;
     const ui_hitbox *hb[sizeof always / sizeof *always + sizeof knobs / sizeof *knobs];
-    float right = A.lw - APP_METER - 16;
+    float right = A.lw - (A.lw >= APP_METER_MIN_W ? APP_METER + 16 : 8);
     for (int i = 0; i < N; i++) {
         hb[i] = NULL;
         for (int k = 0; k < A.ui.n_hits; k++)
@@ -1185,7 +1185,7 @@ int main(void)
                 check_bar(where);
                 key(SDLK_PERIOD, 0);                    /* a line, for Start here and End here */
                 step();
-                if (A.lw >= APP_MIN_W && A.lh >= APP_MIN_H) check_deck(where);   /* the real windows; Biggest in a 1100 px one is smaller than the app allows */
+                if (A.lw >= 1100 && A.lh >= 700) check_deck(where);   /* every panel side by side: windows of 1100 x 700 and more (Biggest in a 1100 px one is narrower: tabs, test_layout_ui) */
             }
             key(SDLK_ESCAPE, 0);
             CHECK(review_confirm(&A) == 0 && A.has_pending);

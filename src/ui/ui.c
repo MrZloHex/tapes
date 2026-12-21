@@ -415,6 +415,20 @@ void ui_tip(ui *u, const char *tip)
     if (u->n_hits && !u->tip_off) u->hits[u->n_hits - 1].tip = tip;
 }
 
+void ui_hits_clip(ui *u, int first, float x, float y, float w, float h)
+{
+    int to = first < 0 ? 0 : first > u->n_hits ? u->n_hits : first;
+    for (int i = to; i < u->n_hits; i++) {
+        ui_hitbox b = u->hits[i];
+        float x0 = b.x > x ? b.x : x, y0 = b.y > y ? b.y : y;
+        float x1 = b.x + b.w < x + w ? b.x + b.w : x + w, y1 = b.y + b.h < y + h ? b.y + b.h : y + h;
+        if (x1 <= x0 || y1 <= y0) continue;
+        b.x = x0; b.y = y0; b.w = x1 - x0; b.h = y1 - y0;
+        u->hits[to++] = b;
+    }
+    u->n_hits = to;
+}
+
 const ui_hitbox *ui_hit_at(const ui *u, float x, float y)
 {
     for (int i = u->n_hits - 1; i >= 0; i--) {

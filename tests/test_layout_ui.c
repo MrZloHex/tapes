@@ -258,6 +258,15 @@ static void test_files(void)
     start_app(1440, 900);
     CHECK_NEAR(panel_w(LAY_LIBRARY, 0, 0) / panel_w(LAY_LIBRARY, 0, 1), 1.0 / 3.0, 0.01);
     app_shutdown(&A);
+    /* garbage in the tabs: none chosen; good tabs are taken */
+    write_settings("tabs_library=9,9\ntabs_review=abc\nvolume=34\n");
+    start_app(1440, 900);
+    CHECK(A.set.volume == 34 && A.set.layout[LAY_LIBRARY].tab[0] == 0 && A.set.layout[LAY_REVIEW].tab[1] == 0);
+    app_shutdown(&A);
+    write_settings("tabs_library=2,-1\ntabs_review=-1,1\n");
+    start_app(1440, 900);
+    CHECK(A.set.layout[LAY_LIBRARY].tab[0] == 3 && A.set.layout[LAY_LIBRARY].tab[1] == 0 && A.set.layout[LAY_REVIEW].tab[1] == 2);
+    app_shutdown(&A);
     /* a file written before layouts existed */
     write_settings("# tapes settings\nstyle=studio\nsize=0\nwindow=1440x900\nvolume=67\n");
     start_app(1440, 900);
@@ -311,6 +320,234 @@ static void test_review(void)
     app_shutdown(&A);
 }
 
+/* ---- narrow windows: panels that do not fit become tabs; nothing is outside the window ---- */
+
+/* Every hit box of the last frame lies inside the window. */
+static void check_hits_inside(float w, float h, const char *what)
+{
+    int bad = 0;
+    for (int i = 0; i < A.ui.n_hits; i++) {
+        const ui_hitbox *b = &A.ui.hits[i];
+        if (b->x < -0.5f || b->y < -0.5f || b->x + b->w > w + 0.5f || b->y + b->h > h + 0.5f) {
+            printf("outside: %s hit %d (%g,%g %gx%g) id %d\n", what, i, b->x, b->y, b->w, b->h, b->id);
+            bad++;
+        }
+    }
+    CHECK(bad == 0);
+}
+
+/* 1 if hit (id, arg) is on the last frame and inside the window. */
+static const ui_hitbox *find_hit(int id, int arg)
+{
+    for (int i = A.ui.n_hits - 1; i >= 0; i--)
+        if (A.ui.hits[i].id == id && A.ui.hits[i].arg == arg) return &A.ui.hits[i];
+    return NULL;
+}
+
+static int has_id(int id)
+{
+    for (int i = 0; i < A.ui.n_hits; i++)
+        if (A.ui.hits[i].id == id) return 1;
+    return 0;
+}
+
+/* The tab that shows in a split's tab group in the last frame; -1 if it is not one. */
+static int tab_sel(int view, int id)
+{
+    const lay_split *s = split_of(view, id);
+    return s && s->tabbed ? s->sel : -1;
+}
+
+static void click_tab(int view, int id, int item)
+{
+    const lay_split *s = split_of(view, id);
+    lay_rect r;
+    if (!s || !lay_tab_rect(s, item, &r)) {
+        g_failures++;
+        puts("no such tab");
+        return;
+    }
+    mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, r.x + r.w / 2, r.y + r.h / 2, 1);
+    mouse(SDL_EVENT_MOUSE_BUTTON_UP, r.x + r.w / 2, r.y + r.h / 2, 1);
+    step();
+}
+
+/* A demo library: two tapes, notes on the first. */
+static void seed_library(void)
+{
+    int64_t t1 = 0, t2 = 0;
+    CHECK(lib_tape_create(A.lib, "Tape 01", "MC-60", &t1) == TC_OK);
+    CHECK(lib_tape_create(A.lib, "Tape 02", "MC-60", &t2) == TC_OK);
+    lib_side_new side = { .tape_id = t1, .side = 'A', .speed_cms = 2.4, .sample_rate = 16000, .frames = 16000 * 60,
+                          .original_path = "audio/none.wav" };
+    lib_note_new notes[3] = { { .title = "Shopping", .start_frame = 0, .end_frame = 16000 * 20 },
+                              { .title = "Phone numbers", .start_frame = 16000 * 20, .end_frame = 16000 * 40 },
+                              { .title = "Recipe", .start_frame = 16000 * 40, .end_frame = 16000 * 60 } };
+    CHECK(lib_side_add(A.lib, &side, notes, 3, NULL, NULL) == TC_OK);
+    app_library_changed(&A);
+    step();
+}
+
+static void test_narrow_library(int w, int h)
+{
+    cleanup();
+    SDL_CreateDirectory(ROOT);
+    start_app(w, h);
+    seed_library();
+    step();
+    char what[32];
+    snprintf(what, sizeof what, "library %dx%d", w, h);
+    /* three columns that do not fit side by side: tabs, Notes first; one panel has the whole width */
+    CHECK(tab_sel(LAY_LIBRARY, 0) == 1);
+    const lay_split *s = split_of(LAY_LIBRARY, 0);
+    CHECK(s && s->rect[0].w == 0 && s->rect[2].w == 0 && s->rect[1].w > (float)w - 20);
+    CHECK(find_hit(LH_ROW, 0) != NULL && find_hit(LH_SEARCH, 0) == NULL);        /* the notes are there, the search is not */
+    CHECK(find_hit(LH_VERSION, 0) && find_hit(LH_VOLUME, 0) && find_hit(LH_DD_OUT, 0) && find_hit(LH_SCRUB, 0));
+    check_hits_inside((float)w, (float)h, what);
+    /* the level meter on the right is left out below its width */
+    CHECK(w < APP_METER_MIN_W);
+
+    /* the tabs: Tapes has the browser (and nothing of the notes), Details the inspector */
+    click_tab(LAY_LIBRARY, 0, 0);
+    CHECK(tab_sel(LAY_LIBRARY, 0) == 0 && find_hit(LH_SEARCH, 0) && find_hit(LH_TAPE, 0) && !find_hit(LH_ROW, 0));
+    CHECK(file_has("tabs_library=0,-1"));
+    check_hits_inside((float)w, (float)h, what);
+    /* a click on a tape: its notes, on the Notes tab */
+    const ui_hitbox *tp = find_hit(LH_TAPE, 0);
+    if (tp) {
+        mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, tp->x + 20, tp->y + tp->h / 2, 1);
+        mouse(SDL_EVENT_MOUSE_BUTTON_UP, tp->x + 20, tp->y + tp->h / 2, 1);
+        step();
+    }
+    CHECK(tab_sel(LAY_LIBRARY, 0) == 1 && find_hit(LH_ROW, 0));
+    click_tab(LAY_LIBRARY, 0, 2);
+    CHECK(tab_sel(LAY_LIBRARY, 0) == 2 && find_hit(LH_FIELD, FD_TITLE) && !find_hit(LH_ROW, 0));
+    check_hits_inside((float)w, (float)h, what);
+    CHECK(file_has("tabs_library=2,-1"));
+
+    /* the keys keep working, and bring up the panel they act on */
+    click_tab(LAY_LIBRARY, 0, 1);
+    key(SDLK_SLASH, 0);                                  /* search: in the browser */
+    CHECK(tab_sel(LAY_LIBRARY, 0) == 0 && A.cur == TAB_LIBRARY);
+    key(SDLK_DOWN, 0);                                   /* out of the search, to the list */
+    CHECK(tab_sel(LAY_LIBRARY, 0) == 1);
+    key(SDLK_E, 0);                                      /* edit the title: in the details */
+    CHECK(tab_sel(LAY_LIBRARY, 0) == 2);
+    key(SDLK_ESCAPE, 0);
+    click_tab(LAY_LIBRARY, 0, 1);
+    key(SDLK_TAB, 0);                                    /* the focus was at the details: next is the browser's */
+    CHECK(tab_sel(LAY_LIBRARY, 0) == 0);
+    check_hits_inside((float)w, (float)h, what);
+    /* the choice is remembered over a restart */
+    click_tab(LAY_LIBRARY, 0, 2);
+    app_shutdown(&A);
+    start_app(w, h);
+    CHECK(tab_sel(LAY_LIBRARY, 0) == 2);
+    /* and in a window wide enough, the same file gives the three columns again */
+    app_shutdown(&A);
+    start_app(1440, 900);
+    CHECK(tab_sel(LAY_LIBRARY, 0) == -1);
+    CHECK_NEAR(panel_w(LAY_LIBRARY, 0, 0), 240, 1);
+    app_shutdown(&A);
+}
+
+static void test_narrow_chrome(void)
+{
+    /* Help and Preferences fit the smallest window: scrolled, with nothing outside it */
+    cleanup();
+    SDL_CreateDirectory(ROOT);
+    start_app(APP_MIN_W, APP_MIN_H);
+    CHECK(A.lw == APP_MIN_W && A.lh == APP_MIN_H);
+    check_hits_inside(APP_MIN_W, APP_MIN_H, "chrome");
+    CHECK(find_hit(HIT_TAB, 0) && find_hit(HIT_TAB, 2) && find_hit(HIT_TP, TP_PLAY) && find_hit(HIT_GEAR, 0) &&
+          find_hit(HIT_HELP, 0));
+    key(SDLK_COMMA, SDL_KMOD_LCTRL);
+    CHECK(A.dialog == DLG_PREFS);
+    step();
+    check_hits_inside(APP_MIN_W, APP_MIN_H, "preferences");
+    CHECK(A.dlg_max > 0);
+    const ui_hitbox *last = find_hit(HIT_PREF_RESET, 2);
+    CHECK(last == NULL);                                  /* the Reset layout key is below the fold */
+    SDL_Event e;
+    SDL_zero(e);
+    e.type = SDL_EVENT_MOUSE_WHEEL;
+    e.wheel.y = -50;
+    e.wheel.mouse_x = 300 * A.scale;
+    e.wheel.mouse_y = 200 * A.scale;
+    SDL_PushEvent(&e);
+    step();
+    CHECK(A.dlg_scroll > 0);
+    key(SDLK_END, 0);
+    step();
+    CHECK(A.dlg_scroll >= A.dlg_max - 0.5f && find_hit(HIT_PREF_RESET, 2) != NULL);
+    check_hits_inside(APP_MIN_W, APP_MIN_H, "preferences scrolled");
+    key(SDLK_ESCAPE, 0);
+    key(SDLK_QUESTION, SDL_KMOD_LSHIFT);
+    CHECK(A.dialog == DLG_HELP);
+    step();
+    CHECK(A.dlg_max > 0);
+    check_hits_inside(APP_MIN_W, APP_MIN_H, "help");
+    key(SDLK_ESCAPE, 0);
+    CHECK(A.dialog == DLG_NONE);
+    app_shutdown(&A);
+}
+
+static void test_narrow_review(int w, int h)
+{
+    cleanup();
+    SDL_CreateDirectory(ROOT);
+    start_app(w, h);
+    int64_t tape = 0;
+    CHECK(lib_tape_create(A.lib, "Tape 01", "MC-60", &tape) == TC_OK);
+    record_select(&A, tape, 'A', 2.4);
+    float *x = calloc(16000, sizeof *x);
+    for (int i = 0; x && i < 16000; i++) x[i] = 0.3f * (float)((i / 40) % 2 ? 1 : -1) * (i > 4000 && i < 12000);
+    CHECK(x && wav_write(SIDE_WAV, x, 16000, 16000) == TC_OK);
+    free(x);
+    record_import(&A, SIDE_WAV);
+    CHECK(wait_for(review_idle, 20000) && A.cur == TAB_REVIEW);
+    step();
+    step();
+    char what[32];
+    snprintf(what, sizeof what, "review %dx%d", w, h);
+    /* the lower row: Notes | Split | Clean as tabs; the waveform stays on top */
+    CHECK(tab_sel(LAY_REVIEW, 1) == 0);
+    const lay_split *s = split_of(LAY_REVIEW, 1);
+    CHECK(s && s->rect[0].w > (float)w - 20 && s->rect[1].w == 0 && s->rect[2].w == 0);
+    CHECK(find_hit(VH_ROW, 0) != NULL && find_hit(VH_WAVE, 0) != NULL);
+    CHECK(find_hit(VH_SAVE, 0) && find_hit(VH_DISCARD, 0) && find_hit(VH_VERSION, 0) && find_hit(VH_VERSION, 1) &&
+          find_hit(VH_VOLUME, 0) && find_hit(VH_CUT, 0) && find_hit(VH_ZOOM, 1));       /* the deck is all there */
+    check_hits_inside((float)w, (float)h, what);
+
+    click_tab(LAY_REVIEW, 1, 2);
+    CHECK(tab_sel(LAY_REVIEW, 1) == 2 && find_hit(VH_PRESET, 0) && !find_hit(VH_ROW, 0));
+    check_hits_inside((float)w, (float)h, what);
+    CHECK(file_has("tabs_review=-1,2"));
+    click_tab(LAY_REVIEW, 1, 1);
+    CHECK(tab_sel(LAY_REVIEW, 1) == 1 && has_id(VH_SCALE) && !find_hit(VH_ROW, 0));
+    check_hits_inside((float)w, (float)h, what);
+    /* the keys that act on the notes bring the list up */
+    key(SDLK_E, 0);
+    CHECK(tab_sel(LAY_REVIEW, 1) == 0 && A.ui.n_hits > 0);
+    key(SDLK_ESCAPE, 0);
+    click_tab(LAY_REVIEW, 1, 2);
+    key(SDLK_X, 0);
+    CHECK(tab_sel(LAY_REVIEW, 1) == 0);
+    click_tab(LAY_REVIEW, 1, 1);
+    key(SDLK_DOWN, 0);
+    CHECK(tab_sel(LAY_REVIEW, 1) == 0);
+    check_hits_inside((float)w, (float)h, what);
+    /* a wide window has no tabs and the same file */
+    app_shutdown(&A);
+    start_app(1440, 900);
+    CHECK(wait_for(review_idle, 20000) || app_set_tab(&A, TAB_REVIEW) == 0);
+    CHECK(wait_for(review_idle, 20000) && A.cur == TAB_REVIEW);
+    step();
+    step();
+    CHECK(tab_sel(LAY_REVIEW, 1) == -1);
+    app_shutdown(&A);
+}
+
 int main(void)
 {
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
@@ -320,6 +557,11 @@ int main(void)
     test_library();
     test_files();
     test_review();
+    test_narrow_library(800, 940);
+    test_narrow_library(640, 480);
+    test_narrow_chrome();
+    test_narrow_review(800, 940);
+    test_narrow_review(640, 480);
     cleanup();
     TEST_DONE();
 }

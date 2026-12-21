@@ -112,9 +112,14 @@ struct review {
     float bar_x, bar_w;                 /* zoomed: the scroll bar under the waveform */
     int bar_drag;
     float bar_grab;                     /* where in the thumb it was taken, px */
+    float low_scroll;                   /* Split and Clean, when the panel is shorter than they are: how far scrolled */
+    float low_r[2][4];                  /* the panels' rectangles in the last frame (Split, Clean), for the wheel */
 };
 
 static review *self(app *a) { return a->n_screens > TAB_REVIEW ? a->state[TAB_REVIEW] : NULL; }
+
+/* the tabs of the lower row (layout.h), when the window is narrow */
+enum { RTAB_NOTES, RTAB_SPLIT, RTAB_CLEAN };
 
 #define TITLE_MAX 400                   /* bytes of a note's title */
 
@@ -954,9 +959,17 @@ static void toggle_keep(review *s, int i)
     s->notes[i].keep = !s->notes[i].keep;
 }
 
+/* Brings a panel of the lower row up when it is tabs (RTAB_*): the keys that act on the notes list
+ * must show it. */
+static void show_low(app *a, int item)
+{
+    lay_show(&a->lay, &a->set.layout[LAY_REVIEW], 1, item);
+}
+
 static void rename_start(app *a, review *s)
 {
     if (s->state != RV_READY || !s->n_notes) return;
+    show_low(a, RTAB_NOTES);
     char t[512];
     note_title(s, s->sel, t, sizeof t);
     tf_set(&s->title, s->notes[s->sel].title ? t : "");
@@ -1435,10 +1448,13 @@ static void side_peaks(const review *s, int64_t a, int64_t b, float *out, int m)
 /* From the strip of the side panel down to the waveform: one row of icon keys
  * in groups (editing, then the deck) and the deck's wheel and knobs at the right. */
 #define DECK_H 60
+#define DECK2_H 82                      /* the deck in two rows: the keys, then the speed, the volume and the version */
+#define DECK_WIDE 880                   /* a side panel narrower than this has the two rows */
 #define LOW_H 340                       /* Notes, Split, Clean: what their contents need (Clean with its knobs) */
 /* The panels' default shares (their sizes at 1440 x 900) and the least each needs. */
 #define SIDE_MIN (UI_STRIP + 1 + DECK_H + 100 + 21)     /* the waveform keeps at least 100 */
 #define LOW_MIN LOW_H                   /* below this Clean's rows run into each other */
+#define LOW_TAB_MIN 130                 /* a tab of the lower row, under its strip: what is taller scrolls */
 #define NOTES_MIN 320
 #define SPLIT_MIN 250
 #define CLEAN_MIN 380
@@ -1471,6 +1487,15 @@ static void key_gap(ui *u, float *bx, float by)
 
 /* A knob with its name and value to the right of it (the volume's look): 44 high
  * at x, centred on cy. */
+static void side_knob_sized(ui *u, float x, float cy, float size, float v, int steps, int id, int arg,
+                            const char *name, const char *value, const char *tip)
+{
+    ui_knob_sized(u, x, cy - size / 2, size, v, steps, id, arg);
+    ui_tip(u, tip);
+    ui_label(u, x + size + 8, cy - 8, name, UK(u, K_DIM));
+    ui_str(u, ui_f(T_MONO, 12), x + size + 8, cy + 8, value, UK(u, K_TEXT));
+}
+
 static void side_knob(ui *u, float x, float cy, float v, int steps, int id, int arg, const char *name,
                       const char *value, const char *tip)
 {
@@ -1479,6 +1504,9 @@ static void side_knob(ui *u, float x, float cy, float v, int steps, int id, int 
     ui_label(u, x + 52, cy - 8, name, UK(u, K_DIM));
     ui_str(u, ui_f(T_MONO, 12), x + 52, cy + 8, value, UK(u, K_TEXT));
 }
+
+/* The deck's height: one row, or in a narrower side panel two. */
+static float deck_h(float w) { return w < DECK_WIDE ? DECK2_H : DECK_H; }
 
 static void draw_side(app *a, review *s, float x, float y, float w, float h, float wh)
 {
@@ -1493,26 +1521,29 @@ static void draw_side(app *a, review *s, float x, float y, float w, float h, flo
     float top = ui_panel(u, x, y, w, h, title, meta);
     ui_hit(u, x, y, w, h, VH_PANEL, 0);
 
-    /* right to left: Original | Cleaned, the volume, the speed, the jog wheel */
-    float kc = top + 8 + 22, right = x + w - 10, ky = kc - IKEY / 2;
+    /* right to left: Original | Cleaned, the volume, the speed, the jog wheel; in a narrow panel the keys
+     * have a row to themselves and these are under them (smaller knobs, no wheel unless it fits) */
+    int two = w < DECK_WIDE;
+    float kc = two ? top + 10 + IKEY / 2.0f : top + 8 + 22, right = x + w - 10, ky = kc - IKEY / 2;
+    float kc2 = two ? top + 10 + IKEY + 8 + 16 : kc, ksz = two ? 32 : 44;
     const char *ver[2] = { "Original", "Cleaned" };
     float sw = ui_seg_w(u, ver, 2, 10);
     int can_clean = clean_enabled(&s->cs);
-    ui_seg(u, right - sw, kc - 11, sw, 22, ver, 2, s->cleaned && can_clean, can_clean ? 0 : 2, VH_VERSION);
+    ui_seg(u, right - sw, kc2 - 11, sw, 22, ver, 2, s->cleaned && can_clean, can_clean ? 0 : 2, VH_VERSION);
     ui_tip(u, can_clean ? "Hear the note as recorded or cleaned \xC2\xB7 O"
                         : "Every cleaning tool is off, so there is nothing cleaned to hear: switch one on with the light at its knob");
     ui_font lb = ui_label_font(u), mf = ui_f(T_MONO, 12);
     float vw = fmaxf(ui_str_w(u, lb, "Volume"), ui_str_w(u, mf, "100 %"));
-    float kx = right - sw - 16 - vw - 8 - 44;
+    float kx = right - sw - 16 - vw - 8 - ksz;
     snprintf(meta, sizeof meta, "%d %%", a->set.volume);
-    side_knob(u, kx, kc, a->set.volume / 100.0f, 20, VH_VOLUME, 0, "Volume", meta,
-              "Volume of what you hear here and in the library \xC2\xB7 drag or turn; double-click: 67 %");
+    side_knob_sized(u, kx, kc2, ksz, a->set.volume / 100.0f, 20, VH_VOLUME, 0, "Volume", meta,
+                    "Volume of what you hear here and in the library \xC2\xB7 drag or turn; double-click: 67 %");
     char sv[16];
     snprintf(sv, sizeof sv, s->speed < 0.995 ? "%.2f" TIMES : "%.1f" TIMES, s->speed);
-    float sx = kx - 16 - fmaxf(ui_str_w(u, lb, "Speed"), ui_str_w(u, mf, "0.50" TIMES)) - 8 - 44;
-    side_knob(u, sx, kc, speed_knob(s->speed), 20, VH_KNOB, VK_SPEED, "Speed", sv,
-              "Listen faster or slower; nothing saved changes \xC2\xB7 drag or turn; double-click: 1" TIMES);
-    float jd = 44, jx = sx - 30 - jd;
+    float sx = kx - 16 - fmaxf(ui_str_w(u, lb, "Speed"), ui_str_w(u, mf, "0.50" TIMES)) - 8 - ksz;
+    side_knob_sized(u, sx, kc2, ksz, speed_knob(s->speed), 20, VH_KNOB, VK_SPEED, "Speed", sv,
+                    "Listen faster or slower; nothing saved changes \xC2\xB7 drag or turn; double-click: 1" TIMES);
+    float jd = two ? 36 : 44, jx = two ? right - jd : sx - 30 - jd;
 
     /* left to right: cut, join, undo, split again | start, end, the cut earlier,
      * later | 5 s back, on | loop | zoom out, how far, zoom in */
@@ -1561,7 +1592,7 @@ static void draw_side(app *a, review *s, float x, float y, float w, float h, flo
     }
 
     /* the waveform with the notes over it (zoomed: part of the side) */
-    float wx = x + 10, wy = top + DECK_H, ww = w - 20;
+    float wx = x + 10, wy = top + deck_h(w), ww = w - 20;
     s->wave_x = wx;
     s->wave_w = ww;
     int64_t va = s->view_a, vl = view_len(s), vb = va + vl;
@@ -1812,6 +1843,24 @@ static void draw_scale(ui *u, review *s, const split_params *p, float x, float y
     ui_tip(u, "More notes cuts at shorter pauses; fewer only at long ones \xC2\xB7 click or drag; double-click: the usual setting");
 }
 
+/* Split and Clean keep their contents LOW_H tall; in a shorter panel they scroll (the wheel), and
+ * the bar shows it. Returns the offset to draw at (<= 0). */
+static float low_offset(review *s, float h)
+{
+    float most = LOW_H > h ? LOW_H - h : 0;
+    if (s->low_scroll > most) s->low_scroll = most;
+    if (s->low_scroll < 0) s->low_scroll = 0;
+    return -s->low_scroll;
+}
+
+static void low_bar(ui *u, const review *s, float x, float top, float y, float w, float h)
+{
+    float most = LOW_H > h ? LOW_H - h : 0;
+    if (most <= 0) return;
+    float vh = y + h - 6 - top, th = vh * vh / (vh + most);
+    ui_rrect_a(u, x + w - 6, top + 2 + (vh - th) * s->low_scroll / most, 3, th, 1.5f, UK(u, K_DIM), 0.6f);
+}
+
 static void draw_split(app *a, review *s, float x, float y, float w, float h)
 {
     ui *u = &a->ui;
@@ -1820,13 +1869,14 @@ static void draw_split(app *a, review *s, float x, float y, float w, float h)
     keep_button(a, x + w - PAD + 6, y + UI_STRIP / 2, split_is_start(a, s), VH_SPLIT_KEEP);
     const split_params *p = s->confirm == 1 ? &s->sp_ask : &s->sp;
     ui_clip(u, x + 1, top, w - 2, y + h - top - 1);
-    /* a taller panel keeps its contents together in the middle */
-    float off = 0, hc = fminf(h, LOW_H);      /* a taller panel: the contents stay at the top */
+    int first_hit = u->n_hits;
+    memcpy(s->low_r[0], (float[4]){ x, y, w, h }, sizeof s->low_r[0]);
+    float hc = LOW_H, off = low_offset(s, h);      /* a taller panel: the contents stay at the top */
     float cy = top + off + PAD + 6;
     draw_scale(u, s, p, x + PAD, cy, w - 2 * PAD);
     cy += 44;
     /* at the bottom: what the split did, or the question about hand cuts */
-    float by = y + hc - PAD - 6;
+    float by = y + hc - PAD - 6 + off;
 
     {
         char v1[32], v2[32], v3[32];
@@ -1891,6 +1941,8 @@ static void draw_split(app *a, review *s, float x, float y, float w, float h)
         ui_str(u, ui_f(T_SANS, 11), x + PAD, by, note, UK(u, K_DIM));
     }
     ui_unclip(u);
+    ui_hits_clip(u, first_hit, x, top, w, y + h - top);
+    low_bar(u, s, x, top, y, w, h);
 }
 
 static void hiss_row(ui *u, float x, float cy, float w, const char *name, int have, float db, int k)
@@ -1964,12 +2016,14 @@ static void draw_clean(app *a, review *s, float x, float y, float w, float h)
     ui_clip(u, x + 1, top, w - 2, y + h - top - 1);
 
     /* the two rows of tools: a row is the knob, its value and name, and a gap */
-    float off = 0, hc = fminf(h, LOW_H);            /* a taller panel: the contents stay at the top */
+    int first_hit = u->n_hits;
+    memcpy(s->low_r[1], (float[4]){ x, y, w, h }, sizeof s->low_r[1]);
+    float hc = LOW_H, off = low_offset(s, h);       /* a taller panel: the contents stay at the top */
     float lx = x + PAD, iw = w - 2 * PAD;
     float gtop = top + off + PAD + PRESET_H;        /* the preset row above, then the tools */
     draw_presets(u, s, lx, top + off + PAD + 13);
     const float row = TOOL_KNOB + 4 + 14 + 4 + 12 + 4;
-    float bottom = y + hc - PAD - 38;                    /* the hiss readings */
+    float bottom = y + hc - PAD - 38 + off;              /* the hiss readings */
     float speed_y = bottom - 14 - 24;                   /* the speed and mains row */
     float room = speed_y - 10 - gtop;
     /* the grid as one block in the middle: a cell is at most TOOL_CELL wide */
@@ -2044,11 +2098,13 @@ static void draw_clean(app *a, review *s, float x, float y, float w, float h)
     /* at the bottom: the hiss between the words, before and after */
     const rv_note *n = s->n_notes ? &s->notes[s->sel] : NULL;
     rv_prev *p = n ? find_preview(s, n->a, n->b) : NULL;
-    float hw = (w - 2 * PAD - 16) / 2, hy = y + hc - PAD - 6;
+    float hw = (w - 2 * PAD - 16) / 2, hy = y + hc - PAD - 6 + off;
     ui_label(u, lx, hy - 8 - 14, "Hiss between the words", UK(u, K_DIM));
     hiss_row(u, lx, hy, hw, "before", n && n->before_state == 2, n ? n->before_db : 0, K_TEXT);
     hiss_row(u, lx + hw + 16, hy, hw, "after", p && p->state == 2, p ? p->after_db : 0, K_GREEN);
     ui_unclip(u);
+    ui_hits_clip(u, first_hit, x, top, w, y + h - top);
+    low_bar(u, s, x, top, y, w, h);
 }
 
 /* ---- Save options: what the saved side is stored as, and its speech to text ---- */
@@ -2171,7 +2227,7 @@ static void draw_bar(app *a, review *s, float x, float y, float w, float h)
         ui_tip(u, "No note is kept: switch Keep on for the notes to save");
     }
     int asking = s->confirm == 2 && SDL_GetTicks() < s->confirm_until;
-    const char *dl = asking ? "Delete the side? Click again" : "Discard";
+    const char *dl = asking ? (w < 760 ? "Delete? Again" : "Delete the side? Click again") : "Discard";
     float dw = ui_key_w(u, dl);
     r -= 12 + dw;
     ui_key(u, r, cy - 15, dw, 30, dl, asking ? KEY_REC : KEY_PLAIN, s->saving, s->saving ? 0 : VH_DISCARD, 0);
@@ -2182,7 +2238,7 @@ static void draw_bar(app *a, review *s, float x, float y, float w, float h)
     save_summary(a, opt, sizeof opt);
     ui_font bf = ui_body(u);
     const char *olabel = "Save options";
-    float avail = r - 12 - (x + 14) - 200, ow = ceilf(8 + ui_str_w(u, bf, olabel) + 7 + ui_str_w(u, bf, opt) + 28);
+    float avail = r - 12 - (x + 14) - (w < 760 ? 110 : 200), ow = ceilf(8 + ui_str_w(u, bf, olabel) + 7 + ui_str_w(u, bf, opt) + 28);
     if (ow > avail) {
         olabel = NULL;
         ow = ceilf(8 + ui_str_w(u, bf, opt) + 28);
@@ -2275,25 +2331,32 @@ static void rv_draw(app *a, void *st, float x, float y, float w, float h)
         return;
     }
     /* the waveform over the lower row, then the bar (a fixed height); both borders of the
-     * lower row can be dragged, and the one between the waveform and the lower row */
+     * lower row can be dragged, and the one between the waveform and the lower row. Narrow, the
+     * deck has two rows, and the lower row is tabs (Notes | Split | Clean), each with the whole
+     * width; the least height of the lower row is then what a tab needs under its strip. */
+    float dh = deck_h(w), low_need = NOTES_MIN + SPLIT_MIN + CLEAN_MIN + 16;
+    int tabs = lay_tabbed(&a->set.layout[LAY_REVIEW], 1) ? w < low_need + LAY_HYST : w < low_need;
+    float side_min = UI_STRIP + 1 + dh + (dh == DECK_H ? 100 : 70) + 21;
+    float low_min = tabs ? LAY_TAB_H + LAY_TAB_GAP + LOW_TAB_MIN : LOW_MIN;
     lay_spec col = { LAY_COL, 8, 3, {
-        { .weight = 409, .min = SIDE_MIN },
-        { .weight = LOW_H, .min = LOW_MIN },
+        { .weight = 409, .min = side_min },
+        { .weight = LOW_H + (tabs ? LAY_TAB_H + LAY_TAB_GAP : 0), .min = low_min },
         { .fixed = 46 },
     } };
     lay_rect cr[3];
+    memset(s->low_r, 0, sizeof s->low_r);
     lay_resolve(&a->lay, &a->set.layout[LAY_REVIEW], 0, &col, x, y, w, h, cr);
-    draw_side(a, s, cr[0].x, cr[0].y, cr[0].w, cr[0].h, cr[0].h - (UI_STRIP + 1 + DECK_H + 21));
+    draw_side(a, s, cr[0].x, cr[0].y, cr[0].w, cr[0].h, cr[0].h - (UI_STRIP + 1 + dh + 21));
     lay_spec low = { LAY_ROW, 8, 3, {
         { .weight = 682, .min = NOTES_MIN },
         { .weight = 250, .min = SPLIT_MIN, .max = SPLIT_MAX },
         { .weight = 2 * PAD + TOOL_COLS * TOOL_CELL, .min = CLEAN_MIN, .max = CLEAN_MAX },
-    } };
+    }, .tabs = 1, .tab_def = RTAB_NOTES, .label = { "Notes", "Split", "Clean" } };
     lay_rect lr[3];
     lay_resolve(&a->lay, &a->set.layout[LAY_REVIEW], 1, &low, cr[1].x, cr[1].y, cr[1].w, cr[1].h, lr);
-    draw_notes(a, s, lr[0].x, lr[0].y, lr[0].w, lr[0].h);
-    draw_split(a, s, lr[1].x, lr[1].y, lr[1].w, lr[1].h);
-    draw_clean(a, s, lr[2].x, lr[2].y, lr[2].w, lr[2].h);
+    if (lr[0].w > 0) draw_notes(a, s, lr[0].x, lr[0].y, lr[0].w, lr[0].h);
+    if (lr[1].w > 0) draw_split(a, s, lr[1].x, lr[1].y, lr[1].w, lr[1].h);
+    if (lr[2].w > 0) draw_clean(a, s, lr[2].x, lr[2].y, lr[2].w, lr[2].h);
     draw_bar(a, s, cr[2].x, cr[2].y, cr[2].w, cr[2].h);
 }
 
@@ -2363,6 +2426,7 @@ static void ask_discard(app *a, review *s)
 static void step_note(app *a, review *s, int d)
 {
     if (s->state != RV_READY || !s->n_notes) return;
+    show_low(a, RTAB_NOTES);
     int was = owns_player(a) && player_state(a->pl) == PL_PLAYING;
     select_note(a, s, s->sel + d);
     s->playhead = -1;
@@ -2409,7 +2473,7 @@ static int on_key(app *a, review *s, const SDL_Event *e)
     case SDLK_BACKSLASH: case SDLK_PIPE: if (editable(a, s)) cut_here(a, s); return 1;
     case SDLK_J: if (editable(a, s)) join_next(a, s); return 1;
     case SDLK_U: if (editable(a, s)) undo_cuts(a, s); return 1;
-    case SDLK_X: if (editable(a, s)) toggle_keep(s, s->sel); return 1;
+    case SDLK_X: if (editable(a, s)) { show_low(a, RTAB_NOTES); toggle_keep(s, s->sel); } return 1;
     case SDLK_E: if (editable(a, s)) rename_start(a, s); return 1;
     case SDLK_O:
         if (clean_enabled(&s->cs)) set_cleaned(a, s, !s->cleaned);
@@ -2604,6 +2668,14 @@ static int on_wheel(app *a, review *s, const SDL_MouseWheelEvent *w)
         if (s->sel < s->top) select_note(a, s, s->top);
         if (s->sel >= s->top + s->rows) select_note(a, s, s->top + s->rows - 1);
     } else {
+        for (int k = 0; k < 2; k++) {
+            const float *r = s->low_r[k];
+            if (r[2] > 0 && LOW_H > r[3] && w->mouse_x >= r[0] && w->mouse_x < r[0] + r[2] && w->mouse_y >= r[1] &&
+                w->mouse_y < r[1] + r[3]) {
+                s->low_scroll -= (float)d * 40;
+                return 1;
+            }
+        }
         return 0;
     }
     return 1;

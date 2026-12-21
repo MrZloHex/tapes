@@ -174,6 +174,9 @@ float ui_label_w(ui *u, const char *s);
 ui_hitbox *ui_hit(ui *u, float x, float y, float w, float h, int id, int arg);
 void ui_tip(ui *u, const char *tip);                    /* for the last hit */
 const ui_hitbox *ui_hit_at(const ui *u, float x, float y);
+/* Cuts the hit boxes added since the n_hits was first to the rectangle, and drops those outside it
+ * (a scrolled panel's controls that are out of view). */
+void ui_hits_clip(ui *u, int first, float x, float y, float w, float h);
 int ui_hover(const ui *u, float x, float y, float w, float h);
 
 /* ---- widgets ---- */
