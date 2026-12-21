@@ -4,8 +4,8 @@
 #include <string.h>
 
 const help_row help_common[] = {
-    { "1 2 3", "Library, Copy, Edit" },
-    { "ctrl ,", "Preferences: style, size, library folder, copy quality, speech to text, reset" },
+    { "1 2 3", "Library, Record, Review" },
+    { "ctrl ,", "Preferences: style, size, library folder, recording quality, speech to text, reset" },
     { "ctrl + \xE2\x88\x92 0", "bigger, smaller, normal size" },
     { "ctrl q", "quit" },
     { "? esc", "open and close this help" },

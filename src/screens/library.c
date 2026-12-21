@@ -1109,11 +1109,11 @@ static void delete_note(app *a, libscreen *s, int64_t id)
 static void delete_tape(app *a, libscreen *s, int64_t id)
 {
     if (app_recording(a)) {
-        app_notice(a, K_ORANGE, 5000, "copying: stop it first (S)");
+        app_notice(a, K_ORANGE, 5000, "recording: stop it first (S)");
         return;
     }
     if (a->has_pending && a->pending.tape_id == id) {      /* its row would take the waiting side with it */
-        app_notice(a, K_ORANGE, 6000, "a copy of this tape waits in Edit: save or discard it first");
+        app_notice(a, K_ORANGE, 6000, "a recording of this tape waits in Review: save or discard it first");
         return;
     }
     lib_note *v = NULL;
@@ -1181,7 +1181,7 @@ static void delete_key(app *a, libscreen *s)
     s->del_id = id;
     s->del_until = SDL_GetTicks() + 5000;
     say(a, s, 5000, "press Delete again to delete " LQUOTE "%s" RQUOTE "%s", name,
-        last ? " and the sound copied from its side" : "");
+        last ? " and the recording of its side" : "");
 }
 
 /* ---- the picked notes, together ---- */
@@ -1266,7 +1266,7 @@ static void group_delete_ask(app *a, libscreen *s)
     s->del_until = SDL_GetTicks() + 5000;
     app_wake_in(a, 5001);
     if (lost)
-        say(a, s, 5000, "press Delete again to delete %u notes and the copied sound of %d side%s",
+        say(a, s, 5000, "press Delete again to delete %u notes and the recording of %d side%s",
             (unsigned)s->n_picks, lost, lost == 1 ? "" : "s");
     else
         say(a, s, 5000, "press Delete again to delete %u notes", (unsigned)s->n_picks);
@@ -1463,7 +1463,7 @@ static void note_menu(app *a, libscreen *s)
     ui_menu_add(u, "Export these notes", "x", 0);
     ui_menu_add(u, cleaned ? "Hear the original" : "Hear the cleaned", "o", 0);
     ui_menu_add(u, "Move to tape" ELLIPSIS, "", 0);
-    ui_menu_add(u, s->ctx_ask == CN_DELETE ? (last_of_side(a, n) ? "Click again: deletes the side's copied sound too"
+    ui_menu_add(u, s->ctx_ask == CN_DELETE ? (last_of_side(a, n) ? "Click again: deletes the side's recording too"
                                                                   : "Click again to delete")
                                            : "Delete note", "del", s->ctx_ask == CN_DELETE);
 }
@@ -1758,9 +1758,9 @@ static void draw_browser(app *a, libscreen *s, float x, float y, float w, float 
     cy += 16 + 10;
     ui_key_face(u, cx, cy, cw, 30, KEY_PLAIN, ui_hover(u, cx, cy, cw, 30));
     ui_font kf = { T_SEMI, (uint8_t)t->key_upper, (float)t->base_px, t->key_ls };
-    float lw = 9 + 8 + ui_str_w(u, kf, "Copy a side"), lx = cx + (cw - lw) / 2;
+    float lw = 9 + 8 + ui_str_w(u, kf, "Record a side"), lx = cx + (cw - lw) / 2;
     ui_led(u, lx, cy + 15, 1, UK(u, K_RED), 1);
-    ui_str(u, kf, lx + 17, cy + 15, "Copy a side", UK(u, K_TEXT));
+    ui_str(u, kf, lx + 17, cy + 15, "Record a side", UK(u, K_TEXT));
     ui_hit(u, cx, cy, cw, 30, LH_RECORD, 0);
 }
 
@@ -1873,7 +1873,7 @@ static void draw_lanes(app *a, libscreen *s, float x, float y, float w)
             fmt_mmss(u2, sizeof u2, full);
             snprintf(info, sizeof info, "%s / %s", u1, u2);
         } else {
-            snprintf(info, sizeof info, "%s", waiting ? "in Edit" : "empty");
+            snprintf(info, sizeof info, "%s", waiting ? "in review" : "empty");
         }
         ui_str(u, ui_f(T_SEMI, 12), x + 8, ry + LANE_H / 2 - 7, name, UK(u, K_TEXT));
         ui_str_fit(u, ui_f(T_MONO, 10), x + 8, ry + LANE_H / 2 + 8, 92 - 12, info, UK(u, K_DIM));
@@ -2054,7 +2054,7 @@ static void draw_table(app *a, libscreen *s, float x, float y, float w, float h)
         if (s->filter != FL_ALL)
             ui_key(u, x + 14, ry0 + 14 + 16 + 10, 0, 30, "Show all", KEY_PLAIN, 0, LH_FILTER, FL_ALL);
         else if (s->view == LV_TAPE)
-            ui_key(u, x + 14, ry0 + 14 + 16 + 10, 0, 30, "Copy a side of this tape", KEY_PLAIN, 0, LH_RECORD_HERE, 0);
+            ui_key(u, x + 14, ry0 + 14 + 16 + 10, 0, 30, "Record a side of this tape", KEY_PLAIN, 0, LH_RECORD_HERE, 0);
         return;
     }
     int64_t now_id = app_now_id(a);

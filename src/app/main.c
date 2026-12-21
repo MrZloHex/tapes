@@ -14,10 +14,10 @@
 static int usage(void)
 {
     fputs("usage: tapes [--library DIR] [--settings FILE] [--size WxH] [--style NAME] [--ui-size N]\n"
-          "             [--tab library|copy|edit] [--import FILE] [--model FILE.bin]\n"
+          "             [--tab library|record|review] [--import FILE] [--model FILE.bin]\n"
           "             [--screenshot OUT.bmp [--scale F] [--select-tape N|all] [--select-note N]\n"
           "              [--pick-notes FIRST-LAST]\n"
-          "              [--search TEXT] [--playing-at SECONDS] [--feed-demo SECONDS [--monitor]]\n"
+          "              [--search TEXT] [--playing-at SECONDS] [--feed-demo SECONDS [--listen]]\n"
           "              [--feed-wav FILE.wav] [--feed-end]\n"
           "              [--cleaned] [--transcribing-demo PERCENT] [--menu NAME] [--help-overlay]\n"
           "              [--preferences [--reset-asking 0|1]] [--tip]]\n"
@@ -26,21 +26,21 @@ static int usage(void)
           "(0 normal, 1 bigger, 2 biggest) apply to this run only; without them the\n"
           "ones chosen in Preferences are used.\n"
           "--import copies an audio file (WAV, FLAC, MP3, Opus, M4A) in as a side for the\n"
-          "chosen tape and opens Edit.\n"
+          "chosen tape and opens Review.\n"
           "--model is the whisper model (ggml-*.bin) for this run; without it the one\n"
           "chosen with Quality is used, else the best one in <library>/models or models/\n"
           "beside the program.\n"
           "--screenshot renders one frame headless and exits (works with\n"
           "SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy). It never opens a sound input;\n"
-          "--feed-demo copies that many seconds of synthetic speech on Copy (the\n"
-          "copy is deleted at exit; with --monitor it only monitors); --feed-wav\n"
-          "copies a WAV file instead, at -6 dB (repeated for --feed-demo SECONDS, else\n"
+          "--feed-demo records that many seconds of synthetic speech on Record (the\n"
+          "recording is deleted at exit; with --listen it only monitors); --feed-wav\n"
+          "records a WAV file instead, at -6 dB (repeated for --feed-demo SECONDS, else\n"
           "once) and lets the live text keep up, printing its speed; --feed-end adds\n"
-          "the silence that ends a side; --cleaned shows Edit with Cleaned on;\n"
+          "the silence that ends a side; --cleaned shows Review with Cleaned on;\n"
           "--transcribing-demo shows the selected note as being\n"
           "turned into text (no model runs); --menu opens a drop-down of the view\n"
-          "(language, quality, output, input, channel; save or format: Edit's Save\n"
-          "options panel; more: Edit's Split and Clean knobs; tape, note, move:\n"
+          "(language, quality, output, input, channel; save or format: Review's Save\n"
+          "options panel; more: Review's Split and Clean knobs; tape, note, move:\n"
           "Library's right-click menus);\n"
           "--help-overlay and --preferences\n"
           "open those (--reset-asking: a Reset key of Preferences clicked once, 0 split\n"
@@ -95,7 +95,7 @@ int main(int argc, char **argv)
         else if (!strcmp(k, "--feed-end")) feed_end = 1;
         else if (!strcmp(k, "--import") && v) { import = v; i++; }
         else if (!strcmp(k, "--cleaned")) cleaned = 1;
-        else if (!strcmp(k, "--monitor") || !strcmp(k, "--listen")) listen = 1;
+        else if (!strcmp(k, "--listen")) listen = 1;
         else if (!strcmp(k, "--model") && v) { o.model = v; i++; }
         else if (!strcmp(k, "--transcribing-demo") && v) {
             tr_demo = atoi(v);
@@ -112,8 +112,8 @@ int main(int argc, char **argv)
         }
         else if (!strcmp(k, "--tip")) tip = 1;
         else if (!strcmp(k, "--tab") && v) {
-            tab = !strcmp(v, "library") ? TAB_LIBRARY : (!strcmp(v, "copy") || !strcmp(v, "record")) ? TAB_RECORD
-                : (!strcmp(v, "edit") || !strcmp(v, "review")) ? TAB_REVIEW : -2;
+            tab = !strcmp(v, "library") ? TAB_LIBRARY : !strcmp(v, "record") ? TAB_RECORD
+                : !strcmp(v, "review") ? TAB_REVIEW : -2;
             if (tab == -2) return usage();
             i++;
         }
