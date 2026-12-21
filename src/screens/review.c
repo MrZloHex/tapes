@@ -1821,12 +1821,12 @@ static void draw_split(app *a, review *s, float x, float y, float w, float h)
     const split_params *p = s->confirm == 1 ? &s->sp_ask : &s->sp;
     ui_clip(u, x + 1, top, w - 2, y + h - top - 1);
     /* a taller panel keeps its contents together in the middle */
-    float off = h > LOW_H ? (h - LOW_H) / 2 : 0;
+    float off = 0, hc = fminf(h, LOW_H);      /* a taller panel: the contents stay at the top */
     float cy = top + off + PAD + 6;
     draw_scale(u, s, p, x + PAD, cy, w - 2 * PAD);
     cy += 44;
     /* at the bottom: what the split did, or the question about hand cuts */
-    float by = y + h - off - PAD - 6;
+    float by = y + hc - PAD - 6;
 
     {
         char v1[32], v2[32], v3[32];
@@ -1964,12 +1964,12 @@ static void draw_clean(app *a, review *s, float x, float y, float w, float h)
     ui_clip(u, x + 1, top, w - 2, y + h - top - 1);
 
     /* the two rows of tools: a row is the knob, its value and name, and a gap */
-    float off = h > LOW_H ? (h - LOW_H) / 2 : 0;    /* a taller panel: the contents in the middle */
+    float off = 0, hc = fminf(h, LOW_H);            /* a taller panel: the contents stay at the top */
     float lx = x + PAD, iw = w - 2 * PAD;
     float gtop = top + off + PAD + PRESET_H;        /* the preset row above, then the tools */
     draw_presets(u, s, lx, top + off + PAD + 13);
     const float row = TOOL_KNOB + 4 + 14 + 4 + 12 + 4;
-    float bottom = y + h - off - PAD - 38;                    /* the hiss readings */
+    float bottom = y + hc - PAD - 38;                    /* the hiss readings */
     float speed_y = bottom - 14 - 24;                   /* the speed and mains row */
     float room = speed_y - 10 - gtop;
     /* the grid as one block in the middle: a cell is at most TOOL_CELL wide */
@@ -2044,7 +2044,7 @@ static void draw_clean(app *a, review *s, float x, float y, float w, float h)
     /* at the bottom: the hiss between the words, before and after */
     const rv_note *n = s->n_notes ? &s->notes[s->sel] : NULL;
     rv_prev *p = n ? find_preview(s, n->a, n->b) : NULL;
-    float hw = (w - 2 * PAD - 16) / 2, hy = y + h - off - PAD - 6;
+    float hw = (w - 2 * PAD - 16) / 2, hy = y + hc - PAD - 6;
     ui_label(u, lx, hy - 8 - 14, "Hiss between the words", UK(u, K_DIM));
     hiss_row(u, lx, hy, hw, "before", n && n->before_state == 2, n ? n->before_db : 0, K_TEXT);
     hiss_row(u, lx + hw + 16, hy, hw, "after", p && p->state == 2, p ? p->after_db : 0, K_GREEN);
