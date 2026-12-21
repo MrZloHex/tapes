@@ -639,7 +639,7 @@ int main(void)
     CHECK(A.cur == TAB_RECORD);
     CHECK(app_notice_text(&A) != NULL);
 
-    /* pause and go on (play key / space): the log has it with tape times */
+    /* pause and go on (play key / space) */
     feed(1, 0);
     key(SDLK_SPACE, 0);
     CHECK(rstate() == REC_PAUSED);
@@ -659,9 +659,7 @@ int main(void)
     }
     A.ui.trace_on = 1;
     step();
-    CHECK(A.ui.trace && strstr(A.ui.trace, "SIDE FINISHED") && strstr(A.ui.trace, "End of side \xC2\xB7 auto-stop"));
-    CHECK(A.ui.trace && strstr(A.ui.trace, "00:01\nPaused") && strstr(A.ui.trace, "00:01\nResumed"));
-    CHECK(A.ui.trace && strstr(A.ui.trace, "00:00\nRecord \xC2\xB7 Alpha side A"));
+    CHECK(A.ui.trace && strstr(A.ui.trace, "SIDE FINISHED") && strstr(A.ui.trace, "Stopped after 30 s of silence"));
     A.ui.trace_on = 0;
     click(RH_OPEN_REVIEW, 0);
     CHECK(A.cur == TAB_REVIEW);
@@ -695,6 +693,7 @@ int main(void)
     key(SDLK_2, 0);
     CHECK(A.cur == TAB_RECORD && rstate() == REC_MONITORING);
     /* setup: the cassette is written to the tape, side and speed go with the recording */
+    click(RH_TAPE, 0);                                         /* Alpha, on purpose: Record starts on a new tape */
     click(RH_CASSETTE, 2);                                     /* 90 min */
     click(RH_SIDE, 1);
     click(RH_SPEED, 1);
@@ -709,7 +708,7 @@ int main(void)
     CHECK(!has_hit(RH_CASSETTE, 0) && !has_hit(RH_TAPE, 0));     /* setup is locked while recording */
     CHECK(!has_hit(RH_DD_CHANNEL, 0));
     /* from a stereo input with the cable on the left: Auto takes the left
-     * side at the first sound and says so in the log */
+     * side at the first sound and says so beside the Channel drop-down */
     feed_left(2);
     {
         rec_status rs;
@@ -718,7 +717,7 @@ int main(void)
     }
     A.ui.trace_on = 1;
     step();
-    CHECK(A.ui.trace && strstr(A.ui.trace, "\nUsing the left input\n"));
+    CHECK(A.ui.trace && strstr(A.ui.trace, "Auto \xC2\xB7 left"));
     A.ui.trace_on = 0;
     ctrl_q();
     CHECK(app_step(&A, 0) == 1 && !A.quit && rstate() == REC_RECORDING);
@@ -740,7 +739,9 @@ int main(void)
     click(VH_DISCARD, 0);
     CHECK(!A.has_pending && !exists(orig));
 
-    /* import a WAV file (as the file dialog would deliver it): REVIEW finds the 3 notes */
+    /* import a WAV file (as the file dialog would deliver it): REVIEW finds the 3 notes;
+     * with no tape chosen it would go onto a new one, so choose Alpha */
+    record_select(&A, tape, 'A', 0);
     SDL_Event fe;
     SDL_zero(fe);
     fe.type = A.ev_file;
@@ -1363,6 +1364,7 @@ int main(void)
     fe2.type = A.ev_file;
     fe2.user.data1 = SDL_strdup(SIDE_WAV);
     key(SDLK_2, 0);
+    record_select(&A, tape, 'A', 0);                           /* on purpose: no tape chosen means a new one */
     push(&fe2);
     CHECK(wait_for(ready, 20000) && A.cur == TAB_REVIEW && A.has_pending && review_note_count(&A) == 3);
     char irel[600], iabs[1100], ipart[1200];
