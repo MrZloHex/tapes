@@ -1,0 +1,85 @@
+/* "Copy whole tape": the steps the dock takes for one side, as a state machine
+ * with no I/O. It is fed the time and what happened, and says what to do next:
+ *
+ *   rewind    REVIEW is held (refreshed every 25 s, the dock lets go of it after
+ *             60 s) for the time the user set, or until the audio says the
+ *             rewind is over (ct_rewind_done: a hook, nothing calls it by default)
+ *   stop      REVIEW is released and STOP pressed, then a short wait for the
+ *             mechanism to settle
+ *   start     Tapes starts recording (the host answers with ct_recording_started)
+ *   play      PLAY is pressed; the copy counts as copying only once the dock
+ *             acknowledged it (ct_play_acked)
+ *   copying   waits for the auto-stop of the recording (30 s of silence)
+ *   stop      STOP is pressed; the side waits in Review
+ *
+ * Any command the dock does not acknowledge (ct_dock_failed) ends the copy
+ * with STOP and a reason; a recording that never had a confirmed PLAY is
+ * thrown away, not kept as if it were a side. Cancel at any time presses STOP. It never asks for REC: there is no such
+ * action here at all. */
+#ifndef DOCK_COPY_TAPE_H
+#define DOCK_COPY_TAPE_H
+
+typedef enum {
+    CT_IDLE,
+    CT_REWIND,                  /* REVIEW held */
+    CT_SETTLE,                  /* stopped after the rewind, a moment before recording starts */
+    CT_STARTING,                /* waiting for Tapes to start recording */
+    CT_PLAY,                    /* PLAY sent, waiting for the dock to say it pressed it */
+    CT_COPYING,                 /* PLAY pressed, the side is being recorded */
+    CT_DONE,                    /* auto-stopped, STOP pressed */
+    CT_CANCELLED,
+    CT_FAILED
+} ct_state;
+
+/* What the host has to do. */
+typedef enum {
+    CTA_NONE,
+    CTA_REVIEW_ON,              /* dock: REVIEW ON */
+    CTA_REVIEW_OFF,             /* dock: REVIEW OFF */
+    CTA_STOP,                   /* dock: STOP */
+    CTA_PLAY,                   /* dock: PLAY */
+    CTA_START_RECORDING,        /* Tapes: start recording this side, then ct_recording_started */
+    CTA_STOP_RECORDING,         /* Tapes: end the recording and keep what it has */
+    CTA_DISCARD_RECORDING       /* Tapes: end the recording and throw it away (PLAY was never confirmed) */
+} ct_action;
+
+#define CT_SETTLE_MS 800
+#define CT_REFRESH_MS 25000
+#define CT_QUEUE 8
+
+typedef struct {
+    ct_state state;
+    long long t_state;          /* when the state began */
+    long long t_refresh;        /* last REVIEW ON */
+    long long rewind_ms;
+    ct_action q[CT_QUEUE];
+    int qn;
+    char why[120];              /* for CT_FAILED / CT_CANCELLED */
+} copy_tape;
+
+void ct_init(copy_tape *m);
+/* Starts the copy (rewind_ms 0: no rewind, the tape is where it should be).
+ * 0 if started, -1 if one is running. */
+int ct_start(copy_tape *m, long long now_ms, long long rewind_ms);
+/* Time passes. */
+void ct_tick(copy_tape *m, long long now_ms);
+/* The audio says the tape reached its start (the hook; optional). */
+void ct_rewind_done(copy_tape *m, long long now_ms);
+/* Tapes began recording (ok) or could not (why). */
+void ct_recording_started(copy_tape *m, long long now_ms, int ok, const char *why);
+/* The dock acknowledged PLAY (answered OK STATE PLAY). */
+void ct_play_acked(copy_tape *m, long long now_ms);
+/* A command to the dock failed (ERR, no reply, wrong state): the copy ends. */
+void ct_dock_failed(copy_tape *m, long long now_ms, const char *why);
+/* The recording ended: by_silence = its auto-stop; else something else ended it (why). */
+void ct_recording_ended(copy_tape *m, long long now_ms, int by_silence, const char *why);
+/* The dock went away or reported an error that ends the copy. */
+void ct_dock_lost(copy_tape *m, long long now_ms, const char *why);
+void ct_cancel(copy_tape *m, long long now_ms);
+/* Next thing to do (CTA_NONE when there is nothing). */
+ct_action ct_next(copy_tape *m);
+
+int ct_running(const copy_tape *m);
+const char *ct_state_name(ct_state s);
+
+#endif

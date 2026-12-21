@@ -55,6 +55,8 @@ typedef struct {
     int rec_channel;            /* side of a stereo input: REC_CH_* (0 auto, 1 left, 2 right, 3 both) */
     int rec_bits;               /* new original recordings: 24 or 16 bit */
     int rec_slow;               /* the recorder's speed switch was last at 1.2 cm/s */
+    char dock_port[256];        /* a serial port to try for the dock besides those that name themselves (macOS: the only way); "" none */
+    int dock_rewind_s;          /* the dock's rewind (REVIEW held) in seconds, 1..600; 0 = worked out from the cassette */
     /* transcription */
     char model_path[1024];      /* chosen whisper model file, "" = look for one */
     char language[16];          /* "auto" or a whisper language code */

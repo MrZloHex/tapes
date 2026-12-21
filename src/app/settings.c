@@ -197,6 +197,11 @@ int settings_load(settings *s, const char *path)
                 if (!strcmp(v, CHANNELS[i])) s->rec_channel = i;
         } else if (!strcmp(k, "rec_slow")) {
             s->rec_slow = atoi(v) == 1;
+        } else if (!strcmp(k, "dock_port")) {
+            snprintf(s->dock_port, sizeof s->dock_port, "%s", v);
+        } else if (!strcmp(k, "dock_rewind")) {
+            int r = atoi(v);
+            s->dock_rewind_s = r >= 1 && r <= 600 ? r : 0;
         } else if (!strcmp(k, "rec_bits")) {
             s->rec_bits = !strcmp(v, "16") ? 16 : REC_BITS;     /* anything else: the default */
         } else if (!strcmp(k, "model_path")) {
@@ -260,10 +265,10 @@ int settings_save(const settings *s, const char *path)
     for (int i = 0; i < s->n_recent; i++)
         fprintf(f, "%s%lld@%lld", i ? "," : "", (long long)s->recent_id[i], (long long)s->recent_at[i]);
     fprintf(f, "\ninput=%s\noutput=%s\nrec_autostop=%d\nrec_speakers=%d\nrec_wait=%d\nrec_channel=%s\nrec_bits=%d\n"
-            "live_text=%d\nrec_slow=%d\n",
+            "live_text=%d\nrec_slow=%d\ndock_rewind=%d\ndock_port=%s\n",
             s->input, s->output, s->rec_autostop, s->rec_speakers, s->rec_wait,
             CHANNELS[s->rec_channel >= 0 && s->rec_channel < N_CHANNELS ? s->rec_channel : 0],
-            s->rec_bits == 16 ? 16 : REC_BITS, s->live_text, s->rec_slow ? 1 : 0);
+            s->rec_bits == 16 ? 16 : REC_BITS, s->live_text, s->rec_slow ? 1 : 0, s->dock_rewind_s, s->dock_port);
     fprintf(f, "split=%.2f:%.1f:%d:%d\nclean=%d:%d:%d:%d:%d\n", s->split.pause_s, s->split.quiet_db, s->split.trim,
             s->split.one_note, s->clean.hiss, s->clean.strength, s->clean.hum, s->clean.hum_hz, s->clean.even);
     const clean_start *cm = &s->clean;

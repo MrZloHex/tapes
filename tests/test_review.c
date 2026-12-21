@@ -644,7 +644,7 @@ int main(void)
     }
     A.ui.trace_on = 1;
     step();
-    CHECK(A.ui.trace && strstr(A.ui.trace, "SIDE FINISHED") && strstr(A.ui.trace, "Stopped after 30 s of silence"));
+    CHECK(A.ui.trace && strstr(A.ui.trace, "SIDE FINISHED") && strstr(A.ui.trace, "auto-stopped"));
     A.ui.trace_on = 0;
     click(RH_OPEN_REVIEW, 0);
     CHECK(A.cur == TAB_REVIEW);
