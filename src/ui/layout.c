@@ -110,7 +110,39 @@ void lay_resolve(lay_frame *f, lay_state *st, int id, const lay_spec *sp, float 
     s.id = id;
     s.x = x; s.y = y; s.w = w; s.h = h;
     int row = sp->dir == LAY_ROW;
-    lay_solve(&s.sp, st && id >= 0 && id < LAY_SPLITS ? st->w[id] : NULL, row ? w : h, s.size);
+    int slot = st && id >= 0 && id < LAY_SPLITS;
+    if (sp->tabs && slot) {
+        /* what the items need: their minimums, the fixed ones, the gaps */
+        float need = 0;
+        int nv = 0;
+        for (int i = 0; i < s.sp.n; i++) {
+            const lay_item *it = &s.sp.item[i];
+            if (it->hidden) continue;
+            nv++;
+            need += flexible(it) ? maxf(it->min, 0) : it->fixed;
+        }
+        if (nv > 1) need += sp->gap * (float)(nv - 1);
+        float length = row ? w : h;
+        int was = st->tabbed[id];
+        int tabbed = nv > 1 && (was ? need + LAY_HYST > length : need > length);
+        st->tabbed[id] = (unsigned char)tabbed;
+        if (tabbed) {
+            s.tabbed = 1;
+            s.sel = lay_tab_sel(&s.sp, st, id);
+            s.strip = (lay_rect){ x, y, w, LAY_TAB_H };
+            float top = LAY_TAB_H + LAY_TAB_GAP;
+            for (int i = 0; i < s.sp.n; i++) {
+                s.rect[i] = i == s.sel ? (lay_rect){ x, y + top, w, h > top ? h - top : 0 } : (lay_rect){ x, y, 0, 0 };
+                s.size[i] = 0;
+            }
+            for (int i = 0; out && i < sp->n && i < LAY_SLOTS; i++) out[i] = s.rect[i];
+            if (f && f->n < LAY_FRAME_MAX) f->sp[f->n++] = s;
+            return;
+        }
+    } else if (slot) {
+        st->tabbed[id] = 0;
+    }
+    lay_solve(&s.sp, slot ? st->w[id] : NULL, row ? w : h, s.size);
     float at = row ? x : y;
     int seen = 0;
     for (int i = 0; i < s.sp.n; i++) {
@@ -126,9 +158,73 @@ void lay_resolve(lay_frame *f, lay_state *st, int id, const lay_spec *sp, float 
     if (st && f && f->n < LAY_FRAME_MAX) f->sp[f->n++] = s;
 }
 
+/* ---- tabs ---- */
+
+int lay_tab_sel(const lay_spec *sp, const lay_state *st, int id)
+{
+    int want = sp->tab_def;
+    if (st && id >= 0 && id < LAY_SPLITS && st->tab[id] > 0) want = st->tab[id] - 1;
+    if (want >= 0 && want < sp->n && want < LAY_SLOTS && !sp->item[want].hidden) return want;
+    for (int i = 0; i < sp->n && i < LAY_SLOTS; i++)
+        if (!sp->item[i].hidden) return i;
+    return 0;
+}
+
+int lay_tabbed(const lay_state *st, int id)
+{
+    return st && id >= 0 && id < LAY_SPLITS && st->tabbed[id];
+}
+
+int lay_tab_rect(const lay_split *s, int item, lay_rect *out)
+{
+    if (!s->tabbed || item < 0 || item >= s->sp.n || s->sp.item[item].hidden) return 0;
+    int nv = 0, at = 0;
+    for (int i = 0; i < s->sp.n; i++) {
+        if (s->sp.item[i].hidden) continue;
+        if (i < item) at++;
+        nv++;
+    }
+    float cw = s->strip.w / (float)nv;
+    out->x = s->strip.x + cw * (float)at;
+    out->w = at == nv - 1 ? s->strip.x + s->strip.w - out->x : cw;
+    out->y = s->strip.y;
+    out->h = s->strip.h;
+    return 1;
+}
+
+void lay_select(lay_frame *f, lay_state *st, int id, int item)
+{
+    if (!st || id < 0 || id >= LAY_SPLITS || item < 0 || item >= LAY_SLOTS || st->tab[id] == item + 1) return;
+    st->tab[id] = item + 1;
+    if (f) f->changed = 1;
+}
+
+int lay_show(lay_frame *f, lay_state *st, int id, int item)
+{
+    if (!lay_tabbed(st, id)) return 0;
+    lay_select(f, st, id, item);
+    return 1;
+}
+
+int lay_tab_press(lay_frame *f, float x, float y)
+{
+    for (int i = f->n - 1; i >= 0; i--) {
+        const lay_split *s = &f->sp[i];
+        if (!s->tabbed || !s->st) continue;
+        for (int k = 0; k < s->sp.n; k++) {
+            lay_rect r;
+            if (lay_tab_rect(s, k, &r) && x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) {
+                lay_select(f, s->st, s->id, k);
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
 int lay_band(const lay_split *s, int a, lay_rect *out)
 {
-    if (!s->st || a < 0 || a >= s->sp.n || s->sp.item[a].hidden || !flexible(&s->sp.item[a])) return 0;
+    if (!s->st || s->tabbed || a < 0 || a >= s->sp.n || s->sp.item[a].hidden || !flexible(&s->sp.item[a])) return 0;
     int b = next_visible(&s->sp, a);
     if (b < 0 || !flexible(&s->sp.item[b])) return 0;
     const lay_rect *ra = &s->rect[a], *rb = &s->rect[b];
@@ -269,7 +365,7 @@ void lay_reset_split(lay_state *st, int id)
     if (st && id >= 0 && id < LAY_SPLITS) memset(st->w[id], 0, sizeof st->w[id]);
 }
 
-void lay_state_reset(lay_state *st) { memset(st, 0, sizeof *st); }
+void lay_state_reset(lay_state *st) { memset(st->w, 0, sizeof st->w); }
 
 /* ---- the settings file ---- */
 
@@ -353,6 +449,57 @@ int lay_state_parse(lay_state *st, int view, const char *text)
         }
     }
     if (*p) return 0;
-    *st = got;
+    memcpy(st->w, got.w, sizeof st->w);
+    return 1;
+}
+
+/* ---- the tabs in the settings file ---- */
+
+static const char *const TAB_KEY[LAY_VIEWS] = { "tabs_library", "tabs_review" };
+
+const char *lay_tabs_key(int view) { return view >= 0 && view < LAY_VIEWS ? TAB_KEY[view] : NULL; }
+
+int lay_tabs_format(const lay_state *st, int view, char *out, size_t cap)
+{
+    if (!cap) return 0;
+    out[0] = 0;
+    if (view < 0 || view >= LAY_VIEWS) return 0;
+    int any = 0;
+    size_t len = 0;
+    for (int g = 0; g < SHAPE[view].n; g++) {
+        int t = st->tab[g] > 0 && st->tab[g] <= LAY_SLOTS ? st->tab[g] - 1 : -1;
+        if (t >= 0) any = 1;
+        int nw = snprintf(out + len, cap - len, "%s%d", g ? "," : "", t);
+        if (nw < 0 || (size_t)nw >= cap - len) {
+            out[0] = 0;
+            return 0;
+        }
+        len += (size_t)nw;
+    }
+    if (!any) {
+        out[0] = 0;
+        return 0;
+    }
+    return (int)len;
+}
+
+int lay_tabs_parse(lay_state *st, int view, const char *text)
+{
+    if (view < 0 || view >= LAY_VIEWS || !text) return 0;
+    int got[LAY_SPLITS] = { 0 };
+    const char *p = text;
+    for (int g = 0; g < SHAPE[view].n; g++) {
+        char *end;
+        long v = strtol(p, &end, 10);
+        if (end == p || v < -1 || v >= SHAPE[view].slots[g]) return 0;
+        got[g] = (int)v + 1;
+        p = end;
+        if (g + 1 < SHAPE[view].n) {
+            if (*p != ',') return 0;
+            p++;
+        }
+    }
+    if (*p) return 0;
+    for (int g = 0; g < LAY_SPLITS; g++) st->tab[g] = got[g];
     return 1;
 }

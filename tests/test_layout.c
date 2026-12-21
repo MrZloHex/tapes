@@ -18,13 +18,13 @@ static float sum(const float *v, int n)
 static lay_spec library_row(void)
 {
     lay_spec s = { LAY_ROW, 8, 3, { { .weight = 240, .min = 220 }, { .weight = 784, .min = 460 },
-                                    { .weight = 320, .min = 290 } } };
+                                    { .weight = 320, .min = 290 } }, .tabs = 0 };
     return s;
 }
 
 static void test_proportions(void)
 {
-    lay_spec s = { LAY_ROW, 8, 2, { { .weight = 1, .min = 10 }, { .weight = 3, .min = 10 } } };
+    lay_spec s = { LAY_ROW, 8, 2, { { .weight = 1, .min = 10 }, { .weight = 3, .min = 10 } }, .tabs = 0 };
     float z[LAY_SLOTS];
     lay_solve(&s, NULL, 408, z);
     CHECK_NEAR(z[0], 100, 1e-3);
@@ -47,7 +47,7 @@ static void test_proportions(void)
 
 static void test_fixed_hidden(void)
 {
-    lay_spec s = { LAY_COL, 8, 3, { { .weight = 409, .min = 206 }, { .weight = 340, .min = 340 }, { .fixed = 46 } } };
+    lay_spec s = { LAY_COL, 8, 3, { { .weight = 409, .min = 206 }, { .weight = 340, .min = 340 }, { .fixed = 46 } }, .tabs = 0 };
     float z[LAY_SLOTS];
     lay_solve(&s, NULL, 811, z);
     CHECK_NEAR(z[2], 46, 1e-4);
@@ -87,7 +87,7 @@ static void test_minimums(void)
     CHECK_NEAR(z[0], 220, 1e-3);                    /* held at its minimum, not squeezed below it */
     CHECK_NEAR(z[2], 290, 1e-3);
 
-    lay_spec col = { LAY_COL, 8, 3, { { .weight = 409, .min = 206 }, { .weight = 340, .min = 340 }, { .fixed = 46 } } };
+    lay_spec col = { LAY_COL, 8, 3, { { .weight = 409, .min = 206 }, { .weight = 340, .min = 340 }, { .fixed = 46 } }, .tabs = 0 };
     lay_solve(&col, NULL, 611, z);
     CHECK_NEAR(z[1], 340, 1e-3);
     CHECK_NEAR(z[0], 611 - 46 - 16 - 340, 1e-2);
@@ -107,7 +107,7 @@ static void test_max_and_saved(void)
 {
     /* a maximum: the rest goes to the others */
     lay_spec s = { LAY_ROW, 0, 3, { { .weight = 1, .min = 10 }, { .weight = 1, .min = 10, .max = 50 },
-                                   { .weight = 1, .min = 10 } } };
+                                   { .weight = 1, .min = 10 } }, .tabs = 0 };
     float z[LAY_SLOTS];
     lay_solve(&s, NULL, 300, z);
     CHECK_NEAR(z[1], 50, 1e-3);
@@ -120,7 +120,7 @@ static void test_max_and_saved(void)
     CHECK_NEAR(sum(z, 3), 90, 1e-3);
 
     /* saved weights are used; one missing (a zero) or not a number: the defaults */
-    lay_spec t = { LAY_ROW, 0, 2, { { .weight = 1, .min = 10 }, { .weight = 1, .min = 10 } } };
+    lay_spec t = { LAY_ROW, 0, 2, { { .weight = 1, .min = 10 }, { .weight = 1, .min = 10 } }, .tabs = 0 };
     float g[LAY_SLOTS] = { 3, 1 };
     lay_solve(&t, g, 400, z);
     CHECK_NEAR(z[0], 300, 1e-3);
@@ -220,7 +220,7 @@ static void test_drag(void)
     CHECK_NEAR(r[2].w, 290 + 20, 0.01);
 
     /* a column: the vertical border moves with y */
-    lay_spec col = { LAY_COL, 8, 3, { { .weight = 409, .min = 206 }, { .weight = 340, .min = 340 }, { .fixed = 46 } } };
+    lay_spec col = { LAY_COL, 8, 3, { { .weight = 409, .min = 206 }, { .weight = 340, .min = 340 }, { .fixed = 46 } }, .tabs = 0 };
     lay_state st2;
     lay_state_reset(&st2);
     lay_frame_begin(&f);
@@ -236,7 +236,7 @@ static void test_drag(void)
     CHECK_NEAR(r[2].h, 46, 1e-3);
 
     /* a hidden item keeps its weight, so it comes back as it was */
-    lay_spec three = { LAY_COL, 0, 3, { { .fixed = 40 }, { .weight = 55, .min = 50 }, { .weight = 45, .min = 50, .hidden = 1 } } };
+    lay_spec three = { LAY_COL, 0, 3, { { .fixed = 40 }, { .weight = 55, .min = 50 }, { .weight = 45, .min = 50, .hidden = 1 } }, .tabs = 0 };
     lay_state st3;
     lay_state_reset(&st3);
     memset(&f, 0, sizeof f);
@@ -266,7 +266,7 @@ static void test_reset(void)
     memset(&f, 0, sizeof f);
     lay_state st;
     lay_state_reset(&st);
-    lay_spec s = library_row(), col = { LAY_COL, 8, 3, { { .fixed = 100 }, { .weight = 1, .min = 10 }, { .weight = 1, .min = 10 } } };
+    lay_spec s = library_row(), col = { LAY_COL, 8, 3, { { .fixed = 100 }, { .weight = 1, .min = 10 }, { .weight = 1, .min = 10 } }, .tabs = 0 };
     lay_rect r[3];
     lay_resolve(&f, &st, 0, &s, 0, 0, 1360, 700, r);
     lay_resolve(&f, &st, 1, &col, 0, 0, 400, 700, r);
@@ -342,8 +342,166 @@ static void test_text(void)
     CHECK(lay_state_format(&st, LAY_LIBRARY, t, 6) == 0 && !t[0]);
 }
 
+/* A split that turns into tabs: when, with how much hysteresis, which item shows, the choice kept. */
+static lay_spec tab_spec(void)
+{
+    lay_spec s = { LAY_ROW, 8, 3, { { .weight = 1, .min = 100 }, { .weight = 2, .min = 100 }, { .weight = 1, .min = 100 } },
+                   .tabs = 1, .tab_def = 1, .label = { "A", "B", "C" } };
+    return s;
+}
+
+static void test_tabs(void)
+{
+    lay_spec sp = tab_spec();                      /* needs 3 * 100 + 2 * 8 = 316 */
+    lay_state st;
+    lay_state_reset(&st);
+    memset(&st, 0, sizeof st);
+    lay_frame f;
+    memset(&f, 0, sizeof f);
+    lay_rect r[LAY_SLOTS];
+
+    /* room enough: panels side by side, no strip, the splitters there */
+    lay_frame_begin(&f);
+    lay_resolve(&f, &st, 0, &sp, 10, 20, 400, 300, r);
+    CHECK(!lay_tabbed(&st, 0) && !f.sp[0].tabbed);
+    CHECK(r[0].w > 0 && r[1].w > 0 && r[2].w > 0);
+    lay_rect band;
+    CHECK(lay_band(&f.sp[0], 0, &band));
+
+    /* the minimums do not fit: the default tab (B) has the whole rectangle under a strip, the others nothing */
+    lay_frame_begin(&f);
+    lay_resolve(&f, &st, 0, &sp, 10, 20, 300, 300, r);
+    CHECK(lay_tabbed(&st, 0) && f.sp[0].tabbed && f.sp[0].sel == 1);
+    CHECK_NEAR(f.sp[0].strip.x, 10, 1e-4);
+    CHECK_NEAR(f.sp[0].strip.y, 20, 1e-4);
+    CHECK_NEAR(f.sp[0].strip.w, 300, 1e-4);
+    CHECK_NEAR(f.sp[0].strip.h, LAY_TAB_H, 1e-4);
+    CHECK_NEAR(r[1].x, 10, 1e-4);
+    CHECK_NEAR(r[1].y, 20 + LAY_TAB_H + LAY_TAB_GAP, 1e-4);
+    CHECK_NEAR(r[1].w, 300, 1e-4);
+    CHECK_NEAR(r[1].h, 300 - LAY_TAB_H - LAY_TAB_GAP, 1e-4);
+    CHECK(r[0].w == 0 && r[0].h == 0 && r[2].w == 0 && r[2].h == 0);
+    CHECK(!lay_band(&f.sp[0], 0, &band) && !lay_band(&f.sp[0], 1, &band));       /* nothing to drag */
+    /* the tabs share the strip, edge to edge */
+    lay_rect t0, t1, t2;
+    CHECK(lay_tab_rect(&f.sp[0], 0, &t0) && lay_tab_rect(&f.sp[0], 1, &t1) && lay_tab_rect(&f.sp[0], 2, &t2));
+    CHECK_NEAR(t0.x, 10, 1e-4);
+    CHECK_NEAR(t0.x + t0.w, t1.x, 1e-3);
+    CHECK_NEAR(t1.x + t1.w, t2.x, 1e-3);
+    CHECK_NEAR(t2.x + t2.w, 310, 1e-3);
+    CHECK_NEAR(t0.h, LAY_TAB_H, 1e-4);
+
+    /* hysteresis: wider than the need (316) but not by LAY_HYST: still tabs; enough: panels again */
+    lay_frame_begin(&f);
+    lay_resolve(&f, &st, 0, &sp, 0, 0, 316 + LAY_HYST - 1, 300, r);
+    CHECK(lay_tabbed(&st, 0));
+    lay_frame_begin(&f);
+    lay_resolve(&f, &st, 0, &sp, 0, 0, 316 + LAY_HYST, 300, r);
+    CHECK(!lay_tabbed(&st, 0));
+    /* and going narrow again does not turn to tabs until the minimums really do not fit */
+    lay_frame_begin(&f);
+    lay_resolve(&f, &st, 0, &sp, 0, 0, 316, 300, r);
+    CHECK(!lay_tabbed(&st, 0));
+    lay_frame_begin(&f);
+    lay_resolve(&f, &st, 0, &sp, 0, 0, 315, 300, r);
+    CHECK(lay_tabbed(&st, 0));
+
+    /* a click on a tab chooses it (and says the weights file has changed); on the strip only */
+    lay_frame_begin(&f);
+    lay_resolve(&f, &st, 0, &sp, 10, 20, 300, 300, r);
+    lay_take_changed(&f);
+    CHECK(lay_tab_press(&f, t2.x + 5, t2.y + 5));
+    CHECK(st.tab[0] == 3 && lay_take_changed(&f));
+    CHECK(!lay_tab_press(&f, 50, 20 + LAY_TAB_H + LAY_TAB_GAP + 20));       /* in the panel: not a tab */
+    lay_frame_begin(&f);
+    lay_resolve(&f, &st, 0, &sp, 10, 20, 300, 300, r);
+    CHECK(f.sp[0].sel == 2 && r[2].w == 300 && r[1].w == 0);
+    CHECK(lay_tab_press(&f, t2.x + 5, t2.y + 5) && !lay_take_changed(&f));  /* the same tab: nothing to save */
+
+    /* a key that targets a hidden panel brings it up; with panels side by side nothing happens */
+    CHECK(lay_show(&f, &st, 0, 0) && st.tab[0] == 1 && lay_take_changed(&f));
+    lay_frame_begin(&f);
+    lay_resolve(&f, &st, 0, &sp, 0, 0, 600, 300, r);
+    CHECK(!lay_tabbed(&st, 0));
+    lay_take_changed(&f);
+    CHECK(!lay_show(&f, &st, 0, 2) && st.tab[0] == 1 && !lay_take_changed(&f));
+
+    /* a hidden item has no tab and is never selected */
+    sp.item[0].hidden = 1;
+    lay_frame_begin(&f);
+    lay_resolve(&f, &st, 0, &sp, 0, 0, 200, 300, r);
+    CHECK(f.sp[0].tabbed && f.sp[0].sel == 1 && !lay_tab_rect(&f.sp[0], 0, &t0));
+    CHECK(lay_tab_rect(&f.sp[0], 1, &t1) && lay_tab_rect(&f.sp[0], 2, &t2));
+    CHECK_NEAR(t1.w, 100, 1e-3);
+    lay_select(&f, &st, 0, 0);                                              /* chosen but hidden: the first shown */
+    CHECK(lay_tab_sel(&sp, &st, 0) == 1);
+    sp.item[0].hidden = 0;
+
+    /* the default is the spec's, until one is chosen; a split without tabs never turns into them */
+    lay_state fresh;
+    memset(&fresh, 0, sizeof fresh);
+    CHECK(lay_tab_sel(&sp, &fresh, 0) == 1);
+    sp.tab_def = 2;
+    CHECK(lay_tab_sel(&sp, &fresh, 0) == 2);
+    lay_spec plain = tab_spec();
+    plain.tabs = 0;
+    lay_frame_begin(&f);
+    lay_resolve(&f, &fresh, 0, &plain, 0, 0, 200, 300, r);
+    CHECK(!f.sp[0].tabbed && r[0].w > 0 && r[1].w > 0 && r[2].w > 0);
+    /* a single visible item has nothing to choose from */
+    lay_spec one = tab_spec();
+    one.item[0].hidden = one.item[2].hidden = 1;
+    lay_frame_begin(&f);
+    lay_resolve(&f, &fresh, 0, &one, 0, 0, 50, 300, r);
+    CHECK(!f.sp[0].tabbed);
+
+    /* vertical: tabs when the heights do not fit, the strip across the top */
+    lay_spec col = { LAY_COL, 8, 2, { { .weight = 1, .min = 120 }, { .weight = 1, .min = 120 } }, .tabs = 1,
+                     .label = { "Top", "Bottom" } };
+    lay_state cst;
+    memset(&cst, 0, sizeof cst);
+    lay_frame_begin(&f);
+    lay_resolve(&f, &cst, 0, &col, 5, 5, 200, 200, r);
+    CHECK(f.sp[0].tabbed && f.sp[0].sel == 0);
+    CHECK_NEAR(r[0].h, 200 - LAY_TAB_H - LAY_TAB_GAP, 1e-4);
+    CHECK(r[1].w == 0);
+}
+
+static void test_tab_text(void)
+{
+    lay_state st, back;
+    memset(&st, 0, sizeof st);
+    memset(&back, 0, sizeof back);
+    char t[64];
+    CHECK(!strcmp(lay_tabs_key(LAY_LIBRARY), "tabs_library") && !strcmp(lay_tabs_key(LAY_REVIEW), "tabs_review"));
+    CHECK(lay_tabs_format(&st, LAY_LIBRARY, t, sizeof t) == 0 && !t[0]);           /* none chosen: nothing written */
+    st.tab[0] = 3;                                                                    /* the third tab of split 0 */
+    CHECK(lay_tabs_format(&st, LAY_LIBRARY, t, sizeof t) > 0 && !strcmp(t, "2,-1"));
+    CHECK(lay_tabs_parse(&back, LAY_LIBRARY, t) && back.tab[0] == 3 && back.tab[1] == 0);
+    st.tab[1] = 1;
+    CHECK(lay_tabs_format(&st, LAY_REVIEW, t, sizeof t) > 0 && !strcmp(t, "2,0"));
+    CHECK(lay_tabs_parse(&back, LAY_REVIEW, t) && back.tab[0] == 3 && back.tab[1] == 1);
+    /* garbage and mismatches are refused whole */
+    static const char *const bad[] = { "", "x", "1", "1,2,3", "1,", ",1", "1;2", "3,0", "0,3", "-2,0", "1,0 junk", "1e1,0" };
+    for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
+        lay_state keep = back;
+        CHECK(!lay_tabs_parse(&back, LAY_LIBRARY, bad[i]));
+        CHECK(!memcmp(&keep, &back, sizeof back));
+    }
+    CHECK(!lay_tabs_parse(&back, LAY_VIEWS, "0,0") && !lay_tabs_parse(&back, LAY_LIBRARY, NULL));
+    CHECK(lay_tabs_parse(&back, LAY_LIBRARY, "-1,-1") && back.tab[0] == 0 && back.tab[1] == 0);
+    /* the weights and the tabs do not touch each other */
+    back.tab[0] = 2;
+    CHECK(lay_state_parse(&back, LAY_LIBRARY, "1,2,3;0") && back.tab[0] == 2);
+    lay_state_reset(&back);
+    CHECK(back.tab[0] == 2 && back.w[0][0] == 0);
+    CHECK(lay_tabs_format(&st, LAY_LIBRARY, t, 2) == 0 && !t[0]);                    /* too small a buffer */
+}
+
 int main(void)
 {
+    test_tabs();
+    test_tab_text();
     test_proportions();
     test_fixed_hidden();
     test_minimums();

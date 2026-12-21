@@ -180,6 +180,10 @@ int settings_load(settings *s, const char *path)
             /* a view's panel proportions; anything that does not fit leaves the defaults */
             for (int vw = 0; vw < LAY_VIEWS; vw++)
                 if (!strcmp(k, lay_view_key(vw))) lay_state_parse(&s->layout[vw], vw, v);
+        } else if (!strncmp(k, "tabs_", 5)) {
+            /* the tab chosen in each split of a view that turns into tabs when narrow */
+            for (int vw = 0; vw < LAY_VIEWS; vw++)
+                if (!strcmp(k, lay_tabs_key(vw))) lay_tabs_parse(&s->layout[vw], vw, v);
         } else if (!strcmp(k, "window")) {
             int w, h;
             if (sscanf(v, "%dx%d", &w, &h) == 2 && w > 0 && h > 0 && w < 20000 && h < 20000) {
@@ -287,6 +291,7 @@ int settings_save(const settings *s, const char *path)
     for (int v = 0; v < LAY_VIEWS; v++) {
         char lay[16 * LAY_SLOTS * LAY_SPLITS];
         if (lay_state_format(&s->layout[v], v, lay, sizeof lay)) fprintf(f, "%s=%s\n", lay_view_key(v), lay);
+        if (lay_tabs_format(&s->layout[v], v, lay, sizeof lay)) fprintf(f, "%s=%s\n", lay_tabs_key(v), lay);
     }
     const store_codec *fmt = store_codec_of(s->save_format);
     fprintf(f, "model_path=%s\nlanguage=%s\ntranscribe_after_save=%d\nsave_format=%s\nsave_keep_full=%d\n",

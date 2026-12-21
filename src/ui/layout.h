@@ -31,7 +31,19 @@
  * (lay_state), which are proportions: they carry over to any window size. A
  * double click on a splitter forgets the weights of its split (the defaults come
  * back). The weights of a view are saved in the settings file as one line
- * (lay_state_format, lay_state_parse). */
+ * (lay_state_format, lay_state_parse).
+ *
+ * Tabs. A split with tabs = 1 turns into a tab group when its visible items'
+ * minimums (and fixed sizes and gaps) do not fit along its direction: a strip of
+ * LAY_TAB_H pixels across the top of its rectangle holds one tab per visible item
+ * (the spec's label), and only the selected item is there, in the rest of the
+ * rectangle; the others get an empty rectangle (w = h = 0) and must not draw. It
+ * has no splitters then. To go back to the panels the room must exceed what the
+ * minimums need by LAY_HYST, so a window being resized does not flicker between the
+ * two. Which tab is selected is kept in the lay_state per split (a view's tabs are
+ * saved in the settings: lay_tabs_format, lay_tabs_parse); a tab never chosen is the
+ * spec's tab_def. The tab strips are drawn and clicked by splitter.h. A view whose key
+ * reaches a panel hidden behind a tab calls lay_show to bring it up. */
 #ifndef UI_LAYOUT_H
 #define UI_LAYOUT_H
 
@@ -41,6 +53,9 @@
 #define LAY_SPLITS 8            /* splits of one view, at most */
 #define LAY_FRAME_MAX 16        /* splits resolved in one frame, at most */
 #define LAY_BAND 6              /* thickness of a splitter's hit band */
+#define LAY_TAB_H 28            /* the tab strip of a tab group */
+#define LAY_TAB_GAP 6           /* and the room between it and the item */
+#define LAY_HYST 24             /* how much more room than the minimums to leave the tabs */
 
 enum { LAY_ROW, LAY_COL };      /* items side by side, or one above the other */
 
@@ -54,13 +69,20 @@ typedef struct {
     float gap;                  /* between neighbouring visible items */
     int n;                      /* items, at most LAY_SLOTS: item i is the split's slot i */
     lay_item item[LAY_SLOTS];
+    int tabs;                   /* 1: turns into tabs when the minimums do not fit */
+    int tab_def;                /* the tab shown until one is chosen */
+    const char *label[LAY_SLOTS];   /* the tabs' names, by item */
 } lay_spec;
 
 typedef struct { float x, y, w, h; } lay_rect;
 
 /* A view's saved weights: one group per split, one weight per item (the slot of
  * the item in its spec). A group of zeros means "the defaults". */
-typedef struct { float w[LAY_SPLITS][LAY_SLOTS]; } lay_state;
+typedef struct {
+    float w[LAY_SPLITS][LAY_SLOTS];
+    int tab[LAY_SPLITS];                /* the tab chosen, plus 1 (0: none yet); saved */
+    unsigned char tabbed[LAY_SPLITS];   /* the split was a tab group when last resolved; not saved */
+} lay_state;
 
 /* The views that keep a layout; the order of the settings' layout array. */
 enum { LAY_LIBRARY, LAY_REVIEW, LAY_VIEWS };
@@ -83,6 +105,9 @@ typedef struct {
     float x, y, w, h;           /* the rectangle it was resolved in */
     float size[LAY_SLOTS];      /* along the axis */
     lay_rect rect[LAY_SLOTS];
+    int tabbed;                 /* a tab group: only item sel has a rectangle */
+    int sel;
+    lay_rect strip;             /* the tab strip */
 } lay_split;
 
 /* What one frame resolved, and the drag in progress (which outlives the frames). */
@@ -105,6 +130,22 @@ void lay_frame_begin(lay_frame *f);
  * when st is not NULL; st->w[id] are its saved weights. */
 void lay_resolve(lay_frame *f, lay_state *st, int id, const lay_spec *sp, float x, float y, float w, float h,
                  lay_rect *out);
+
+/* ---- tabs ---- */
+
+/* The item selected in a split's tab group (a visible one), from its saved choice. */
+int lay_tab_sel(const lay_spec *sp, const lay_state *st, int id);
+/* 1 if split id of st was a tab group when last resolved. */
+int lay_tabbed(const lay_state *st, int id);
+/* The tab of an item in the strip of a tabbed split; 0 if it is not one or hidden. */
+int lay_tab_rect(const lay_split *s, int item, lay_rect *out);
+/* Chooses the tab (saved with the settings: sets the changed flag). */
+void lay_select(lay_frame *f, lay_state *st, int id, int item);
+/* The same only while the split shows tabs; 1 if it did (the item is brought to the front
+ * or already was), 0 if there are no tabs (the item is on screen anyway). */
+int lay_show(lay_frame *f, lay_state *st, int id, int item);
+/* Mouse press on a tab strip: 1 if it was on a tab (which is chosen). */
+int lay_tab_press(lay_frame *f, float x, float y);
 
 /* The band of the splitter after item a (to the next visible item); 0 if there is none. */
 int lay_band(const lay_split *s, int a, lay_rect *out);
@@ -130,6 +171,12 @@ void lay_reset_split(lay_state *st, int id);
 void lay_state_reset(lay_state *st);
 
 /* ---- the settings file ---- */
+
+/* The tabs chosen, one number per split (-1: none yet); "tabs_library". Empty (0) when
+ * none was chosen. Parsing refuses garbled text whole. */
+const char *lay_tabs_key(int view);
+int lay_tabs_format(const lay_state *st, int view, char *out, size_t cap);
+int lay_tabs_parse(lay_state *st, int view, const char *text);
 
 /* The settings key of a view ("layout_library"), and the text of its weights: groups
  * separated by ';', weights by ','. Empty (return 0) when nothing is changed from the
