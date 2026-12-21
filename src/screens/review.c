@@ -1318,8 +1318,8 @@ static void save_done(void *ctx, void *d)
         library_show(a, tape, first);
         const store_codec *c = store_codec_of(j->store.format);
         char why[120];
-        snprintf(why, sizeof why, j->conv_rc == STORE_MISMATCH ? "the %s copy did not match the recording"
-                                  : j->conv_rc == TC_E_FORMAT  ? "this recording cannot be stored as %s"
+        snprintf(why, sizeof why, j->conv_rc == STORE_MISMATCH ? "the %s copy did not match the original"
+                                  : j->conv_rc == TC_E_FORMAT  ? "this side cannot be stored as %s"
                                                                : "the %s copy could not be written",
                  c ? c->name : "");
         if (j->conv && !conv && j->keep)
@@ -1405,7 +1405,7 @@ static void discard(app *a, review *s)
     }
     app_pending_reload(a);
     s->pending_gen = a->pending_gen;
-    app_notice(a, K_TEXT, 6000, "the recording was deleted");
+    app_notice(a, K_TEXT, 6000, "the copy was deleted");
 }
 
 /* ---- drawing ---- */
@@ -1493,7 +1493,7 @@ static void draw_side(app *a, review *s, float x, float y, float w, float h, flo
     float sw = ui_seg_w(u, ver, 2, 10);
     int can_clean = clean_enabled(&s->cs);
     ui_seg(u, right - sw, kc - 11, sw, 22, ver, 2, s->cleaned && can_clean, can_clean ? 0 : 2, VH_VERSION);
-    ui_tip(u, can_clean ? "Hear the note as recorded or cleaned \xC2\xB7 O"
+    ui_tip(u, can_clean ? "Hear the note as it was or cleaned \xC2\xB7 O"
                         : "Every cleaning tool is off, so there is nothing cleaned to hear: switch one on with the light at its knob");
     ui_font lb = ui_label_font(u), mf = ui_f(T_MONO, 12);
     float vw = fmaxf(ui_str_w(u, lb, "Volume"), ui_str_w(u, mf, "100 %"));
@@ -1505,7 +1505,7 @@ static void draw_side(app *a, review *s, float x, float y, float w, float h, flo
     snprintf(sv, sizeof sv, s->speed < 0.995 ? "%.2f" TIMES : "%.1f" TIMES, s->speed);
     float sx = kx - 16 - fmaxf(ui_str_w(u, lb, "Speed"), ui_str_w(u, mf, "0.50" TIMES)) - 8 - 44;
     side_knob(u, sx, kc, speed_knob(s->speed), 20, VH_KNOB, VK_SPEED, "Speed", sv,
-              "Listen faster or slower; nothing saved changes \xC2\xB7 drag or turn; double-click: 1" TIMES);
+              "Play faster or slower; nothing saved changes \xC2\xB7 drag or turn; double-click: 1" TIMES);
     float jd = 44, jx = sx - 30 - jd;
 
     /* left to right: cut, join, undo, split again | start, end, the cut earlier,
@@ -2090,7 +2090,7 @@ static void draw_clean(app *a, review *s, float x, float y, float w, float h)
     float hzw = ui_seg_w(u, hz, 2, 8);
     if (fx + fk + 6 + ui_str_w(u, ui_f(T_MONO, 12), "+0.0 %") + 12 <= lx + iw - hzw) {
         ui_seg(u, lx + iw - hzw, speed_y, hzw, 24, hz, 2, s->cs.hum_f0 == 60, s->cs.hum_on ? 0 : -1, VH_HZ);
-        ui_tip(u, "The mains where the tape was recorded, for the hum: 50 Hz in Europe, 60 Hz in America");
+        ui_tip(u, "The mains where the tape was made, for the hum: 50 Hz in Europe, 60 Hz in America");
     }
 
     /* at the bottom: the hiss between the words, before and after */
@@ -2227,7 +2227,7 @@ static void draw_bar(app *a, review *s, float x, float y, float w, float h)
     float dw = ui_key_w(u, dl);
     r -= 12 + dw;
     ui_key(u, r, cy - 15, dw, 30, dl, asking ? KEY_REC : KEY_PLAIN, s->saving, s->saving ? 0 : VH_DISCARD, 0);
-    ui_tip(u, "Delete this recording without saving");
+    ui_tip(u, "Delete this copy without saving");
     /* the options as they stand; it gives way to the summary on its left when the
      * bar is short (first its label, then its text) */
     char opt[160];
@@ -2306,8 +2306,8 @@ static void draw_empty(app *a, review *s, float x, float y, float w, float h)
         ui_key(u, x + (w - dw) / 2, cy + 16, dw, 30, dl, asking ? KEY_REC : KEY_PLAIN, 0, VH_DISCARD, 0);
         return;
     }
-    ui_str_c(u, hf, x + w / 2, cy - 26, "Nothing to review", UK(u, K_TEXT));
-    const char *b[3] = { "Record a side", "Bring in a sound file", "Go to the library" };
+    ui_str_c(u, hf, x + w / 2, cy - 26, "Nothing to edit", UK(u, K_TEXT));
+    const char *b[3] = { "Copy a side", "Bring in a sound file", "Go to the library" };
     float bw[3], tot = 16;
     for (int i = 0; i < 3; i++) tot += bw[i] = ui_key_w(u, b[i]);
     float bx = x + (w - tot) / 2;
@@ -2826,7 +2826,7 @@ static void rv_info(app *a, void *st, view_info *vi)
     snprintf(vi->tc_label, sizeof vi->tc_label, "Line");
     fmt_mmss(vi->tc, sizeof vi->tc, ready ? secs(s, line_at(s)) : 0);
     snprintf(vi->tc_sub, sizeof vi->tc_sub, "%s", ready ? "in the side" : "");
-    snprintf(vi->chip, sizeof vi->chip, "Review");
+    snprintf(vi->chip, sizeof vi->chip, "Edit");
     vi->chip_k = ready ? K_ACCENT : K_DIM;
     if (!ready) {
         snprintf(vi->status, sizeof vi->status, "%s", s->state == RV_LOADING ? "reading the side" ELLIPSIS
@@ -2902,7 +2902,7 @@ static const help_row rv_help[] = {
     { "click", "in the sound to move the blue line" },
     { "knob", "drag sideways or up, or turn the wheel; double-click: the starting value" },
     { "volume", "the knob beside Original / Cleaned: how loud you hear it, here and in the library" },
-    { "speed", "the knob under it: listen faster or slower (0.5 to 2 times); nothing saved changes" },
+    { "speed", "the knob under it: play faster or slower (0.5 to 2 times); nothing saved changes" },
     { "split", "Fewer notes / More notes: how long a pause must be to start a new note; the single knobs are under More" },
     { "clean", "Off, Light or Strong cleaning; under More, eight tools: click a tool's name to switch it on or off, turn its knob for how much" },
     { "jog", "drag the wheel sideways or turn it: the blue line moves along the side" },
@@ -2928,7 +2928,7 @@ static const help_row rv_help[] = {
 };
 
 const screen review_screen = {
-    "Review", rv_create, rv_destroy, rv_draw, rv_event, rv_tick, NULL, rv_shown, rv_info,
+    "Edit", rv_create, rv_destroy, rv_draw, rv_event, rv_tick, NULL, rv_shown, rv_info,
     rv_transport, rv_choose, rv_knob, rv_help, (int)(sizeof rv_help / sizeof *rv_help)
 };
 

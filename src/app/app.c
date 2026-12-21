@@ -199,7 +199,7 @@ void app_refresh_inputs(app *a)
         const char *name = SDL_GetAudioDeviceName(ids[i]);
         app_input *in = &a->inputs[a->n_inputs++];
         in->id = ids[i];
-        snprintf(in->name, sizeof in->name, "%s", name ? name : "recording device");
+        snprintf(in->name, sizeof in->name, "%s", name ? name : "sound input");
         in->is_default = def && name && !strcmp(def, name);
     }
     SDL_free(ids);
@@ -970,8 +970,8 @@ void app_choose_library(app *a)
 
 const char *app_library_locked(app *a)
 {
-    return app_recording(a) ? "a recording is running"
-         : a->has_pending ? "a side is waiting in Review: save or discard it first"
+    return app_recording(a) ? "a copy is running"
+         : a->has_pending ? "a side is waiting in Edit: save or discard it first"
          : tr_busy(a->tr, NULL, NULL, NULL) ? "speech to text is running"
          : app_busy(a) ? "the library is busy, try again in a moment" : NULL;
 }
@@ -1020,7 +1020,7 @@ int app_set_library(app *a, const char *dir)
 static int recording_refuses(app *a, const char *what)
 {
     if (!app_recording(a)) return 0;
-    app_notice(a, K_ORANGE, 6000, "%s: a recording is running", what);
+    app_notice(a, K_ORANGE, 6000, "%s: a copy is running", what);
     return 1;
 }
 
@@ -1046,7 +1046,7 @@ void app_set_save_keep_full(app *a, int on)
 
 int app_set_rec_bits(app *a, int bits)
 {
-    if (recording_refuses(a, "the recording quality stays")) return -1;
+    if (recording_refuses(a, "the copy quality stays")) return -1;
     a->set.rec_bits = bits == 16 ? 16 : REC_BITS;
     save_settings(a);
     return 0;
@@ -1282,7 +1282,7 @@ int app_set_tab(app *a, int tab)
     if (tab < 0 || tab >= a->n_screens) return -1;
     if (tab == a->cur) return 0;
     if (app_recording(a)) {
-        app_notice(a, K_ORANGE, 4000, "recording: stop it first (S)");
+        app_notice(a, K_ORANGE, 4000, "copying: stop it first (S)");
         return -1;
     }
     ui_menu_close(&a->ui);
@@ -1299,7 +1299,7 @@ static void request_quit(app *a)
 {
     if (app_recording(a) && !a->quit_armed) {
         a->quit_armed = 1;
-        app_notice(a, K_ORANGE, 8000, "recording \xC2\xB7 press " UI_CMD "+Q again to stop and quit");
+        app_notice(a, K_ORANGE, 8000, "copying \xC2\xB7 press " UI_CMD "+Q again to stop and quit");
         return;
     }
     if (app_recording(a)) record_stop_keep(a);
@@ -1621,9 +1621,9 @@ static void draw_toolbar(app *a, const view_info *vi)
 
     /* view switch */
     char rv[32];
-    if (a->has_pending && !app_recording(a)) snprintf(rv, sizeof rv, "Review \xC2\xB7 1");
-    else snprintf(rv, sizeof rv, "Review");
-    const char *labels[3] = { "Library", "Record", rv };
+    if (a->has_pending && !app_recording(a)) snprintf(rv, sizeof rv, "Edit \xC2\xB7 1");
+    else snprintf(rv, sizeof rv, "Edit");
+    const char *labels[3] = { "Library", "Copy", rv };
     ui_font nf = { T_SEMI, (uint8_t)t->sg_upper, 12, t->sg_ls };
     float pad = t->sg_pad, ny = 9;
     float tw[3], total = 2 * pad + 2;
@@ -1657,7 +1657,7 @@ static void draw_toolbar(app *a, const view_info *vi)
     recorder_status(a->rec, &rs);
     int recording = rs.state == REC_RECORDING || rs.state == REC_ARMED;
     tp_key(a, x, 9, 34, ICON_RECORD, recording ? 0xFFFFFF : UK(u, K_RED),
-           recording ? KEY_REC : vi->rec_ready ? KEY_RECREADY : KEY_PLAIN, 0, TP_REC, "Record \xC2\xB7 R");
+           recording ? KEY_REC : vi->rec_ready ? KEY_RECREADY : KEY_PLAIN, 0, TP_REC, "Copy \xC2\xB7 R");
     x += 34 + 14;
 
     /* time display */
@@ -1717,7 +1717,7 @@ static void draw_toolbar(app *a, const view_info *vi)
     /* a side waiting (while recording, the pending side is the recording) */
     int busy = rs.state == REC_RECORDING || rs.state == REC_PAUSED || rs.state == REC_ARMED;
     if (a->has_pending && !busy && a->cur != TAB_REVIEW) {
-        const char *q = "1 side waiting in review";
+        const char *q = "1 side waiting in Edit";
         float qw = chip_w(a, q);
         if (r - qw >= left) {
             led_chip(a, r - qw, cy, 0, UK(u, K_ACCENT), q, t->tb_text, HIT_GO_REVIEW);
@@ -1739,7 +1739,7 @@ static void draw_toolbar(app *a, const view_info *vi)
     if (busy) {
         char c[64], mm[16];
         fmt_mmss(mm, sizeof mm, (double)rs.frames / REC_RATE);
-        snprintf(c, sizeof c, "%s %s", rs.state == REC_PAUSED ? "paused at" : "recording", mm);
+        snprintf(c, sizeof c, "%s %s", rs.state == REC_PAUSED ? "paused at" : "copying", mm);
         float cw = chip_w(a, c);
         if (r - cw >= left)
             led_chip(a, r - cw, cy, 1, rs.state == REC_PAUSED ? UK(u, K_ORANGE) : UK(u, K_RED), c, t->tb_text,
@@ -1958,7 +1958,7 @@ static void draw_prefs(app *a)
     cy += 16 + 18;
 
     /* recording quality of new originals, with what a side takes */
-    ui_label(u, rx, cy + 7, "Recording quality", UK(u, K_DIM));
+    ui_label(u, rx, cy + 7, "Copy quality", UK(u, K_DIM));
     cy += 14 + 6;
     const char *bits[2] = { "24 bit", "16 bit" };
     float sw = 180;

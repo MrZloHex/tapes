@@ -338,11 +338,11 @@ int record_start(app *a)
     recscreen *s = self(a);
     if (!s || busy(rstate(a))) return -1;
     if (a->has_pending) {
-        app_notice(a, K_ORANGE, 6000, "a side is waiting in Review: save or discard it first");
+        app_notice(a, K_ORANGE, 6000, "a side is waiting in Edit: save or discard it first");
         return -1;
     }
     if (s->importing) {                 /* it becomes the side in Review when it is in */
-        app_notice(a, K_ORANGE, 6000, "a file is being imported: wait for it, then save or discard it in Review");
+        app_notice(a, K_ORANGE, 6000, "a file is being imported: wait for it, then save or discard it in Edit");
         return -1;
     }
     if (!a->n_inputs) {
@@ -379,7 +379,7 @@ int record_start(app *a)
     if (recorder_start(a->rec, s->abs, a->set.rec_wait) != 0) {
         lib_pending_clear(a->lib);
         remove_file(s->abs);                        /* the empty file it may have made */
-        app_notice(a, K_RED, 8000, "cannot record: %s", SDL_GetError());
+        app_notice(a, K_RED, 8000, "cannot copy: %s", SDL_GetError());
         if (made) unmake_tape(a, s, tape);
         return -1;
     }
@@ -423,7 +423,7 @@ static void stop_and_review(app *a, recscreen *s)
     if (!busy(rstate(a))) return;
     int64_t f = finish(a, s);
     if (f == 0) {
-        app_notice(a, K_ORANGE, 6000, "nothing was recorded");
+        app_notice(a, K_ORANGE, 6000, "nothing was copied");
         monitor(a, s);
         return;
     }
@@ -462,9 +462,9 @@ static void stop_for(app *a, recscreen *s, const char *why)
     int64_t frames = finish(a, s);
     recorder_close(a->rec);
     end_note(s, K_RED, "%s: stopped%s", why, frames ? ", what was copied is kept" : "");
-    if (frames) app_notice(a, K_RED, 30000, "%s: recording stopped, %lld s kept for Review", why,
+    if (frames) app_notice(a, K_RED, 30000, "%s: copying stopped, %lld s kept for Edit", why,
                            (long long)(frames / REC_RATE));
-    else app_notice(a, K_RED, 30000, "%s: recording stopped, nothing was recorded", why);
+    else app_notice(a, K_RED, 30000, "%s: copying stopped, nothing was copied", why);
 }
 
 void record_select(app *a, int64_t tape_id, char side, double speed)
@@ -664,7 +664,7 @@ static void import_done(void *ctx, void *d)
     } else if (a->has_pending || busy(rstate(a))) {
         /* a side came first (it cannot, but never replace one): the copy goes */
         SDL_RemovePath(j->dst);
-        app_notice(a, K_ORANGE, 10000, "%s was not imported: a side is waiting in Review", path_name(j->src));
+        app_notice(a, K_ORANGE, 10000, "%s was not imported: a side is waiting in Edit", path_name(j->src));
     } else {
         lib_pending p = { j->tape, j->side, j->speed, j->rel, j->sample_rate, 0 };
         if (lib_pending_set(a->lib, &p) != TC_OK) {
@@ -690,11 +690,11 @@ void record_import(app *a, const char *path)
     recscreen *s = self(a);
     if (!s) return;
     if (busy(rstate(a))) {
-        app_notice(a, K_ORANGE, 6000, "recording: stop it before importing");
+        app_notice(a, K_ORANGE, 6000, "copying: stop it before importing");
         return;
     }
     if (a->has_pending) {
-        app_notice(a, K_ORANGE, 6000, "a side is waiting in Review: save or discard it first");
+        app_notice(a, K_ORANGE, 6000, "a side is waiting in Edit: save or discard it first");
         return;
     }
     if (s->importing) return;
@@ -857,9 +857,9 @@ static void draw_side_note(app *a, recscreen *s, float x, float y, float w, int 
     const lib_tape *t = chosen_tape(s);
     double have = side_has(s, s->side);
     if (locked) {
-        ui_str_fit(u, f, x, y + 7, w, "recording this side", UK(u, K_DIM));
+        ui_str_fit(u, f, x, y + 7, w, "copying this side", UK(u, K_DIM));
     } else if (waiting(a, t ? t->id : 0, s->side)) {
-        ui_str_fit(u, f, x, y + 7, w, "this side is waiting in Review", UK(u, K_ORANGE));
+        ui_str_fit(u, f, x, y + 7, w, "this side is waiting in Edit", UK(u, K_ORANGE));
     } else if (have > 0) {
         char nm[48], len[16], msg[200];
         fmt_middle(nm, sizeof nm, t ? t->name : "", 16);
@@ -943,7 +943,7 @@ static void draw_options(app *a, float x, float y, float w, float h, int locked)
     static const char *const title[RO_COUNT] = { "stop at the end", "", "start with the sound" };
     static const char *const note[RO_COUNT] = { DOT "30 s of silence", "", DOT "waits" };
     static const char *const tip[RO_COUNT] = { "Stops by itself after 30 s of silence at the end of the side", "",
-                                               "Recording begins when the sound does" };
+                                               "Copying begins when the sound does" };
     int on[RO_COUNT] = { a->set.rec_autostop, 0, a->set.rec_wait };
     float cy = top + 8 + 11;
     for (int o = 0; o < RO_COUNT; o++) {
@@ -956,10 +956,11 @@ static void draw_options(app *a, float x, float y, float w, float h, int locked)
     }
     /* hearing the input can change while recording; the others are set before */
     cy += -11 + 4;
-    ui_label(u, x + 10, cy + 7, "Listen", UK(u, K_DIM));
+    ui_label(u, x + 10, cy + 7, "Monitor", UK(u, K_DIM));
     cy += 14 + 5;
-    static const char *const when[3] = { "Off", "Recording", "Always" };
+    static const char *const when[3] = { "Off", "Copying", "Always" };
     ui_seg(u, x + 10, cy, w - 20, 24, when, 3, a->set.rec_speakers, 0, RH_LISTEN);
+    ui_tip(u, "Hear the input through the speakers: never, only while copying, or always");
 }
 
 static void draw_digitized(app *a, recscreen *s, float x, float y, float w, float h)
@@ -983,7 +984,7 @@ static void draw_digitized(app *a, recscreen *s, float x, float y, float w, floa
             char v[16];
             uint32_t col;
             if (waiting(a, t->id, sd ? 'B' : 'A')) {
-                snprintf(v, sizeof v, "review");
+                snprintf(v, sizeof v, "edit");
                 col = UK(u, K_ACCENT);
             } else if (i < 64 && s->side_s[i][sd] > 0) {
                 fmt_mmss(v, sizeof v, s->side_s[i][sd]);
@@ -1022,7 +1023,7 @@ static void headline(app *a, recscreen *s, const rec_status *st, const char **he
     *open_review = 0;
     switch (st->state) {
     case REC_RECORDING:
-        *head = "RECORDING";
+        *head = "COPYING";
         *k = K_RED;
         if (!a->set.rec_autostop) snprintf(sub, cap, "auto-stop off");
         else if (st->heard && st->silent >= 5 * REC_RATE)
@@ -1037,7 +1038,7 @@ static void headline(app *a, recscreen *s, const rec_status *st, const char **he
     case REC_PAUSED:
         *head = "PAUSED";
         *k = K_ORANGE;
-        snprintf(sub, cap, "input is not being recorded");
+        snprintf(sub, cap, "input is not being copied");
         return;
     default:
         break;
@@ -1050,7 +1051,7 @@ static void headline(app *a, recscreen *s, const rec_status *st, const char **he
     } else if (a->has_pending) {
         *head = "SIDE WAITING";
         *k = K_ORANGE;
-        snprintf(sub, cap, "save or discard it in Review first");
+        snprintf(sub, cap, "save or discard it in Edit first");
         *open_review = 1;
     } else if (!a->n_inputs) {
         *head = "NO INPUT";
@@ -1085,9 +1086,9 @@ static void draw_counter(app *a, recscreen *s, float x, float y, float w, float 
     float hw = ui_str(u, hf, px, py + 15, head, UK(u, k));
     float right = px + pw;
     if (open) {
-        float bw = ui_key_w(u, "Open in Review");
+        float bw = ui_key_w(u, "Open in Edit");
         right -= bw;
-        ui_key(u, right, py, bw, 30, "Open in Review", KEY_GO, 0, RH_OPEN_REVIEW, 0);
+        ui_key(u, right, py, bw, 30, "Open in Edit", KEY_GO, 0, RH_OPEN_REVIEW, 0);
         right -= 12;
     }
     ui_str_fit(u, ui_body(u), px + hw + 12, py + 15, right - px - hw - 12, sub, UK(u, K_DIM));
@@ -1123,7 +1124,7 @@ static void draw_track(app *a, recscreen *s, float x, float y, float w, float h,
     char meta[96], a1[16], a2[16];
     fmt_mmss(a1, sizeof a1, secs);
     fmt_mmss(a2, sizeof a2, total);
-    snprintf(meta, sizeof meta, "Recorded so far: %s of about %s", a1, a2);
+    snprintf(meta, sizeof meta, "Copied so far: %s of about %s", a1, a2);
     float top = ui_panel(u, x, y, w, h, "Track" DOT "this side so far", meta);
     float bh = y + h - 1 - top;
 
@@ -1277,7 +1278,7 @@ static void draw_level(app *a, recscreen *s, float x, float y, float w, float h,
     s->r_input[3] = 26;
     /* both are set before recording */
     int rec_on = busy(st->state);
-    ui_dd(u, px, cy, mw, 26, "Record from", in, rec_on ? 0 : RH_DD_INPUT, 0);
+    ui_dd(u, px, cy, mw, 26, "Copy from", in, rec_on ? 0 : RH_DD_INPUT, 0);
     if (rec_on) ui_rrect_a(u, px + 1, cy + 1, mw - 2, 24, u->t->r_field - 1, UK(u, K_WELL), 0.55f);
     char ch[48];
     channel_value(a, st, ch, sizeof ch);
@@ -1291,8 +1292,8 @@ static void draw_level(app *a, recscreen *s, float x, float y, float w, float h,
     if (ch_off) {
         ui_rrect_a(u, dx + 1, cy + 1, ddw - 2, 24, u->t->r_field - 1, UK(u, K_WELL), 0.55f);
         ui_hit(u, dx, cy, ddw, 26, RH_NONE_TIP, 0);             /* only to say why */
-        ui_tip(u, rec_on ? "Locked while recording" : "This input has one channel: there is nothing to choose");
-    } else ui_tip(u, "The side of a stereo input that is recorded; Auto finds the one with the sound");
+        ui_tip(u, rec_on ? "Locked while copying" : "This input has one channel: there is nothing to choose");
+    } else ui_tip(u, "The side of a stereo input that is copied; Auto finds the one with the sound");
     cy += 26 + 8;
 
     /* the verdict */
@@ -1319,7 +1320,7 @@ static void draw_level(app *a, recscreen *s, float x, float y, float w, float h,
     case V_GOOD: snprintf(fix, sizeof fix, "peak %s dB", pk); break;
     case V_LOUD: snprintf(fix, sizeof fix, "peak %s dB" DOT "lower the volume on the recorder", pk); break;
     case V_CLIP: snprintf(fix, sizeof fix, "clipping" DOT "lower the volume on the recorder"); break;
-    default: snprintf(fix, sizeof fix, "%s", s->ended ? "side ended" : a->has_pending ? "a side is waiting in Review" : "the input is closed"); break;
+    default: snprintf(fix, sizeof fix, "%s", s->ended ? "side ended" : a->has_pending ? "a side is waiting in Edit" : "the input is closed"); break;
     }
     ui_font hf = { T_SEMI, 0, 15, 0.06f };
     float hw = ui_str(u, hf, px, cy + 11, head[v], UK(u, col[v]));
@@ -1371,7 +1372,7 @@ static void draw_live(app *a, recscreen *s, float x, float y, float w, float h, 
     ui_led(u, tx, y + UI_STRIP / 2, on, UK(u, K_ACCENT), 0);
     ui_str(u, b, tx + 15, y + UI_STRIP / 2 + 0.5f, on ? "On" : "Off", u->t->strip_text);
     ui_hit(u, tx - 4, y + 3, tw + 8, UI_STRIP - 6, RH_LIVE, 0);
-    ui_tip(u, "A quick draft of what is said, while recording; not saved");
+    ui_tip(u, "A quick draft of what is said, while copying; not saved");
     float px = x + 10, pw = w - 20, cy = top + 8;
     live_status ls;
     memset(&ls, 0, sizeof ls);
@@ -1549,7 +1550,7 @@ static void build_steps(app *a, recscreen *s, const rec_status *st, step_view sv
         say(v->note, sizeof v->note, "%.1f s lost: the disk was slow.", (double)d / REC_RATE);
     } else if (a->has_pending && !s->ended && !on) {
         v->note_k = K_ORANGE;
-        say(v->note, sizeof v->note, "A side is waiting in Review: save or discard it first.");
+        say(v->note, sizeof v->note, "A side is waiting in Edit: save or discard it first.");
     }
 
     /* 4: the end */
@@ -1562,7 +1563,7 @@ static void build_steps(app *a, recscreen *s, const rec_status *st, step_view sv
     if (s->ended) {
         say(v->detail, sizeof v->detail, "Stopped after 30 s of silence: %s copied.", c1);
         v->frac = total > 0 ? (float)(secs / total) : 0;
-        v->btn = a->has_pending ? "Open in Review" : NULL;
+        v->btn = a->has_pending ? "Open in Edit" : NULL;
         v->btn_id = RH_OPEN_REVIEW;
         v->btn_kind = KEY_GO;
     } else if (on) {
@@ -1916,7 +1917,7 @@ static void rec_tick(app *a, void *st_)
         int64_t free_b = app_disk_free(a), per_min = (int64_t)REC_RATE * (s->bits == 16 ? 2 : 3) * 60;
         if (free_b >= 0 && free_b < per_min) {
             end_note(s, K_RED, "The disk is full: the side ended here and is kept.");
-            app_notice(a, K_RED, 15000, "the disk is nearly full: the recording stopped and is kept for Review");
+            app_notice(a, K_RED, 15000, "the disk is nearly full: copying stopped and is kept for Edit");
             stop_and_review(a, s);
             return;
         }
@@ -1978,14 +1979,14 @@ static void rec_info(app *a, void *st_, view_info *vi)
     snprintf(vi->tc_sub, sizeof vi->tc_sub, "left %s", l);
     switch (st.state) {
     case REC_RECORDING:
-        snprintf(vi->chip, sizeof vi->chip, "Recording");
+        snprintf(vi->chip, sizeof vi->chip, "Copying");
         vi->chip_k = K_RED;
         snprintf(vi->status, sizeof vi->status, "%s", format_text(s->bits));
         break;
     case REC_ARMED:
         snprintf(vi->chip, sizeof vi->chip, "Waiting");
         vi->chip_k = K_ORANGE;
-        snprintf(vi->status, sizeof vi->status, "recording starts with the sound");
+        snprintf(vi->status, sizeof vi->status, "copying starts with the sound");
         break;
     case REC_PAUSED:
         snprintf(vi->chip, sizeof vi->chip, "Paused");
@@ -2001,7 +2002,7 @@ static void rec_info(app *a, void *st_, view_info *vi)
             snprintf(vi->chip, sizeof vi->chip, "Ready");
             vi->chip_k = K_DIM;
             snprintf(vi->status, sizeof vi->status, "%s", st.state == REC_MONITORING ? "watching the input level"
-                     : a->has_pending ? "a side is waiting in Review" : "the input is closed");
+                     : a->has_pending ? "a side is waiting in Edit" : "the input is closed");
         }
         break;
     }
@@ -2066,19 +2067,19 @@ static void rec_destroy(app *a, void *st)
 
 static const help_row rec_help[] = {
     { "1", "Cable from EAR on the recorder to LINE IN on this computer." },
-    { "2", "Play a loud bit and set the volume wheel until the level says GOOD. Rewind." },
+    { "2", "Press PLAY on the recorder for a loud bit and set the volume wheel until the level says GOOD. Rewind." },
     { "3", "Choose the tape (the list starts on a new tape) and the side, then press Start here." },
-    { "4", "Press PLAY on the recorder." },
+    { "4", "Press PLAY on the recorder (Start first)." },
     { "5", "Wait. It stops by itself at the end of the side. The Steps panel ticks as it goes." },
-    { "6", "Review the notes and save them." },
-    { "r", "record" },
+    { "6", "Open Edit to check the notes and save them." },
+    { "r", "start copying" },
     { "space", "pause or go on" },
-    { "s", "stop and review" },
-    { "m", "listen to the input: off, while recording, always" },
+    { "s", "stop and edit" },
+    { "m", "monitor the input: off, while copying, always" },
 };
 
 const screen record_screen = {
-    "Record", rec_create, rec_destroy, rec_draw, rec_event, rec_tick, rec_changed, rec_shown, rec_info,
+    "Copy", rec_create, rec_destroy, rec_draw, rec_event, rec_tick, rec_changed, rec_shown, rec_info,
     rec_transport, rec_choose, NULL, rec_help, (int)(sizeof rec_help / sizeof *rec_help)
 };
 

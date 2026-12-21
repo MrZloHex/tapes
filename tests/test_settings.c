@@ -222,7 +222,7 @@ static int wait_for(int (*cond)(void), int ms)
 }
 
 static int review_idle(void) { return review_ready(&A) && !review_working(&A); }
-static int tip_shown(void) { return drawn("Record \xC2\xB7 R\n"); }
+static int tip_shown(void) { return drawn("Copy \xC2\xB7 R\n"); }
 
 /* A short side: a buzz in the middle of one second at 16 kHz, brought in as a WAV. */
 static void import_side(int64_t tape)
@@ -541,7 +541,7 @@ static void test_prefs(void)
     key(SDLK_COMMA, SDL_KMOD_LCTRL);
     CHECK(A.dialog == DLG_PREFS);
     click(HIT_PREF_BITS, 0);
-    CHECK(A.set.rec_bits == 16 && strstr(A.notice, "the recording quality stays: a recording is running"));
+    CHECK(A.set.rec_bits == 16 && strstr(A.notice, "the copy quality stays: a copy is running"));
     click(HIT_PREF_RESET, 0);
     click(HIT_PREF_RESET, 0);
     CHECK(A.pref_confirm == 0 && A.set.split.pause_s == 5 && strstr(A.notice, "the settings stay"));
@@ -549,7 +549,7 @@ static void test_prefs(void)
     click(HIT_PREF_RESET, 1);
     CHECK(A.pref_confirm == 0 && A.set.split.pause_s == 5 && A.set.rec_bits == 16);
     click(HIT_PREF_LIBRARY, 0);
-    CHECK(strstr(A.notice, "the library folder stays: a recording is running") != NULL);
+    CHECK(strstr(A.notice, "the library folder stays: a copy is running") != NULL);
     step();
     CHECK(drawn_n("the library folder stays") == 2);    /* in the dialog too */
     library_chosen(ROOT3);                              /* a folder chosen before it began */
@@ -622,7 +622,7 @@ int main(void)
     start_app();
     CHECK(A.n_screens == 3 && A.cur == TAB_LIBRARY);
     CHECK(A.set.style == STYLE_DECK && A.ui.t->id == STYLE_DECK && A.set.size == 0 && A.scale == 1);
-    CHECK(drawn("Library\n") && drawn("Record\n") && drawn("Review\n"));
+    CHECK(drawn("Library\n") && drawn("Copy\n") && drawn("Edit\n"));
 
     /* ---- Preferences ---- */
     key(SDLK_COMMA, SDL_KMOD_LCTRL);
@@ -667,7 +667,7 @@ int main(void)
     CHECK(A.cur == TAB_RECORD);
     key(SDLK_F1, 0);
     step();
-    CHECK(A.dialog == DLG_HELP && drawn("Help \xC2\xB7 Record"));
+    CHECK(A.dialog == DLG_HELP && drawn("Help \xC2\xB7 Copy"));
     click(HIT_DIALOG_CLOSE, 0);
     CHECK(A.dialog == DLG_NONE);
     step();
