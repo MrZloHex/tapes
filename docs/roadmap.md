@@ -6,38 +6,38 @@ Each round is tried in real use before the next one starts.
 ## Words
 
 The recorder's button names belong to the recorder only, written in capitals as
-printed on it: PLAY, STOP, REC, REVIEW. The software never says "record" for
-its own actions.
+printed on it: PLAY, STOP, REC, REVIEW.
 
-| Now | New | |
-| --- | --- | --- |
-| Record (view, key) | **Copy** | copying a tape into the computer |
-| Review (view) | **Edit** | working on a side, also again later |
-| Listen (input through the speakers) | **Monitor** | |
-| writing back onto a tape (later) | **Copy to tape** | |
+A rename of the views to **Copy** and **Edit** (and Listen to **Monitor**) was
+tried and undone: the names stay **Record**, **Review** and **Listen**. Only the
+capitals rule for the recorder's buttons stays.
 
-Instructions then read: "Copy → Start, then press PLAY on the recorder."
+Writing back onto a tape (later) will be called **Copy to tape**.
+
+Instructions read: "Record → Start, then press PLAY on the recorder."
 
 ## Round 1 (in progress)
 
-- **Copy**: the tape is chosen on purpose (a new tape by default, a warning when
+- **Record**: the tape is chosen on purpose (a new tape by default, a warning when
   the side already has audio); a Steps panel (check level, rewind, start + PLAY,
   stops by itself) replaces the log; no R/M buttons, no file box, no import.
-- **Edit**: Clean presets Off / Light / Strong (knobs behind More); one
-  "Fewer ↔ More notes" control (split knobs behind More); the splitter stops
-  cutting continuous speech at short dips.
+- **Review**: Clean presets Off / Light / Strong, and one "Fewer ↔ More notes"
+  slider for Split, both above the single knobs, which are always visible; a
+  knob moved by hand shows Custom; the splitter stops cutting continuous speech
+  at short dips.
 - **Library**: the chosen note's text, click a line to hear it, at every window size.
-- The words above, everywhere (app, Help, README).
+- **Dock panel** in Record (being built now): the connection, STOP / PLAY / REC /
+  REVIEW, what the dock pressed, and *Copy whole tape*.
 
 ## Round 2
 
 - **Projects.** A side is the project: its original audio plus every decision
   (cuts, clean settings, names, keep or drop). It is a *draft* or *saved*, is
-  saved as you go and can be opened in Edit again at any time. Any number of
+  saved as you go and can be opened in Review again at any time. Any number of
   drafts can wait (no single "pending" side). Edits are discrete steps, so a
   saved history can be added later without a redesign.
-- **Notes go to the Library at once**, marked "not checked": Copy ends → split,
-  cleaned, turned into text automatically. Edit is optional.
+- **Notes go to the Library at once**, marked "not checked": Record ends → split,
+  cleaned, turned into text automatically. Review is optional.
 - **Notes are outputs.** Each knows what it was made from; when the project
   changes it is marked out of date (audio, cleaned copy, text) and made again.
   A note keeps its id, title and tags when its cut moves.
@@ -59,9 +59,9 @@ Instructions then read: "Copy → Start, then press PLAY on the recorder."
   the tape turned and splits the capture into the two sides.
 - The dock is blind: it knows what it pressed, not what the tape does. The audio
   is the sensor (e.g. the end of a rewind).
-- **Dock panel** in Copy, only when a dock is connected: the recorder settings
-  the remote cannot set (side switch on REMOTE, speed, auto reverse) as a
-  checklist remembered per tape; manual keys; *Copy whole tape* with its steps.
+- **Dock panel**: later extended with the recorder settings the remote cannot set
+  (side switch on REMOTE, speed, auto reverse) as a checklist remembered per
+  tape. The first version is in Round 1.
 - **Safety**: the software never presses REC by itself; REC by hand asks every
   time. The firmware goes to STOP when the computer goes away.
 - **Copy button on the dock**: starts *Copy whole tape* in the app (running in
