@@ -2,8 +2,8 @@
  * it (cut at the line, join, undo my cuts, where a note starts and ends, original
  * or cleaned), a deck to listen with (5 s back and on, a jog wheel, the speed,
  * zoom, loop), the notes with their titles and keep switches, the Split
- * panel (one Fewer notes / More notes slider, the single knobs under More) and
- * the Clean panel (Off / Light / Strong, the single knobs under More), both with their starting values, and saving the kept notes into the
+ * panel (one Fewer notes / More notes slider, the single knobs) and
+ * the Clean panel (Off / Light / Strong, the single knobs), both with their starting values, and saving the kept notes into the
  * library. */
 #ifndef SCREENS_REVIEW_SCREEN_H
 #define SCREENS_REVIEW_SCREEN_H
@@ -44,8 +44,7 @@ enum {  /* hit ids */
     VH_KEEP_ALL,        /* arg 1 keep all, 0 drop all */
     VH_SCROLL,          /* zoomed: the bar under the waveform, to drag along the side */
     VH_SCALE,           /* Split: the Fewer notes / More notes slider */
-    VH_PRESET,          /* Clean: arg CLEAN_PRESET_* (dsp.h) */
-    VH_SPLIT_MORE, VH_CLEAN_MORE    /* show or hide the single knobs of the panel */
+    VH_PRESET           /* Clean: arg CLEAN_PRESET_* (dsp.h) */
 };
 enum { VK_PAUSE, VK_QUIET, VK_STRENGTH, VK_SHORTEST, VK_FINE, VK_SPEED,
        VK_LEVEL, VK_HUM, VK_LOWCUT, VK_HIGHCUT, VK_CLARITY, VK_CLICK, VK_GATE };   /* the later cleaning steps */
@@ -87,11 +86,8 @@ double review_speed(app *a);
 /* Which Clean preset the cleaning is (CLEAN_PRESET_*), or -1: Custom. */
 int review_clean_preset(app *a);
 /* The Fewer / More notes slider position (0..SPLIT_SCALE_MAX), or -1 when the
- * split was set by hand with the knobs under More. */
+ * split was set by hand with the knobs. */
 int review_split_scale(app *a);
-/* Whether the single knobs of the Split and Clean panels are shown (More). */
-int review_split_more(app *a);
-int review_clean_more(app *a);
 /* The split and clean values equal the starting values in the settings. */
 int review_split_is_start(app *a);
 int review_clean_is_start(app *a);
@@ -101,7 +97,7 @@ int review_clean_is_start(app *a);
 void review_starting_values(app *a);
 
 /* Screenshot mode: opens a drop-down of the view by name ("save", or "format"
- * as it was called), or shows the single knobs of Split and Clean ("more").
+ * as it was called).
  * 1 if there is one. */
 int review_open_menu(app *a, const char *name);
 

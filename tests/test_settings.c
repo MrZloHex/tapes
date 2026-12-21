@@ -235,9 +235,6 @@ static void import_side(int64_t tape)
     record_import(&A, SIDE_WAV);
     CHECK(wait_for(review_idle, 20000) && A.cur == TAB_REVIEW);
     step();
-    /* the single knobs of Split and Clean are under More: the tests turn them */
-    if (!review_split_more(&A)) click(VH_SPLIT_MORE, 0);
-    if (!review_clean_more(&A)) click(VH_CLEAN_MORE, 0);
     step();
 }
 
@@ -841,12 +838,8 @@ int main(void)
     CHECK(wait_for(review_idle, 5000) && review_split_scale(&A) == SPLIT_SCALE_DEFAULT);
     click(VH_SPLIT_KEEP, 0);
     CHECK(A.set.split.pause_s == 4.0 && A.set.split.quiet_db == -30);
-    click(VH_SPLIT_MORE, 0);
     step();
-    CHECK(!review_split_more(&A) && !has_hit(VH_KNOB, VK_PAUSE));
-    click(VH_SPLIT_MORE, 0);
-    step();
-    CHECK(review_split_more(&A) && has_hit(VH_KNOB, VK_PAUSE));
+    CHECK(has_hit(VH_KNOB, VK_PAUSE) && has_hit(VH_KNOB, VK_STRENGTH));       /* the knobs are always there */
     wheel(VH_KNOB, VK_PAUSE, 2);                         /* 5.0 s again, as the checks below expect */
     CHECK(wait_for(review_idle, 5000));
     drag(VH_KNOB, VK_QUIET, 32, 0);

@@ -40,7 +40,7 @@ static int usage(void)
           "--transcribing-demo shows the selected note as being\n"
           "turned into text (no model runs); --menu opens a drop-down of the view\n"
           "(language, quality, output, input, channel; save or format: Review's Save\n"
-          "options panel; more: Review's Split and Clean knobs; tape, note, move:\n"
+          "options panel; tape, note, move:\n"
           "Library's right-click menus);\n"
           "--help-overlay and --preferences\n"
           "open those (--reset-asking: a Reset key of Preferences clicked once, 0 split\n"
