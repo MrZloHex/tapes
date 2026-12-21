@@ -63,6 +63,15 @@ int utf8_offset(const char *s, int n, int k)
     return i;
 }
 
+void utf8_cut(char *s, int max)
+{
+    int n = (int)strlen(s);
+    if (n <= max) return;
+    int i = max;
+    while (i > 0 && ((unsigned char)s[i] & 0xC0) == 0x80) i--;    /* s[i] starts a character */
+    s[i] = 0;
+}
+
 int utf8_prev(const char *s, int i)
 {
     if (i <= 0) return 0;
@@ -106,4 +115,32 @@ char *utf8_upper(const char *s)
     }
     out[o] = 0;
     return out;
+}
+
+int utf8_find_ci(const char *s, int n, int from, const char *needle, int *len)
+{
+    int nn = (int)strlen(needle);
+    if (nn == 0) return -1;
+    for (int i = from; i < n; i = utf8_next(s, n, i)) {
+        int a = i, b = 0;
+        while (a < n && b < nn) {
+            uint32_t ca = upper_cp(utf8_decode(s, n, &a)), cb = upper_cp(utf8_decode(needle, nn, &b));
+            if (ca != cb) break;
+            if (b == nn) {
+                if (len) *len = a - i;
+                return i;
+            }
+        }
+    }
+    return -1;
+}
+
+int utf8_cmp_ci(const char *a, const char *b)
+{
+    int na = (int)strlen(a), nb = (int)strlen(b), i = 0, j = 0;
+    while (i < na && j < nb) {
+        uint32_t ca = upper_cp(utf8_decode(a, na, &i)), cb = upper_cp(utf8_decode(b, nb, &j));
+        if (ca != cb) return ca < cb ? -1 : 1;
+    }
+    return (i < na) - (j < nb);
 }

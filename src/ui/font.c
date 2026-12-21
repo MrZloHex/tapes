@@ -204,6 +204,40 @@ static int grow(size_cache *c)
     return 1;
 }
 
+/* A letter's height (y) or its advance (x) as a share of the em, from 'x' / 'n'. */
+static float letter_share(const stbtt_fontinfo *in, int x_axis)
+{
+    int gi = stbtt_FindGlyphIndex(in, x_axis ? 'n' : 'x');
+    if (!gi) return 0;
+    float em = stbtt_ScaleForMappingEmToPixels(in, 1.0f);
+    if (x_axis) {
+        int adv, lsb;
+        stbtt_GetGlyphHMetrics(in, gi, &adv, &lsb);
+        return adv * em;
+    }
+    int x0, y0, x1, y1;
+    if (!stbtt_GetGlyphBox(in, gi, &x0, &y0, &x1, &y1)) return 0;
+    return (y1 - y0) * em;
+}
+
+/* How much a fallback face's glyphs are scaled to sit with the face that asked
+ * for them: the same x-height, and narrowed or widened to the same letter width,
+ * so a Cyrillic word in a condensed face does not stand out larger. */
+static void fallback_scale(fonts *f, int face, int fc, float *sx, float *sy)
+{
+    *sx = *sy = 1.0f;
+    if (face == fc) return;
+    float hp = letter_share(&f->info[face], 0), hf = letter_share(&f->info[fc], 0);
+    float wp = letter_share(&f->info[face], 1), wf = letter_share(&f->info[fc], 1);
+    if (hp > 0 && hf > 0) *sy = hp / hf;
+    if (*sy < 0.8f) *sy = 0.8f;
+    if (*sy > 1.2f) *sy = 1.2f;
+    float w = wp > 0 && wf > 0 ? wp / wf : 1.0f;
+    if (w < 0.75f) w = 0.75f;
+    if (w > 1.15f) w = 1.15f;
+    *sx = w;
+}
+
 static const glyph *get_glyph(fonts *f, size_cache *c, uint32_t cp)
 {
     glyph *g = slot(c, cp);
@@ -236,15 +270,17 @@ static const glyph *get_glyph(fonts *f, size_cache *c, uint32_t cp)
         face = c->face;
     }
     const stbtt_fontinfo *in = &f->info[face];
-    float sc = stbtt_ScaleForMappingEmToPixels(in, c->px);
+    float sc = stbtt_ScaleForMappingEmToPixels(in, c->px), fx, fy;
+    fallback_scale(f, c->face, face, &fx, &fy);
+    float scx = sc * fx, scy = sc * fy;
     int adv, lsb, x0, y0, x1, y1;
     stbtt_GetGlyphHMetrics(in, gi, &adv, &lsb);
-    stbtt_GetGlyphBitmapBox(in, gi, sc, sc, &x0, &y0, &x1, &y1);
+    stbtt_GetGlyphBitmapBox(in, gi, scx, scy, &x0, &y0, &x1, &y1);
     glyph ng = { 0 };
     ng.key = cp + 1;
     ng.face = (int16_t)face;
     ng.glyph = gi;
-    ng.adv = adv * sc;
+    ng.adv = adv * scx;
     ng.page = -1;
     int w = x1 - x0, h = y1 - y0;
     if (w > 0 && h > 0) {
@@ -261,7 +297,7 @@ static const glyph *get_glyph(fonts *f, size_cache *c, uint32_t cp)
             f->bm = b;
             f->bm_cap = need;
         }
-        stbtt_MakeGlyphBitmap(in, f->bm, w, h, w, sc, sc, gi);
+        stbtt_MakeGlyphBitmap(in, f->bm, w, h, w, scx, scy, gi);
         uint32_t *rgba = (uint32_t *)(void *)(f->bm + off);
         for (int i = 0; i < w * h; i++) rgba[i] = ((uint32_t)f->gamma[f->bm[i]] << 24) | 0xFFFFFFu;
         SDL_UpdateTexture(f->page[page], &(SDL_Rect){ px, py, w, h }, rgba, w * 4);

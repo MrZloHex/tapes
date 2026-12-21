@@ -33,6 +33,15 @@ typedef struct {
     float px, ls;
 } ui_font;
 
+/* The command key: Cmd on a Mac, Ctrl elsewhere (and its name in hints). */
+#ifdef __APPLE__
+#define UI_KMOD_CMD SDL_KMOD_GUI
+#define UI_CMD "Cmd"
+#else
+#define UI_KMOD_CMD SDL_KMOD_CTRL
+#define UI_CMD "Ctrl"
+#endif
+
 #define UI_MENU_MAX 128
 #define UI_MENU_CELLS 8
 #define UI_MENU_ROWS 8
@@ -87,6 +96,7 @@ typedef struct ui {
     int band;               /* drawing on the toolbar band: keys take its edge colour if it is dark */
     ui_hitbox *hits;
     int n_hits, cap_hits;
+    int tip_off;                /* the last control had no hit box: ui_tip does nothing */
     SDL_Rect clip[8];
     int n_clip;
     /* tooltips */

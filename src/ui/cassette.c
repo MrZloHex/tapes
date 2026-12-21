@@ -373,3 +373,15 @@ void ui_cassette(ui *u, float x, float y, float w, float h, const cass_pose *pos
     line(&v, 322, 317, 329, 313, 1, c[C_GUIDE_MARK], 1);
     line(&v, 322, 317, 329, 321, 1, c[C_GUIDE_MARK], 1);
 }
+
+void ui_cassette_label(ui *u, float x, float y, float w, float h, const char *text)
+{
+    float sc = w / 516.0f;
+    if (h / 362.0f < sc) sc = h / 362.0f;
+    float ox = x + (w - 516 * sc) / 2 + 8 * sc, oy = y + (h - 362 * sc) / 2 + 8 * sc;
+    float px = 26 * sc;                         /* between the strip and the writing line */
+    if (px < 9) return;
+    if (px > 15) px = 15;
+    uint32_t ink = u->t->cass_outline_label ? 0x45E07A : ui_mix(u->t->cass[C_LABEL], 0x000000, 0.78f);
+    ui_str_fit(u, ui_f(T_SEMI, px), ox + 84 * sc, oy + 52 * sc, 300 * sc, text, ink);
+}

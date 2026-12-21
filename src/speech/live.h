@@ -45,6 +45,7 @@ typedef struct {
     int lines;                      /* lines so far */
     int last_empty;                 /* the last piece had no speech */
     double skipped_s;               /* audio left out because whisper was behind */
+    int flushing;                   /* live_flush asked, audio still to write out */
     double rtf;                     /* wall time / audio time of the pieces, 0 if none yet */
     double pieces_s;                /* audio turned into text so far */
     char lang[16];                  /* language kept for the pieces (Auto only), "" if none yet */

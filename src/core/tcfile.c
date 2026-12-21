@@ -32,10 +32,23 @@ FILE *tc_fopen(const char *path, const char *mode)
     return f;
 }
 
+/* A file a virus scanner or OneDrive has open for a moment cannot be renamed or
+ * removed: try again a few times before giving up. */
+static int busy_error(void)
+{
+    DWORD e = GetLastError();
+    return e == ERROR_SHARING_VIOLATION || e == ERROR_LOCK_VIOLATION;
+}
+
 int tc_rename(const char *from, const char *to)
 {
     wchar_t *wf = from ? widen(from) : NULL, *wt = to ? widen(to) : NULL;
-    int rc = wf && wt && MoveFileExW(wf, wt, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) ? 0 : -1;
+    int rc = -1;
+    for (int i = 0; wf && wt && i < 6; i++) {
+        if (MoveFileExW(wf, wt, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) { rc = 0; break; }
+        if (!busy_error()) break;
+        Sleep(50u << (i < 3 ? i : 3));             /* 50, 100, 200, 400, 400 ms */
+    }
     free(wf);
     free(wt);
     return rc;
@@ -44,7 +57,12 @@ int tc_rename(const char *from, const char *to)
 int tc_remove(const char *path)
 {
     wchar_t *w = path ? widen(path) : NULL;
-    int rc = w && _wremove(w) == 0 ? 0 : -1;
+    int rc = -1;
+    for (int i = 0; w && i < 6; i++) {
+        if (_wremove(w) == 0) { rc = 0; break; }   /* as before: also an empty folder */
+        if (!busy_error()) break;
+        Sleep(50u << (i < 3 ? i : 3));
+    }
     free(w);
     return rc;
 }
@@ -89,7 +107,8 @@ int tc_dir_empty(const char *path)
     WIN32_FIND_DATAW fd;
     HANDLE h = FindFirstFileW(w, &fd);
     free(w);
-    if (h == INVALID_HANDLE_VALUE) return 1;
+    /* missing counts as empty; a folder that cannot be read does not */
+    if (h == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND;
     int empty = 1;
     do {
         if (wcscmp(fd.cFileName, L".") && wcscmp(fd.cFileName, L"..")) empty = 0;
@@ -171,8 +190,9 @@ int tc_path_kind(const char *path)
 
 int tc_dir_empty(const char *path)
 {
-    DIR *d = path ? opendir(path) : NULL;
-    if (!d) return 1;
+    if (!path) return 1;
+    DIR *d = opendir(path);
+    if (!d) return errno == ENOENT;     /* missing counts as empty; unreadable does not */
     int empty = 1;
     struct dirent *e;
     while (empty && (e = readdir(d)))

@@ -191,6 +191,8 @@ int settings_load(settings *s, const char *path)
             s->rec_channel = 0;                     /* unknown: auto */
             for (int i = 0; i < N_CHANNELS; i++)
                 if (!strcmp(v, CHANNELS[i])) s->rec_channel = i;
+        } else if (!strcmp(k, "rec_slow")) {
+            s->rec_slow = atoi(v) == 1;
         } else if (!strcmp(k, "rec_bits")) {
             s->rec_bits = !strcmp(v, "16") ? 16 : REC_BITS;     /* anything else: the default */
         } else if (!strcmp(k, "model_path")) {
@@ -243,17 +245,21 @@ int settings_load(settings *s, const char *path)
 
 int settings_save(const settings *s, const char *path)
 {
-    FILE *f = tc_fopen(path, "wb");
+    /* written beside it, then put in its place: a crash or a full disk while
+     * writing leaves the old settings, never half a file */
+    char tmp[1200];
+    if (snprintf(tmp, sizeof tmp, "%s.part", path) >= (int)sizeof tmp) return -1;
+    FILE *f = tc_fopen(tmp, "wb");
     if (!f) return -1;
     fprintf(f, "# tapes settings\nstyle=%s\nsize=%d\nwindow=%dx%d\nvolume=%d\nroot=%s\nrecent=",
             theme_get(s->style)->key, s->size, s->win_w, s->win_h, s->volume, s->root);
     for (int i = 0; i < s->n_recent; i++)
         fprintf(f, "%s%lld@%lld", i ? "," : "", (long long)s->recent_id[i], (long long)s->recent_at[i]);
     fprintf(f, "\ninput=%s\noutput=%s\nrec_autostop=%d\nrec_speakers=%d\nrec_wait=%d\nrec_channel=%s\nrec_bits=%d\n"
-            "live_text=%d\n",
+            "live_text=%d\nrec_slow=%d\n",
             s->input, s->output, s->rec_autostop, s->rec_speakers, s->rec_wait,
             CHANNELS[s->rec_channel >= 0 && s->rec_channel < N_CHANNELS ? s->rec_channel : 0],
-            s->rec_bits == 16 ? 16 : REC_BITS, s->live_text);
+            s->rec_bits == 16 ? 16 : REC_BITS, s->live_text, s->rec_slow ? 1 : 0);
     fprintf(f, "split=%.2f:%.1f:%d:%d\nclean=%d:%d:%d:%d:%d\n", s->split.pause_s, s->split.quiet_db, s->split.trim,
             s->split.one_note, s->clean.hiss, s->clean.strength, s->clean.hum, s->clean.hum_hz, s->clean.even);
     const clean_start *cm = &s->clean;
@@ -271,6 +277,8 @@ int settings_save(const settings *s, const char *path)
         fprintf(f, "speed=%.3f:%.3f:%s\n", s->speed[i].audio_s, s->speed[i].wall_s, s->speed[i].model);
     int rc = ferror(f) ? -1 : 0;
     if (fclose(f) != 0) rc = -1;
+    if (rc == 0 && tc_rename(tmp, path) != 0) rc = -1;
+    if (rc != 0) tc_remove(tmp);
     return rc;
 }
 

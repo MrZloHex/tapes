@@ -142,7 +142,7 @@ static const ui_theme THEMES[STYLE_COUNT] = {
         .r_field = 4, .r_lane = 3, .r_hb = 3, .well_inset = { 2, 5, 0.7f, 0x000000 },
         .lcd = 1, .lcd_bg = 0xA9B59B, .lcd_edge = 0x050505, .lcd_text = 0x18210F, .lcd_inset = 0.45f,
         .menu_bg = 0x2E2F30, .menu_shadow = { 8, 24, 0.55f, 0x000000 },
-        .meter = { METER_VFD, 0x040707, 0x050505, 0x4DEAE0, 0xFFB04A, 0xFF4A3D, 0x0D1A1B, 0, 0 },
+        .meter = { METER_VFD, 0x070504, 0x050505, 0xFF7A1F, 0xFFC04A, 0xFF3B30, 0x21160E, 0, 0 },   /* amber tubes, as the deck's orange */
         .knob = KNOB_DECK, .hatch = 0xFFFFFF, .hatch_a = 0.03f, .cass_shadow = 0.55f,
         .swatch = { 0x1A1A1B, 0x2A2B2C, 0xFF6A1F },
     },

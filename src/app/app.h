@@ -76,6 +76,7 @@ enum {
     HIT_PREF_BITS,              /* arg 0 = 24 bit, 1 = 16 bit */
     HIT_PREF_MODELS,            /* Open folder (the speech to text files) */
     HIT_PREF_RESET,             /* arg 0 = split and clean, 1 = all settings */
+    HIT_PREF_OUTPUT,            /* the Play through drop-down */
     HIT_PREF_INFO               /* a folder shown, for its tooltip: arg 0 library, 1 speech files */
 };
 

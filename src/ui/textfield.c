@@ -84,7 +84,11 @@ int tf_event(textfield *t, const SDL_Event *e)
     case SDLK_HOME: t->cur = 0; return TF_NONE;
     case SDLK_END: t->cur = t->len; return TF_NONE;
     case SDLK_V:
+#ifdef __APPLE__
+        if (mod & SDL_KMOD_GUI) {
+#else
         if (mod & SDL_KMOD_CTRL) {
+#endif
             char *clip = SDL_GetClipboardText();
             int changed = clip && *clip;
             if (changed) tf_insert(t, clip);

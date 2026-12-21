@@ -40,7 +40,8 @@ enum {  /* hit ids */
     VH_START_HERE, VH_END_HERE,
     VH_NUDGE,           /* the cut next to the line, arg -1 earlier / +1 later */
     VH_AGAIN,           /* split again, dropping my cuts */
-    VH_KEEP_ALL         /* arg 1 keep all, 0 drop all */
+    VH_KEEP_ALL,        /* arg 1 keep all, 0 drop all */
+    VH_SCROLL           /* zoomed: the bar under the waveform, to drag along the side */
 };
 enum { VK_PAUSE, VK_QUIET, VK_STRENGTH, VK_SHORTEST, VK_FINE, VK_SPEED,
        VK_LEVEL, VK_HUM, VK_LOWCUT, VK_HIGHCUT, VK_CLARITY, VK_CLICK, VK_GATE };   /* the later cleaning steps */

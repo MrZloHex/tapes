@@ -31,9 +31,14 @@ struct speech_model {
 };
 
 /* whisper.cpp and ggml report through one global log hook: keep quiet, but
- * remember the last error for the messages here. Only the thread running
- * whisper calls into it. */
-static char last_error[300];
+ * remember the last error for the messages here. The live draft and the
+ * transcription run whisper on two threads at once: each keeps its own. */
+#if defined(_MSC_VER) && !defined(__clang__)
+#define TC_THREAD_LOCAL __declspec(thread)
+#else
+#define TC_THREAD_LOCAL _Thread_local
+#endif
+static TC_THREAD_LOCAL char last_error[300];
 
 static void on_log(enum ggml_log_level level, const char *text, void *ud)
 {

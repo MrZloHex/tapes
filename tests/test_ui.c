@@ -459,6 +459,118 @@ static int note_there(int64_t id)
     return 1;
 }
 
+static void click_mod(int id, int arg, SDL_Keymod mod)
+{
+    SDL_SetModState(mod);
+    click(id, arg, 1);
+    SDL_SetModState(SDL_KMOD_NONE);
+}
+
+/* The notes table: sorting by a column, the filters, picking several notes and
+ * what is done to them together, tags offered while typing. */
+static void test_list(void)
+{
+    cleanup();
+    rm_tree(ROOT);
+    int64_t ids[4] = { 0 };
+    make_library(ids);
+    app_options o;
+    memset(&o, 0, sizeof o);
+    o.library = ROOT;
+    o.settings_path = SETTINGS;
+    o.headless = 1;
+    o.width = 1440;
+    o.height = 900;
+    o.scale = 1;
+    if (app_init(&A, &o) != 0) {
+        puts("app_init failed");
+        g_failures++;
+        return;
+    }
+    libscreen *s = L();
+    step();
+    CHECK(s->view == LV_TAPE && s->n_notes == 3 && s->text_centre);
+
+    /* the title's head: A to Z, Z to A, then as on the tape */
+    click(LH_HEAD, SORT_TITLE, 1);
+    CHECK(s->sort == SORT_TITLE && !strcmp(s->notes[0].title, "First") && !strcmp(s->notes[2].title, "Third"));
+    click(LH_HEAD, SORT_TITLE, 1);
+    CHECK(s->sort_desc && !strcmp(s->notes[0].title, "Third") && s->nat[0] == 2);
+    click(LH_HEAD, SORT_TITLE, 1);
+    CHECK(s->sort == SORT_NONE && !s->sort_desc && !strcmp(s->notes[0].title, "First") && s->nat[0] == 0);
+    click(LH_HEAD, SORT_TEXT, 1);                                       /* with text first */
+    CHECK(!strcmp(s->notes[0].title, "Second: draft"));
+    click(LH_HEAD, SORT_NONE, 1);
+    CHECK(s->sort == SORT_NONE && !strcmp(s->notes[0].title, "First"));
+
+    /* the filters */
+    click(LH_FILTER, FL_TEXT, 1);
+    CHECK(s->n_notes == 1 && !strcmp(s->notes[0].title, "Second: draft") && s->nat[0] == 1);
+    click(LH_FILTER, FL_NOTEXT, 1);
+    CHECK(s->n_notes == 2);
+    click(LH_FILTER, FL_ALL, 1);
+    CHECK(s->n_notes == 3);
+
+    /* the tag of a note as a chip: a click shows that tag's notes */
+    key(SDLK_DOWN, 0);
+    step();
+    click(LH_CHIP, 0, 1);
+    CHECK(s->view == LV_TAG && s->view_tag && !strcmp(s->view_tag, "errands") && s->n_notes == 1);
+
+    /* picking: Shift-click a range, Ctrl/Cmd-click one out */
+    click(LH_TAPE, 2, 1);
+    CHECK(s->n_notes == 40);
+    click(LH_ROW, 0, 1);
+    click_mod(LH_ROW, 3, SDL_KMOD_SHIFT);
+    CHECK(s->n_picks == 4 && s->cur == 3);
+    click_mod(LH_ROW, 1, UI_KMOD_CMD);
+    CHECK(s->n_picks == 3);
+    key(SDLK_DOWN, SDL_KMOD_SHIFT);                                     /* from the last Ctrl click */
+    CHECK(s->n_picks == 2 && s->cur == 2);
+    key(SDLK_ESCAPE, 0);
+    CHECK(s->n_picks == 0);
+    key(SDLK_A, UI_KMOD_CMD);
+    CHECK(s->n_picks == 40);
+    click(LH_ROW, 5, 1);                                                /* a plain click: one again */
+    CHECK(s->n_picks == 0 && s->cur == 5);
+
+    /* a tag to all, offered as it is typed, and off again */
+    click(LH_ROW, 0, 1);
+    click_mod(LH_ROW, 2, SDL_KMOD_SHIFT);
+    CHECK(s->n_picks == 3);
+    click(LH_FIELD, FD_COUNT, 1);
+    CHECK(s->edit == LE_GROUPTAG);
+    text("er");
+    step();
+    CHECK(s->n_sugg == 1 && !strcmp(s->sugg[0], "errands"));
+    key(SDLK_TAB, 0);
+    CHECK(!strcmp(s->grouptag.s, "errands, "));
+    key(SDLK_RETURN, 0);
+    step();
+    CHECK(s->edit == LE_NONE && s->n_picks == 3);
+    for (int i = 0; i < 3; i++) CHECK(s->note_tags[i] && !strcmp(s->note_tags[i], "errands"));
+    CHECK(!s->note_tags[3] || !*s->note_tags[3]);
+    click(LH_UNTAG, 0, 1);
+    for (int i = 0; i < 3; i++) CHECK(!s->note_tags[i] || !*s->note_tags[i]);
+
+    /* moved together to another tape */
+    click(LH_GROUP, GA_MOVE, 1);
+    CHECK(menu_is(MENU_LIB_MOVE, 2));
+    pick(0);                                                            /* Alpha */
+    CHECK(s->n_notes == 37 && s->n_picks == 0 && s->tapes[0].note_count == 6);
+
+    /* deleted together, asked once */
+    click(LH_ROW, 0, 1);
+    click_mod(LH_ROW, 1, SDL_KMOD_SHIFT);
+    key(SDLK_DELETE, 0);
+    CHECK(s->del_kind == DEL_GROUP && s->n_notes == 37);
+    key(SDLK_DELETE, 0);
+    CHECK(s->n_notes == 35 && s->n_picks == 0);
+
+    app_shutdown(&A);
+    rm_tree(ROOT);
+}
+
 /* The Library's right-click menus: what they offer where, that they close, and
  * that every item does what its key does; moving, renaming and the two-step
  * delete, of a note that plays and of tapes, with their files. */
@@ -989,6 +1101,17 @@ int main(void)
     /* tag filter across tapes */
     click(LH_TAG, tag_index("letters"), 1);
     CHECK(s->view == LV_TAG && s->n_notes == 1 && s->notes[0].id == ids[0]);
+    /* its tape as lanes: the other notes there are on it too, and clicking one opens the tape at it */
+    step();
+    CHECK(s->map_tape == s->notes[0].tape_id && s->n_map == 3 && hit(LH_CLIP, 1));
+    {
+        int64_t other = s->map[1].id, tape = s->map_tape;
+        CHECK(other != ids[0]);
+        click(LH_CLIP, 1, 1);
+        CHECK(s->view == LV_TAPE && s->view_tape == tape && s->notes[s->cur].id == other);
+    }
+    click(LH_TAG, tag_index("letters"), 1);
+    CHECK(s->view == LV_TAG && s->n_notes == 1);
     click(LH_UNTAGGED, 0, 1);
     CHECK(s->view == LV_UNTAGGED && s->n_notes == (size_t)s->n_untagged && s->n_untagged == 42);
     click(LH_ALL, 0, 1);
@@ -1099,5 +1222,6 @@ int main(void)
     test_cassette();
     test_cassette_tape();
     test_context();
+    test_list();
     TEST_DONE();
 }

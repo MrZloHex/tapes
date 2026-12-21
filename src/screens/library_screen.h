@@ -19,7 +19,7 @@ enum {  /* hit ids */
     LH_UNTAGGED,
     LH_RECORD,
     LH_TXALL, LH_EXPORT,
-    LH_CLIP,                  /* side lane clip, arg = note index */
+    LH_CLIP,                  /* side lane clip, arg = index in map */
     LH_ROW,                   /* notes table row, arg = note index */
     LH_RECORD_HERE,
     LH_FIELD,                 /* inspector field, arg = FD_* */
@@ -28,13 +28,23 @@ enum {  /* hit ids */
     LH_LINE,                  /* text line, arg = index */
     LH_SCRUB, LH_VERSION,     /* arg 0 original, 1 cleaned */
     LH_DD_OUT, LH_VOLUME,
-    LH_RENAME                 /* the tape name being edited in the browser */
+    LH_RENAME,                /* the tape name being edited in the browser */
+    LH_HEAD,                  /* a column head of the notes: arg = SORT_* */
+    LH_FILTER,                /* arg = FL_* */
+    LH_CHIP,                  /* a tag of the note (arg = index): shows that tag's notes */
+    LH_SUGGEST,               /* a tag suggested while typing tags, arg = index */
+    LH_GROUP,                 /* an action on the picked notes, arg = GA_* */
+    LH_UNTAG,                 /* takes a tag off the picked notes, arg = index */
+    LH_TEXTPANE               /* the text panel under the notes */
 };
 
 enum { LF_LEFT, LF_CENTRE, LF_RIGHT, LF_SEARCH };            /* focus */
-enum { LE_NONE, LE_NEWTAPE, LE_DETAILS, LE_LINE, LE_RENAME };          /* text editing */
+enum { LE_NONE, LE_NEWTAPE, LE_DETAILS, LE_LINE, LE_RENAME, LE_GROUPTAG };   /* text editing */
+enum { SORT_NONE, SORT_TITLE, SORT_WHERE, SORT_DATE, SORT_TEXT, SORT_TIME };  /* the notes' order */
+enum { FL_ALL, FL_NOTEXT, FL_TEXT, FL_UNTITLED, FL_COUNT };                    /* which notes show */
+enum { GA_TEXT, GA_EXPORT, GA_MOVE, GA_DELETE, GA_CLEAR };                     /* on the picked notes */
 enum { LV_TAPE, LV_ALL, LV_TAG, LV_UNTAGGED, LV_SEARCH };    /* what the list shows */
-enum { DEL_NONE, DEL_NOTE, DEL_TAPE };
+enum { DEL_NONE, DEL_NOTE, DEL_TAPE, DEL_GROUP };
 enum { FD_TITLE, FD_TAGS, FD_RECORDED, FD_NOTES, FD_COUNT };
 
 typedef struct {
@@ -61,9 +71,20 @@ typedef struct libscreen {
     lib_note *notes;
     size_t n_notes;
     char **note_tags;               /* csv per note */
+    int *nat;                       /* per row: its place in the view before sorting and filtering */
+    int sort, sort_desc;            /* SORT_*; SORT_NONE: as on the tapes */
+    int filter;                     /* FL_* */
+    int64_t *picks;                 /* notes picked with Ctrl/Cmd or Shift: two or more act together */
+    size_t n_picks, cap_picks;
+    int anchor;                     /* where a Shift range starts */
     int cur, top;                   /* selected row and first visible row */
     int64_t follow_id;              /* the note in the player at the last tick */
     int rows;                       /* visible rows in the last frame */
+
+    /* the tape drawn as side lanes: the viewed tape, or else the selected note's */
+    lib_note *map;                  /* all its notes, by side and place */
+    size_t n_map;
+    int64_t map_tape;               /* 0: none; -1: read it again */
 
     /* the selected note */
     lib_segment *segs;
@@ -89,6 +110,7 @@ typedef struct libscreen {
     int64_t ctx_id;                 /* note or tape */
     float ctx_x, ctx_y;
     int ctx_ask;                    /* item index shown as "Click again", -1: none */
+    int ctx_group;                  /* the menu is for the picked notes */
     int64_t rename_id;              /* the tape being renamed (LE_RENAME, in newtape) */
     int del_kind;                   /* Delete pressed once: DEL_NOTE, DEL_TAPE; 0: no */
     int64_t del_id;
@@ -97,9 +119,12 @@ typedef struct libscreen {
     /* input */
     int focus;
     int edit, field;
-    textfield search, newtape, fields[FD_COUNT];
+    textfield search, newtape, fields[FD_COUNT], grouptag;
+    const char *sugg[6];                  /* tags offered for what is being typed (point into tags) */
+    int n_sugg;
+    int text_centre;                /* the text shows under the notes, not in the inspector */
     int scrubbing;
-    lib_rect r_browse, r_list, r_text, r_scrub, r_lang, r_quality, r_out, r_lanes;
+    lib_rect r_browse, r_list, r_text, r_scrub, r_lang, r_quality, r_out, r_lanes, r_move;
     char status[300];
     Uint64 status_until;
     int exporting;
@@ -108,6 +133,9 @@ typedef struct libscreen {
 /* As if the user had chosen them (screenshot mode): tape is 1-based, 0 = All
  * notes, -1 = keep; note is 1-based in the list, 0 = keep; search may be NULL. */
 void library_select(app *a, int tape, int note, const char *search);
+/* Screenshot mode: picks the notes first..last (1-based in the list), as
+ * Shift-clicking them would. */
+void library_pick(app *a, int first, int last);
 /* Plays the list from the selected note, as Enter does, starting at start_s. */
 void library_play_selected(app *a, double start_s);
 /* Shows a tape with one of its notes selected (after Review saved a side). */

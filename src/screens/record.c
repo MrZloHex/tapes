@@ -61,6 +61,7 @@ typedef struct {
     int64_t verdict_since;              /* frame */
     int64_t dropped_logged;
     int stalled_logged;
+    int disk_warned;                    /* little room left on the disk: said once */
     int heard, heard_vol;           /* the play-through as last asked for (rec_tick) */
     int channel_logged;                 /* Auto's choice for this recording is in the log */
     rec_state last_state;
@@ -271,6 +272,10 @@ int record_start(app *a)
         app_notice(a, K_ORANGE, 6000, "a side is waiting in Review: save or discard it first");
         return -1;
     }
+    if (s->importing) {                 /* it becomes the side in Review when it is in */
+        app_notice(a, K_ORANGE, 6000, "a file is being imported: wait for it, then save or discard it in Review");
+        return -1;
+    }
     if (!a->n_inputs) {
         app_notice(a, K_ORANGE, 6000, "no sound input: plug in the cable");
         return -1;
@@ -308,6 +313,7 @@ int record_start(app *a)
     recorder_set_bits(a->rec, s->bits);
     if (recorder_start(a->rec, s->abs, a->set.rec_wait) != 0) {
         lib_pending_clear(a->lib);
+        remove_file(s->abs);                        /* the empty file it may have made */
         app_notice(a, K_RED, 8000, "cannot record: %s", SDL_GetError());
         return -1;
     }
@@ -323,6 +329,7 @@ int record_start(app *a)
     s->verdict = s->verdict_logged = V_NONE;
     s->dropped_logged = 0;
     s->stalled_logged = 0;
+    s->disk_warned = 0;
     s->channel_logged = 0;
     const lib_tape *t = chosen_tape(s);
     log_add(s, 0, K_TEXT, "Record" DOT "%s side %c", t ? t->name : "", s->side);
@@ -541,6 +548,7 @@ typedef struct import_job {
     double speed;
     int rc, sample_rate;
     SDL_AtomicInt permille;             /* how far, 0..1000; -1: the length is not known */
+    SDL_AtomicInt *stopping;            /* the app is quitting: stop copying */
 } import_job;
 
 static void import_run(void *d)
@@ -561,6 +569,7 @@ static void import_run(void *d)
         SDL_SetAtomicInt(&j->permille, info.frames > 0 ? 0 : -1);
         while (buf && (got = wav_reader_read(r, buf, 65536)) > 0 && wav_writer_append(w, buf, got) == TC_OK) {
             done += got;
+            if (SDL_GetAtomicInt(j->stopping)) { got = TC_E_IO; break; }
             if (info.frames > 0) SDL_SetAtomicInt(&j->permille, (int)(done >= info.frames ? 1000 : done * 1000 / info.frames));
         }
         if (got < 0) j->rc = (int)got;
@@ -590,6 +599,10 @@ static void import_done(void *ctx, void *d)
     a->notice[0] = 0;                                   /* "importing ..." is over */
     if (j->rc != TC_OK) {
         app_notice(a, K_RED, 10000, "cannot import %s: %s", j->src, tc_strerror(j->rc));
+    } else if (a->has_pending || busy(rstate(a))) {
+        /* a side came first (it cannot, but never replace one): the copy goes */
+        SDL_RemovePath(j->dst);
+        app_notice(a, K_ORANGE, 10000, "%s was not imported: a side is waiting in Review", path_name(j->src));
     } else {
         lib_pending p = { j->tape, j->side, j->speed, j->rel, j->sample_rate, 0 };
         if (lib_pending_set(a->lib, &p) != TC_OK) {
@@ -628,6 +641,7 @@ void record_import(app *a, const char *path)
     j->tape = s->tape_id;
     j->side = s->side;
     j->speed = s->speed;
+    j->stopping = &a->stopping;
     if (side_path(a, j->tape, j->side, j->rel, sizeof j->rel, j->dst, sizeof j->dst) != 0) {
         app_notice(a, K_RED, 8000, "cannot make a file in %s/audio", a->root);
         free(j);
@@ -740,7 +754,7 @@ static void newtape_end(app *a, recscreen *s, int commit)
     while (*name == ' ') name++;
     if (!*name) return;
     int64_t id;
-    if (lib_tape_create(a->lib, name, "MC-60", &id) != TC_OK) {
+    if (lib_tape_create(a->lib, name, cassette(s), &id) != TC_OK) {   /* the cassette in the recorder */
         app_notice(a, K_RED, 6000, "cannot make the tape: %s", lib_errmsg(a->lib));
         return;
     }
@@ -1213,8 +1227,11 @@ static void draw_level(app *a, recscreen *s, float x, float y, float w, float h,
     s->r_channel[2] = ddw;
     s->r_channel[3] = 26;
     ui_dd(u, dx, cy, ddw, 26, "Channel", ch, ch_off ? 0 : RH_DD_CHANNEL, 0);
-    if (ch_off) ui_rrect_a(u, dx + 1, cy + 1, ddw - 2, 24, u->t->r_field - 1, UK(u, K_WELL), 0.55f);
-    else ui_tip(u, "The side of a stereo input that is recorded; Auto finds the one with the sound");
+    if (ch_off) {
+        ui_rrect_a(u, dx + 1, cy + 1, ddw - 2, 24, u->t->r_field - 1, UK(u, K_WELL), 0.55f);
+        ui_hit(u, dx, cy, ddw, 26, RH_NONE_TIP, 0);             /* only to say why */
+        ui_tip(u, rec_on ? "Locked while recording" : "This input has one channel: there is nothing to choose");
+    } else ui_tip(u, "The side of a stereo input that is recorded; Auto finds the one with the sound");
     cy += 26 + 8;
 
     /* the verdict */
@@ -1224,7 +1241,19 @@ static void draw_level(app *a, recscreen *s, float x, float y, float w, float h,
     char fix[128], pk[16];
     fmt_db(pk, sizeof pk, recent_peak(st, 20));
     switch (v) {
-    case V_NOSOUND: snprintf(fix, sizeof fix, "nothing is arriving on the input"); break;
+    case V_NOSOUND:
+        /* exact digital zero for 10 s of a recording: no tape hiss at all, so the
+         * system hands over silence; on a Mac or Windows a blocked microphone does */
+        if (!st->stalled && busy(st->state) && st->frames > 10 * (int64_t)REC_RATE && recent_peak(st, 20) <= -199)
+#if defined(__APPLE__)
+            snprintf(fix, sizeof fix, "pure silence" DOT "allow Tapes in System Settings, Privacy & Security, Microphone");
+#elif defined(_WIN32)
+            snprintf(fix, sizeof fix, "pure silence" DOT "allow apps in Settings, Privacy & security, Microphone");
+#else
+            snprintf(fix, sizeof fix, "pure silence" DOT "is the input muted in the sound settings?");
+#endif
+        else snprintf(fix, sizeof fix, "nothing is arriving on the input");
+        break;
     case V_QUIET: snprintf(fix, sizeof fix, "peak %s dB" DOT "raise the volume on the recorder", pk); break;
     case V_GOOD: snprintf(fix, sizeof fix, "peak %s dB", pk); break;
     case V_LOUD: snprintf(fix, sizeof fix, "peak %s dB" DOT "lower the volume on the recorder", pk); break;
@@ -1550,7 +1579,11 @@ static int on_click(app *a, recscreen *s, const SDL_MouseButtonEvent *b)
     case RH_NEWTAPE: if (!s->editing) newtape_start(a, s); break;
     case RH_SIDE: choose_side(a, s, arg ? 'B' : 'A'); break;
     case RH_CASSETTE: set_cassette(a, s, arg); break;
-    case RH_SPEED: s->speed = arg ? 1.2 : 2.4; break;
+    case RH_SPEED:
+        s->speed = arg ? 1.2 : 2.4;
+        a->set.rec_slow = arg ? 1 : 0;
+        app_save_settings(a);
+        break;
     case RH_OPTION: toggle_option(a, arg); break;
     case RH_LISTEN:
         if (arg >= 0 && arg <= 2) a->set.rec_speakers = arg;
@@ -1680,6 +1713,22 @@ static void rec_tick(app *a, void *st_)
         s->heard_vol = a->set.volume;
     }
     follow(a, s, &rs);
+    /* the disk filling up while recording: a warning with 10 minutes left, and
+     * with one minute left the side ends and is kept, before a write fails */
+    if (rs.state == REC_RECORDING) {
+        int64_t free_b = app_disk_free(a), per_min = (int64_t)REC_RATE * (s->bits == 16 ? 2 : 3) * 60;
+        if (free_b >= 0 && free_b < per_min) {
+            log_add(s, rs.frames, K_RED, "The disk is full: the side ends here and is kept");
+            app_notice(a, K_RED, 15000, "the disk is nearly full: the recording stopped and is kept for Review");
+            stop_and_review(a, s);
+            return;
+        }
+        if (free_b >= 0 && free_b < 10 * per_min && !s->disk_warned) {
+            s->disk_warned = 1;
+            log_add(s, rs.frames, K_ORANGE, "Less than 10 minutes of room left on the disk");
+            app_notice(a, K_ORANGE, 15000, "less than 10 minutes of room left on the disk");
+        }
+    }
     if (s->ended && !a->has_pending && !busy(rs.state)) {
         /* the finished side was saved or discarded: ready for the next */
         s->ended = 0;
@@ -1704,7 +1753,10 @@ static void rec_tick(app *a, void *st_)
     if (s->live_flushing && a->live) {
         live_status ls;
         live_get_status(a->live, &ls);
-        if (ls.state != LIVE_WORKING && SDL_GetTicks() - s->live_flush_at > 1500) {
+        /* done when the draft has written out the end (not just between two
+         * pieces); 30 s at most, whatever whisper is doing */
+        Uint64 since = SDL_GetTicks() - s->live_flush_at;
+        if ((ls.state != LIVE_WORKING && !ls.flushing && since > 1500) || since > 30000) {
             live_stop(a->live);
             s->live_flushing = 0;
         } else {
@@ -1802,7 +1854,7 @@ static void *rec_create(app *a)
     if (!s) return NULL;
     tf_init(&s->newtape);
     s->side = 'A';
-    s->speed = 2.4;
+    s->speed = a->set.rec_slow ? 1.2 : 2.4;   /* as last time */
     s->first_cass = 1;                  /* 60 min */
     reload_tapes(a, s);
     return s;

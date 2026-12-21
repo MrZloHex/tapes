@@ -298,8 +298,13 @@ static void test_models(void)
     remove(TMP "/m2/ggml-small-q5_1.bin");
     remove(TMP "/m2/ggml-large-v3-turbo-q5_0.bin");
     remove(TMP "/m2/ggml-base.bin");
+#ifdef _WIN32
+    _rmdir(d1);
+    _rmdir(d2);
+#else
     remove(d1);
     remove(d2);
+#endif
 }
 
 /* ---- the queue: first in, first out; no duplicates; cancel ---- */

@@ -7,6 +7,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "cassette.h"
 #include "common.h"
 #include "record_screen.h"
 #include "speech.h"
@@ -26,6 +27,7 @@
 #define NROW 26                         /* table rows */
 #define LANE_H 52
 #define LINE_H 16                       /* body text line */
+#define TEXT_MIN 150                    /* the least height of the text under the notes */
 
 /* browser rows, flattened for the keyboard */
 enum { LI_ALL, LI_TAPE, LI_NEW, LI_TAG, LI_UNTAGGED };
@@ -162,11 +164,27 @@ static void load_detail(app *a, libscreen *s)
     }
 }
 
+/* The tape the lanes show: the viewed one, or the selected note's. */
+static void map_sync(app *a, libscreen *s)
+{
+    int64_t want = s->view == LV_TAPE ? s->view_tape : s->n_notes ? s->notes[s->cur].tape_id : 0;
+    if (want == s->map_tape) return;
+    lib_notes_free(s->map, s->n_map);
+    s->map = NULL;
+    s->n_map = 0;
+    s->map_tape = want;
+    if (want && lib_notes_of_tape(a->lib, want, &s->map, &s->n_map) != TC_OK) {
+        s->map = NULL;
+        s->n_map = 0;
+    }
+}
+
 static void select_note(app *a, libscreen *s, int i)
 {
     if (!s->n_notes) {
         s->cur = s->top = 0;
         load_detail(a, s);
+        map_sync(a, s);
         return;
     }
     if (i < 0) i = 0;
@@ -177,12 +195,15 @@ static void select_note(app *a, libscreen *s, int i)
     if (s->cur < s->top) s->top = s->cur;
     if (s->cur >= s->top + rows) s->top = s->cur - rows + 1;
     if (changed || !s->segs) load_detail(a, s);
+    map_sync(a, s);
 }
 
 static void free_view(libscreen *s)
 {
     for (size_t i = 0; i < s->n_notes; i++) free(s->note_tags[i]);
     free(s->note_tags);
+    free(s->nat);
+    s->nat = NULL;
     lib_notes_free(s->notes, s->n_notes);
     s->note_tags = NULL;
     s->notes = NULL;
@@ -209,6 +230,153 @@ static int search_notes(app *a, const char *q, lib_note **out, size_t *n)
     return TC_OK;
 }
 
+/* ---- picked notes: two or more act together ---- */
+
+static int picked(const libscreen *s, int64_t id)
+{
+    for (size_t i = 0; i < s->n_picks; i++)
+        if (s->picks[i] == id) return 1;
+    return 0;
+}
+
+static void pick(libscreen *s, int64_t id, int on)
+{
+    for (size_t i = 0; i < s->n_picks; i++)
+        if (s->picks[i] == id) {
+            if (!on) s->picks[i] = s->picks[--s->n_picks];
+            return;
+        }
+    if (!on) return;
+    if (s->n_picks == s->cap_picks) {
+        size_t cap = s->cap_picks ? s->cap_picks * 2 : 32;
+        int64_t *v = realloc(s->picks, cap * sizeof *v);
+        if (!v) return;
+        s->picks = v;
+        s->cap_picks = cap;
+    }
+    s->picks[s->n_picks++] = id;
+}
+
+static void picks_clear(libscreen *s) { s->n_picks = 0; }
+
+/* Two or more notes picked: the inspector and the keys act on them all. */
+static int group(const libscreen *s) { return s->n_picks >= 2; }
+
+/* The rows from..to (either order) become the picked notes. */
+static void pick_range(libscreen *s, int from, int to)
+{
+    picks_clear(s);
+    if (from > to) {
+        int t = from;
+        from = to;
+        to = t;
+    }
+    for (int i = from; i <= to && i < (int)s->n_notes; i++)
+        if (i >= 0) pick(s, s->notes[i].id, 1);
+}
+
+/* ---- the list's order and filter ---- */
+
+static int untitled(const lib_note *n) { return !n->title[0] || !strncmp(n->title, "Untitled", 8); }
+
+static int keep_note(const libscreen *s, const lib_note *n)
+{
+    switch (s->filter) {
+    case FL_NOTEXT: return !n->has_transcript;
+    case FL_TEXT: return n->has_transcript;
+    case FL_UNTITLED: return untitled(n);
+    default: return 1;
+    }
+}
+
+/* When it was said, as far as the note tells: a year in its Recorded field
+ * ("summer 1994"), else the day its side was digitized. */
+static double date_key(const lib_note *n)
+{
+    const char *p = n->recorded_text;
+    for (; p && *p; p++) {
+        if ((p[0] == '1' || p[0] == '2') && p[1] >= '0' && p[1] <= '9' && p[2] >= '0' && p[2] <= '9' &&
+            p[3] >= '0' && p[3] <= '9' && (p[4] < '0' || p[4] > '9') &&
+            (p == n->recorded_text || p[-1] < '0' || p[-1] > '9')) {
+            int y = (p[0] - '0') * 1000 + (p[1] - '0') * 100 + (p[2] - '0') * 10 + (p[3] - '0');
+            if (y >= 1900 && y <= 2100) return (y - 1970) * 31556952.0;
+        }
+    }
+    return (double)n->digitized_at;
+}
+
+typedef struct { lib_note n; int nat; } sort_row;
+static int sort_col, sort_dir;
+static const libscreen *sort_s;
+
+static int tape_place(const libscreen *s, int64_t id)
+{
+    for (size_t i = 0; i < s->n_tapes; i++)
+        if (s->tapes[i].id == id) return (int)i;
+    return (int)s->n_tapes;
+}
+
+static int sort_cmp(const void *pa, const void *pb)
+{
+    const sort_row *a = pa, *b = pb;
+    int c = 0;
+    switch (sort_col) {
+    case SORT_TITLE:
+        c = untitled(&a->n) - untitled(&b->n);           /* untitled last either way */
+        if (c) return c;
+        c = utf8_cmp_ci(a->n.title, b->n.title);
+        break;
+    case SORT_DATE: {
+        double x = date_key(&a->n), y = date_key(&b->n);
+        c = x < y ? -1 : x > y;
+        break;
+    }
+    case SORT_WHERE:
+        c = tape_place(sort_s, a->n.tape_id) - tape_place(sort_s, b->n.tape_id);
+        if (!c) c = a->n.side - b->n.side;
+        if (!c) c = a->n.start_frame < b->n.start_frame ? -1 : a->n.start_frame > b->n.start_frame;
+        break;
+    case SORT_TEXT: c = b->n.has_transcript - a->n.has_transcript; break;
+    case SORT_TIME: {
+        double x = note_seconds(&a->n), y = note_seconds(&b->n);
+        c = x < y ? -1 : x > y;
+        break;
+    }
+    default: break;
+    }
+    if (!c) c = a->nat - b->nat;
+    return c * sort_dir;
+}
+
+/* Filters v[*n] in place (the rest freed) and sorts it; nat[] gets each row's
+ * place before. */
+static void order_view(const libscreen *s, lib_note *v, size_t *n, int *nat)
+{
+    size_t m = 0;
+    for (size_t i = 0; i < *n; i++) {
+        if (keep_note(s, &v[i])) {
+            v[m] = v[i];
+            nat[m++] = (int)i;
+        } else {
+            lib_note_clear(&v[i]);
+        }
+    }
+    *n = m;
+    if (s->sort == SORT_NONE && !s->sort_desc) return;
+    sort_row *r = malloc((m ? m : 1) * sizeof *r);
+    if (!r) return;
+    for (size_t i = 0; i < m; i++) r[i] = (sort_row){ v[i], nat[i] };
+    sort_col = s->sort;
+    sort_s = s;
+    sort_dir = s->sort_desc ? -1 : 1;
+    qsort(r, m, sizeof *r, sort_cmp);
+    for (size_t i = 0; i < m; i++) {
+        v[i] = r[i].n;
+        nat[i] = r[i].nat;
+    }
+    free(r);
+}
+
 /* Fetches the listed notes; keeps the selection on keep_id. */
 static void reload_view(app *a, libscreen *s, int64_t keep_id)
 {
@@ -228,8 +396,19 @@ static void reload_view(app *a, libscreen *s, int64_t keep_id)
         v = NULL;
         n = 0;
     }
+    s->nat = calloc(n ? n : 1, sizeof *s->nat);
+    if (s->nat) order_view(s, v, &n, s->nat);
     s->notes = v;
     s->n_notes = n;
+    /* the picks that are still listed */
+    size_t kept = 0;
+    for (size_t k = 0; k < s->n_picks; k++)
+        for (size_t i = 0; i < n; i++)
+            if (v[i].id == s->picks[k]) {
+                s->picks[kept++] = s->picks[k];
+                break;
+            }
+    s->n_picks = kept;
     s->note_tags = calloc(n ? n : 1, sizeof *s->note_tags);
     for (size_t i = 0; s->note_tags && i < n; i++)
         if (lib_note_get_tags(a->lib, v[i].id, &s->note_tags[i]) != TC_OK) s->note_tags[i] = NULL;
@@ -238,6 +417,7 @@ static void reload_view(app *a, libscreen *s, int64_t keep_id)
         if (v[i].id == keep_id) cur = (int)i;
     if (!keep_id) s->top = 0;
     s->cur = -1;                     /* force a detail load */
+    s->map_tape = -1;                /* and the lanes */
     lib_transcript_free(s->segs, s->n_segs);
     s->segs = NULL;
     s->n_segs = 0;
@@ -337,6 +517,7 @@ static void set_view(app *a, libscreen *s, int view, int64_t tape, const char *t
     free(s->view_tag);
     s->view_tag = t;
     if (view != LV_SEARCH && s->search.len) tf_set(&s->search, "");
+    picks_clear(s);
     reload_view(a, s, 0);
 }
 
@@ -422,7 +603,10 @@ static void edit_commit(app *a, libscreen *s)
     set_focus(a, s, s->focus);
     if (!s->n_notes) return;
     int64_t id = s->notes[s->cur].id;
-    int rc = lib_note_update(a->lib, id, s->fields[FD_TITLE].s, s->fields[FD_RECORDED].s, s->fields[FD_NOTES].s);
+    char title[401];                        /* a title as long as Review lets it be */
+    snprintf(title, sizeof title, "%s", s->fields[FD_TITLE].s);
+    utf8_cut(title, 400);
+    int rc = lib_note_update(a->lib, id, title, s->fields[FD_RECORDED].s, s->fields[FD_NOTES].s);
     if (rc == TC_OK) rc = lib_note_set_tags(a->lib, id, s->fields[FD_TAGS].s);
     if (rc != TC_OK) say(a, s, 5000, "not saved: %s", tc_strerror(rc));
     app_library_changed(a);
@@ -454,6 +638,7 @@ static void newtape_commit(app *a, libscreen *s)
     while (*name == ' ') name++;
     size_t n = strlen(name);
     while (n && name[n - 1] == ' ') name[--n] = 0;
+    utf8_cut(name, 200);
     char fallback[32];
     if (!n) {
         newtape_suggest(s, fallback, sizeof fallback);
@@ -779,13 +964,18 @@ static void start_export(app *a, libscreen *s, const char *folder)
         free(j);
         return;
     }
+    int grp = group(s);                 /* the picked notes only, in the list's order */
+    size_t count = 0;
+    for (size_t i = 0; i < s->n_notes; i++) count += !grp || picked(s, s->notes[i].id);
     snprintf(j->folder, sizeof j->folder, "%s", folder);
     size_t fl = strlen(folder);
     const char *sep = fl && (folder[fl - 1] == '/' || folder[fl - 1] == '\\') ? "" : "/";
-    int digits = s->n_notes >= 100 ? 3 : 2;
+    int digits = count >= 100 ? 3 : 2;
+    size_t o = 0;
     for (size_t i = 0; i < s->n_notes; i++) {
         const lib_note *n = &s->notes[i];
-        export_item *it = &j->items[i];
+        if (grp && !picked(s, n->id)) continue;
+        export_item *it = &j->items[o++];
         if (n->cleaned_path) {
             app_path(a, n->cleaned_path, it->src, sizeof it->src);
             it->a = 0;
@@ -797,12 +987,12 @@ static void start_export(app *a, libscreen *s, const char *folder)
         }
         char name[128];
         safe_name(n->title, name, sizeof name);
-        snprintf(it->dst, sizeof it->dst, "%s%s%0*u - %s.wav", folder, sep, digits, (unsigned)(i + 1), name);
+        snprintf(it->dst, sizeof it->dst, "%s%s%0*u - %s.wav", folder, sep, digits, (unsigned)o, name);
         if (n->has_transcript && (it->txt = transcript_text(a, n->id)) != NULL)
-            snprintf(it->dst_txt, sizeof it->dst_txt, "%s%s%0*u - %s.txt", folder, sep, digits, (unsigned)(i + 1),
+            snprintf(it->dst_txt, sizeof it->dst_txt, "%s%s%0*u - %s.txt", folder, sep, digits, (unsigned)o,
                      name);
     }
-    j->n = s->n_notes;
+    j->n = o;
     s->exporting = 1;
     say(a, s, 0, "exporting %u notes" ELLIPSIS, (unsigned)j->n);
     jobs_submit(a->jobs, export_run, export_done, j);
@@ -860,6 +1050,7 @@ static void rename_end(app *a, libscreen *s, int save)
     set_focus(a, s, s->focus);
     char *name = trimmed(s->newtape.s);
     const lib_tape *t = find_tape(s, s->rename_id);
+    utf8_cut(name, 200);
     if (!save || !t || !*name || !strcmp(name, t->name)) return;     /* an empty name keeps the old one */
     int rc = lib_tape_rename(a->lib, s->rename_id, name);
     if (rc != TC_OK) say(a, s, 5000, "not renamed: %s", tc_strerror(rc));
@@ -993,6 +1184,251 @@ static void delete_key(app *a, libscreen *s)
         last ? " and the recording of its side" : "");
 }
 
+/* ---- the picked notes, together ---- */
+
+/* How many sides lose their last note, and with it their recording, if the
+ * picked notes go. */
+static int sides_emptied(app *a, const libscreen *s)
+{
+    int lost = 0;
+    for (size_t k = 0; k < s->n_picks; k++) {
+        int i = note_index(s, s->picks[k]);
+        if (i < 0) continue;
+        const lib_note *n = &s->notes[i];
+        int first = 1;                          /* each side counted once */
+        for (size_t j = 0; j < k && first; j++) {
+            int o = note_index(s, s->picks[j]);
+            if (o >= 0 && s->notes[o].side_id == n->side_id) first = 0;
+        }
+        if (!first) continue;
+        size_t mine = 0;
+        for (size_t j = 0; j < s->n_picks; j++) {
+            int o = note_index(s, s->picks[j]);
+            if (o >= 0 && s->notes[o].side_id == n->side_id) mine++;
+        }
+        lib_note *v = NULL;
+        size_t cnt = 0, same = 0;
+        if (lib_notes_of_tape(a->lib, n->tape_id, &v, &cnt) != TC_OK) continue;
+        for (size_t j = 0; j < cnt; j++) same += v[j].side_id == n->side_id;
+        lib_notes_free(v, cnt);
+        lost += same == mine;
+    }
+    return lost;
+}
+
+static int group_need(app *a, const libscreen *s)
+{
+    int k = 0;
+    for (size_t i = 0; i < s->n_notes; i++) k += picked(s, s->notes[i].id) && need_text(a, &s->notes[i]);
+    return k;
+}
+
+static void group_text(app *a, libscreen *s)
+{
+    if (!model_or_say(a)) return;
+    int queued = 0;
+    for (size_t i = 0; i < s->n_notes; i++)
+        if (picked(s, s->notes[i].id) && need_text(a, &s->notes[i]) && app_transcribe(a, s->notes[i].id) == 0)
+            queued++;
+    if (queued) say(a, s, 4000, "speech to text for %d note%s", queued, queued == 1 ? "" : "s");
+    else say(a, s, 4000, "every picked note has its text");
+}
+
+static void group_delete_ask(app *a, libscreen *s)
+{
+    if (s->del_kind == DEL_GROUP && SDL_GetTicks() < s->del_until) {
+        del_clear(s);
+        size_t n = s->n_picks, done = 0;
+        int64_t *ids = malloc((n ? n : 1) * sizeof *ids);
+        if (!ids) return;
+        memcpy(ids, s->picks, n * sizeof *ids);
+        int at = s->cur;
+        for (size_t k = 0; k < n; k++) {
+            app_transcribe_cancel(a, ids[k]);
+            app_play_drop(a, ids[k], 0);
+            lib_paths paths = { NULL, 0 };
+            if (lib_note_delete(a->lib, ids[k], &paths) != TC_OK) continue;
+            remove_files(a, &paths);
+            lib_paths_free(&paths);
+            done++;
+        }
+        free(ids);
+        picks_clear(s);
+        app_library_changed(a);
+        select_note(a, s, at);
+        if (done == n) say(a, s, 4000, "%u notes deleted", (unsigned)done);
+        else say(a, s, 6000, "%u of %u notes deleted", (unsigned)done, (unsigned)n);
+        return;
+    }
+    int lost = sides_emptied(a, s);
+    s->del_kind = DEL_GROUP;
+    s->del_id = 0;
+    s->del_until = SDL_GetTicks() + 5000;
+    app_wake_in(a, 5001);
+    if (lost)
+        say(a, s, 5000, "press Delete again to delete %u notes and the recording of %d side%s",
+            (unsigned)s->n_picks, lost, lost == 1 ? "" : "s");
+    else
+        say(a, s, 5000, "press Delete again to delete %u notes", (unsigned)s->n_picks);
+}
+
+/* The tapes the picked notes can move to: all but one they are all on already. */
+static int64_t group_home(const libscreen *s)
+{
+    int64_t home = 0;
+    for (size_t k = 0; k < s->n_picks; k++) {
+        int i = note_index(s, s->picks[k]);
+        if (i < 0) continue;
+        if (!home) home = s->notes[i].tape_id;
+        else if (home != s->notes[i].tape_id) return 0;
+    }
+    return home;
+}
+
+static void group_move(app *a, libscreen *s, int64_t tape_id)
+{
+    const lib_tape *t = find_tape(s, tape_id);
+    char name[96];
+    snprintf(name, sizeof name, "%s", t ? t->name : "");
+    int moved = 0, rc = TC_OK;
+    for (size_t k = 0; k < s->n_picks; k++) {
+        int r = lib_note_move(a->lib, s->picks[k], tape_id);
+        if (r == TC_OK) moved++;
+        else rc = r;
+    }
+    app_library_changed(a);
+    if (rc != TC_OK) say(a, s, 5000, "moved %d, the rest not: %s", moved, tc_strerror(rc));
+    else say(a, s, 4000, "moved %d notes to %s", moved, name);
+}
+
+/* ---- tags ---- */
+
+/* The i-th tag of a "a, b" list into out; 0 past the end. */
+static int tag_at(const char *csv, int i, char *out, size_t cap)
+{
+    for (const char *p = csv ? csv : ""; *p;) {
+        const char *e = strchr(p, ','), *end = e ? e : p + strlen(p), *b = p, *c = end;
+        while (b < c && *b == ' ') b++;
+        while (c > b && c[-1] == ' ') c--;
+        if (c > b && i-- == 0) {
+            snprintf(out, cap, "%.*s", (int)(c - b), b);
+            return 1;
+        }
+        p = e ? e + 1 : end;
+    }
+    return 0;
+}
+
+static int has_tag(const char *csv, const char *tag)
+{
+    char t[128];
+    for (int i = 0; tag_at(csv, i, t, sizeof t); i++)
+        if (!utf8_cmp_ci(t, tag)) return 1;
+    return 0;
+}
+
+/* The tags on any of the picked notes, the i-th into out. */
+static int group_tag_at(const libscreen *s, int i, char *out, size_t cap)
+{
+    char t[128];
+    for (size_t r = 0; r < s->n_notes; r++) {
+        if (!picked(s, s->notes[r].id)) continue;
+        for (int k = 0; tag_at(s->note_tags[r], k, t, sizeof t); k++) {
+            int seen = 0;                        /* on an earlier picked note already */
+            for (size_t q = 0; q < r && !seen; q++)
+                seen = picked(s, s->notes[q].id) && has_tag(s->note_tags[q], t);
+            for (int j = 0; j < k && !seen; j++) {
+                char o[128];
+                seen = tag_at(s->note_tags[r], j, o, sizeof o) && !utf8_cmp_ci(o, t);
+            }
+            if (!seen && i-- == 0) {
+                snprintf(out, cap, "%s", t);
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+/* Adds tag to (on) or takes it off every picked note. */
+static void group_tag(app *a, libscreen *s, const char *tag, int on)
+{
+    int rc = TC_OK, changed = 0;
+    for (size_t r = 0; r < s->n_notes; r++) {
+        if (!picked(s, s->notes[r].id)) continue;
+        const char *csv = s->note_tags[r] ? s->note_tags[r] : "";
+        if (on == has_tag(csv, tag)) continue;
+        char next[2048] = "", t[128];
+        if (on) {
+            snprintf(next, sizeof next, "%s%s%s", csv, *csv ? ", " : "", tag);
+        } else {
+            for (int k = 0; tag_at(csv, k, t, sizeof t); k++) {
+                if (!utf8_cmp_ci(t, tag)) continue;
+                size_t l = strlen(next);
+                snprintf(next + l, sizeof next - l, "%s%s", l ? ", " : "", t);
+            }
+        }
+        int r2 = lib_note_set_tags(a->lib, s->notes[r].id, next);
+        if (r2 == TC_OK) changed++;
+        else rc = r2;
+    }
+    app_library_changed(a);
+    if (rc != TC_OK) say(a, s, 5000, "tags not saved: %s", tc_strerror(rc));
+    else if (changed && on) say(a, s, 3000, "tagged %d note%s " LQUOTE "%s" RQUOTE, changed, changed == 1 ? "" : "s", tag);
+    else if (changed) say(a, s, 3000, "took " LQUOTE "%s" RQUOTE " off %d note%s", tag, changed, changed == 1 ? "" : "s");
+}
+
+/* What is being typed in a tags field: the part after its last comma. */
+static const char *tag_typed(const char *field)
+{
+    const char *c = strrchr(field, ',');
+    const char *p = c ? c + 1 : field;
+    while (*p == ' ') p++;
+    return p;
+}
+
+/* The tags in use that start with what is typed and are not in the field yet,
+ * most used first. */
+static void suggest(libscreen *s, const char *field)
+{
+    const char *typed = tag_typed(field);
+    int tl = (int)strlen(typed), ml = 0;
+    s->n_sugg = 0;
+    for (size_t i = 0; i < s->n_tags && s->n_sugg < 6; i++) {
+        const char *name = s->tags[i].name;
+        if (tl && utf8_find_ci(name, (int)strlen(name), 0, typed, &ml) != 0) continue;
+        if (tl && ml == (int)strlen(name)) continue;           /* typed in full already */
+        if (has_tag(field, name)) continue;
+        s->sugg[s->n_sugg++] = name;
+    }
+}
+
+/* Puts suggestion i in place of what is typed. */
+static void suggest_take(libscreen *s, textfield *f, int i)
+{
+    if (i < 0 || i >= s->n_sugg) return;
+    const char *typed = tag_typed(f->s);
+    char next[2048];
+    snprintf(next, sizeof next, "%.*s%s, ", (int)(typed - f->s), f->s, s->sugg[i]);
+    tf_set(f, next);
+}
+
+static void grouptag_start(app *a, libscreen *s)
+{
+    tf_set(&s->grouptag, "");
+    s->edit = LE_GROUPTAG;
+    set_focus(a, s, LF_RIGHT);
+}
+
+static void grouptag_end(app *a, libscreen *s, int save)
+{
+    s->edit = LE_NONE;
+    set_focus(a, s, s->focus);
+    if (!save) return;
+    char t[128];
+    for (int k = 0; tag_at(s->grouptag.s, k, t, sizeof t); k++) group_tag(a, s, t, 1);
+}
+
 /* The menus: a row's index is what it does. A row asked once (ctx_ask) is shown
  * as "Click again", so the menu is opened anew at the same place. */
 enum { CT_RENAME, CT_DELETE };
@@ -1032,16 +1468,57 @@ static void note_menu(app *a, libscreen *s)
                                            : "Delete note", "del", s->ctx_ask == CN_DELETE);
 }
 
+enum { CG_TEXT, CG_EXPORT, CG_MOVE, CG_DELETE, CG_CLEAR };
+
+/* The menu for the picked notes. */
+static void group_menu(app *a, libscreen *s)
+{
+    ui *u = &a->ui;
+    char t[64], e[64], m[64], d[96];
+    int need = group_need(a, s);
+    snprintf(t, sizeof t, "Speech to text" DOT "%d note%s", need, need == 1 ? "" : "s");
+    snprintf(e, sizeof e, "Export %u notes", (unsigned)s->n_picks);
+    snprintf(m, sizeof m, "Move %u notes to tape" ELLIPSIS, (unsigned)s->n_picks);
+    if (s->ctx_ask == CG_DELETE) snprintf(d, sizeof d, "Click again to delete %u notes", (unsigned)s->n_picks);
+    else snprintf(d, sizeof d, "Delete %u notes", (unsigned)s->n_picks);
+    ui_menu_open(u, MENU_LIB_NOTE, 0, s->ctx_x, s->ctx_y, 0, 0, 0, 0);
+    ui_menu_add(u, t, "t", 0);
+    ui_menu_add(u, e, "x", 0);
+    ui_menu_add(u, m, "", 0);
+    ui_menu_add(u, d, "del", s->ctx_ask == CG_DELETE);
+    ui_menu_add(u, "Unpick", "esc", 0);
+}
+
+/* The tape a move menu row stands for: all tapes but the one the note (or all
+ * the picked notes) is on, in the browser's order. */
+static int64_t move_home(const libscreen *s)
+{
+    if (s->ctx_group) return group_home(s);
+    int i = note_index(s, s->ctx_id);
+    return i < 0 ? 0 : s->notes[i].tape_id;
+}
+
+static int64_t move_target(const libscreen *s, int index)
+{
+    int64_t home = move_home(s);
+    int k = 0;
+    for (size_t t = 0; t < s->n_tapes; t++) {
+        if (s->tapes[t].id == home) continue;
+        if (k++ == index) return s->tapes[t].id;
+    }
+    return 0;
+}
+
 /* The other tapes, in the browser's order. */
 static void move_menu(app *a, libscreen *s)
 {
     ui *u = &a->ui;
-    int i = note_index(s, s->ctx_id);
-    if (i < 0) return;
+    if (!s->ctx_group && note_index(s, s->ctx_id) < 0) return;
     ui_menu_open(u, MENU_LIB_MOVE, 0, s->ctx_x, s->ctx_y, 0, 0, 0, 0);
+    int64_t home = move_home(s);
     int k = 0;
     for (size_t t = 0; t < s->n_tapes; t++) {
-        if (s->tapes[t].id == s->notes[i].tape_id) continue;
+        if (s->tapes[t].id == home) continue;
         char count[24];
         snprintf(count, sizeof count, "%lld", (long long)s->tapes[t].note_count);
         ui_menu_add(u, s->tapes[t].name, count, 0);
@@ -1056,8 +1533,10 @@ static void ctx_open(app *a, libscreen *s, int menu, int64_t id, float x, float 
     s->ctx_x = x;
     s->ctx_y = y;
     s->ctx_ask = -1;
+    s->ctx_group = menu != MENU_LIB_TAPE && !id && group(s);     /* id 0: the picked notes */
     if (menu == MENU_LIB_TAPE) tape_menu(a, s);
     else if (menu == MENU_LIB_MOVE) move_menu(a, s);
+    else if (s->ctx_group) group_menu(a, s);
     else note_menu(a, s);
 }
 
@@ -1093,19 +1572,35 @@ static void ctx_choose(app *a, libscreen *s, int menu, int index)
         }
         return;
     }
-    int i = note_index(s, s->ctx_id);
-    if (i < 0) return;
     if (menu == MENU_LIB_MOVE) {
-        int k = 0;
-        for (size_t t = 0; t < s->n_tapes; t++) {
-            if (s->tapes[t].id == s->notes[i].tape_id) continue;
-            if (k++ == index) {
-                move_note(a, s, s->ctx_id, s->tapes[t].id);
-                return;
+        int64_t to = move_target(s, index);
+        if (to && s->ctx_group && group(s)) group_move(a, s, to);
+        else if (to && !s->ctx_group) move_note(a, s, s->ctx_id, to);
+        return;
+    }
+    if (s->ctx_group) {
+        if (!group(s)) return;
+        switch (index) {
+        case CG_TEXT: group_text(a, s); break;
+        case CG_EXPORT: export_ask(a, s); break;
+        case CG_MOVE: move_menu(a, s); break;
+        case CG_DELETE:
+            if (s->ctx_ask != CG_DELETE) {
+                s->ctx_ask = CG_DELETE;
+                group_menu(a, s);
+            } else {
+                s->del_kind = DEL_GROUP;            /* asked once already, in the menu */
+                s->del_until = SDL_GetTicks() + 5000;
+                group_delete_ask(a, s);
             }
+            break;
+        case CG_CLEAR: picks_clear(s); break;
+        default: break;
         }
         return;
     }
+    int i = note_index(s, s->ctx_id);
+    if (i < 0) return;
     set_focus(a, s, LF_CENTRE);
     select_note(a, s, i);                       /* the actions work on the chosen note */
     const lib_note *n = &s->notes[i];
@@ -1344,11 +1839,15 @@ static int note_bars(app *a, const lib_note *n, float *out, int count)
     return 1;
 }
 
+/* The tape as its two sides, each note a clip where it is on the side. Outside a
+ * tape's own view it is the selected note's tape: its notes not in the list are
+ * dimmed, and clicking one opens the tape. */
 static void draw_lanes(app *a, libscreen *s, float x, float y, float w)
 {
     ui *u = &a->ui;
     const ui_theme *t = u->t;
-    const lib_tape *tp = find_tape(s, s->view_tape);
+    const lib_tape *tp = find_tape(s, s->map_tape);
+    int64_t cur_id = s->n_notes ? s->notes[s->cur].id : 0, now_id = app_now_id(a);
     float lx = x + 92 + 8, lw = w - 100;
     s->r_lanes = (lib_rect){ lx, y, lw, 2 * LANE_H + 4 };
     double full = 0;
@@ -1357,10 +1856,10 @@ static void draw_lanes(app *a, libscreen *s, float x, float y, float w)
         float ry = y + side * (LANE_H + 4);
         double speed = 2.4, used = 0;
         int count = 0;
-        for (size_t i = 0; i < s->n_notes; i++)
-            if (s->notes[i].side == c) {
-                speed = s->notes[i].speed_cms;
-                used += note_seconds(&s->notes[i]);
+        for (size_t i = 0; i < s->n_map; i++)
+            if (s->map[i].side == c) {
+                speed = s->map[i].speed_cms;
+                used += note_seconds(&s->map[i]);
                 count++;
             }
         full = side_capacity(tp, speed);
@@ -1368,7 +1867,7 @@ static void draw_lanes(app *a, libscreen *s, float x, float y, float w)
         ui_box(u, x, ry, 92, LANE_H, t->r_lane, UK(u, K_STRIP), UK(u, K_EDGE));
         char name[16], info[48], u1[16], u2[16];
         snprintf(name, sizeof name, "Side %c", c);
-        int waiting = a->has_pending && a->pending.tape_id == s->view_tape && a->pending.side == c;
+        int waiting = a->has_pending && a->pending.tape_id == s->map_tape && a->pending.side == c;
         if (count) {
             fmt_mmss(u1, sizeof u1, used);
             fmt_mmss(u2, sizeof u2, full);
@@ -1384,8 +1883,8 @@ static void draw_lanes(app *a, libscreen *s, float x, float y, float w)
         for (int k = 1; k < 6; k++) ui_rect(u, floorf(ix + iw * k / 6), ry + 1, 1, LANE_H - 2, UK(u, K_GRID));
         ui_clip(u, lx + 1, ry + 1, lw - 2, LANE_H - 2);
         float px0 = lx + 3, pw = lw - 6, last = px0 - 2;
-        for (size_t i = 0; i < s->n_notes; i++) {
-            const lib_note *n = &s->notes[i];
+        for (size_t i = 0; i < s->n_map; i++) {
+            const lib_note *n = &s->map[i];
             if (n->side != c) continue;
             double st = note_start_s(n), len = note_seconds(n);
             float cx = px0 + (float)(st / full) * pw, cw = (float)(len / full) * pw;
@@ -1393,16 +1892,24 @@ static void draw_lanes(app *a, libscreen *s, float x, float y, float w)
             if (cw < 3) cw = 3;
             if (cx >= px0 + pw) break;
             last = cx + cw;
-            int on = (int)i == s->cur;
+            int on = n->id == cur_id || picked(s, n->id), out = note_index(s, n->id) < 0;
+            uint32_t well = UK(u, K_WELL);
+            uint32_t body = on ? UK(u, K_ACCENTDIM) : UK(u, K_CLIPBODY);
+            uint32_t head = on ? UK(u, K_ACCENT) : UK(u, K_CLIPHEAD);
+            uint32_t ink = on ? UK(u, K_ONACCENT) : out ? UK(u, K_DIM) : UK(u, K_TEXT);
+            uint32_t wave = on ? UK(u, K_ACCENT) : UK(u, K_WAVE);
+            if (out && !on) {                           /* on the tape, not in this list */
+                body = ui_mix(body, well, 0.55f);
+                head = ui_mix(head, well, 0.55f);
+                wave = ui_mix(wave, well, 0.6f);
+            }
             float cy = ry + 3, ch = LANE_H - 6;
-            ui_rrect(u, cx, cy, cw, ch, 2, on ? UK(u, K_ACCENTDIM) : UK(u, K_CLIPBODY));
+            ui_rrect(u, cx, cy, cw, ch, 2, body);
             ui_clip(u, cx, cy, cw, ch);
-            ui_rrect(u, cx, cy, cw, 15 + 2, 2, on ? UK(u, K_ACCENT) : UK(u, K_CLIPHEAD));
-            ui_rect(u, cx, cy + 15, cw, 2, on ? UK(u, K_ACCENTDIM) : UK(u, K_CLIPBODY));
+            ui_rrect(u, cx, cy, cw, 15 + 2, 2, head);
+            ui_rect(u, cx, cy + 15, cw, 2, body);
             ui_font hf = ui_f(T_SEMI, 10);
-            if (cw > 12)
-                ui_str_fit(u, hf, cx + 5, cy + 7.5f, cw - 7, *n->title ? n->title : "Untitled",
-                           on ? UK(u, K_ONACCENT) : UK(u, K_TEXT));
+            if (cw > 12) ui_str_fit(u, hf, cx + 5, cy + 7.5f, cw - 7, *n->title ? n->title : "Untitled", ink);
             int nb = (int)lround(len / 9);
             if (nb < 6) nb = 6;
             int maxb = (int)((cw - 6 + 1) / 2);
@@ -1410,17 +1917,30 @@ static void draw_lanes(app *a, libscreen *s, float x, float y, float w)
             float bars[256];
             if (nb > 256) nb = 256;
             if (nb > 0 && note_bars(a, n, bars, nb))
-                ui_bars(u, cx + 3, cy + 15 + 2, cw - 6, ch - 15 - 4, bars, nb, 1, 0, 0,
-                        on ? UK(u, K_ACCENT) : UK(u, K_WAVE));
+                ui_bars(u, cx + 3, cy + 15 + 2, cw - 6, ch - 15 - 4, bars, nb, 1, 0, 0, wave);
             ui_unclip(u);
+            if (n->id == now_id && len > 0) {           /* where the player is */
+                double f = app_now_pos(a) / len;
+                if (f < 0) f = 0;
+                if (f > 1) f = 1;
+                ui_rect(u, floorf(cx + (float)f * (cw - 2)), ry + 1, 2, LANE_H - 2, UK(u, K_TEXT));
+            }
             ui_hit(u, cx, cy, cw, ch, LH_CLIP, (int)i);
             ui_tip(u, *n->title ? n->title : "Untitled note");
         }
         ui_unclip(u);
     }
-    /* the time axis under the lanes */
+    /* the time axis under the lanes; elsewhere than its own view, the tape's name */
     float ay = y + 2 * LANE_H + 4 + 8;
     ui_font af = ui_f(T_MONO, 10);
+    if (s->view != LV_TAPE && tp) {
+        ui_str_fit(u, ui_f(T_SEMI, 11), x, ay, 92, tp->name, UK(u, K_TEXT));
+        for (size_t i = 0; i < s->n_tapes; i++)
+            if (s->tapes[i].id == tp->id) {
+                ui_hit(u, x, ay - 8, 92, 16, LH_TAPE, (int)i);
+                ui_tip(u, "The selected note's tape \xC2\xB7 click to open it");
+            }
+    }
     for (int k = 0; k <= 6; k++) {
         char lb[16];
         int sec = (int)lround(full * k / 6);
@@ -1432,19 +1952,64 @@ static void draw_lanes(app *a, libscreen *s, float x, float y, float w)
     }
 }
 
-/* The table's columns at width w: #, Title, Where, Wave, Tags, Text, Time; the
- * wave and tags give way on narrow windows (0 width). */
-static void table_cols(float x, float w, cols *c)
+/* The table's columns: what each shows, its width (0: takes the rest), its head
+ * and the order clicking the head gives. */
+enum { CK_NUM, CK_TITLE, CK_WHERE, CK_DATE, CK_WAVE, CK_TAGS, CK_TEXT, CK_TIME, CK_COUNT };
+static const struct { float w; const char *head; int sort; const char *tip; } COLS[CK_COUNT] = {
+    [CK_NUM] = { 26, "#", SORT_NONE, "As on the tapes" },
+    [CK_TITLE] = { 0, "Title", SORT_TITLE, "Sort by title: click again to reverse" },
+    [CK_WHERE] = { 92, "Where", SORT_WHERE, "Sort by tape and side: click again to reverse" },
+    [CK_DATE] = { 92, "Date", SORT_DATE,
+                  "When it was said (a year in Recorded), else when it was digitized: click to sort" },
+    [CK_WAVE] = { 104, "Wave", -1, NULL },
+    [CK_TAGS] = { 130, "Tags", -1, NULL },
+    [CK_TEXT] = { 40, "Text", SORT_TEXT, "Notes with text first: click again to reverse" },
+    [CK_TIME] = { 48, "Time", SORT_TIME, "Sort by length: click again to reverse" },
+};
+
+/* The columns at width w: inside one tape the Date stands where the Where
+ * would say the same tape; on narrow windows the tags, then the wave, then the
+ * date give way. */
+static void table_cols(const libscreen *s, float x, float w, cols *c, int *kind)
 {
-    float spec[7] = { 26, 0, 92, 104, 130, 40, 48 };
-    cols_layout(c, x, w, spec, 7, 10, 12);
-    if (c->w[1] < 170) {             /* without the tags */
-        float s2[6] = { 26, 0, 92, 104, 40, 48 };
-        cols_layout(c, x, w, s2, 6, 10, 12);
-        if (c->w[1] < 150) {         /* and without the wave */
-            float s3[5] = { 26, 0, 92, 40, 48 };
-            cols_layout(c, x, w, s3, 5, 10, 12);
+    int all[CK_COUNT], n = 0;
+    for (int k = 0; k < CK_COUNT; k++)
+        if (k != CK_WHERE || s->view != LV_TAPE) all[n++] = k;
+    static const int drop[3] = { CK_TAGS, CK_WAVE, CK_DATE };
+    for (int d = 0; d <= 3; d++) {
+        float spec[CK_COUNT];
+        int m = 0;
+        for (int i = 0; i < n; i++) {
+            int gone = 0;
+            for (int j = 0; j < d; j++) gone |= all[i] == drop[j];
+            if (gone) continue;
+            kind[m] = all[i];
+            spec[m++] = COLS[all[i]].w;
         }
+        cols_layout(c, x, w, spec, m, 10, 12);
+        if (c->w[1] >= (d == 0 ? 170 : 150)) return;
+    }
+}
+
+static const char *const FILTER_NAMES[FL_COUNT] = { "All", "No text", "With text", "Untitled" };
+static const char *const FILTER_TIPS[FL_COUNT] = {
+    "Every note of this list", "Only the notes without text yet", "Only the notes with text",
+    "Only the notes still without a name" };
+
+/* The filters, right of the Notes strip, ending at x1. */
+static void draw_filters(app *a, libscreen *s, float x1, float y)
+{
+    ui *u = &a->ui;
+    float cy = y + UI_STRIP / 2 + 0.5f;
+    for (int f = FL_COUNT - 1; f >= 0; f--) {
+        float lw = ui_label_w(u, FILTER_NAMES[f]), cw = lw + 14, cx = x1 - cw;
+        int on = s->filter == f, hov = ui_hover(u, cx, cy - 9, cw, 18);
+        if (on) ui_rrect(u, cx, cy - 9, cw, 18, 4, UK(u, K_KEY));
+        else if (hov) ui_rrect_a(u, cx, cy - 9, cw, 18, 4, UK(u, K_KEY), 0.5f);
+        ui_label(u, cx + 7, cy, FILTER_NAMES[f], on ? UK(u, K_ACCENT) : UK(u, K_DIM));
+        ui_hit(u, cx, cy - 9, cw, 18, LH_FILTER, f);
+        ui_tip(u, FILTER_TIPS[f]);
+        x1 = cx - 2;
     }
 }
 
@@ -1452,78 +2017,118 @@ static void draw_table(app *a, libscreen *s, float x, float y, float w, float h)
 {
     ui *u = &a->ui;
     cols c;
-    table_cols(x, w, &c);
-    int has_wave = c.n >= 6, has_tags = c.n == 7;
-    const char *heads7[7] = { "#", "Title", "Where", "Wave", "Tags", "Text", "Time" };
-    const char *heads6[6] = { "#", "Title", "Where", "Wave", "Text", "Time" };
-    const char *heads5[5] = { "#", "Title", "Where", "Text", "Time" };
-    table_head(u, x, y, w, &c, c.n == 7 ? heads7 : c.n == 6 ? heads6 : heads5, 1);
+    int kind[CK_COUNT];
+    table_cols(s, x, w, &c, kind);
+
+    /* the heads: click to sort, the sorted one lit with its direction */
+    ui_rect(u, x, y, w, 24, UK(u, K_BAR));
+    ui_rect(u, x, y + 23, w, 1, UK(u, K_ROWLINE));
+    for (int i = 0; i < c.n; i++) {
+        int k = kind[i], srt = COLS[k].sort;
+        int lit = srt >= 0 && srt == s->sort && (srt != SORT_NONE || s->sort_desc);
+        const char *arrow = !lit ? "" : s->sort_desc ? " \xE2\x96\xBC" : " \xE2\x96\xB2";
+        char lb[32];
+        snprintf(lb, sizeof lb, "%s%s", COLS[k].head, arrow);
+        float lw = ui_label_w(u, lb);
+        float lx = i == c.n - 1 ? c.x[i] + c.w[i] - lw : c.x[i];
+        int hov = srt >= 0 && ui_hover(u, c.x[i] - 4, y, c.w[i] + 8, 24);
+        ui_label(u, lx, y + 12, lb, lit ? UK(u, K_ACCENT) : hov ? UK(u, K_TEXT) : UK(u, K_DIM));
+        if (srt >= 0) {
+            ui_hit(u, c.x[i] - 4, y, c.w[i] + 8, 24, LH_HEAD, srt);
+            ui_tip(u, COLS[k].tip);
+        }
+    }
+
     float ry0 = y + 24, avail = h - 24;
     s->rows = avail >= NROW ? (int)(avail / NROW) : 1;
     int maxtop = (int)s->n_notes - s->rows;
     if (s->top > maxtop) s->top = maxtop;
     if (s->top < 0) s->top = 0;
     s->r_list = (lib_rect){ x, ry0, w, avail };
-    ui_font b = ui_body(u), m = ui_f(T_MONO, 12), bs = ui_f(T_SEMI, (float)u->t->base_px);
-    (void)bs;
+    ui_font b = ui_body(u), m = ui_f(T_MONO, 12);
     if (!s->n_notes) {
-        const char *msg = s->view == LV_SEARCH ? "Nothing found"
+        const char *msg = s->filter != FL_ALL ? "No note here matches the filter"
+                        : s->view == LV_SEARCH ? "Nothing found"
                         : s->view == LV_TAPE ? "No notes on this tape" : "No notes here";
         ui_str(u, b, x + 14, ry0 + 14 + 8, msg, UK(u, K_DIM));
-        if (s->view == LV_TAPE)
+        if (s->filter != FL_ALL)
+            ui_key(u, x + 14, ry0 + 14 + 16 + 10, 0, 30, "Show all", KEY_PLAIN, 0, LH_FILTER, FL_ALL);
+        else if (s->view == LV_TAPE)
             ui_key(u, x + 14, ry0 + 14 + 16 + 10, 0, 30, "Record a side of this tape", KEY_PLAIN, 0, LH_RECORD_HERE, 0);
         return;
     }
     int64_t now_id = app_now_id(a);
-    int running = a->has_now && player_state(a->pl) == PL_PLAYING;
+    int running = a->has_now && player_state(a->pl) == PL_PLAYING, grp = group(s);
     ui_clip(u, x, ry0, w, avail);
     for (int r = 0; r < s->rows + 1 && s->top + r < (int)s->n_notes; r++) {
         int i = s->top + r;
         const lib_note *n = &s->notes[i];
         float ry = ry0 + (float)r * NROW, cy = ry + NROW / 2 - 0.5f;
-        int on = i == s->cur, playing = n->id == now_id && running;
+        int pk = grp && picked(s, n->id), on = i == s->cur || pk, playing = n->id == now_id && running;
         if (on) ui_rect(u, x, ry, w, NROW, UK(u, K_KEY));
+        if (grp && i == s->cur) ui_rect(u, x, ry, 2, NROW, UK(u, K_ACCENT));
         ui_rect(u, x, ry + NROW - 1, w, 1, UK(u, K_ROWLINE));
         uint32_t c1 = on ? UK(u, K_ACCENT) : UK(u, K_DIM), c2 = on ? UK(u, K_ACCENT) : UK(u, K_TEXT),
                  c3 = on ? UK(u, K_KEYTEXT) : UK(u, K_DIM);
         char buf[64];
-        if (playing) snprintf(buf, sizeof buf, TRI);
-        else snprintf(buf, sizeof buf, "%02d", i + 1);
-        ui_str(u, m, c.x[0], cy, buf, c1);
-        ui_str_fit(u, b, c.x[1], cy, c.w[1], *n->title ? n->title : "Untitled", c2);
-        if (s->view == LV_TAPE) {
-            snprintf(buf, sizeof buf, "side %c", n->side);
-        } else {
-            const lib_tape *tp = find_tape(s, n->tape_id);
-            const char *tn = tp ? tp->name : "";
-            if (!strncmp(tn, "Tape ", 5)) snprintf(buf, sizeof buf, "T%s" DOT "side %c", tn + 5, n->side);
-            else snprintf(buf, sizeof buf, "%s" DOT "side %c", tn, n->side);
+        for (int ci = 0; ci < c.n; ci++) {
+            float cx = c.x[ci], cw = c.w[ci];
+            switch (kind[ci]) {
+            case CK_NUM:
+                if (playing) snprintf(buf, sizeof buf, TRI);
+                else snprintf(buf, sizeof buf, "%02d", (s->nat ? s->nat[i] : i) + 1);
+                ui_str(u, m, cx, cy, buf, c1);
+                break;
+            case CK_TITLE: ui_str_fit(u, b, cx, cy, cw, *n->title ? n->title : "Untitled", c2); break;
+            case CK_WHERE: {
+                const lib_tape *tp = find_tape(s, n->tape_id);
+                const char *tn = tp ? tp->name : "";
+                if (!strncmp(tn, "Tape ", 5)) snprintf(buf, sizeof buf, "T%s" DOT "side %c", tn + 5, n->side);
+                else snprintf(buf, sizeof buf, "%s" DOT "side %c", tn, n->side);
+                ui_str_fit(u, b, cx, cy, cw, buf, c3);
+                break;
+            }
+            case CK_DATE:
+                if (n->recorded_text && n->recorded_text[0]) {
+                    ui_str_fit(u, b, cx, cy, cw, n->recorded_text, on ? UK(u, K_KEYTEXT) : UK(u, K_TEXT));
+                } else {
+                    fmt_date(buf, sizeof buf, n->digitized_at);
+                    ui_str_fit(u, b, cx, cy, cw, buf, c3);
+                }
+                break;
+            case CK_WAVE: {
+                const float *pk2 = app_peaks(a, n, 0);
+                if (pk2) ui_bars(u, cx, cy - 8, fminf(95, cw), 16, pk2, 24, 1, 0, 0, on ? UK(u, K_ACCENT) : UK(u, K_DIM));
+                break;
+            }
+            case CK_TAGS: {
+                const char *tags = s->note_tags[i] && *s->note_tags[i] ? s->note_tags[i] : DASH;
+                ui_str_fit(u, b, cx, cy, cw, tags, c3);
+                break;
+            }
+            case CK_TEXT: {
+                tr_state ts = tr_note_state(a->tr, n->id, NULL);
+                if (ts == TR_RUNNING) ui_str(u, b, cx, cy, "...", UK(u, K_ACCENT));
+                else if (ts == TR_QUEUED) ui_str(u, b, cx, cy, "...", UK(u, K_DIM));
+                else ui_str(u, b, cx, cy, n->has_transcript ? "yes" : DASH, n->has_transcript ? UK(u, K_GREEN) : UK(u, K_DIM));
+                break;
+            }
+            case CK_TIME:
+                fmt_mmss(buf, sizeof buf, note_seconds(n));
+                ui_str_r(u, m, cx + cw, cy, buf, c2);
+                break;
+            default: break;
+            }
         }
-        ui_str_fit(u, b, c.x[2], cy, c.w[2], buf, c3);
-        int k = 3;
-        if (has_wave) {
-            const float *pk = app_peaks(a, n, 0);
-            if (pk) ui_bars(u, c.x[k], cy - 8, fminf(95, c.w[k]), 16, pk, 24, 1, 0, 0, on ? UK(u, K_ACCENT) : UK(u, K_DIM));
-            k++;
-        }
-        if (has_tags) {
-            const char *tags = s->note_tags[i] && *s->note_tags[i] ? s->note_tags[i] : DASH;
-            ui_str_fit(u, b, c.x[k], cy, c.w[k], tags, c3);
-            k++;
-        }
-        int pct = 0;
-        tr_state ts = tr_note_state(a->tr, n->id, &pct);
-        if (ts == TR_RUNNING) ui_str(u, b, c.x[k], cy, "...", UK(u, K_ACCENT));
-        else if (ts == TR_QUEUED) ui_str(u, b, c.x[k], cy, "...", UK(u, K_DIM));
-        else ui_str(u, b, c.x[k], cy, n->has_transcript ? "yes" : DASH, n->has_transcript ? UK(u, K_GREEN) : UK(u, K_DIM));
-        k++;
-        fmt_mmss(buf, sizeof buf, note_seconds(n));
-        ui_str_r(u, m, c.x[k] + c.w[k], cy, buf, c2);
         hit_band(u, x, ry, w, NROW, ry0, ry0 + avail, LH_ROW, i);
-        ui_tip(u, "Right click: play, rename, move, delete" ELLIPSIS);
+        ui_tip(u, grp ? "Right click: act on the picked notes" ELLIPSIS
+                      : UI_CMD " or Shift click to pick several \xC2\xB7 right click: play, rename, move, delete" ELLIPSIS);
     }
     ui_unclip(u);
 }
+
+static void draw_text(app *a, libscreen *s, const lib_note *n, float x, float w, float cx, float cy, float cw,
+                      float bottom);
 
 static void draw_centre(app *a, libscreen *s, float x, float y, float w, float h)
 {
@@ -1531,8 +2136,10 @@ static void draw_centre(app *a, libscreen *s, float x, float y, float w, float h
     char strip[300], big[300], meta[300];
     view_names(s, strip, sizeof strip, big, sizeof big);
     meta_line(s, meta, sizeof meta);
-    int maps = s->view == LV_TAPE && s->n_tapes;
-    float hh = UI_STRIP + 1 + 12 + 30 + 10 + (maps ? 2 * LANE_H + 4 + 16 + 10 : 0);
+    float lanes_h = 2 * LANE_H + 4 + 16 + 10, head_h = UI_STRIP + 1 + 12 + 30 + 10;
+    float least_list = UI_STRIP + 1 + 24 + 5 * NROW + 2;
+    int maps = s->n_tapes && (s->view == LV_TAPE || (s->map_tape > 0 && h - head_h - lanes_h - 8 >= least_list));
+    float hh = head_h + (maps ? lanes_h : 0);
     float top = ui_panel(u, x, y, w, hh, strip, meta);
     ui_hit(u, x, y, w, hh, LH_LIST, 0);
 
@@ -1558,13 +2165,329 @@ static void draw_centre(app *a, libscreen *s, float x, float y, float w, float h
     ui_str_fit(u, bf, x + 14, cy, bx - 16 - (x + 14), big, UK(u, K_TEXT));
     if (maps) draw_lanes(a, s, x + 14, top + 12 + 30 + 10, w - 28);
 
-    /* the notes */
-    float ny = y + hh + 8, nh = h - hh - 8;
+    /* the notes, and under them the chosen note's text where there is room */
+    float ny = y + hh + 8, nh = h - hh - 8, th = 0;
+    float least = least_list, need = UI_STRIP + 1 + 24 + (float)s->n_notes * NROW + 2;
+    s->text_centre = s->n_notes && nh >= least + 8 + TEXT_MIN;
+    if (s->text_centre) {
+        float lh = fminf(need, fmaxf(least, nh * 0.55f));
+        if (nh - 8 - lh < TEXT_MIN) lh = nh - 8 - TEXT_MIN;
+        th = nh - 8 - lh;
+        nh = lh;
+    }
     char hint[64] = "";
-    if (s->n_notes) snprintf(hint, sizeof hint, "%d of %u", s->cur + 1, (unsigned)s->n_notes);
+    if (group(s)) snprintf(hint, sizeof hint, "%u picked", (unsigned)s->n_picks);
+    else if (s->n_notes) snprintf(hint, sizeof hint, "%d of %u", s->cur + 1, (unsigned)s->n_notes);
     float ntop = ui_panel(u, x, ny, w, nh, "Notes", hint);
     ui_hit(u, x, ny, w, nh, LH_LIST, 1);
+    ui_font mf = ui_f(T_MONO, 11);
+    float hx = x + w - 10 - ui_str_w(u, mf, hint) - 12;
+    if (hx - x > 300) draw_filters(a, s, hx, ny);
     draw_table(a, s, x + 1, ntop, w - 2, ny + nh - 1 - ntop);
+    if (!s->text_centre) return;
+
+    const lib_note *n = &s->notes[s->cur];
+    float ty = ny + nh + 8;
+    size_t ns;
+    shown_segs(s, &ns);
+    char tmeta[300];
+    if (ns) snprintf(tmeta, sizeof tmeta, "%s" DOT "%u line%s", *n->title ? n->title : "Untitled", (unsigned)ns,
+                     ns == 1 ? "" : "s");
+    else snprintf(tmeta, sizeof tmeta, "%s", *n->title ? n->title : "Untitled");
+    float ttop = ui_panel(u, x, ty, w, th, "Text", tmeta);
+    ui_hit(u, x, ty, w, th, LH_TEXTPANE, 0);
+    draw_text(a, s, n, x + 1, w - 2, x + 14, ttop + 10, w - 28, ty + th - 10);
+}
+
+/* The search's words in a line of text, lit behind it. */
+static void mark_search(app *a, libscreen *s, ui_font f, float x, float cy, const char *t, int len)
+{
+    if (s->view != LV_SEARCH || !s->search.len) return;
+    ui *u = &a->ui;
+    const char *q = s->search.s;
+    while (*q) {
+        while (*q == ' ' || *q == ',' || *q == '.') q++;
+        int wl = 0;
+        while (q[wl] && q[wl] != ' ' && q[wl] != ',' && q[wl] != '.') wl++;
+        if (wl < 2) {
+            q += wl;
+            continue;
+        }
+        char word[128];
+        snprintf(word, sizeof word, "%.*s", wl < 127 ? wl : 127, q);
+        q += wl;
+        for (int at = 0, ml = 0; (at = utf8_find_ci(t, len, at, word, &ml)) >= 0; at += ml) {
+            float x0 = ui_strn_w(u, f, t, at), x1 = ui_strn_w(u, f, t, at + ml);
+            ui_rrect_a(u, x + x0 - 1, cy - 8, x1 - x0 + 2, 16, 3, UK(u, K_ACCENT), 0.28f);
+        }
+    }
+}
+
+/* The note's text, line by line with its time on the note, from cy down to
+ * bottom; x, w: the panel, cx, cw: inside it. */
+static void draw_text(app *a, libscreen *s, const lib_note *n, float x, float w, float cx, float cy, float cw,
+                      float bottom)
+{
+    ui *u = &a->ui;
+    const ui_theme *t = u->t;
+    ui_font b = ui_body(u);
+    char b2[32];
+    tr_state ts = tr_note_state(a->tr, n->id, NULL);
+    float vh = bottom - cy;
+    s->r_text = (lib_rect){ cx, cy, cw, vh };
+    s->tr_view_h = vh;
+    size_t ns;
+    const lib_segment *segs = shown_segs(s, &ns);
+    if (!ns) {
+        const char *msg = ts != TR_NONE ? "Speech to text is working" ELLIPSIS
+                        : !app_has_model(a) ? "No speech model installed: choose Quality"
+                        : n->transcript_at ? "No speech found" : "No text";
+        ui_str_fit(u, b, cx, cy + 8, cw, msg, UK(u, K_DIM));
+        return;
+    }
+    int playing_seg = -1;
+    if (app_now_id(a) == n->id) {
+        double ms = app_now_pos(a) * 1000;
+        for (size_t k = 0; k < ns; k++)
+            if ((double)segs[k].t0_ms <= ms) playing_seg = (int)k;
+    }
+    /* read along: the text follows the playing line until the user scrolls */
+    if (s->tr_follow && playing_seg >= 0 && playing_seg != s->tr_follow_seg && s->edit != LE_LINE) {
+        s->tr_follow_seg = playing_seg;
+        seg_move(a, s, playing_seg);
+    }
+    s->tr_content_h = seg_layout(a, s, ns, NULL);
+    float maxs = fmaxf(0, s->tr_content_h - vh);
+    if (s->tr_scroll > maxs) s->tr_scroll = maxs;
+    if (s->tr_scroll < 0) s->tr_scroll = 0;
+    ui_clip(u, x + 1, cy, w - 2, vh);
+    float sy = cy - s->tr_scroll, tw = line_w(s);
+    ui_font m = ui_f(T_MONO, 12);
+    for (size_t k = 0; k < ns; k++) {
+        ui_span lines[64];
+        int editing = s->edit == LE_LINE && (int)k == s->tr_cur;
+        int nl = editing ? 1 : ui_wrap(u, b, segs[k].text, tw, lines, 64);
+        if (nl < 1) nl = 1;
+        if (nl > 64) nl = 64;
+        float sh = (float)nl * LINE_H;
+        if (sy + sh >= cy && sy < bottom) {
+            int lit = (int)k == playing_seg;
+            if (s->focus == LF_RIGHT && (int)k == s->tr_cur && s->edit == LE_NONE)
+                ui_rect(u, x + 1, sy - 3, w - 2, sh + 6, UK(u, K_KEY));
+            fmt_mmss(b2, sizeof b2, (double)segs[k].t0_ms / 1000.0);
+            ui_str(u, m, cx, sy + LINE_H / 2, b2, lit ? UK(u, K_ACCENT) : UK(u, K_DIM));
+            if (editing) {
+                ui_rrect(u, cx + 44, sy - 3, cw - 44, LINE_H + 6, t->r_field, UK(u, K_WELL));
+                tf_draw(u, &s->line, b, cx + 46, sy + LINE_H / 2, cw - 48, UK(u, K_TEXT), 1);
+            } else {
+                for (int l = 0; l < nl; l++) {
+                    float ly = sy + LINE_H / 2 + (float)l * LINE_H;
+                    mark_search(a, s, b, cx + 46, ly, segs[k].text + lines[l].start, lines[l].len);
+                    ui_strn(u, b, cx + 46, ly, segs[k].text + lines[l].start, lines[l].len,
+                            lit ? UK(u, K_ACCENT) : UK(u, K_TEXT));
+                }
+            }
+            hit_band(u, x + 1, sy - 3, w - 2, sh + 6, cy, bottom, LH_LINE, (int)k);
+            ui_tip(u, "Click to hear from here, double click to correct");
+        }
+        sy += sh + 6;
+    }
+    ui_unclip(u);
+}
+
+
+/* In the inspector while the text is under the notes: what the text is. */
+static float draw_text_about(app *a, libscreen *s, const lib_note *n, float cx, float cy, float cw, float bottom)
+{
+    ui *u = &a->ui;
+    ui_font b = ui_body(u);
+    size_t ns;
+    const lib_segment *segs = shown_segs(s, &ns);
+    char buf[160], d[32];
+    if (bottom - cy < 40 || !ns) return cy;         /* the panel under the notes says why */
+    int words = 0;
+    for (size_t k = 0; k < ns; k++)
+        for (const char *p = segs[k].text, *q = p; *p; p++)
+            if (*p != ' ' && (p == q || p[-1] == ' ')) words++;
+    float vx = cx + 76, vw = cw - 76;
+    snprintf(buf, sizeof buf, "%u line%s" DOT "%d word%s", (unsigned)ns, ns == 1 ? "" : "s", words,
+             words == 1 ? "" : "s");
+    ui_str(u, b, cx, cy + 8, "Length", UK(u, K_DIM));
+    ui_str_fit(u, b, vx, cy + 8, vw, buf, UK(u, K_TEXT));
+    cy += 22;
+    if (n->transcript_at) {
+        fmt_date(d, sizeof d, n->transcript_at);
+        snprintf(buf, sizeof buf, "%s%s%s", d, n->transcript_lang[0] ? DOT : "", n->transcript_lang);
+        ui_str(u, b, cx, cy + 8, "Made", UK(u, K_DIM));
+        ui_str_fit(u, b, vx, cy + 8, vw, buf, UK(u, K_TEXT));
+        cy += 22;
+    }
+    ui_str_fit(u, b, cx, cy + 14, cw, "The text is under the notes" DOT "C copies it", UK(u, K_DIM));
+    return cy + 28;
+}
+
+/* The cassette wound to where the note is on its side: at its start, or where
+ * the player is while it plays, the reels turning with it. */
+static void draw_on_tape(app *a, libscreen *s, const lib_note *n, float cx, float cy, float cw, float bottom)
+{
+    ui *u = &a->ui;
+    const lib_tape *t = find_tape(s, n->tape_id);
+    float dw = fminf(cw - 20, 300), dh = dw * 362 / 516;
+    if (dw < 150 || bottom - cy < 12 + 30 + dh + 20 + 26) return;
+    cy += 12;
+    ui_rect(u, cx, cy, cw, 1, UK(u, K_ROWLINE));
+    cy += 1;
+    int mins = t ? lib_cassette_minutes(t->cassette) : 0;
+    double speed = n->speed_cms > 0 ? n->speed_cms : 2.4, full = cass_side_seconds(mins, speed);
+    double st = note_start_s(n), len = note_seconds(n), at = st;
+    if (app_now_id(a) == n->id) at += app_now_pos(a);
+    if (at > full) at = full;
+    char meta[64];
+    snprintf(meta, sizeof meta, "Side %c" DOT "%d %% in", n->side, full > 0 ? (int)floor(at / full * 100 + 0.5) : 0);
+    ui_label(u, cx, cy + 15, "On the tape", UK(u, K_DIM));
+    ui_str_r(u, ui_f(T_MONO, 11), cx + cw, cy + 15, meta, UK(u, K_DIM));
+    cy += 30;
+    cass_pose p;
+    cass_pose_at(at, full, speed, mins, &p);
+    ui_box(u, cx, cy, cw, dh + 20, u->t->r_lane, UK(u, K_APP), UK(u, K_EDGE));
+    ui_cassette(u, cx + (cw - dw) / 2, cy + 10, dw, dh, &p, 0);
+    char name[160];
+    snprintf(name, sizeof name, "%s" DOT "%c", t ? t->name : "", n->side);
+    ui_cassette_label(u, cx + (cw - dw) / 2, cy + 10, dw, dh, name);
+    ui_hit(u, cx, cy, cw, dh + 20, LH_INSPECT, 0);
+    ui_tip(u, "Where this note is on its side \xC2\xB7 the reels turn as it plays");
+    cy += dh + 20;
+    char a1[16], a2[16], a3[16], buf[80];
+    fmt_mmss(a1, sizeof a1, st);
+    fmt_mmss(a2, sizeof a2, st + len);
+    fmt_mmss(a3, sizeof a3, full);
+    snprintf(buf, sizeof buf, "%s \xE2\x86\x92 %s of %s" DOT "%s", a1, a2, a3, t ? cass_label(t) : "");
+    ui_str_fit(u, ui_f(T_MONO, 11), cx, cy + 14, cw, buf, UK(u, K_DIM));
+}
+
+/* A tag as a chip, its middle at cy, at most maxw wide; out: the + of a
+ * suggestion, x: a cross to take it off. Returns its width. */
+static float chip(ui *u, float x, float cy, const char *name, float maxw, int kind)
+{
+    ui_font f = ui_f(T_SANS, 12);
+    float extra = kind ? 12 : 0, w = ceilf(ui_str_w(u, f, name)) + 18 + extra;
+    if (w > maxw) w = maxw;
+    int hov = ui_hover(u, x, cy - 9, w, 18);
+    if (kind == '+') ui_frame(u, x, cy - 9, w, 18, 9, hov ? UK(u, K_ACCENT) : UK(u, K_EDGE));
+    else ui_rrect(u, x, cy - 9, w, 18, 9, hov ? UK(u, K_WELLHOVER) : UK(u, K_KEY));
+    float tx = x + 8;
+    if (kind == '+') {
+        ui_str(u, f, tx, cy, "+", UK(u, K_ACCENT));
+        tx += 12;
+    }
+    ui_str_fit(u, f, tx, cy, w - 14 - extra, name, kind == '+' ? UK(u, K_DIM) : UK(u, K_TEXT));
+    if (kind == 'x') ui_str(u, f, x + w - 8 - 7, cy, "\xC3\x97", hov ? UK(u, K_ORANGE) : UK(u, K_DIM));
+    return w;
+}
+
+/* The tags offered while typing tags, in rows from (x, y) w wide; returns the
+ * height they took. */
+static float draw_suggestions(app *a, libscreen *s, const char *field, float x, float y, float w)
+{
+    ui *u = &a->ui;
+    suggest(s, field);
+    if (!s->n_sugg) return 0;
+    float cx = x;
+    for (int i = 0; i < s->n_sugg; i++) {
+        float cw = ui_str_w(u, ui_f(T_SANS, 12), s->sugg[i]) + 28;
+        if (cx > x && cx + cw > x + w) break;               /* one row */
+        cw = chip(u, cx, y + 9, s->sugg[i], x + w - cx, '+');
+        ui_hit(u, cx, y, cw, 18, LH_SUGGEST, i);
+        ui_tip(u, i == 0 ? "Add this tag \xC2\xB7 Tab" : "Add this tag");
+        cx += cw + 6;
+    }
+    return 18 + 8;
+}
+
+/* The inspector for two or more picked notes: what they are and what can be
+ * done to all of them. */
+static void draw_group(app *a, libscreen *s, float x, float y, float w, float h)
+{
+    ui *u = &a->ui;
+    ui_font b = ui_body(u);
+    double secs = 0;
+    int tapes = 0;
+    int64_t seen[64];
+    for (size_t i = 0; i < s->n_notes; i++) {
+        if (!picked(s, s->notes[i].id)) continue;
+        secs += note_seconds(&s->notes[i]);
+        int known = 0;
+        for (int t = 0; t < tapes && t < 64; t++) known |= seen[t] == s->notes[i].tape_id;
+        if (!known && tapes < 64) seen[tapes++] = s->notes[i].tape_id;
+    }
+    char meta[64], buf[160], d[32];
+    fmt_mmss(d, sizeof d, secs);
+    snprintf(meta, sizeof meta, "%u notes" DOT "%s", (unsigned)s->n_picks, d);
+    float top = ui_panel(u, x, y, w, h, "Inspector", meta);
+    ui_hit(u, x, y, w, h, LH_INSPECT, 0);
+    float cx = x + 12, cw = w - 24, cy = top + 12;
+    snprintf(buf, sizeof buf, "%u notes picked", (unsigned)s->n_picks);
+    ui_str_fit(u, ui_f(T_SEMI, 16), cx, cy + 11, cw, buf, UK(u, K_ACCENT));
+    cy += 22 + 4;
+    snprintf(buf, sizeof buf, "%s in all" DOT "on %d tape%s", d, tapes, tapes == 1 ? "" : "s");
+    ui_str_fit(u, b, cx, cy + 8, cw, buf, UK(u, K_DIM));
+    cy += 16 + 10 + 4;
+
+    /* tags: those on any of them, a click takes one off all; a field adds one */
+    ui_label(u, cx, cy + 7, "Tags", UK(u, K_DIM));
+    cy += 14 + 10;
+    char t[128];
+    float tx = cx;
+    int rows = 0, k = 0;
+    for (; group_tag_at(s, k, t, sizeof t); k++) {
+        float tw = ui_str_w(u, ui_f(T_SANS, 12), t) + 28;
+        if (tx > cx && tx + tw > cx + cw) {
+            if (++rows == 3) break;
+            tx = cx;
+            cy += 24;
+        }
+        float used = chip(u, tx, cy + 9, t, cx + cw - tx, 'x');
+        ui_hit(u, tx, cy, used, 18, LH_UNTAG, k);
+        ui_tip(u, "Take this tag off the picked notes");
+        tx += used + 6;
+    }
+    if (k) cy += 18 + 10;
+    int editing = s->edit == LE_GROUPTAG;
+    ui_well(u, cx, cy, cw, 24, u->t->r_field, ui_hover(u, cx, cy, cw, 24));
+    if (editing) {
+        ui_frame(u, cx, cy, cw, 24, u->t->r_field, UK(u, K_ACCENT));
+        tf_draw(u, &s->grouptag, b, cx + 8, cy + 12, cw - 16, UK(u, K_TEXT), 1);
+    } else {
+        ui_str_fit(u, b, cx + 8, cy + 12, cw - 16, "Add a tag to all of them", UK(u, K_PLACEHOLDER));
+    }
+    ui_hit(u, cx, cy, cw, 24, LH_FIELD, FD_COUNT);
+    cy += 24 + 8;
+    if (editing) cy += draw_suggestions(a, s, s->grouptag.s, cx, cy, cw);
+    cy += 6;
+
+    /* together */
+    ui_label(u, cx, cy + 7, "Together", UK(u, K_DIM));
+    cy += 14 + 10;
+    int need = group_need(a, s);
+    snprintf(buf, sizeof buf, "Speech to text" DOT "%d note%s", need, need == 1 ? "" : "s");
+    ui_key(u, cx, cy, cw, 30, buf, KEY_PLAIN, !need, LH_GROUP, GA_TEXT);
+    ui_tip(u, "Turn the speech of the picked notes without text into text \xC2\xB7 T");
+    cy += 30 + 8;
+    snprintf(buf, sizeof buf, s->exporting ? "Exporting" ELLIPSIS : "Export %u notes", (unsigned)s->n_picks);
+    ui_key(u, cx, cy, cw, 30, buf, KEY_PLAIN, s->exporting, LH_GROUP, GA_EXPORT);
+    ui_tip(u, "Their sound files with their text into a folder \xC2\xB7 X");
+    cy += 30 + 8;
+    s->r_move = (lib_rect){ cx, cy, cw, 30 };
+    ui_key(u, cx, cy, cw, 30, "Move to tape" ELLIPSIS, KEY_PLAIN, s->n_tapes < 2, LH_GROUP, GA_MOVE);
+    cy += 30 + 8;
+    int asking = s->del_kind == DEL_GROUP && SDL_GetTicks() < s->del_until;
+    if (asking) snprintf(buf, sizeof buf, "Click again to delete %u notes", (unsigned)s->n_picks);
+    else snprintf(buf, sizeof buf, "Delete %u notes", (unsigned)s->n_picks);
+    ui_key(u, cx, cy, cw, 30, buf, asking ? KEY_REC : KEY_PLAIN, 0, LH_GROUP, GA_DELETE);
+    ui_tip(u, "Asks once \xC2\xB7 Delete");
+    cy += 30 + 8;
+    ui_key(u, cx, cy, cw, 30, "Unpick", KEY_PLAIN, 0, LH_GROUP, GA_CLEAR);
+    ui_tip(u, "Back to one note \xC2\xB7 Esc");
 }
 
 /* One editable line of the inspector's details. */
@@ -1592,6 +2515,11 @@ static void draw_inspector(app *a, libscreen *s, float x, float y, float w, floa
 {
     ui *u = &a->ui;
     const ui_theme *t = u->t;
+    if (group(s)) {
+        s->r_text = s->text_centre ? s->r_text : (lib_rect){ 0, 0, 0, 0 };
+        draw_group(a, s, x, y, w, h);
+        return;
+    }
     const lib_note *n = s->n_notes ? &s->notes[s->cur] : NULL;
     char meta[96] = "", buf[300], b2[32];
     if (n) {
@@ -1630,8 +2558,35 @@ static void draw_inspector(app *a, libscreen *s, float x, float y, float w, floa
     cy += 14 + 10;
     float vx = cx + 76, vw = cw - 76;
     ui_str(u, b, cx, cy + 12, "Tags", UK(u, K_DIM));
-    detail_field(a, s, FD_TAGS, vx, cy, vw, s->note_tags[s->cur], "Add tags, with commas");
-    cy += 24 + 6;
+    const char *tags = s->note_tags[s->cur] ? s->note_tags[s->cur] : "";
+    if (s->edit == LE_DETAILS || !*tags) {
+        detail_field(a, s, FD_TAGS, vx, cy, vw, tags, "Add tags, with commas");
+        cy += 24 + 6;
+        if (s->edit == LE_DETAILS && s->field == FD_TAGS)
+            cy += draw_suggestions(a, s, s->fields[FD_TAGS].s, vx, cy, vw);
+    } else {
+        /* the tags as chips: one shows its notes, beside them edits */
+        detail_field(a, s, FD_TAGS, vx, cy, vw, " ", "");
+        ui_tip(u, "Click to edit the tags");
+        char t[128];
+        float tx = vx + 4;
+        for (int k = 0; tag_at(tags, k, t, sizeof t); k++) {
+            float tw = ui_str_w(u, ui_f(T_SANS, 12), t) + 16;
+            int more = tag_at(tags, k + 1, buf, sizeof buf);
+            if (tx > vx + 4 && tx + tw > vx + vw - 4 - (more ? 30 : 0)) {
+                int left = 0;
+                while (tag_at(tags, k + left, buf, sizeof buf)) left++;
+                snprintf(buf, sizeof buf, "+%d", left);
+                ui_str(u, ui_f(T_SANS, 12), tx + 2, cy + 12, buf, UK(u, K_DIM));
+                break;
+            }
+            float used = chip(u, tx, cy + 12, t, vx + vw - 4 - tx, 0);
+            ui_hit(u, tx, cy + 3, used, 18, LH_CHIP, k);
+            ui_tip(u, "Show the notes with this tag");
+            tx += used + 4;
+        }
+        cy += 24 + 6;
+    }
     ui_str(u, b, cx, cy + 12, "Recorded", UK(u, K_DIM));
     detail_field(a, s, FD_RECORDED, vx, cy, vw, n->recorded_text, "When it was said");
     cy += 24 + 6;
@@ -1692,64 +2647,11 @@ static void draw_inspector(app *a, libscreen *s, float x, float y, float w, floa
     ui_rect(u, cx, cy, cw, 1, UK(u, K_ROWLINE));
     cy += 1 + 10;
 
-    /* the text, line by line with its time on the note */
-    float vh = bottom - cy;
-    s->r_text = (lib_rect){ cx, cy, cw, vh };
-    s->tr_view_h = vh;
-    size_t ns;
-    const lib_segment *segs = shown_segs(s, &ns);
-    if (!ns) {
-        const char *msg = ts != TR_NONE ? "Speech to text is working" ELLIPSIS
-                        : !app_has_model(a) ? "No speech model installed: choose Quality"
-                        : n->transcript_at ? "No speech found" : "No text";
-        ui_str_fit(u, b, cx, cy + 8, cw, msg, UK(u, K_DIM));
+    if (s->text_centre) {
+        draw_on_tape(a, s, n, cx, draw_text_about(a, s, n, cx, cy, cw, bottom), cw, bottom);
         return;
     }
-    int playing_seg = -1;
-    if (app_now_id(a) == n->id) {
-        double ms = app_now_pos(a) * 1000;
-        for (size_t k = 0; k < ns; k++)
-            if ((double)segs[k].t0_ms <= ms) playing_seg = (int)k;
-    }
-    /* read along: the text follows the playing line until the user scrolls */
-    if (s->tr_follow && playing_seg >= 0 && playing_seg != s->tr_follow_seg && s->edit != LE_LINE) {
-        s->tr_follow_seg = playing_seg;
-        seg_move(a, s, playing_seg);
-    }
-    s->tr_content_h = seg_layout(a, s, ns, NULL);
-    float maxs = fmaxf(0, s->tr_content_h - vh);
-    if (s->tr_scroll > maxs) s->tr_scroll = maxs;
-    if (s->tr_scroll < 0) s->tr_scroll = 0;
-    ui_clip(u, x + 1, cy, w - 2, vh);
-    float sy = cy - s->tr_scroll, tw = line_w(s);
-    ui_font m = ui_f(T_MONO, 12);
-    for (size_t k = 0; k < ns; k++) {
-        ui_span lines[64];
-        int editing = s->edit == LE_LINE && (int)k == s->tr_cur;
-        int nl = editing ? 1 : ui_wrap(u, b, segs[k].text, tw, lines, 64);
-        if (nl < 1) nl = 1;
-        if (nl > 64) nl = 64;
-        float sh = (float)nl * LINE_H;
-        if (sy + sh >= cy && sy < bottom) {
-            int lit = (int)k == playing_seg;
-            if (s->focus == LF_RIGHT && (int)k == s->tr_cur && s->edit == LE_NONE)
-                ui_rect(u, x + 1, sy - 3, w - 2, sh + 6, UK(u, K_KEY));
-            fmt_mmss(b2, sizeof b2, (double)segs[k].t0_ms / 1000.0);
-            ui_str(u, m, cx, sy + LINE_H / 2, b2, lit ? UK(u, K_ACCENT) : UK(u, K_DIM));
-            if (editing) {
-                ui_rrect(u, cx + 44, sy - 3, cw - 44, LINE_H + 6, t->r_field, UK(u, K_WELL));
-                tf_draw(u, &s->line, b, cx + 46, sy + LINE_H / 2, cw - 48, UK(u, K_TEXT), 1);
-            } else {
-                for (int l = 0; l < nl; l++)
-                    ui_strn(u, b, cx + 46, sy + LINE_H / 2 + (float)l * LINE_H, segs[k].text + lines[l].start,
-                            lines[l].len, lit ? UK(u, K_ACCENT) : UK(u, K_TEXT));
-            }
-            hit_band(u, x + 1, sy - 3, w - 2, sh + 6, cy, bottom, LH_LINE, (int)k);
-            ui_tip(u, "Click to hear from here, double click to correct");
-        }
-        sy += sh + 6;
-    }
-    ui_unclip(u);
+    draw_text(a, s, n, x, w, cx, cy, cw, bottom);
 }
 
 static void draw_player(app *a, libscreen *s, float x, float y, float w, float h)
@@ -1875,10 +2777,23 @@ static int on_key(app *a, libscreen *s, const SDL_Event *e)
         else if (r == TF_ESCAPE) line_edit_end(a, s, 0);
         return 1;
     }
+    if (s->edit == LE_GROUPTAG) {
+        int r = tf_event(&s->grouptag, e);
+        if (r == TF_ENTER) grouptag_end(a, s, 1);
+        else if (r == TF_ESCAPE) grouptag_end(a, s, 0);
+        else if (r == TF_TAB && *tag_typed(s->grouptag.s)) {
+            suggest(s, s->grouptag.s);
+            suggest_take(s, &s->grouptag, 0);
+        }
+        return 1;
+    }
     if (s->edit == LE_DETAILS) {
         int r = tf_event(&s->fields[s->field], e);
         if (r == TF_ENTER) edit_commit(a, s);
         else if (r == TF_ESCAPE) edit_cancel(a, s);
+        else if (r == TF_TAB && s->field == FD_TAGS && *tag_typed(s->fields[FD_TAGS].s) &&
+                 (suggest(s, s->fields[FD_TAGS].s), s->n_sugg))
+            suggest_take(s, &s->fields[FD_TAGS], 0);           /* Tab takes the first offered tag */
         else if (r == TF_TAB) s->field = (s->field + 1) % FD_COUNT;
         else if (r == TF_BACKTAB) s->field = (s->field + FD_COUNT - 1) % FD_COUNT;
         return 1;
@@ -1910,9 +2825,18 @@ static int on_key(app *a, libscreen *s, const SDL_Event *e)
         return 1;
     }
     if (k != SDLK_DELETE && !(k >= SDLK_LCTRL && k <= SDLK_RGUI)) del_clear(s);
+    if ((mod & UI_KMOD_CMD) && k == SDLK_A && s->focus == LF_CENTRE && s->n_notes > 1) {
+        pick_range(s, 0, (int)s->n_notes - 1);            /* Ctrl/Cmd A: every note listed */
+        s->anchor = 0;
+        return 1;
+    }
     if (mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI)) return 0;
+    int grp = group(s) && s->focus != LF_LEFT;
     switch (k) {
-    case SDLK_DELETE: delete_key(a, s); break;
+    case SDLK_DELETE:
+        if (grp) group_delete_ask(a, s);
+        else delete_key(a, s);
+        break;
     case SDLK_TAB: {
         int back = (mod & SDL_KMOD_SHIFT) != 0;
         set_focus(a, s, (s->focus + (back ? 2 : 1)) % 3);
@@ -1925,6 +2849,7 @@ static int on_key(app *a, libscreen *s, const SDL_Event *e)
         break;
     case SDLK_T:
         if (mod & SDL_KMOD_SHIFT) text_all(a, s);
+        else if (grp) group_text(a, s);
         else text_button(a, s);
         break;
     case SDLK_X: export_ask(a, s); break;
@@ -1936,7 +2861,8 @@ static int on_key(app *a, libscreen *s, const SDL_Event *e)
         if (a->has_now) app_seek(a, app_now_pos(a) + (k == SDLK_LEFT ? -5 : 5));
         break;
     case SDLK_ESCAPE:
-        if (s->view == LV_SEARCH) search_clear(a, s);
+        if (group(s)) picks_clear(s);
+        else if (s->view == LV_SEARCH) search_clear(a, s);
         break;
     case SDLK_UP: case SDLK_DOWN: case SDLK_PAGEUP: case SDLK_PAGEDOWN: case SDLK_HOME: case SDLK_END: {
         int page = s->rows > 1 ? s->rows - 1 : 1;
@@ -1949,8 +2875,19 @@ static int on_key(app *a, libscreen *s, const SDL_Event *e)
             shown_segs(s, &n);
             s->tr_follow = 0;
             seg_move(a, s, to_end < 0 ? 0 : to_end > 0 ? (int)n - 1 : s->tr_cur + d);
+        } else if ((mod & SDL_KMOD_SHIFT) && s->n_notes) {
+            /* Shift and the arrows: pick from where it started to here */
+            if (!group(s)) s->anchor = s->cur;
+            int to = to_end < 0 ? 0 : to_end > 0 ? (int)s->n_notes - 1 : s->cur + d;
+            if (to < 0) to = 0;
+            if (to >= (int)s->n_notes) to = (int)s->n_notes - 1;
+            pick_range(s, s->anchor, to);
+            if (s->n_picks < 2) picks_clear(s);
+            select_note(a, s, to);
         } else {
+            picks_clear(s);
             select_note(a, s, to_end < 0 ? 0 : to_end > 0 ? (int)s->n_notes - 1 : s->cur + d);
+            s->anchor = s->cur;
         }
         break;
     }
@@ -1966,6 +2903,7 @@ static int on_key(app *a, libscreen *s, const SDL_Event *e)
 static int on_text(app *a, libscreen *s, const SDL_Event *e)
 {
     if (s->edit == LE_LINE) tf_event(&s->line, e);
+    else if (s->edit == LE_GROUPTAG) tf_event(&s->grouptag, e);
     else if (s->edit == LE_DETAILS) tf_event(&s->fields[s->field], e);
     else if (s->edit == LE_NEWTAPE || s->edit == LE_RENAME) tf_event(&s->newtape, e);
     else if (s->focus == LF_SEARCH) {
@@ -1995,10 +2933,11 @@ static int on_click(app *a, libscreen *s, const SDL_MouseButtonEvent *bt)
         line_edit_end(a, s, 1);             /* a click elsewhere saves */
         if (id == LH_LINE) return 1;
     }
-    if (s->edit == LE_DETAILS && id != LH_FIELD) edit_commit(a, s);
+    if (s->edit == LE_DETAILS && id != LH_FIELD && id != LH_SUGGEST) edit_commit(a, s);
+    if (s->edit == LE_GROUPTAG && !(id == LH_FIELD && arg == FD_COUNT) && id != LH_SUGGEST) grouptag_end(a, s, 1);
     if (s->edit == LE_NEWTAPE && id != LH_NEWTAPE) newtape_cancel(a, s);
     if (s->edit == LE_RENAME && id != LH_RENAME) rename_end(a, s, 1);
-    del_clear(s);
+    if (!(id == LH_GROUP && arg == GA_DELETE)) del_clear(s);
     if (id != LH_TX) s->confirm_id = 0;
     switch (id) {
     case LH_BROWSE: set_focus(a, s, LF_LEFT); break;
@@ -2027,15 +2966,123 @@ static int on_click(app *a, libscreen *s, const SDL_MouseButtonEvent *bt)
     case LH_LIST: set_focus(a, s, LF_CENTRE); break;
     case LH_TXALL: text_all(a, s); break;
     case LH_EXPORT: export_ask(a, s); break;
-    case LH_CLIP: case LH_ROW:
+    case LH_ROW: {
         set_focus(a, s, LF_CENTRE);
-        row_click(a, s, arg, bt->clicks);
+        if (arg < 0 || arg >= (int)s->n_notes) break;
+        SDL_Keymod mod = SDL_GetModState();
+        if (mod & UI_KMOD_CMD) {                /* one more, or one less */
+            if (!group(s)) {
+                picks_clear(s);
+                pick(s, s->notes[s->cur].id, 1);
+            }
+            int64_t nid = s->notes[arg].id;
+            int on = !picked(s, nid);
+            pick(s, nid, on);
+            s->anchor = arg;
+            if (s->n_picks == 1) select_note(a, s, note_index(s, s->picks[0]));   /* one left: that one */
+            else select_note(a, s, arg);
+            if (s->n_picks < 2) picks_clear(s);
+        } else if (mod & SDL_KMOD_SHIFT) {      /* all from the last click to here */
+            if (!group(s)) s->anchor = s->cur;
+            pick_range(s, s->anchor, arg);
+            if (s->n_picks < 2) picks_clear(s);
+            select_note(a, s, arg);
+        } else {
+            int was = group(s);
+            picks_clear(s);
+            s->anchor = arg;
+            if (was && arg == s->cur) select_note(a, s, arg);   /* back to one: no play yet */
+            else row_click(a, s, arg, bt->clicks);
+        }
+        break;
+    }
+    case LH_CLIP: {
+        if (arg < 0 || arg >= (int)s->n_map) break;
+        int64_t id = s->map[arg].id;
+        int i = note_index(s, id);
+        set_focus(a, s, LF_CENTRE);
+        picks_clear(s);
+        if (i < 0) {                            /* not in this list: open its tape with it */
+            s->filter = FL_ALL;
+            set_view(a, s, LV_TAPE, s->map_tape, NULL);
+            if ((i = note_index(s, id)) < 0) break;
+        }
+        s->anchor = i;
+        row_click(a, s, i, bt->clicks);
+        break;
+    }
+    case LH_HEAD: {
+        int64_t keep = s->n_notes ? s->notes[s->cur].id : 0;
+        if (arg == SORT_NONE || (s->sort == arg && s->sort_desc)) {
+            s->sort = SORT_NONE;                /* third click: as on the tapes again */
+            s->sort_desc = 0;
+        } else if (s->sort == arg) {
+            s->sort_desc = 1;
+        } else {
+            s->sort = arg;
+            s->sort_desc = 0;
+        }
+        reload_view(a, s, keep);
+        break;
+    }
+    case LH_FILTER: {
+        if (s->filter == arg) break;
+        s->filter = arg;
+        reload_view(a, s, s->n_notes ? s->notes[s->cur].id : 0);
+        break;
+    }
+    case LH_TEXTPANE: set_focus(a, s, LF_RIGHT); break;
+    case LH_CHIP: {
+        char t[128];
+        if (s->n_notes && tag_at(s->note_tags[s->cur], arg, t, sizeof t)) {
+            for (size_t i = 0; i < s->n_tags; i++)
+                if (!utf8_cmp_ci(s->tags[i].name, t)) {
+                    set_focus(a, s, LF_LEFT);
+                    set_view(a, s, LV_TAG, 0, s->tags[i].name);
+                    break;
+                }
+        }
+        break;
+    }
+    case LH_SUGGEST:
+        if (s->edit == LE_GROUPTAG) {
+            suggest(s, s->grouptag.s);
+            suggest_take(s, &s->grouptag, arg);
+        } else if (s->edit == LE_DETAILS) {
+            suggest(s, s->fields[FD_TAGS].s);
+            suggest_take(s, &s->fields[FD_TAGS], arg);
+            s->field = FD_TAGS;
+        }
+        break;
+    case LH_UNTAG: {
+        char t[128];
+        if (group(s) && group_tag_at(s, arg, t, sizeof t)) group_tag(a, s, t, 0);
+        break;
+    }
+    case LH_GROUP:
+        if (!group(s)) break;
+        switch (arg) {
+        case GA_TEXT: group_text(a, s); break;
+        case GA_EXPORT: export_ask(a, s); break;
+        case GA_MOVE:
+            if (s->n_tapes < 2) break;
+            ctx_open(a, s, MENU_LIB_MOVE, 0, s->r_move.x, s->r_move.y + s->r_move.h + 2);
+            break;
+        case GA_DELETE: group_delete_ask(a, s); break;
+        case GA_CLEAR: picks_clear(s); break;
+        default: break;
+        }
         break;
     case LH_INSPECT: set_focus(a, s, LF_RIGHT); break;
     case LH_RENAME: break;
     case LH_FIELD:
-        if (s->edit == LE_DETAILS) s->field = arg;
-        else edit_start(a, s, arg);
+        if (arg == FD_COUNT) {
+            if (s->edit != LE_GROUPTAG && group(s)) grouptag_start(a, s);
+        } else if (s->edit == LE_DETAILS) {
+            s->field = arg;
+        } else {
+            edit_start(a, s, arg);
+        }
         break;
     case LH_TX: text_button(a, s); break;
     case LH_DD_LANG: open_dd(a, LH_DD_LANG, &s->r_lang, 0, 0); break;
@@ -2075,8 +3122,19 @@ static int on_context(app *a, libscreen *s, const SDL_MouseButtonEvent *bt)
     if (s->edit == LE_RENAME && id != LH_RENAME) rename_end(a, s, 1);
     del_clear(s);
     s->confirm_id = 0;
-    if ((id == LH_ROW || id == LH_CLIP) && arg >= 0 && arg < (int)s->n_notes) {
+    if (s->edit == LE_GROUPTAG) grouptag_end(a, s, 0);
+    if (id == LH_CLIP) {    /* a clip is its note's row; one that is not in this list has no menu */
+        arg = arg >= 0 && arg < (int)s->n_map ? note_index(s, s->map[arg].id) : -1;
+        if (arg < 0) return 1;
+        id = LH_ROW;
+    }
+    if (id == LH_ROW && group(s) && arg >= 0 && arg < (int)s->n_notes && picked(s, s->notes[arg].id)) {
         set_focus(a, s, LF_CENTRE);
+        select_note(a, s, arg);
+        ctx_open(a, s, MENU_LIB_NOTE, 0, bt->x, bt->y);        /* for all of the picked */
+    } else if (id == LH_ROW && arg >= 0 && arg < (int)s->n_notes) {
+        set_focus(a, s, LF_CENTRE);
+        picks_clear(s);
         select_note(a, s, arg);
         ctx_open(a, s, MENU_LIB_NOTE, s->notes[s->cur].id, bt->x, bt->y);
     } else if (id == LH_TAPE && arg >= 0 && arg < (int)s->n_tapes) {
@@ -2235,6 +3293,7 @@ static void *lib_create(app *a)
     tf_init(&s->newtape);
     for (int i = 0; i < FD_COUNT; i++) tf_init(&s->fields[i]);
     tf_init(&s->line);
+    tf_init(&s->grouptag);
     s->tr_follow = 1;
     s->tr_follow_seg = -1;
     s->live_dirty = 1;
@@ -2250,6 +3309,7 @@ static void lib_destroy(app *a, void *st)
     libscreen *s = st;
     (void)a;
     free_view(s);
+    lib_notes_free(s->map, s->n_map);
     lib_tapes_free(s->tapes, s->n_tapes);
     lib_tags_free(s->tags, s->n_tags);
     free(s->view_tag);
@@ -2260,6 +3320,8 @@ static void lib_destroy(app *a, void *st)
     tf_free(&s->search);
     tf_free(&s->newtape);
     for (int i = 0; i < FD_COUNT; i++) tf_free(&s->fields[i]);
+    tf_free(&s->grouptag);
+    free(s->picks);
     free(s);
 }
 
@@ -2267,12 +3329,15 @@ static const help_row lib_help[] = {
     { "click", "pick a note; click it again to play or pause" },
     { "text line", "click to hear from there; double click to correct it" },
     { "/", "search titles, tags and text; esc clears it" },
-    { "\xE2\x86\x91 \xE2\x86\x93", "move in the list" },
+    { "\xE2\x86\x91 \xE2\x86\x93", "move in the list; with shift, pick the notes on the way" },
+    { UI_CMD " click", "pick one more note, or one less; shift click: all from the last one" },
+    { UI_CMD " a", "pick every note listed; esc: back to one" },
+    { "column head", "sort by it; again: the other way; a third time: as on the tapes" },
     { "enter", "play" },
     { "space s", "play or pause, stop" },
     { "\xE2\x86\x90 \xE2\x86\x92", "5 seconds back or forward" },
     { "e", "edit the title and details" },
-    { "t", "speech to text for the note; shift t: for every note here" },
+    { "t", "speech to text for the note (or the picked ones); shift t: for every note here" },
     { "o", "original or cleaned sound" },
     { "c", "copy the text" },
     { "x", "export the notes as sound files with their text" },
@@ -2280,8 +3345,26 @@ static const help_row lib_help[] = {
     { "del", "delete the note, or the tape when the browser has the keys; press it twice" },
 };
 
+/* Leaving the Library: an edit in progress is kept (as Enter would), and the
+ * keys go back to the views (1 2 3, ?) instead of a text field left behind. */
+static void lib_shown(app *a, void *st, int on)
+{
+    libscreen *s = st;
+    if (on) return;
+    switch (s->edit) {
+    case LE_DETAILS: edit_commit(a, s); break;
+    case LE_LINE: line_edit_end(a, s, 1); break;
+    case LE_RENAME: rename_end(a, s, 1); break;
+    case LE_NEWTAPE: newtape_cancel(a, s); break;
+    case LE_GROUPTAG: grouptag_end(a, s, 0); break;
+    default: break;
+    }
+    if (s->focus == LF_SEARCH) set_focus(a, s, LF_CENTRE);
+    app_text_input(a, 0);
+}
+
 const screen library_screen = {
-    "Library", lib_create, lib_destroy, lib_draw, lib_event, lib_tick, lib_changed, NULL, lib_info,
+    "Library", lib_create, lib_destroy, lib_draw, lib_event, lib_tick, lib_changed, lib_shown, lib_info,
     lib_transport, lib_choose, lib_knob, lib_help, (int)(sizeof lib_help / sizeof *lib_help)
 };
 
@@ -2298,6 +3381,16 @@ void library_select(app *a, int tape, int note, const char *search)
         apply_search(a, s);
     }
     if (note > 0) select_note(a, s, note - 1);
+}
+
+void library_pick(app *a, int first, int last)
+{
+    libscreen *s = self(a);
+    if (!s || first < 1 || last < 1) return;
+    pick_range(s, first - 1, last - 1);
+    if (s->n_picks < 2) picks_clear(s);
+    s->anchor = first - 1;
+    select_note(a, s, last - 1);
 }
 
 void library_show(app *a, int64_t tape_id, int64_t note_id)

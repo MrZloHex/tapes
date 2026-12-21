@@ -1,5 +1,6 @@
 #include "store.h"
 
+#include <ctype.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -151,7 +152,14 @@ int store_beside(const char *original, int format, char *out, size_t cap)
     const char *bs = strrchr(original, '\\');
     if (bs && (!sep || bs > sep)) sep = bs;
     size_t stem = dot && (!sep || dot > sep) ? (size_t)(dot - original) : strlen(original);
+#if defined(_WIN32) || defined(__APPLE__)
+    /* the same extension in other letters is the same file where names ignore case */
+    const char *e1 = original + stem, *e2 = c->ext;
+    while (*e1 && *e2 && tolower((unsigned char)*e1) == tolower((unsigned char)*e2)) e1++, e2++;
+    if (!*e1 && !*e2) return 0;
+#else
     if (!strcmp(original + stem, c->ext)) return 0;
+#endif
     int k = snprintf(out, cap, "%.*s%s", (int)stem, original, c->ext);
     return k > 0 && (size_t)k < cap;
 }

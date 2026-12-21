@@ -79,6 +79,10 @@ static int cmd_clean(int argc, char **argv)
     float *x, *y;
     int64_t n, m;
     int sr;
+    if (!strcmp(argv[0], argv[1])) {        /* a failed write would leave neither */
+        fprintf(stderr, "clean: the output must be another file than the input\n");
+        return 2;
+    }
     int rc = wav_read(argv[0], &x, &n, &sr);
     if (rc != TC_OK) return fail(argv[0], rc);
     rc = clean_apply(x, n, sr, &s, &y, &m);

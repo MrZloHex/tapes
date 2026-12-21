@@ -106,9 +106,14 @@ struct review {
     /* layout of the last frame */
     float r_save[4];                    /* the Save options button */
     float wave_x, wave_w;
+    float bar_x, bar_w;                 /* zoomed: the scroll bar under the waveform */
+    int bar_drag;
+    float bar_grab;                     /* where in the thumb it was taken, px */
 };
 
 static review *self(app *a) { return a->n_screens > TAB_REVIEW ? a->state[TAB_REVIEW] : NULL; }
+
+#define TITLE_MAX 400                   /* bytes of a note's title */
 
 static char *dupstr(const char *s)
 {
@@ -613,6 +618,7 @@ typedef struct {
     split_params sp;
     split_note *notes;
     SDL_AtomicInt permille;             /* how far, 0..1000 */
+    SDL_AtomicInt *stopping;            /* the app is quitting: stop reading */
 } load_job;
 
 static void load_run(void *d)
@@ -652,6 +658,7 @@ static void load_run(void *d)
             if (lo < hi) memcpy(hum + k * bl + (lo - s0), buf + (lo - at), (size_t)(hi - lo) * sizeof *buf);
         }
         at += got;
+        if (SDL_GetAtomicInt(j->stopping)) { j->rc = TC_E_IO; break; }
         SDL_SetAtomicInt(&j->permille, (int)(at >= j->n ? 950 : at * 950 / j->n));   /* the split: the rest */
     }
     if (j->rc == TC_OK && got < 0) j->rc = (int)got;
@@ -817,6 +824,7 @@ static void reset(app *a, review *s)
     s->zoom = 1;
     s->view_a = 0;
     s->seen_line = 0;
+    s->bar_drag = 0;
     s->jog_drag = 0;
     s->err[0] = 0;
     s->load_gen++;
@@ -876,6 +884,7 @@ static void load_pending(app *a, review *s)
     snprintf(j->path, sizeof j->path, "%s", s->orig);
     j->gen = s->load_gen;
     j->sp = s->sp;
+    j->stopping = &a->stopping;
     s->state = RV_LOADING;
     s->loading = j;
     jobs_submit(a->jobs, load_run, load_done, j);
@@ -946,6 +955,7 @@ static void rename_commit(app *a, review *s)
     while (*t == ' ') t++;
     char *nt = *t ? dupstr(s->title.s) : NULL;
     if (*t && !nt) return;
+    if (nt) utf8_cut(nt, TITLE_MAX);           /* fits every buffer a title is copied to */
     rv_note *n = &s->notes[s->sel];
     free(n->title);
     n->title = nt;
@@ -1016,6 +1026,17 @@ static void view_follow(review *s)
     if (at < s->view_a - len / 2 || at >= s->view_a + len + len / 2) s->view_a = at - len / 2;
     else if (at < s->view_a) s->view_a = at - len * 7 / 8;
     else s->view_a = at - len / 8;
+    view_clamp(s);
+}
+
+/* The scroll bar's thumb taken at bar_grab, now under x. */
+static void bar_to(review *s, float x)
+{
+    if (s->zoom <= 1 || s->bar_w <= 0) return;
+    int64_t vl = view_len(s);
+    float th = fmaxf(16, s->bar_w / s->zoom), room = s->bar_w - th;
+    double f = room > 0 ? (x - s->bar_grab - s->bar_x) / room : 0;
+    s->view_a = (int64_t)(f * (double)(s->n - vl));
     view_clamp(s);
 }
 
@@ -1453,7 +1474,8 @@ static void draw_side(app *a, review *s, float x, float y, float w, float h, flo
     float sw = ui_seg_w(u, ver, 2, 10);
     int can_clean = clean_enabled(&s->cs);
     ui_seg(u, right - sw, kc - 11, sw, 22, ver, 2, s->cleaned && can_clean, can_clean ? 0 : 2, VH_VERSION);
-    ui_tip(u, "Hear the note as recorded or cleaned \xC2\xB7 O");
+    ui_tip(u, can_clean ? "Hear the note as recorded or cleaned \xC2\xB7 O"
+                        : "Every cleaning tool is off, so there is nothing cleaned to hear: switch one on with the light at its knob");
     ui_font lb = ui_label_font(u), mf = ui_f(T_MONO, 12);
     float vw = fmaxf(ui_str_w(u, lb, "Volume"), ui_str_w(u, mf, "100 %"));
     float kx = right - sw - 16 - vw - 8 - 44;
@@ -1473,7 +1495,8 @@ static void draw_side(app *a, review *s, float x, float y, float w, float h, flo
     int can_edit = s->state == RV_READY && s->n_notes > 0 && !s->saving;
     icon_key(u, &bx, ky, ICON_CUT, KEY_PLAIN, 0, VH_CUT, 0, "Cut the note in two at the blue line \xC2\xB7 \\");
     int can_join = s->sel + 1 < s->n_notes;
-    char join[64] = "";
+    static char join[64];               /* static: the tooltip is drawn after this returns */
+    join[0] = 0;
     if (can_join) snprintf(join, sizeof join, "Join note %d with %d \xC2\xB7 J", s->sel + 1, s->sel + 2);
     icon_key(u, &bx, ky, ICON_JOIN, KEY_PLAIN, !can_join, VH_JOIN, 0, join);
     icon_key(u, &bx, ky, ICON_UNDO, KEY_PLAIN, !s->edited, VH_UNDO, 0, "Undo my cuts: back to the cuts the split found \xC2\xB7 U");
@@ -1528,7 +1551,7 @@ static void draw_side(app *a, review *s, float x, float y, float w, float h, flo
     float mx = 0;
     for (int i = 0; i < nb; i++)
         if (pk[i] > mx) mx = pk[i];
-    float ay = wy + 22, ah = wh - 22 - 2, gap = 1, bw = (ww - 2 - (nb - 1) * gap) / nb;
+    float ay = wy + 22, ah = wh - 22 - 2 - (s->zoom > 1 ? 12 : 0), gap = 1, bw = (ww - 2 - (nb - 1) * gap) / nb;
     for (int i = 0; i < nb; i++) {
         int64_t f = va + (int64_t)((i + 0.5) * (double)vl / nb);
         int ni = note_at(s, f);
@@ -1580,13 +1603,19 @@ static void draw_side(app *a, review *s, float x, float y, float w, float h, flo
         ui_font tf = ui_f(T_MONO, 10);
         float ctw = ui_str_w(u, tf, ct);
         float ctx = cx + 6 + ctw > wx + ww - 4 ? cx - 6 - ctw : cx + 6;
-        ui_str(u, tf, ctx, wy + wh - 3 - 6 - (s->zoom > 1 ? 3 : 0), ct, UK(u, K_CURSOR));
+        ui_str(u, tf, ctx, wy + wh - 3 - 6 - (s->zoom > 1 ? 13 : 0), ct, UK(u, K_CURSOR));
     }
-    /* zoomed: where the view is in the side */
+    /* zoomed: a bar with where the view is in the side; drag it to move along */
     if (s->zoom > 1) {
-        float tx = wx + 6, tw = ww - 12;
-        ui_rect_a(u, tx, wy + wh - 5, tw, 3, UK(u, K_EDGE), 0.8f);
-        ui_rect(u, tx + tw * (float)((double)va / (double)s->n), wy + wh - 5, fmaxf(3, tw / s->zoom), 3, UK(u, K_ACCENT));
+        float tx = wx + 6, tw = ww - 12, by = wy + wh - 10;
+        float th = fmaxf(16, tw / s->zoom), thx = tx + (tw - th) * (float)((double)va / (double)(s->n - vl > 0 ? s->n - vl : 1));
+        int hot = s->bar_drag || ui_hover(u, tx, by - 4, tw, 14);
+        s->bar_x = tx;
+        s->bar_w = tw;
+        ui_rrect(u, tx, by, tw, 6, 3, UK(u, K_KEY));
+        ui_rrect(u, thx, by, th, 6, 3, hot ? ui_bright(UK(u, K_ACCENT), 1.15f) : UK(u, K_ACCENT));
+        ui_hit(u, tx, by - 4, tw, 14, VH_SCROLL, 0);
+        ui_tip(u, "Drag to move along the side \xC2\xB7 or the mouse wheel over the waveform");
     }
     ui_unclip(u);
 
@@ -2051,6 +2080,10 @@ static void draw_bar(app *a, review *s, float x, float y, float w, float h)
     r -= sw;
     ui_key(u, r, cy - 15, sw, 30, save, KEY_GO, !k || s->saving, k && !s->saving ? VH_SAVE : 0, 0);
     ui_tip(u, "Put the kept notes into the library \xC2\xB7 W");
+    if (!k && !s->saving) {                 /* say why it cannot be pressed */
+        ui_hit(u, r, cy - 15, sw, 30, VH_PANEL, 0);
+        ui_tip(u, "No note is kept: switch Keep on for the notes to save");
+    }
     int asking = s->confirm == 2 && SDL_GetTicks() < s->confirm_until;
     const char *dl = asking ? "Delete the side? Click again" : "Discard";
     float dw = ui_key_w(u, dl);
@@ -2273,7 +2306,10 @@ static int on_key(app *a, review *s, const SDL_Event *e)
     case SDLK_U: if (editable(a, s)) undo_cuts(a, s); return 1;
     case SDLK_X: if (editable(a, s)) toggle_keep(s, s->sel); return 1;
     case SDLK_E: if (editable(a, s)) rename_start(a, s); return 1;
-    case SDLK_O: if (clean_enabled(&s->cs)) set_cleaned(a, s, !s->cleaned); return 1;
+    case SDLK_O:
+        if (clean_enabled(&s->cs)) set_cleaned(a, s, !s->cleaned);
+        else say(a, s, K_ORANGE, 6000, "every cleaning tool is off: switch one on with the light at its knob");
+        return 1;
     case SDLK_W: save(a, s); return 1;
     default: return 0;
     }
@@ -2345,11 +2381,26 @@ static int on_click(app *a, review *s, const SDL_MouseButtonEvent *b)
     case VH_SEEK: seek_line(a, s, arg < 0 ? -SEEK_S : SEEK_S, 1); break;
     case VH_ZOOM: set_zoom(s, arg < 0 ? s->zoom / 2 : s->zoom * 2); break;
     case VH_LOOP: s->loop = !s->loop; break;
+    case VH_SCROLL:
+        if (s->zoom > 1 && s->bar_w > 0) {
+            int64_t vl = view_len(s);
+            float th = fmaxf(16, s->bar_w / s->zoom);
+            float thx = s->bar_x + (s->bar_w - th) * (float)((double)s->view_a / (double)(s->n - vl > 0 ? s->n - vl : 1));
+            /* on the thumb: it keeps where it was taken; beside it: it jumps there */
+            s->bar_grab = b->x >= thx && b->x < thx + th ? b->x - thx : th / 2;
+            s->bar_drag = 1;
+            bar_to(s, b->x);
+        }
+        break;
     case VH_JOG:
         s->jog_drag = 1;
         s->jog_x = b->x;
         break;
-    case VH_VERSION: set_cleaned(a, s, arg); break;
+    case VH_VERSION:
+        if (arg && !clean_enabled(&s->cs))      /* nothing to hear: say so, not a switch that does not move */
+            say(a, s, K_ORANGE, 6000, "every cleaning tool is off: switch one on with the light at its knob");
+        else set_cleaned(a, s, arg);
+        break;
     case VH_ROW:
         if (b->clicks >= 2) { select_note(a, s, arg); s->playhead = -1; play_selected(a, s); break; }
         if (arg != s->sel) { select_note(a, s, arg); s->playhead = -1; stop_play(a, s); }
@@ -2416,13 +2467,18 @@ static int on_click(app *a, review *s, const SDL_MouseButtonEvent *b)
 static int on_wheel(app *a, review *s, const SDL_MouseWheelEvent *w)
 {
     const ui_hitbox *h = ui_hit_at(&a->ui, w->mouse_x, w->mouse_y);
-    float dy = w->y;
-    if (w->direction == SDL_MOUSEWHEEL_FLIPPED) dy = -dy;
+    float dy = w->y, dx = w->x;
+    if (w->direction == SDL_MOUSEWHEEL_FLIPPED) { dy = -dy; dx = -dx; }
+    /* sideways (a touchpad, a tilted wheel) over the waveform: along the side */
+    if (h && (h->id == VH_WAVE || h->id == VH_MARK || h->id == VH_SCROLL) && s->zoom > 1 && fabsf(dx) > fabsf(dy)) {
+        scroll_view(s, dx > 0 ? 1 : -1);
+        return 1;
+    }
     int d = dy > 0 ? 1 : dy < 0 ? -1 : 0;
     if (!h || !d) return 0;
     if (h->id == VH_JOG) {
         jog_by(a, s, d * 0.5);                      /* half a second a notch, and the wheel turns */
-    } else if (h->id == VH_WAVE || h->id == VH_MARK) {
+    } else if (h->id == VH_WAVE || h->id == VH_MARK || h->id == VH_SCROLL) {
         if (s->zoom <= 1) return 0;
         scroll_view(s, -d);
     } else if (h->id == VH_ROW || h->id == VH_TITLE || h->id == VH_KEEP) {
@@ -2449,11 +2505,13 @@ static int rv_event(app *a, void *st, const SDL_Event *e)
     case SDL_EVENT_MOUSE_BUTTON_DOWN: return on_click(a, s, &e->button);
     case SDL_EVENT_MOUSE_WHEEL: return on_wheel(a, s, &e->wheel);
     case SDL_EVENT_MOUSE_MOTION:
+        if (s->bar_drag) { bar_to(s, e->motion.x); return 1; }
         if (!s->jog_drag) return 0;
         jog_by(a, s, (e->motion.x - s->jog_x) * 0.05);      /* 20 px a second */
         s->jog_x = e->motion.x;
         return 1;
     case SDL_EVENT_MOUSE_BUTTON_UP:
+        if (s->bar_drag) { s->bar_drag = 0; return 1; }
         if (!s->jog_drag) return 0;
         s->jog_drag = 0;
         return 1;
@@ -2634,6 +2692,7 @@ static void rv_shown(app *a, void *st, int on)
     review *s = st;
     s->visible = on;
     s->jog_drag = 0;
+    s->bar_drag = 0;
     if (on) {
         if (s->pending_gen != a->pending_gen || (a->has_pending && s->state == RV_NONE)) load_pending(a, s);
     } else {
@@ -2688,7 +2747,7 @@ static const help_row rv_help[] = {
     { "\xE2\x86\x91 \xE2\x86\x93", "the note before or after" },
     { "\xE2\x86\x90 \xE2\x86\x92", "move the line 1 s; with shift 10 s" },
     { ", .", "5 s back, 5 s on (Back 5 s, Forward 5 s)" },
-    { "+ \xE2\x88\x92", "zoom in, zoom out on the waveform; the wheel over it moves along" },
+    { "+ \xE2\x88\x92", "zoom in, zoom out on the waveform; to move along: drag the bar under it, or the wheel over it" },
     { "l", "play the note again and again" },
     { "[ ]", "the note starts, ends at the line (Start here, End here)" },
     { "< >", "shift with , and . : the cut next to the line 0.5 s earlier, later" },

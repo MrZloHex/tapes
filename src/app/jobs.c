@@ -18,7 +18,27 @@ struct jobs {
     job *finished;              /* ran, waiting for done() (any order is fine) */
     int pending;                /* queued + running + finished */
     Uint32 wake;
+    /* a few nodes kept aside: a job is still queued when memory runs out, so its
+     * done() runs as usual (callers set "busy" state before submitting) */
+    job reserve[16];
+    int reserve_used[16];
 };
+
+/* A node from the heap or, failing that, the reserve (under mu). */
+static job *node_new(jobs *j)
+{
+    job *jb = malloc(sizeof *jb);
+    if (jb) return jb;
+    for (int i = 0; i < 16; i++)
+        if (!j->reserve_used[i]) { j->reserve_used[i] = 1; return &j->reserve[i]; }
+    return NULL;
+}
+
+static void node_free(jobs *j, job *jb)
+{
+    if (jb >= j->reserve && jb < j->reserve + 16) j->reserve_used[jb - j->reserve] = 0;
+    else free(jb);
+}
 
 static int SDLCALL worker(void *ud)
 {
@@ -65,12 +85,12 @@ jobs *jobs_create(Uint32 wake_event)
     return j;
 }
 
-static void drop_list(job *jb)
+static void drop_list(jobs *j, job *jb)
 {
     while (jb) {
         job *next = jb->next;
         jb->done(NULL, jb->data);
-        free(jb);
+        node_free(j, jb);
         jb = next;
     }
 }
@@ -83,8 +103,8 @@ void jobs_destroy(jobs *j)
     SDL_SignalCondition(j->cv);
     SDL_UnlockMutex(j->mu);
     SDL_WaitThread(j->thread, NULL);
-    drop_list(j->todo);
-    drop_list(j->finished);
+    drop_list(j, j->todo);
+    drop_list(j, j->finished);
     SDL_DestroyCondition(j->cv);
     SDL_DestroyMutex(j->mu);
     free(j);
@@ -92,10 +112,15 @@ void jobs_destroy(jobs *j)
 
 int jobs_submit(jobs *j, job_run_fn run, job_done_fn done, void *data)
 {
-    job *jb = j ? malloc(sizeof *jb) : NULL;
-    if (!jb) { done(NULL, data); return 0; }
-    *jb = (job){ run, done, data, NULL };
+    if (!j) { done(NULL, data); return 0; }
     SDL_LockMutex(j->mu);
+    job *jb = node_new(j);
+    if (!jb) {
+        SDL_UnlockMutex(j->mu);
+        done(NULL, data);
+        return 0;
+    }
+    *jb = (job){ run, done, data, NULL };
     if (j->todo_tail) j->todo_tail->next = jb; else j->todo = jb;
     j->todo_tail = jb;
     j->pending++;
@@ -115,14 +140,17 @@ int jobs_poll(jobs *j, void *ctx)
     /* the list is newest first; reverse it to finish in submission order */
     job *rev = NULL;
     while (list) { job *next = list->next; list->next = rev; rev = list; list = next; }
+    job *ran = NULL;
     while (rev) {
         job *next = rev->next;
         rev->done(ctx, rev->data);
-        free(rev);
+        rev->next = ran;                /* freed below, under the lock the reserve needs */
+        ran = rev;
         rev = next;
         n++;
     }
     SDL_LockMutex(j->mu);
+    while (ran) { job *next = ran->next; node_free(j, ran); ran = next; }
     j->pending -= n;
     int left = j->pending;
     SDL_UnlockMutex(j->mu);

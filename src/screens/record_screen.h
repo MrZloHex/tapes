@@ -23,7 +23,8 @@ enum {  /* hit ids */
     RH_DD_LANG,
     RH_IMPORT,
     RH_DD_CHANNEL,                    /* which side of a stereo input */
-    RH_LISTEN                         /* arg = 0 off, 1 while recording, 2 always */
+    RH_LISTEN,                        /* arg = 0 off, 1 while recording, 2 always */
+    RH_NONE_TIP                       /* only carries a tooltip; a click does nothing */
 };
 enum { RO_AUTOSTOP, RO_SPEAKERS, RO_WAIT, RO_COUNT };
 enum { MENU_CHANNEL = 100 };          /* rows in REC_CH_* order */

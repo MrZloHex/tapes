@@ -16,6 +16,7 @@ static int usage(void)
     fputs("usage: tapes [--library DIR] [--settings FILE] [--size WxH] [--style NAME] [--ui-size N]\n"
           "             [--tab library|record|review] [--import FILE] [--model FILE.bin]\n"
           "             [--screenshot OUT.bmp [--scale F] [--select-tape N|all] [--select-note N]\n"
+          "              [--pick-notes FIRST-LAST]\n"
           "              [--search TEXT] [--playing-at SECONDS] [--feed-demo SECONDS [--listen]]\n"
           "              [--feed-wav FILE.wav] [--feed-end]\n"
           "              [--cleaned] [--transcribing-demo PERCENT] [--menu NAME] [--help-overlay]\n"
@@ -54,7 +55,7 @@ int main(int argc, char **argv)
     o.style = -1;
     o.size = -1;
     const char *shot = NULL, *search = NULL, *menu = NULL;
-    int tape = -1, note = 0;
+    int tape = -1, note = 0, pick0 = 0, pick1 = 0;
     double playing_at = -1, feed = 0;
     const char *import = NULL, *feed_wav = NULL;
     int feed_end = 0;
@@ -82,6 +83,10 @@ int main(int argc, char **argv)
         else if (!strcmp(k, "--screenshot") && v) { shot = v; i++; }
         else if (!strcmp(k, "--select-tape") && v) { tape = !strcmp(v, "all") ? 0 : atoi(v); i++; }
         else if (!strcmp(k, "--select-note") && v) { note = atoi(v); i++; }
+        else if (!strcmp(k, "--pick-notes") && v) {
+            if (sscanf(v, "%d-%d", &pick0, &pick1) != 2) return usage();
+            i++;
+        }
         else if (!strcmp(k, "--search") && v) { search = v; i++; }
         else if (!strcmp(k, "--playing-at") && v) { playing_at = atof(v); i++; }
         else if (!strcmp(k, "--feed-demo") && v) { feed = atof(v); i++; }
@@ -147,6 +152,7 @@ int main(int argc, char **argv)
     Uint64 deadline = SDL_GetTicks() + 120000;
     if (tab == TAB_LIBRARY || tab < 0) {
         if (tape >= 0 || note > 0 || search) library_select(&a, tape, note, search);
+        if (pick0 > 0 && pick1 > 0) library_pick(&a, pick0, pick1);
         if (playing_at >= 0) library_play_selected(&a, playing_at);
         if (tr_demo >= 0) library_demo_transcribing(&a, tr_demo);
     }

@@ -66,7 +66,8 @@ endfunction()
 # Warnings (and the sanitizers above) for one of our targets.
 function(project_warnings target)
   if(MSVC)
-    target_compile_options(${target} PRIVATE /W3)
+    # /utf-8: our sources are UTF-8, whatever the code page of the machine building them
+    target_compile_options(${target} PRIVATE /W3 /utf-8)
   else()
     target_compile_options(${target} PRIVATE -Wall -Wextra)
     if(TAPES_SANITIZE)

@@ -200,6 +200,9 @@ static void cleanup_v1(void)
 {
     remove(ROOT_V1 "/tapes.db");
     remove(ROOT_V1 "/tapes.db-journal");
+    remove(ROOT_V1 "/tapes.db.v1.bak");
+    remove(ROOT_V1 "/tapes.db.v2.bak");
+    remove(ROOT_V1 "/tapes.db.v3.bak");
     remove(ROOT_V1 "/audio");
     remove(ROOT_V1);
 }
@@ -213,6 +216,11 @@ static void test_migration(void)
     CHECK(lib_open(ROOT_V1, &l) == TC_OK);
     if (!l) return;
     CHECK(raw_version() == 4);                                  /* through 2 and 3, in one go */
+    {   /* a copy of the library as it was, before the migration */
+        FILE *bf = fopen(ROOT_V1 "/tapes.db.v1.bak", "rb");
+        CHECK(bf != NULL);
+        if (bf) fclose(bf);
+    }
     CHECK(raw_int("SELECT count(*) FROM schema_version") == 4);
     /* the side that was there has the new cleaning knobs: steps off, values at their defaults */
     CHECK(raw_int("SELECT count(*) FROM side WHERE clean_level_db=-20 AND clean_hum_strength=100 AND clean_lowcut_on=0"

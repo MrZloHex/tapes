@@ -8,7 +8,7 @@
 #   Windows  tapes-<version>-Windows-<arch>.zip
 #              tapes.exe, tapes-cli.exe, <speech detector>, models/, README.md, THIRD-PARTY-NOTICES.txt
 #   macOS    tapes-<version>-macOS-<arch>.dmg
-#              Tapes.app (Contents/MacOS/tapes and tapes-cli, Contents/Resources/<speech
+#              Tapes.app (Contents/MacOS/Tapes and tapes-cli, Contents/Resources/<speech
 #              detector>, models/, tapes.icns), README.md, THIRD-PARTY-NOTICES.txt
 #
 # The program finds its files from its own directory in each layout (tc_resource

@@ -33,5 +33,7 @@ void cass_pose_at(double t, double total, double speed_cms, int side_minutes, ca
 /* Draws the cassette in w x h (aspect 516:362); rec marks the head and moves
  * the flow marks. */
 void ui_cassette(ui *u, float x, float y, float w, float h, const cass_pose *p, int rec);
+/* Writes text on the label of the cassette ui_cassette drew in the same box. */
+void ui_cassette_label(ui *u, float x, float y, float w, float h, const char *text);
 
 #endif

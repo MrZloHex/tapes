@@ -49,6 +49,17 @@ giants (and the **Fine speed** knob for a recorder that runs a little fast or sl
 In Record, also set the **cassette** length printed on it: 30, 60 or 90 min
 (both sides at 2.4 cm/s). With the speed it sets the counter and the time
 left on the side, and how much tape the little cassette shows on its reels.
+The speed switch is remembered for the next time; a new tape gets the cassette
+length of the tape chosen.
+
+While a side records, the log says so when less than 10 minutes of room are
+left on the disk; with one minute left the side ends by itself and waits in
+Review, before the disk is full. The recording file is kept whole as it
+grows (its length is written into it every 30 seconds), so even after a
+power cut it opens, in Tapes and in any other program. When the input gives
+exact digital silence for 10 seconds (no tape hiss at all), Input level says
+where to allow the microphone: a Mac or Windows that blocks it hands the
+program silence, not an error.
 
 ### The window
 
@@ -63,13 +74,14 @@ the view; hovering over a control says what it does.
 
 | View | What it is for | Main keys |
 | --- | --- | --- |
-| **Library** | Your tapes and notes: browse tapes and tags, search, play, edit titles, tags and text, speech to text, export, move notes to another tape, delete. Right-click a note or a tape for its menu. | ↑↓ choose, enter play, space pause, / search, e edit, t speech to text, o original or cleaned, c copy the text, x export, del delete (twice) |
+| **Library** | Your tapes and notes: browse tapes and tags, search, play, edit titles, tags and text, speech to text, export, move notes to another tape, delete. Click a column head to sort the notes (again: the other way, a third time: as on the tape); **No text**, **With text** and **Untitled** narrow the list. Ctrl-click (Cmd-click on a Mac) or Shift-click picks several notes: the Inspector then tags, moves, exports, turns into text or deletes them together. A note's tags show as chips (a click lists that tag's notes); typing a tag offers the ones in use (Tab takes the first). Where the window is tall enough, the chosen note's text sits under the notes, the search's words lit in it. Above the notes, the tape's two sides are drawn as lanes with each note where it sits on the side; outside a tape's own view they show the selected note's tape, its notes that are not in the list dimmed (a click on one opens the tape there). The Inspector then shows the cassette wound to where the note sits on its side, the reels turning as it plays. Right-click a note or a tape for its menu. | ↑↓ choose (shift: pick), Ctrl A pick all, esc back to one, enter play, space pause, / search, e edit, t speech to text, o original or cleaned, c copy the text, x export, del delete (twice) |
 | **Record** | Choose the tape, the side and the input, check the level, record a side. Live text shows a draft of what is said while it records. | r record, space pause, s stop and review, m play through the speakers |
 | **Review** | The side you just recorded: split it into notes, clean it (hiss, hum, volume, speed), cut, join, name, keep or drop notes, set the volume you hear, then save them to the library with the format and speech to text you choose in **Save options**. | enter play, `\` cut at the line, j join, u undo my cuts, `[` `]` start and end here, `,` `.` 5 s back and on, `+` `−` zoom, l loop, x keep or drop, e name, o original or cleaned, w save |
 
 Everywhere: **1**–**3** switch views, **?** or **F1** help, **Ctrl ,**
 Preferences, **Ctrl +** / **Ctrl −** / **Ctrl 0** the interface size, and
 **Ctrl Q** quits (while recording, press it twice; the side is kept for Review).
+On a Mac these are **Cmd ,**, **Cmd +** and so on, and **Cmd V** pastes.
 
 Most settings sit beside the control they are for and are kept at once: the
 options and Live text in Record, **Language** and **Quality** for speech to
@@ -125,14 +137,15 @@ speed) and, at the right, the mains where it was recorded (50 or 60 Hz, for the
 hum).
 Every change makes the cleaned note again, so you can hear it with **Cleaned**.
 
-**Preferences** (the gear, or Ctrl ,): five styles (Dark studio, Light desk,
+**Preferences** (the gear, or Ctrl , ; Cmd , on a Mac): five styles (Dark studio, Light desk,
 Tape deck, Classic editor and Pearlcorder L400; Tape deck is the default;
 each draws the level meters its own way: glowing tube segments, printed ink,
 a smooth bar, a slim average bar inside the peak bar, or LCD segments; the
 scale is the same in all of them),
 three interface sizes, the **library folder** (**Change folder**), the
 **recording quality** of new recordings (24 bit, or 16 bit for files a third
-smaller), which **speech to text** qualities are installed (**Open folder**
+smaller), **Playback** (**Play through**: the speakers or headphones the
+notes play on, the same setting as in the Library's player), which **speech to text** qualities are installed (**Open folder**
 opens the folder they are read from), and two resets: **Reset split and
 clean** puts the Split and Clean starting values back to the factory ones,
 **Reset all settings** every setting but the library folder. Each reset asks
@@ -170,7 +183,9 @@ The library is a folder named **Tapes** in your **Documents** folder:
 
 The Library's browser shows the folder and its free space; **Change folder**
 in Preferences chooses another one. Choosing a folder that already holds a
-Tapes library opens that library.
+Tapes library opens that library. When a newer version of Tapes first opens a
+library made by an older one, it keeps a copy of the library's list as it was
+(`tapes.db.v1.bak` and so on, beside `tapes.db`) before bringing it up to date.
 
 Each recorded side is kept **untouched** as the original WAV file (24-bit, or
 16-bit if chosen in Preferences; mono, 48 kHz; sides recorded by older

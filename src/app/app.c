@@ -13,6 +13,7 @@
 #include <sys/statvfs.h>
 #endif
 
+#include "common.h"
 #include "help.h"
 #include "library_screen.h"
 #include "peaks.h"
@@ -1298,7 +1299,7 @@ static void request_quit(app *a)
 {
     if (app_recording(a) && !a->quit_armed) {
         a->quit_armed = 1;
-        app_notice(a, K_ORANGE, 8000, "recording · press Ctrl+Q again to stop and quit");
+        app_notice(a, K_ORANGE, 8000, "recording \xC2\xB7 press " UI_CMD "+Q again to stop and quit");
         return;
     }
     if (app_recording(a)) record_stop_keep(a);
@@ -1383,6 +1384,10 @@ static int dialog_event(app *a, SDL_Event *e)
         case HIT_PREF_BITS: app_set_rec_bits(a, h->arg ? 16 : 24); break;
         case HIT_PREF_MODELS: app_open_models_folder(a); break;
         case HIT_PREF_RESET: prefs_reset(a, h->arg); break;
+        case HIT_PREF_OUTPUT:
+            if (ui_menu_is_open(&a->ui, MENU_OUTPUT)) ui_menu_close(&a->ui);
+            else menu_output(a, h->x, h->y, h->w, h->h, 0, 0);
+            break;
         case HIT_DIALOG: case HIT_PREF_INFO: break;
         case HIT_GEAR: open_dialog(a, DLG_PREFS); break;
         case HIT_HELP: open_dialog(a, DLG_HELP); break;
@@ -1402,9 +1407,9 @@ static int dialog_event(app *a, SDL_Event *e)
             app_set_style(a, (a->set.style + 1) % STYLE_COUNT);
         else if (k == SDLK_F1 || k == SDLK_QUESTION || (k == SDLK_SLASH && (e->key.mod & SDL_KMOD_SHIFT)))
             open_dialog(a, DLG_HELP);
-        else if (k == SDLK_COMMA && (e->key.mod & SDL_KMOD_CTRL))
+        else if (k == SDLK_COMMA && (e->key.mod & UI_KMOD_CMD))
             open_dialog(a, DLG_PREFS);
-        else if (k == SDLK_Q && (e->key.mod & SDL_KMOD_CTRL))
+        else if (k == SDLK_Q && (e->key.mod & UI_KMOD_CMD))
             request_quit(a);
         return 1;
     }
@@ -1475,6 +1480,13 @@ void app_handle_event(app *a, SDL_Event *e)
     default:
         break;
     }
+    /* Preferences' Play through menu: over the dialog, so it comes first */
+    if (a->dialog == DLG_PREFS && ui_menu_is_open(u, MENU_OUTPUT)) {
+        int mid, marg, midx;
+        int mm = ui_menu_event(u, e, &mid, &marg, &midx);
+        if (mm == 2) app_choose_output(a, midx);
+        if (mm) return;
+    }
     if (dialog_event(a, e)) return;
 
     /* an open drop-down menu takes everything first */
@@ -1512,7 +1524,7 @@ void app_handle_event(app *a, SDL_Event *e)
     if (e->type == SDL_EVENT_KEY_DOWN) {
         SDL_Keymod mod = e->key.mod;
         SDL_Keycode key = e->key.key;
-        if (mod & SDL_KMOD_CTRL) {
+        if (mod & UI_KMOD_CMD) {
             switch (key) {
             case SDLK_Q: request_quit(a); return;
             case SDLK_EQUALS: case SDLK_PLUS: case SDLK_KP_PLUS: app_set_size(a, a->set.size + 1); return;
@@ -1523,13 +1535,13 @@ void app_handle_event(app *a, SDL_Event *e)
             }
         }
         /* ? (shift+/ wherever the layout has it) or F1: Help */
-        int help_key = key == SDLK_F1 || (!(mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT)) &&
+        int help_key = key == SDLK_F1 || (!(mod & (UI_KMOD_CMD | SDL_KMOD_CTRL | SDL_KMOD_ALT)) &&
                        (key == SDLK_QUESTION || (key == SDLK_SLASH && (mod & SDL_KMOD_SHIFT))));
         if (help_key && !a->text_input) {
             open_dialog(a, DLG_HELP);
             return;
         }
-        if (!a->text_input && !(mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT)) &&
+        if (!a->text_input && !(mod & (UI_KMOD_CMD | SDL_KMOD_CTRL | SDL_KMOD_ALT)) &&
             key >= SDLK_1 && key < SDLK_1 + (SDL_Keycode)a->n_screens) {
             app_set_tab(a, (int)(key - SDLK_1));
             return;
@@ -1674,7 +1686,7 @@ static void draw_toolbar(app *a, const view_info *vi)
     ui_key_face(u, r, 9, 34, 30, KEY_PLAIN, ui_hover(u, r, 9, 34, 30));
     ui_icon(u, ICON_GEAR, r + 17, 24, UK(u, K_TEXT));
     ui_hit(u, r, 9, 34, 30, HIT_GEAR, 0);
-    ui_tip(u, "Preferences \xC2\xB7 Ctrl+,");
+    ui_tip(u, "Preferences \xC2\xB7 " UI_CMD "+,");
     r -= 18;
     float left = tc_end + 18;
 
@@ -1854,7 +1866,7 @@ static void dim_all(app *a)
 #define PF_LW 330           /* Preferences: the left column (style, size) */
 #define PF_RW 420           /* the right one (folders, recording, reset) */
 #define PF_GAP 28
-#define PF_BODY 352         /* the height of the right column */
+#define PF_BODY 420         /* the height of the right column */
 
 /* A folder as a readout: shortened as the Library shows it, the whole path in
  * its tooltip. */
@@ -1955,6 +1967,15 @@ static void draw_prefs(app *a)
     fmt_size(sz, sizeof sz, (int64_t)REC_RATE * (a->set.rec_bits == 16 ? 2 : 3) * 30 * 60);
     snprintf(line, sizeof line, "30 minutes: about %s", sz);
     ui_str_fit(u, b, rx + sw + 12, cy + 15, PF_RW - sw - 12, line, UK(u, K_DIM));
+    cy += 30 + 18;
+
+    /* where the library and Review play to (also Library's Play through) */
+    ui_label(u, rx, cy + 7, "Playback", UK(u, K_DIM));
+    cy += 14 + 6;
+    char out[256];
+    output_value(a, out, sizeof out);
+    ui_dd(u, rx, cy, PF_RW, 30, "Play through", out, HIT_PREF_OUTPUT, 0);
+    ui_tip(u, "The speakers or headphones the notes play on; remembered");
     cy += 30 + 18;
 
     /* speech to text: which qualities are installed, and where they are read from */

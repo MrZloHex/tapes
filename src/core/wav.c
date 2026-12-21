@@ -53,6 +53,25 @@ struct wav_reader {
     uint8_t buf[CHUNK_FRAMES * MAX_CHANNELS * 4];
 };
 
+/* 1 if what starts at `at` is RIFF chunks running exactly to the end of the
+ * file (a real file's metadata after its data), 0 if not (raw audio left by an
+ * interrupted recording). A chunk: four printable bytes, then its size. */
+static int chunks_to_end(FILE *f, int64_t at, int64_t file_size)
+{
+    int n = 0;
+    while (at < file_size) {
+        uint8_t c[8];
+        if (file_size - at < 8 || SEEK64(f, at, SEEK_SET) != 0 || fread(c, 1, 8, f) != 8) return 0;
+        for (int i = 0; i < 4; i++)
+            if (c[i] < 0x20 || c[i] > 0x7E) return 0;
+        uint32_t size = rd32(c + 4);
+        at += 8 + (int64_t)size + (size & 1);
+        if (++n > 64) return 0;
+    }
+    /* the last chunk may leave out its pad byte */
+    return at == file_size || at == file_size + 1;
+}
+
 /* Parses the RIFF header up to the start of the data chunk. */
 static int parse_header(wav_reader *r)
 {
@@ -95,8 +114,20 @@ static int parse_header(wav_reader *r)
             if (!have_fmt) return TC_E_FORMAT;
             int64_t avail = file_size - body;
             int64_t dsz = size;
-            /* 0 or oversize means an unpatched header (interrupted recording). */
-            if (dsz == 0 || dsz > avail) dsz = avail;
+            /* oversize, or 0, means a header never patched (an interrupted
+             * recording): the data runs to the end. Unless a chunk follows the
+             * empty one: then it really is empty. */
+            if (dsz == 0 && avail > 0) {
+                if (!chunks_to_end(f, body, file_size)) dsz = avail;
+            } else if (dsz > avail) {
+                dsz = avail;
+            } else if (dsz < avail && body == 44) {
+                /* a header as this app writes it, patched every 30 s while
+                 * recording: after a crash more audio follows than it says.
+                 * Unless a chunk comes after the data, that is the rest. */
+                int64_t after = body + dsz + (dsz & 1);
+                if (avail - dsz - (dsz & 1) >= r->bytes_per_frame && !chunks_to_end(f, after, file_size)) dsz = avail;
+            }
             r->data_off = body;
             r->info.frames = dsz / r->bytes_per_frame;
             return SEEK64(f, body, SEEK_SET) == 0 ? TC_OK : TC_E_IO;
@@ -312,6 +343,7 @@ struct wav_writer {
     int bytes;            /* per frame (mono): 2 or 3 */
     int64_t frames;
     int64_t synced;       /* frames known to be on the disk */
+    int64_t patched;      /* frames the header says (it is brought up to date now and then) */
     int failed;
 };
 
@@ -403,6 +435,18 @@ int wav_writer_append(wav_writer *w, const float *x, int64_t n)
         done += k;
     }
     w->frames += n;
+    /* every 30 s the header gets the length so far: after a crash the file is a
+     * whole WAV that any program opens, not only this one */
+    if (w->frames - w->patched >= 30 * (int64_t)w->sample_rate) {
+        uint8_t h[44];
+        header_bytes(h, w->sample_rate, w->bytes, (uint32_t)(w->frames * b));
+        if (SEEK64(w->f, 0, SEEK_SET) != 0 || fwrite(h, 1, 44, w->f) != 44 || SEEK64(w->f, 0, SEEK_END) != 0) {
+            w->failed = 1;
+            return TC_E_IO;
+        }
+        w->patched = w->frames;
+        w->synced = -1;                 /* the header goes to the disk with the next sync, now */
+    }
     if (w->frames - w->synced >= 2 * (int64_t)w->sample_rate) {
         if (tc_fsync(w->f) != 0) { w->failed = 1; return TC_E_IO; }
         w->synced = w->frames;
@@ -432,6 +476,7 @@ int wav_writer_truncate(wav_writer *w, int64_t frames)
         return TC_E_IO;
     }
     w->frames = w->synced = frames;
+    if (w->patched > frames) w->patched = 0;      /* the header is patched again soon (and at close) */
     return TC_OK;
 }
 
@@ -450,6 +495,7 @@ int wav_writer_close(wav_writer *w)
     if ((data & 1) && (SEEK64(w->f, 0, SEEK_END) != 0 || fputc(0, w->f) == EOF)) rc = TC_E_IO;
     header_bytes(h, w->sample_rate, w->bytes, data);
     if (SEEK64(w->f, 0, SEEK_SET) != 0 || fwrite(h, 1, 44, w->f) != 44) rc = TC_E_IO;
+    if (tc_fsync(w->f) != 0) rc = TC_E_IO;              /* the sizes are on disk before we say done */
     if (fclose(w->f) != 0) rc = TC_E_IO;
     free(w);
     return rc;

@@ -134,6 +134,24 @@ static void test_formats(void)
     CHECK(wav_read(PATH, &y, &n, &sr) == TC_OK && n == 4);
     free(y);
 
+    /* a header patched a while before a crash: the audio after it is read too */
+    write_raw(PATH, 1, 1, 16, 48000, s16, sizeof s16);
+    f = fopen(PATH, "r+b");
+    fseek(f, 40, SEEK_SET);
+    unsigned char two[4] = { 2, 0, 0, 0 };          /* says one frame of the four */
+    fwrite(two, 1, 4, f);
+    fclose(f);
+    CHECK(wav_read(PATH, &y, &n, &sr) == TC_OK && n == 4);
+    free(y);
+
+    /* but metadata of any name after the data is not audio */
+    write_raw(PATH, 1, 1, 16, 48000, s16, sizeof s16);
+    f = fopen(PATH, "ab");
+    fwrite("ixml\4\0\0\0<a/>", 1, 12, f);
+    fclose(f);
+    CHECK(wav_read(PATH, &y, &n, &sr) == TC_OK && n == 4);
+    free(y);
+
     /* garbage is rejected */
     f = fopen(PATH, "wb");
     fputs("not a wav file at all, really not", f);

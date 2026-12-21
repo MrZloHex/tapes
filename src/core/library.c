@@ -295,8 +295,9 @@ int lib_open(const char *root, lib **out)
     if (rc == TC_OK) {
         snprintf(sub, rl + 16, "%s/tapes.db", root);
         if (sqlite3_open(sub, &l->db) != SQLITE_OK) rc = TC_E_DB;
+        /* another copy of the app (or a backup tool) holding the file: wait a little, do not fail at once */
+        else sqlite3_busy_timeout(l->db, 3000);
     }
-    free(sub);
     if (rc == TC_OK) rc = run(l, "PRAGMA foreign_keys=ON; PRAGMA journal_mode=DELETE;");
 
     /* create the schema on first use, refuse databases from the future */
@@ -322,10 +323,25 @@ int lib_open(const char *root, lib **out)
                     sqlite3_finalize(st);
                 }
                 if (rc == TC_OK && (version < 1 || version > SCHEMA_VERSION)) rc = TC_E_DB;
-                if (rc == TC_OK && version < SCHEMA_VERSION) rc = migrate(l, version);
+                if (rc == TC_OK && version < SCHEMA_VERSION) {
+                    /* a copy of the library as it was, once per older version: a
+                     * migration that went wrong in a way no check sees can be undone,
+                     * and an older version of the app can still open the copy */
+                    char bak[1200];
+                    snprintf(bak, sizeof bak, "%s.v%d.bak", sub, version);
+                    if (tc_path_kind(bak) == TC_PATH_NONE) {
+                        char *q = sqlite3_mprintf("VACUUM INTO %Q", bak);
+                        if (q) {
+                            sqlite3_exec(l->db, q, NULL, NULL, NULL);       /* best effort */
+                            sqlite3_free(q);
+                        }
+                    }
+                    rc = migrate(l, version);
+                }
             }
         }
     }
+    free(sub);
     if (rc == TC_OK) rc = run(l, PENDING_SQL);
     if (rc != TC_OK) { lib_close(l); return rc; }
     *out = l;

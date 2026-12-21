@@ -483,7 +483,13 @@ static void run_piece(live *l, int session, int64_t frame0, int64_t n)
     for (size_t i = 0; text && i < ns; i++) free(text[i]);
     free(text);
     speech_segs_free(segs, ns);
-    set_state(l, LIVE_LISTENING);
+    /* a stop meanwhile has set its own state: leave it */
+    SDL_LockMutex(l->mu);
+    if (l->session == session && l->st.state != LIVE_LISTENING) {
+        l->st.state = LIVE_LISTENING;
+        bump(l);
+    }
+    SDL_UnlockMutex(l->mu);
 }
 
 static int SDLCALL worker(void *ud)
@@ -507,6 +513,7 @@ static int SDLCALL worker(void *ud)
                 l->loaded[0] = 0;
             }
             SDL_LockMutex(l->mu);
+            l->flush = 0;
             if (!l->quit) SDL_WaitConditionTimeout(l->cv, l->mu, 500);
             SDL_UnlockMutex(l->mu);
             continue;
@@ -519,6 +526,7 @@ static int SDLCALL worker(void *ud)
             l->gap = 0;
             SDL_UnlockSpinlock(&l->lock);
             SDL_LockMutex(l->mu);
+            l->flush = 0;                       /* nothing will be written out */
             if (!l->quit && l->session == session) SDL_WaitConditionTimeout(l->cv, l->mu, 1000);
             SDL_UnlockMutex(l->mu);
             continue;
@@ -711,6 +719,7 @@ void live_get_status(live *l, live_status *st)
 {
     SDL_LockMutex(l->mu);
     *st = l->st;
+    st->flushing = l->flush;
     SDL_UnlockMutex(l->mu);
 }
 

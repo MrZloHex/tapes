@@ -404,12 +404,15 @@ ui_hitbox *ui_hit(ui *u, float x, float y, float w, float h, int id, int arg)
     }
     ui_hitbox *b = &u->hits[u->n_hits++];
     *b = (ui_hitbox){ x, y, w, h, id, arg, UI_HIT_CLICK, 0, 0, NULL };
+    u->tip_off = 0;
     return b;
 }
 
 void ui_tip(ui *u, const char *tip)
 {
-    if (u->n_hits) u->hits[u->n_hits - 1].tip = tip;
+    /* after a control drawn without a hit box (disabled) the tip has no owner:
+     * it must not land on whatever was registered before it */
+    if (u->n_hits && !u->tip_off) u->hits[u->n_hits - 1].tip = tip;
 }
 
 const ui_hitbox *ui_hit_at(const ui *u, float x, float y)
@@ -536,7 +539,8 @@ float ui_key(ui *u, float x, float y, float w, float h, const char *label, int k
     ui_clip(u, x + 2, y, w - 4, h);
     ui_str_c(u, f, x + w / 2, y + h / 2, label, tc);
     ui_unclip(u);
-    if (id) ui_hit(u, x, y, w, h, id, arg);
+    if (!id) u->tip_off = 1;
+    else ui_hit(u, x, y, w, h, id, arg);
     return w;
 }
 
@@ -623,7 +627,8 @@ void ui_seg(ui *u, float x, float y, float w, float h, const char *const *labels
         ui_clip(u, bx, g.y, bw_, g.h);
         ui_str_c(u, f, bx + bw_ / 2, g.y + g.h / 2, labels[i], tc);
         ui_unclip(u);
-        if (id) ui_hit(u, bx, g.y, bw_, g.h, id, i);
+        if (!id) u->tip_off = 1;
+    else ui_hit(u, bx, g.y, bw_, g.h, id, i);
     }
 }
 
@@ -648,7 +653,8 @@ float ui_toggle(ui *u, float x, float cy, const char *label, const char *note, i
     uint32_t tc = dim ? UK(u, K_DIM) : UK(u, K_TEXT);
     ui_str(u, b, x + 17, cy, label, tc);
     if (note && *note) w += 6 + ui_str(u, b, x + w + 6, cy, note, UK(u, K_DIM));
-    if (id) ui_hit(u, x, cy - 11, w, 22, id, arg);
+    if (!id) u->tip_off = 1;
+    else ui_hit(u, x, cy - 11, w, 22, id, arg);
     return w;
 }
 
@@ -669,7 +675,8 @@ void ui_dd(ui *u, float x, float y, float w, float h, const char *label, const c
     ui_str_fit(u, b, tx, cy, x + w - 24 - tx, value, UK(u, K_TEXT));
     ui_unclip(u);
     ui_icon(u, ICON_CHEVRON, x + w - 12, cy, UK(u, K_DIM));
-    if (id) ui_hit(u, x, y, w, h, id, arg);
+    if (!id) u->tip_off = 1;
+    else ui_hit(u, x, y, w, h, id, arg);
 }
 
 float ui_hb(ui *u, float right, float cy, const char *label, uint32_t rgb, int id, int arg)
@@ -678,7 +685,8 @@ float ui_hb(ui *u, float right, float cy, const char *label, uint32_t rgb, int i
     float w = ui_str_w(u, f, label) + 12, x = right - w;
     if (id && ui_hover(u, x, cy - 9, w, 18)) ui_rrect(u, x, cy - 9, w, 18, u->t->r_hb, UK(u, K_KEY));
     ui_str(u, f, x + 6, cy, label, rgb);
-    if (id) ui_hit(u, x, cy - 9, w, 18, id, arg);
+    if (!id) u->tip_off = 1;
+    else ui_hit(u, x, cy - 9, w, 18, id, arg);
     return w;
 }
 
@@ -800,6 +808,7 @@ void ui_knob_sized(ui *u, float x, float y, float size, float value, int steps, 
         k_pointer(u, m, value, 20, 11, 2.5f, UK(u, K_TEXT), 1);
         break;
     }
+    if (!id) u->tip_off = 1;
     if (id) {
         ui_hitbox *b = ui_hit(u, x, y, size, size, id, arg);
         b->kind = UI_HIT_KNOB;
@@ -897,7 +906,8 @@ void ui_jog(ui *u, float x, float y, float d, float turns, int id, int arg)
         break;
     }
     }
-    if (id) ui_hit(u, x, y, d, d, id, arg);
+    if (!id) u->tip_off = 1;
+    else ui_hit(u, x, y, d, d, id, arg);
 }
 
 /* ---- level meters ----
@@ -1793,7 +1803,7 @@ static void tip_draw(ui *u)
         return;
     }
     const ui_hitbox *b = ui_hit_at(u, u->mx, u->my);
-    if (!b || !b->tip) {
+    if (!b || !b->tip || !*b->tip) {
         u->tip_id = 0;
         return;
     }
