@@ -258,6 +258,13 @@ static int drawn(const char *s)
     return ok;
 }
 
+/* Whether the frame just drawn has this text (for what must not be there). */
+static int shows(const char *s)
+{
+    step();
+    return A.ui.trace && SDL_strcasestr(A.ui.trace, s) != NULL;
+}
+
 /* The library holds one tape, of this cassette. */
 static int one_tape(const char *cassette)
 {
@@ -347,6 +354,166 @@ static void test_cassette(void)
     step();
     click(LH_TAPE, 0, 1);
     CHECK(A.cur == TAB_LIBRARY && drawn("30 min cassette \xC2\xB7 nothing saved from this tape yet"));
+    app_shutdown(&A);
+    rm_tree(ROOT_REC);
+}
+
+/* Feeds the recorder `secs` seconds of a steady tone at `amp` (full scale = 1),
+ * waits for the file to catch up and lets the screen follow. */
+static void feed_tone(double secs, double amp)
+{
+    int64_t n = (int64_t)(secs * REC_RATE);
+    float *x = calloc((size_t)n, sizeof *x);
+    add_sine(x, 0, n, 300, amp, REC_RATE);
+    for (int64_t at = 0; at < n; at += 4800) recorder_feed(A.rec, x + at, n - at < 4800 ? n - at : 4800);
+    free(x);
+    Uint64 end = SDL_GetTicks() + 5000;
+    while (recorder_backlog(A.rec) > 0 && SDL_GetTicks() < end) SDL_Delay(1);
+    step();
+}
+
+static int tape_count(void)
+{
+    lib_tape *t;
+    size_t n = 0;
+    if (lib_tapes_list(A.lib, &t, &n) != TC_OK) return -1;
+    lib_tapes_free(t, n);
+    return (int)n;
+}
+
+/* Record on a library with tapes: no tape is chosen behind the user's back (a
+ * new one is the choice, made only when the copy starts); a side that already
+ * has audio says so, with the quick choices; the steps tick as the copy goes. */
+static void test_record_steps(void)
+{
+    rm_tree(ROOT_REC);
+    lib *l;
+    int64_t ta, tb;
+    CHECK(lib_open(ROOT_REC, &l) == TC_OK);
+    CHECK(lib_tape_create(l, "Alpha", "MC-60", &ta) == TC_OK);
+    CHECK(lib_tape_create(l, "Beta", "MC-60", &tb) == TC_OK);       /* the last: used to be picked */
+    lib_side_new s = { ta, 'A', 2.4, RATE, 81 * RATE, "audio/old.wav", 0, { 0 } };
+    clean_settings_default(&s.clean);
+    lib_note_new n1 = { "Old", 0, 81 * RATE, NULL, "", "" };
+    CHECK(lib_side_add(l, &s, &n1, 1, NULL, NULL) == TC_OK);
+    lib_close(l);
+
+    app_options o;
+    memset(&o, 0, sizeof o);
+    o.library = ROOT_REC;
+    o.settings_path = ROOT_REC "/settings.txt";
+    o.headless = 1;
+    o.width = 1440;
+    o.height = 900;
+    o.scale = 1;
+    o.virtual_input = 1;
+    if (app_init(&A, &o) != 0) {
+        puts("app_init failed");
+        g_failures++;
+        return;
+    }
+    A.ui.trace_on = 1;
+    key(SDLK_2, 0);
+    CHECK(A.cur == TAB_RECORD);
+
+    /* a new tape is the choice; the Steps are there, the file, log and R/M are not */
+    CHECK(drawn("Tape 03 (new)") && drawn("nothing copied from this side yet") && !shows("already has"));
+    CHECK(drawn("Check the level") && drawn("Rewind the tape") && drawn("Start the copy") && drawn("It stops by itself"));
+    CHECK(drawn("Press REVIEW on the recorder"));
+    CHECK(!shows("\nFile\n") && !shows("\nLog\n") && !shows("Import a file") && !shows("\nR\n"));
+    CHECK(tape_count() == 2 && record_steps_done(&A) == 0);
+
+    /* Library's choice is explicit; a side with audio says so, with the quick choices */
+    record_select(&A, ta, 'A', 2.4);
+    CHECK(drawn("already has 1:21") && drawn("added after it"));
+    CHECK(hit(RH_WARN_NEW, 0) && hit(RH_WARN_OTHER, 0));
+    click(RH_WARN_OTHER, 0, 1);
+    CHECK(drawn("nothing copied from this side yet") && !shows("already has"));
+    click(RH_SIDE, 0, 1);
+    CHECK(drawn("already has 1:21"));
+    click(RH_WARN_NEW, 0, 1);
+    CHECK(drawn("Tape 03 (new)") && !shows("already has") && tape_count() == 2);
+    click(RH_TAPE, 1, 1);                                           /* a click on Beta picks Beta */
+    CHECK(drawn("nothing copied from this side yet") && !shows("(new)"));
+    click(RH_NEWTAPE, 0, 1);
+    CHECK(drawn("Tape 03 (new)"));
+
+    /* step 1 ticks once the level has been good for a second; 2 only when it starts */
+    feed_tone(0.5, 0.25);
+    CHECK(record_steps_done(&A) == 0);
+    feed_tone(2, 0.25);
+    CHECK(record_steps_done(&A) == 1);
+
+    /* the copy makes the tape: Tape 03, side A; step 3 ticks when sound has arrived */
+    key(SDLK_R, 0);
+    CHECK(app_recording(&A) && tape_count() == 3 && A.pending.side == 'A');
+    {
+        lib_tape *t;
+        size_t n;
+        CHECK(lib_tapes_list(A.lib, &t, &n) == TC_OK && n == 3 && !strcmp(t[2].name, "Tape 03") && A.pending.tape_id == t[2].id);
+        lib_tapes_free(t, n);
+    }
+    CHECK((record_steps_done(&A) & 0xB) == 0x3);                    /* 1 and 2, not 3 or 4 yet */
+    feed_tone(2, 0.25);
+    CHECK(record_steps_done(&A) == 0x7);
+    CHECK(drawn("Copying the sound") && !hit(RH_OPEN_REVIEW, 0));
+
+    /* 30 s of silence: it stops by itself, step 4 ticks and Open in Review is offered */
+    {
+        int64_t n = 31 * REC_RATE;
+        float *x = calloc((size_t)n, sizeof *x);
+        add_noise(x, 0, n, -70);
+        for (int64_t at = 0; at < n; at += 4800) {
+            recorder_feed(A.rec, x + at, n - at < 4800 ? n - at : 4800);
+            while (recorder_backlog(A.rec) > 10 * REC_RATE) SDL_Delay(1);
+        }
+        free(x);
+        step();
+    }
+    CHECK(!app_recording(&A) && A.has_pending && record_steps_done(&A) == 0xF);
+    CHECK(drawn("Stopped after 30 s of silence") && hit(RH_OPEN_REVIEW, 0));
+    record_discard(&A);
+    CHECK(!A.has_pending && tape_count() == 3);
+
+    /* a copy that ends with nothing in it takes its new tape away again */
+    step();
+    click(RH_NEWTAPE, 0, 1);
+    CHECK(drawn("Tape 04 (new)"));
+    key(SDLK_R, 0);
+    CHECK(app_recording(&A) && tape_count() == 4);
+    key(SDLK_S, 0);
+    CHECK(!app_recording(&A) && !A.has_pending && tape_count() == 3);
+
+    /* a file brought in with no tape chosen goes onto a new tape; one that
+     * cannot be read leaves no tape behind */
+    {
+        float *x = calloc((size_t)(2 * RATE), sizeof *x);
+        add_sine(x, 0, 2 * RATE, 300, 0.2, RATE);
+        CHECK(wav_write(ROOT_REC "/in.wav", x, 2 * RATE, RATE) == TC_OK);
+        free(x);
+    }
+    click(RH_NEWTAPE, 0, 1);
+    record_import(&A, ROOT_REC "/nothing-here.wav");
+    {
+        Uint64 end = SDL_GetTicks() + 5000;
+        while (app_busy(&A) && SDL_GetTicks() < end) app_step(&A, 10);
+    }
+    CHECK(!A.has_pending && tape_count() == 3 && A.cur == TAB_RECORD);
+    record_import(&A, ROOT_REC "/in.wav");
+    {
+        Uint64 end = SDL_GetTicks() + 10000;
+        while (!A.has_pending && SDL_GetTicks() < end) app_step(&A, 10);
+    }
+    CHECK(A.has_pending && A.cur == TAB_REVIEW && tape_count() == 4);
+    {
+        lib_tape *t;
+        size_t n;
+        CHECK(lib_tapes_list(A.lib, &t, &n) == TC_OK && n == 4 && A.pending.tape_id == t[3].id);
+        lib_tapes_free(t, n);
+    }
+    lib_pending_clear(A.lib);
+    app_pending_reload(&A);
+    remove(ROOT_REC "/in.wav");
     app_shutdown(&A);
     rm_tree(ROOT_REC);
 }
@@ -1220,6 +1387,7 @@ int main(void)
 
     cleanup();
     test_cassette();
+    test_record_steps();
     test_cassette_tape();
     test_context();
     test_list();

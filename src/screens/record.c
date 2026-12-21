@@ -1,4 +1,5 @@
-/* Record: see record_screen.h. Layout after docs/mockup/v2 (demo-*.dc.html). */
+/* Record: see record_screen.h. Layout after docs/mockup/v2 (demo-*.dc.html),
+ * with the Steps panel in place of the file and the log. */
 #include "record_screen.h"
 
 #include <math.h>
@@ -10,7 +11,6 @@
 
 #include "cassette.h"
 #include "common.h"
-#include "textfield.h"
 #include "utf8.h"
 #include "speech.h"
 #include "store.h"
@@ -18,32 +18,33 @@
 
 #define ROW 24
 #define SIDE_W 240
+#define STEPS_W 264                     /* the right column: Live text and Steps */
 #define TOP_H 168
 #define TRACK_H 150
 #define LEVEL_H 153
-#define LOG_H 236
-#define LOG_MAX 64
+#define WARN_H 64                       /* room under Side for the line about a side that has audio */
+#define LIVE_MIN_H 150
+#define STEPS_H 266                     /* the Steps panel, as tall as it gets with no warning on it */
 #define TRACK_COL (REC_RATE / 2)        /* track lane: one peak per 0.5 s, as the trend */
 
 enum { V_NONE, V_NOSOUND, V_QUIET, V_GOOD, V_LOUD, V_CLIP };
 
+/* One line under a step: what went wrong, or is worth knowing, with its colour. */
 typedef struct {
-    int64_t frame;
-    char text[80];
     int k;                              /* K_* */
-} log_row;
+    char text[120];
+} step_note;
 
 typedef struct {
     lib_tape *tapes;
     size_t n_tapes;
     double side_s[64][2];               /* digitized per tape and side (first 64 tapes) */
-    int64_t tape_id;                    /* the tape to record onto, 0 = none */
+    int64_t made_tape;                  /* the tape the running copy made (taken back if nothing is kept), 0 none */
+    int64_t tape_id;                    /* the tape to record onto; 0 = a new tape, made when a copy starts */
     char side;
     double speed;
     int visible;
-    int first_cass;                     /* the cassette chosen while there is no tape yet (CASS) */
-    int editing;                        /* "+ New tape" field open */
-    textfield newtape;
+    int first_cass;                     /* the cassette chosen while the tape is new (CASS) */
     int importing;
     struct import_job *imp;             /* the import running (its progress), or NULL */
     char abs[1100], rel[600];           /* the file being recorded */
@@ -54,17 +55,17 @@ typedef struct {
     float *track;                       /* peak dBFS per 0.5 s of the recording */
     int n_track, cap_track;
     int64_t track_frames;
-    /* events */
-    log_row log[LOG_MAX];
-    int n_log;
-    int verdict, verdict_logged;
+    /* the steps: what has happened so far in this copy */
+    int level_ok;                       /* 1: the level was GOOD for a second while monitoring */
+    int64_t good_since;                 /* recorder frames fed when the level turned GOOD, -1 none */
+    int sound_seen;                     /* 1: this copy is recording and sound has arrived */
+    int verdict;                        /* the level verdict while recording and since when */
     int64_t verdict_since;              /* frame */
-    int64_t dropped_logged;
-    int stalled_logged;
+    int64_t clip_at;                    /* frame where clipping held for a second, -1 none */
+    int64_t dropped;                    /* frames lost to a slow disk in this copy */
+    step_note end_note;                 /* disk nearly full, write failure, unplugged: k 0 = none */
     int disk_warned;                    /* little room left on the disk: said once */
-    int heard, heard_vol;           /* the play-through as last asked for (rec_tick) */
-    int channel_logged;                 /* Auto's choice for this recording is in the log */
-    rec_state last_state;
+    int heard, heard_vol;               /* the play-through as last asked for (rec_tick) */
     /* live text */
     int live_flushing;
     Uint64 live_flush_at;
@@ -115,7 +116,7 @@ static void reload_tapes(app *a, recscreen *s)
                 }
         lib_notes_free(v, n);
     }
-    if (!chosen_tape(s)) s->tape_id = s->n_tapes ? s->tapes[s->n_tapes - 1].id : 0;
+    if (!chosen_tape(s)) s->tape_id = 0;                /* gone: a new tape, never another one */
 }
 
 static int tape_index(const recscreen *s, int64_t id)
@@ -123,6 +124,39 @@ static int tape_index(const recscreen *s, int64_t id)
     for (size_t i = 0; i < s->n_tapes; i++)
         if (s->tapes[i].id == id) return (int)i;
     return -1;
+}
+
+/* The name a new tape gets when its copy starts. */
+static void new_tape_name(const recscreen *s, char *out, size_t cap)
+{
+    snprintf(out, cap, "Tape %02u", (unsigned)(s->n_tapes + 1));
+}
+
+/* "Tape 01", or "Tape 04 (new)" while the tape is still to be made. */
+static void tape_label(const recscreen *s, char *out, size_t cap)
+{
+    const lib_tape *t = chosen_tape(s);
+    if (t) {
+        snprintf(out, cap, "%s", t->name);
+        return;
+    }
+    new_tape_name(s, out, cap);
+    size_t n = strlen(out);
+    snprintf(out + n, cap - n, " (new)");
+}
+
+/* Seconds of the side as "1:21" (minutes are not padded). */
+static void fmt_len(char *out, size_t cap, double secs)
+{
+    int t = (int)(secs + 0.5);
+    snprintf(out, cap, "%d:%02d", t / 60, t % 60);
+}
+
+/* Seconds already digitized from a side of the chosen tape (0: none, or a new tape). */
+static double side_has(const recscreen *s, char side)
+{
+    int i = tape_index(s, s->tape_id);
+    return i >= 0 && i < 64 ? s->side_s[i][side == 'B'] : 0;
 }
 
 /* The cassette switch, left to right: as stored, and as it reads. */
@@ -172,19 +206,28 @@ static int waiting(app *a, int64_t tape, char side)
     return a->has_pending && !busy(rstate(a)) && a->pending.tape_id == tape && a->pending.side == side;
 }
 
-static void log_add(recscreen *s, int64_t frame, int k, const char *fmt, ...)
+/* Forgets what the steps of the last copy showed. */
+static void steps_reset(recscreen *s)
 {
-    if (s->n_log == LOG_MAX) {
-        memmove(s->log, s->log + 1, (LOG_MAX - 1) * sizeof *s->log);
-        s->n_log--;
-    }
-    log_row *r = &s->log[s->n_log++];
-    r->frame = frame;
-    r->k = k;
+    s->level_ok = 0;
+    s->good_since = -1;
+    s->sound_seen = 0;
+    s->verdict = V_NONE;
+    s->clip_at = -1;
+    s->dropped = 0;
+    s->end_note.text[0] = 0;
+    s->disk_warned = 0;
+}
+
+/* The line under the last step: what ended the copy early, or a warning about the disk. */
+static void end_note(recscreen *s, int k, const char *fmt, ...)
+{
+    s->end_note.k = k;
     va_list ap;
     va_start(ap, fmt);
-    vsnprintf(r->text, sizeof r->text, fmt, ap);
+    vsnprintf(s->end_note.text, sizeof s->end_note.text, fmt, ap);
     va_end(ap);
+    if (s->end_note.text[0] >= 'a' && s->end_note.text[0] <= 'z') s->end_note.text[0] = (char)(s->end_note.text[0] - 32);
 }
 
 /* Whether the input is heard now: never, while a side records, or always. */
@@ -199,6 +242,7 @@ static void monitor(app *a, recscreen *s)
 {
     if (busy(rstate(a))) return;
     recorder_close(a->rec);
+    if (!a->has_pending) steps_reset(s);                /* a fresh copy: nothing is done yet */
     if (!s->visible || a->has_pending || !a->n_inputs || a->input_sel < 0) return;
     SDL_AudioDeviceID dev = a->virtual_input ? 0 : a->inputs[a->input_sel].id;
     if (recorder_open(a->rec, dev) != 0) {
@@ -264,6 +308,31 @@ static void live_end(app *a, recscreen *s)
     s->live_flush_at = SDL_GetTicks();
 }
 
+/* Makes the new tape the copy goes onto (named like the next in the list, with
+ * the cassette in the recorder) and chooses it. 0 on success. */
+static int make_tape(app *a, recscreen *s)
+{
+    char name[32];
+    int64_t id;
+    new_tape_name(s, name, sizeof name);
+    if (lib_tape_create(a->lib, name, CASS[s->first_cass], &id) != TC_OK) {
+        app_notice(a, K_RED, 6000, "cannot make the tape: %s", lib_errmsg(a->lib));
+        return -1;
+    }
+    s->tape_id = id;
+    app_library_changed(a);
+    if (!chosen_tape(s)) reload_tapes(a, s);
+    return 0;
+}
+
+/* Takes back a tape made for a copy that did not start. */
+static void unmake_tape(app *a, recscreen *s, int64_t id)
+{
+    lib_tape_delete(a->lib, id, NULL);
+    if (s->tape_id == id) s->tape_id = 0;
+    app_library_changed(a);
+}
+
 int record_start(app *a)
 {
     recscreen *s = self(a);
@@ -280,32 +349,28 @@ int record_start(app *a)
         app_notice(a, K_ORANGE, 6000, "no sound input: plug in the cable");
         return -1;
     }
-    if (!chosen_tape(s) && !s->n_tapes) {
-        /* an empty library: the first recording makes the first tape */
-        int64_t id;
-        if (lib_tape_create(a->lib, "Tape 01", CASS[s->first_cass], &id) != TC_OK) {
-            app_notice(a, K_RED, 6000, "cannot make the tape: %s", lib_errmsg(a->lib));
-            return -1;
-        }
-        s->tape_id = id;
-        s->side = 'A';
-        app_library_changed(a);
-        if (!chosen_tape(s)) reload_tapes(a, s);
-    }
-    if (!chosen_tape(s)) {
-        app_notice(a, K_ORANGE, 6000, "choose a tape first");
-        return -1;
-    }
     if (rstate(a) != REC_MONITORING) monitor(a, s);
     if (rstate(a) != REC_MONITORING) return -1;
-    if (side_path(a, s->tape_id, s->side, s->rel, sizeof s->rel, s->abs, sizeof s->abs) != 0) {
+    /* a new tape becomes a row only now that a copy really starts; if it does
+     * not, the tape goes again */
+    int made = 0;
+    if (!chosen_tape(s)) {
+        if (make_tape(a, s) != 0) return -1;
+        made = 1;
+    }
+    int64_t tape = s->tape_id;
+    s->made_tape = made ? tape : 0;
+    if (side_path(a, tape, s->side, s->rel, sizeof s->rel, s->abs, sizeof s->abs) != 0) {
         app_notice(a, K_RED, 8000, "cannot make a file in %s/audio", a->root);
+        if (made) unmake_tape(a, s, tape);
         return -1;
     }
     /* the pending record first: if the program dies, the side is still found */
     lib_pending p = { s->tape_id, s->side, s->speed, s->rel, REC_RATE, 0 };
     if (lib_pending_set(a->lib, &p) != TC_OK) {
         app_notice(a, K_RED, 8000, "cannot write to the library: %s", lib_errmsg(a->lib));
+        remove_file(s->abs);
+        if (made) unmake_tape(a, s, tape);
         return -1;
     }
     recorder_set_autostop(a->rec, a->set.rec_autostop);
@@ -315,25 +380,21 @@ int record_start(app *a)
         lib_pending_clear(a->lib);
         remove_file(s->abs);                        /* the empty file it may have made */
         app_notice(a, K_RED, 8000, "cannot record: %s", SDL_GetError());
+        if (made) unmake_tape(a, s, tape);
         return -1;
     }
     if (player_state(a->pl) == PL_PLAYING) player_pause(a->pl, 1);
     a->quit_armed = 0;
     app_pending_reload(a);
-    s->editing = 0;
-    app_text_input(a, 0);
     s->ended = 0;
     s->n_track = 0;
     s->track_frames = 0;
-    s->n_log = 0;
-    s->verdict = s->verdict_logged = V_NONE;
-    s->dropped_logged = 0;
-    s->stalled_logged = 0;
+    s->sound_seen = 0;
+    s->verdict = V_NONE;
+    s->clip_at = -1;
+    s->dropped = 0;
+    s->end_note.text[0] = 0;
     s->disk_warned = 0;
-    s->channel_logged = 0;
-    const lib_tape *t = chosen_tape(s);
-    log_add(s, 0, K_TEXT, "Record" DOT "%s side %c", t ? t->name : "", s->side);
-    if (a->set.rec_wait) log_add(s, 0, K_DIM, "Waiting for the sound");
     live_begin(a, 0);
     return 0;
 }
@@ -348,6 +409,7 @@ static int64_t finish(app *a, recscreen *s)
     if (frames == 0) {
         remove_file(s->abs);
         lib_pending_clear(a->lib);
+        if (s->made_tape && s->made_tape == s->tape_id) unmake_tape(a, s, s->made_tape);   /* no empty tape stays */
     } else if (rc != 0) {
         app_notice(a, K_RED, 10000, "the file could not be written completely; what was written is kept");
     }
@@ -362,11 +424,9 @@ static void stop_and_review(app *a, recscreen *s)
     int64_t f = finish(a, s);
     if (f == 0) {
         app_notice(a, K_ORANGE, 6000, "nothing was recorded");
-        log_add(s, 0, K_ORANGE, "Stopped" DOT "nothing recorded");
         monitor(a, s);
         return;
     }
-    log_add(s, f, K_TEXT, "Stopped" DOT "sent to Review");
     recorder_close(a->rec);
     app_set_tab(a, TAB_REVIEW);
 }
@@ -401,7 +461,7 @@ static void stop_for(app *a, recscreen *s, const char *why)
 {
     int64_t frames = finish(a, s);
     recorder_close(a->rec);
-    log_add(s, frames, K_RED, "%s" DOT "stopped", why);
+    end_note(s, K_RED, "%s: stopped%s", why, frames ? ", what was copied is kept" : "");
     if (frames) app_notice(a, K_RED, 30000, "%s: recording stopped, %lld s kept for Review", why,
                            (long long)(frames / REC_RATE));
     else app_notice(a, K_RED, 30000, "%s: recording stopped, nothing was recorded", why);
@@ -547,6 +607,7 @@ typedef struct import_job {
     char side;
     double speed;
     int rc, sample_rate;
+    int made_tape;                      /* the tape was made for this file: it goes if the file does not come in */
     SDL_AtomicInt permille;             /* how far, 0..1000; -1: the length is not known */
     SDL_AtomicInt *stopping;            /* the app is quitting: stop copying */
 } import_job;
@@ -597,6 +658,7 @@ static void import_done(void *ctx, void *d)
         if (s->imp == j) s->imp = NULL;
     }
     a->notice[0] = 0;                                   /* "importing ..." is over */
+    int kept = 0;
     if (j->rc != TC_OK) {
         app_notice(a, K_RED, 10000, "cannot import %s: %s", j->src, tc_strerror(j->rc));
     } else if (a->has_pending || busy(rstate(a))) {
@@ -609,10 +671,16 @@ static void import_done(void *ctx, void *d)
             SDL_RemovePath(j->dst);
             app_notice(a, K_RED, 10000, "cannot write to the library: %s", lib_errmsg(a->lib));
         } else {
+            kept = 1;
             app_pending_reload(a);
             recorder_close(a->rec);
             app_set_tab(a, TAB_REVIEW);
         }
+    }
+    if (!kept && j->made_tape) {
+        remove_file(j->dst);                            /* its folder, if empty */
+        if (s) unmake_tape(a, s, j->tape);
+        else lib_tape_delete(a->lib, j->tape, NULL);
     }
     free(j);
 }
@@ -631,12 +699,16 @@ void record_import(app *a, const char *path)
     }
     if (s->importing) return;
     if (!chosen_tape(s)) reload_tapes(a, s);
-    if (!chosen_tape(s)) {
-        app_notice(a, K_ORANGE, 6000, "make a tape first: + New tape");
-        return;
-    }
     import_job *j = calloc(1, sizeof *j);
     if (!j) return;
+    /* a file brought in without a tape chosen goes onto a new one */
+    if (!chosen_tape(s)) {
+        if (make_tape(a, s) != 0) {
+            free(j);
+            return;
+        }
+        j->made_tape = 1;
+    }
     snprintf(j->src, sizeof j->src, "%s", path);
     j->tape = s->tape_id;
     j->side = s->side;
@@ -644,6 +716,7 @@ void record_import(app *a, const char *path)
     j->stopping = &a->stopping;
     if (side_path(a, j->tape, j->side, j->rel, sizeof j->rel, j->dst, sizeof j->dst) != 0) {
         app_notice(a, K_RED, 8000, "cannot make a file in %s/audio", a->root);
+        if (j->made_tape) unmake_tape(a, s, j->tape);
         free(j);
         return;
     }
@@ -736,33 +809,6 @@ static void toggle_live(app *a)
     }
 }
 
-static void newtape_start(app *a, recscreen *s)
-{
-    char name[32];
-    snprintf(name, sizeof name, "Tape %02u", (unsigned)(s->n_tapes + 1));
-    tf_set(&s->newtape, name);
-    s->editing = 1;
-    app_text_input(a, 1);
-}
-
-static void newtape_end(app *a, recscreen *s, int commit)
-{
-    s->editing = 0;
-    app_text_input(a, 0);
-    if (!commit) return;
-    const char *name = s->newtape.s;
-    while (*name == ' ') name++;
-    if (!*name) return;
-    int64_t id;
-    if (lib_tape_create(a->lib, name, cassette(s), &id) != TC_OK) {   /* the cassette in the recorder */
-        app_notice(a, K_RED, 6000, "cannot make the tape: %s", lib_errmsg(a->lib));
-        return;
-    }
-    s->tape_id = id;
-    s->side = 'A';
-    app_library_changed(a);
-}
-
 /* ---- the level verdict ---- */
 
 /* Loudest of the last `cols` trend columns (0.5 s each). */
@@ -795,6 +841,42 @@ static void fmt_db(char *out, size_t cap, float db)
     else snprintf(out, cap, "%s%.1f", db < -0.05f ? MINUS : "", fabsf(db));
 }
 
+/* Height of what the tape panel holds under the tape list: Side, the line
+ * about it, Cassette and Speed. */
+static float tape_rest(void)
+{
+    return 4 + (14 + 5) + (24 + 5) + WARN_H + (14 + 5) + (24 + 8) + (14 + 5) + 24 + 8;
+}
+
+/* The line under Side: the copy that runs, a side waiting in Review, or the
+ * warning that the side already has audio (with what to do about it). */
+static void draw_side_note(app *a, recscreen *s, float x, float y, float w, int locked)
+{
+    ui *u = &a->ui;
+    ui_font f = ui_f(T_SANS, 11);
+    const lib_tape *t = chosen_tape(s);
+    double have = side_has(s, s->side);
+    if (locked) {
+        ui_str_fit(u, f, x, y + 7, w, "recording this side", UK(u, K_DIM));
+    } else if (waiting(a, t ? t->id : 0, s->side)) {
+        ui_str_fit(u, f, x, y + 7, w, "this side is waiting in Review", UK(u, K_ORANGE));
+    } else if (have > 0) {
+        char nm[48], len[16], msg[200];
+        fmt_middle(nm, sizeof nm, t ? t->name : "", 16);
+        fmt_len(len, sizeof len, have);
+        snprintf(msg, sizeof msg, "Side %c of %s already has %s copied: a new copy is added after it", s->side, nm, len);
+        ui_span sp[4];
+        int nl = ui_wrap(u, f, msg, w, sp, 4);
+        if (nl > 2) nl = 2;
+        for (int l = 0; l < nl; l++) ui_strn(u, f, x, y + 7 + l * 14, msg + sp[l].start, sp[l].len, UK(u, K_ORANGE));
+        float by = y + nl * 14 + 4, bw = (w - 6) / 2;
+        ui_key(u, x, by, bw, 22, "New tape", KEY_PLAIN, 0, RH_WARN_NEW, 0);
+        ui_key(u, x + bw + 6, by, bw, 22, "Other side", KEY_PLAIN, 0, RH_WARN_OTHER, 0);
+    } else {
+        ui_str_fit(u, f, x, y + 7, w, "nothing copied from this side yet", UK(u, K_DIM));
+    }
+}
+
 static void draw_tape_panel(app *a, recscreen *s, float x, float y, float w, float h, int locked)
 {
     ui *u = &a->ui;
@@ -802,41 +884,39 @@ static void draw_tape_panel(app *a, recscreen *s, float x, float y, float w, flo
     ui_hit(u, x, y, w, h, RH_TAPEPANEL, 0);
     ui_font b = ui_body(u), m = ui_f(T_MONO, 12);
     float cy = top + 4, rx = x + 1, rw = w - 2;
-    ui_label(u, rx + 10, cy + ROW / 2, "Tape", UK(u, K_DIM));
-    cy += ROW;
-    /* the tape list keeps the room the rest leaves: + New tape, Side, its
-     * note, Cassette, Speed (as laid out below) and a margin */
-    float rest = ROW + 4 + (14 + 5) + (24 + 5) + (14 + 8) + (14 + 5) + (24 + 8) + (14 + 5) + 24 + 6;
-    int fit = (int)((y + h - rest - cy) / ROW);
-    if (fit < 1) fit = 1;
-    int nt = (int)s->n_tapes, ti = tape_index(s, s->tape_id), first = 0;
-    if (nt > fit) first = ti - fit + 1 > 0 ? ti - fit + 1 : 0;
-    if (first > nt - fit) first = nt - fit > 0 ? nt - fit : 0;
-    for (int i = first; i < nt && i < first + fit; i++) {
-        const lib_tape *t = &s->tapes[i];
-        int on = t->id == s->tape_id;
-        if (on) ui_rect(u, rx, cy, rw, ROW, UK(u, K_KEY));
+    /* the list: "+ New tape" first (the default), then the tapes of the library; it
+     * keeps the room the rest leaves, and scrolls to the one chosen */
+    int fit = (int)((y + h - tape_rest() - cy) / ROW);
+    if (fit < 2) fit = 2;
+    int rows = (int)s->n_tapes + 1, ti = tape_index(s, s->tape_id) + 1, first = 0;
+    if (rows > fit) first = ti - fit + 1 > 0 ? ti - fit + 1 : 0;
+    if (first > rows - fit) first = rows - fit > 0 ? rows - fit : 0;
+    for (int r = first; r < rows && r < first + fit; r++) {
+        int on = r == ti;
+        if (on) {
+            ui_rect(u, rx, cy, rw, ROW, UK(u, K_KEY));
+            ui_rect(u, rx, cy, 3, ROW, UK(u, K_ACCENT));
+        }
         char info[32];
-        if (t->note_count) snprintf(info, sizeof info, "%lld notes", (long long)t->note_count);
-        else snprintf(info, sizeof info, "empty");
+        const char *name;
+        if (r == 0) {
+            name = "+ New tape";
+            new_tape_name(s, info, sizeof info);
+        } else {
+            const lib_tape *t = &s->tapes[r - 1];
+            name = t->name;
+            if (t->note_count) snprintf(info, sizeof info, "%lld notes", (long long)t->note_count);
+            else snprintf(info, sizeof info, "empty");
+        }
         float iw = ui_str_w(u, m, info);
-        uint32_t fg = on ? UK(u, K_ACCENT) : UK(u, K_TEXT);
-        ui_str_fit(u, b, rx + 10, cy + ROW / 2, rw - 28 - iw, t->name, fg);
+        uint32_t fg = on ? UK(u, K_ACCENT) : r == 0 ? UK(u, K_DIM) : UK(u, K_TEXT);
+        ui_str_fit(u, b, rx + 12, cy + ROW / 2, rw - 32 - iw, name, fg);
         ui_str(u, m, rx + rw - 10 - iw, cy + ROW / 2, info, UK(u, K_DIM));
-        if (!locked) ui_hit(u, rx, cy, rw, ROW, RH_TAPE, i);
+        if (!locked) ui_hit(u, rx, cy, rw, ROW, r == 0 ? RH_NEWTAPE : RH_TAPE, r == 0 ? 0 : r - 1);
         cy += ROW;
     }
-    if (s->editing) {
-        ui_rect(u, rx, cy, rw, ROW, UK(u, K_KEY));
-        ui_str(u, b, rx + 10, cy + ROW / 2, "+", UK(u, K_DIM));
-        tf_draw(u, &s->newtape, b, rx + 22, cy + ROW / 2, rw - 32, UK(u, K_TEXT), 1);
-    } else {
-        ui_str(u, b, rx + 10, cy + ROW / 2, "+ New tape", UK(u, K_DIM));
-    }
-    if (!locked) ui_hit(u, rx, cy, rw, ROW, RH_NEWTAPE, 0);
-    cy += ROW + 4;
+    cy += 4;
 
-    const lib_tape *t = chosen_tape(s);
     float px = x + 10, pw = w - 20;
     int dim = 0;                    /* locked: the whole panel fades (rec_draw) */
     ui_label(u, px, cy + 7, "Side", UK(u, K_DIM));
@@ -844,20 +924,8 @@ static void draw_tape_panel(app *a, recscreen *s, float x, float y, float w, flo
     const char *sides[2] = { "Side A", "Side B" };
     ui_seg(u, px, cy, pw, 24, sides, 2, s->side == 'B', dim, locked ? 0 : RH_SIDE);
     cy += 24 + 5;
-    int ti2 = tape_index(s, s->tape_id), sd = s->side == 'B';
-    const char *info;
-    int k = K_ORANGE;
-    if (locked) {
-        info = "recording this side";
-        k = K_DIM;
-    } else if (waiting(a, t ? t->id : 0, s->side)) info = "this side is waiting in Review";
-    else if (ti2 >= 0 && ti2 < 64 && s->side_s[ti2][sd] > 0) info = "this side already has notes" DOT "new ones are added";
-    else {
-        info = "nothing recorded from this side yet";
-        k = K_DIM;
-    }
-    ui_str_fit(u, ui_f(T_SANS, 11), px, cy + 7, pw, info, UK(u, k));
-    cy += 14 + 8;
+    draw_side_note(a, s, px, cy, pw, locked);
+    cy += WARN_H;
     ui_label(u, px, cy + 7, "Cassette", UK(u, K_DIM));
     cy += 14 + 5;
     ui_seg(u, px, cy, pw, 24, CASS_LABEL, 3, cass_cell(s), dim, locked ? 0 : RH_CASSETTE);
@@ -907,7 +975,7 @@ static void draw_digitized(app *a, recscreen *s, float x, float y, float w, floa
     ui_font b = ui_body(u), m = ui_f(T_MONO, 12);
     float cy = top + 24, bottom = y + h - 1;
     ui_clip(u, x + 1, cy, w - 2, bottom - cy);
-    for (size_t i = 0; i < s->n_tapes && cy < bottom; i++) {
+    for (size_t i = 0; i < s->n_tapes && cy + ROW <= bottom; i++) {   /* whole rows only */
         const lib_tape *t = &s->tapes[i];
         ui_rect(u, x + 1, cy + ROW - 1, w - 2, 1, UK(u, K_ROWLINE));
         ui_str_fit(u, b, c.x[0], cy + ROW / 2, c.w[0], t->name, t->id == s->tape_id ? UK(u, K_ACCENT) : UK(u, K_TEXT));
@@ -937,7 +1005,7 @@ static void draw_cassette_panel(app *a, recscreen *s, float x, float y, float w,
     const lib_tape *t = chosen_tape(s);
     double total = side_total(s), secs = (double)(s->ended ? s->ended_frames : st->frames) / REC_RATE;
     char title[128], meta[48];
-    snprintf(title, sizeof title, "%s" DOT "side %c", t ? t->name : s->n_tapes ? "No tape" : "Tape 01", s->side);
+    snprintf(title, sizeof title, "%s" DOT "side %c", t ? t->name : "New tape", s->side);
     snprintf(meta, sizeof meta, "%.1f / %.1f m", secs * s->speed / 100, total * s->speed / 100);
     float top = ui_panel(u, x, y, w, h, title, meta);
     ui_rect(u, x + 1, top, w - 2, y + h - 1 - top, UK(u, K_APP));
@@ -977,7 +1045,7 @@ static void headline(app *a, recscreen *s, const rec_status *st, const char **he
     if (s->ended) {
         *head = "SIDE FINISHED";
         *k = K_GREEN;
-        snprintf(sub, cap, "stopped after 30 s of silence");
+        snprintf(sub, cap, "auto-stopped");
         *open_review = a->has_pending;
     } else if (a->has_pending) {
         *head = "SIDE WAITING";
@@ -988,10 +1056,6 @@ static void headline(app *a, recscreen *s, const rec_status *st, const char **he
         *head = "NO INPUT";
         *k = K_RED;
         snprintf(sub, cap, "plug in the cable");
-    } else if (!chosen_tape(s) && s->n_tapes) {
-        *head = "NO TAPE";
-        *k = K_ORANGE;
-        snprintf(sub, cap, "choose a tape");
     } else {
         *head = "READY";
         *k = K_TEXT;
@@ -1006,7 +1070,9 @@ static void draw_counter(app *a, recscreen *s, float x, float y, float w, float 
     double total = side_total(s), secs = (double)(s->ended ? s->ended_frames : st->frames) / REC_RATE;
     char meta[96], tot[16], buf[64];
     fmt_mmss(tot, sizeof tot, total);
-    snprintf(meta, sizeof meta, "%s" DOT "%.1f cm/s" DOT "about %s a side", CASS_LABEL[cass_cell(s)], s->speed, tot);
+    /* a narrow counter says it shorter */
+    snprintf(meta, sizeof meta, w < 400 ? "%s" DOT "%.1f cm/s" DOT "%s a side" : "%s" DOT "%.1f cm/s" DOT "about %s a side",
+             CASS_LABEL[cass_cell(s)], s->speed, tot);
     float top = ui_panel(u, x, y, w, h, "Counter", meta);
     float px = x + 14, pw = w - 28, py = top + 10, bot = y + h - 1 - 12;
 
@@ -1053,7 +1119,6 @@ static void draw_counter(app *a, recscreen *s, float x, float y, float w, float 
 static void draw_track(app *a, recscreen *s, float x, float y, float w, float h, const rec_status *st)
 {
     ui *u = &a->ui;
-    const lib_tape *tp = chosen_tape(s);
     double total = side_total(s), secs = (double)(s->ended ? s->ended_frames : st->frames) / REC_RATE;
     char meta[96], a1[16], a2[16];
     fmt_mmss(a1, sizeof a1, secs);
@@ -1062,25 +1127,19 @@ static void draw_track(app *a, recscreen *s, float x, float y, float w, float h,
     float top = ui_panel(u, x, y, w, h, "Track" DOT "this side so far", meta);
     float bh = y + h - 1 - top;
 
-    /* the track head: tape, arm and monitor, input, size */
+    /* the track head: tape, input, size */
     float hx = x + 1, hw = 132;
     ui_rect(u, hx, top, hw, bh, UK(u, K_BAR));
     ui_rect(u, hx + hw - 1, top, 1, bh, UK(u, K_EDGE));
     char buf[128];
-    snprintf(buf, sizeof buf, "%s" DOT "side %c", tp ? tp->name : s->n_tapes ? "No tape" : "Tape 01", s->side);
+    char nm[64];
+    tape_label(s, nm, sizeof nm);
     float cy = top + 10;
-    ui_str_fit(u, ui_f(T_SEMI, (float)u->t->base_px), hx + 10, cy + 8, hw - 20, buf, UK(u, K_TEXT));
+    ui_str_fit(u, ui_f(T_SEMI, (float)u->t->base_px), hx + 10, cy + 8, hw - 20, nm, UK(u, K_TEXT));
+    cy += 16 + 4;
+    snprintf(buf, sizeof buf, "side %c", s->side);
+    ui_str(u, ui_f(T_SANS, 11), hx + 10, cy + 8, buf, UK(u, K_DIM));
     cy += 16 + 6;
-    int rec = st->state == REC_RECORDING, ready = st->state == REC_MONITORING && !a->has_pending;
-    uint32_t rbg = rec ? UK(u, K_RECBG) : ready ? UK(u, K_ARMREADY) : UK(u, K_KEY);
-    uint32_t rfg = rec || ready ? 0xFFFFFF : UK(u, K_DIM);
-    ui_font bf = ui_f(T_SEMI, 10);
-    ui_box(u, hx + 10, cy, 24, 20, 3, rbg, UK(u, K_EDGE));
-    ui_str_c(u, bf, hx + 22, cy + 10, "R", rfg);
-    int mon = listening(a);         /* a light: the switch is Listen, in Options */
-    ui_box(u, hx + 38, cy, 24, 20, 3, mon ? UK(u, K_ACCENT) : UK(u, K_KEY), UK(u, K_EDGE));
-    ui_str_c(u, bf, hx + 50, cy + 10, "M", mon ? UK(u, K_ONACCENT) : UK(u, K_DIM));
-    cy += 20 + 6;
     char in[64];
     input_value(a, in, sizeof in);
     snprintf(buf, sizeof buf, "%s" DOT "mono", in);
@@ -1088,6 +1147,8 @@ static void draw_track(app *a, recscreen *s, float x, float y, float w, float h,
     cy += 16 + 6;
     snprintf(buf, sizeof buf, "%.1f MB", file_mb(secs, s->rel[0] ? s->bits : a->set.rec_bits));
     ui_str(u, ui_f(T_MONO, 10), hx + 10, cy + 7, buf, UK(u, K_DIM));
+    cy += 14 + 2;
+    ui_str_fit(u, ui_f(T_SANS, 10), hx + 10, cy + 7, hw - 20, format_text(s->rel[0] ? s->bits : a->set.rec_bits), UK(u, K_DIM));
 
     /* the lane with the time ruler */
     float lx = hx + hw, lw = x + w - 1 - lx;
@@ -1193,7 +1254,7 @@ static void channel_value(app *a, const rec_status *st, char *out, size_t cap)
     static const char *const side[REC_CH_COUNT] = { "", "left", "right", "both" };
     int m = a->set.rec_channel >= 0 && a->set.rec_channel < REC_CH_COUNT ? a->set.rec_channel : REC_CH_AUTO;
     if (st->channels == 1) snprintf(out, cap, "Mono");
-    else if (m == REC_CH_AUTO && st->channels == 2 && st->state != REC_OFF && st->channel > REC_CH_AUTO &&
+    else if (m == REC_CH_AUTO && (st->channels == 2 || st->channel_fixed) && st->state != REC_OFF && st->channel > REC_CH_AUTO &&
              st->channel < REC_CH_COUNT)
         snprintf(out, cap, "Auto" DOT "%s", side[st->channel]);
     else snprintf(out, cap, "%s", name[m]);
@@ -1389,69 +1450,217 @@ static void draw_live(app *a, recscreen *s, float x, float y, float w, float h, 
     ui_str_fit(u, b, px, cy + 8, pw, state, UK(u, K_DIM));
 }
 
-static void draw_file(app *a, recscreen *s, float x, float y, float w, float h, const rec_status *st, int locked)
+/* ---- the steps ---- */
+
+/* What one step shows: its number, whether it is done, the plain words, a
+ * progress bar and a button if it has one, and one line (orange or red) for
+ * what went wrong in it. */
+typedef struct {
+    int done, cur;
+    char title[40], detail[140], note[120];
+    int note_k;                         /* K_* of the note */
+    float frac;                         /* progress bar, -1 none */
+    const char *btn;                    /* a button after the title (inline) or under the words */
+    int btn_id, btn_kind, btn_inline;
+} step_view;
+
+enum { N_STEPS = 4 };
+
+static void say(char *out, size_t cap, const char *fmt, ...)
 {
-    ui *u = &a->ui;
-    double secs = (double)(s->ended ? s->ended_frames : st->frames) / REC_RATE;
-    char size[32];
-    snprintf(size, sizeof size, "%.1f MB", file_mb(secs, s->rel[0] ? s->bits : a->set.rec_bits));
-    /* the file recorded here (a side imported since is another file, of its own format) */
-    int mine = s->rel[0] && (locked || s->ended ||
-                             (a->has_pending && a->pending.path && !strcmp(a->pending.path, s->rel)));
-    float top = ui_panel(u, x, y, w, h, "File", locked || (mine && secs > 0) ? size : NULL);
-    if (!locked && secs <= 0) {
-    {
-        char il[32] = "Importing" ELLIPSIS;
-        float fr;
-        if (s->importing && record_import_progress(a, &fr, NULL) && fr >= 0) snprintf(il, sizeof il, "Importing %d%%", (int)(fr * 100));
-        ui_hb(u, x + w - 8, y + UI_STRIP / 2, s->importing ? il : "Import a file" ELLIPSIS,
-              UK(u, K_ACCENT), s->importing ? 0 : RH_IMPORT, 0);
-    }
-        ui_tip(u, "Bring in a side that was digitized elsewhere");
-    }
-    float px = x + 10, pw = w - 20, cy = top + 10;
-    char shown[700];
-    if (!mine) {
-        ui_str_fit(u, ui_body(u), px, cy + 7, pw, "A new file in audio/ when you record", UK(u, K_DIM));
-        ui_str(u, ui_f(T_SANS, 11), px, cy + 15 + 4 + 7, format_text(a->set.rec_bits), UK(u, K_DIM));
-        return;
-    }
-    const char *r = a->root, *slash = strrchr(r, '/');
-    snprintf(shown, sizeof shown, "%.80s/%.600s", slash && slash[1] ? slash + 1 : r, s->rel);
-    ui_font m = ui_f(T_MONO, 11);
-    /* break anywhere: a path has no spaces */
-    int len = (int)strlen(shown), at = 0, lines = 0;
-    while (at < len && lines < 3) {
-        int k = 1;
-        while (at + k < len && ui_strn_w(u, m, shown + at, k + 1) <= pw) k++;
-        while (at + k < len && (shown[at + k] & 0xC0) == 0x80) k--;   /* whole characters */
-        if (k < 1) k = 1;
-        ui_strn(u, m, px, cy + 7 + lines * 15, shown + at, k, UK(u, K_TEXT));
-        at += k;
-        lines++;
-    }
-    cy += lines * 15 + 4;
-    ui_str(u, ui_f(T_SANS, 11), px, cy + 7, format_text(s->bits), UK(u, K_DIM));
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(out, cap, fmt, ap);
+    va_end(ap);
 }
 
-static void draw_log(app *a, recscreen *s, float x, float y, float w, float h)
+/* The four steps of copying a side, as they stand now. */
+static void build_steps(app *a, recscreen *s, const rec_status *st, step_view sv[N_STEPS])
+{
+    memset(sv, 0, N_STEPS * sizeof *sv);
+    int on = busy(st->state);
+    double total = side_total(s), secs = (double)(s->ended ? s->ended_frames : st->frames) / REC_RATE;
+    for (int i = 0; i < N_STEPS; i++) sv[i].frac = -1;
+
+    /* 1: the level */
+    step_view *v = &sv[0];
+    say(v->title, sizeof v->title, "Check the level");
+    say(v->detail, sizeof v->detail, "Play a loud part of the tape until the level says GOOD.");
+    v->done = s->level_ok || on || s->ended;
+    int lv = verdict_of(a, st);
+    v->note_k = K_ORANGE;
+    if (!a->n_inputs) {
+        v->note_k = K_RED;
+        say(v->note, sizeof v->note, "No sound input: plug in the cable.");
+    } else if (st->state == REC_MONITORING && st->stalled && !a->virtual_input) {
+        v->note_k = K_RED;
+        say(v->note, sizeof v->note, "Nothing is arriving on the input.");
+    } else if (on || st->state == REC_MONITORING) {
+        if (lv == V_QUIET) say(v->note, sizeof v->note, "Too quiet: raise the volume on the recorder.");
+        else if (lv == V_LOUD) say(v->note, sizeof v->note, "Too loud: lower the volume on the recorder.");
+        else if (lv == V_CLIP) {
+            v->note_k = K_RED;
+            say(v->note, sizeof v->note, "Clipping: lower the volume on the recorder.");
+        }
+    }
+    if (!v->note[0] && s->clip_at >= 0) {
+        char t[16];
+        fmt_mmss(t, sizeof t, (double)s->clip_at / REC_RATE);
+        v->note_k = K_RED;
+        say(v->note, sizeof v->note, "It clipped at %s: lower the volume before the next copy.", t);
+    }
+
+    /* 2: rewind */
+    v = &sv[1];
+    say(v->title, sizeof v->title, "Rewind the tape");
+    say(v->detail, sizeof v->detail, "Press REVIEW on the recorder.");
+    v->done = on || s->ended;
+
+    /* 3: start */
+    v = &sv[2];
+    say(v->title, sizeof v->title, "Start the copy");
+    v->done = s->sound_seen;
+    if (st->state == REC_ARMED) say(v->detail, sizeof v->detail, "Waiting for the sound: press PLAY on the recorder.");
+    else if (st->state == REC_PAUSED) say(v->detail, sizeof v->detail, "Paused: the input is not being copied.");
+    else if (on && !v->done) say(v->detail, sizeof v->detail, "Copying: now press PLAY on the recorder.");
+    else if (v->done) say(v->detail, sizeof v->detail, "Copying the sound.");
+    else say(v->detail, sizeof v->detail, "Press Start, then press PLAY on the recorder.");
+    if (!on && !s->ended && !a->has_pending) {
+        v->btn = "Start";
+        v->btn_id = RH_START;
+        v->btn_kind = a->n_inputs ? KEY_REC : KEY_PLAIN;
+        v->btn_inline = 1;
+    }
+    v->note_k = K_RED;
+    if (on && st->stalled && !a->virtual_input) {
+        say(v->note, sizeof v->note, "No sound is arriving: check the cable and the input.");
+    } else if (on && st->frames > 10 * (int64_t)REC_RATE && recent_peak(st, 20) <= -199) {
+        /* exact digital zero for 10 s: no tape hiss at all, so the system hands over silence;
+         * on a Mac or Windows a blocked microphone does */
+#if defined(__APPLE__)
+        say(v->note, sizeof v->note, "Pure silence: allow Tapes in System Settings, Privacy & Security, Microphone.");
+#elif defined(_WIN32)
+        say(v->note, sizeof v->note, "Pure silence: allow apps in Settings, Privacy & security, Microphone.");
+#else
+        say(v->note, sizeof v->note, "Pure silence: is the input muted in the sound settings?");
+#endif
+    } else if (s->dropped > 0 || (on && st->dropped > 0)) {
+        int64_t d = s->dropped > st->dropped ? s->dropped : st->dropped;
+        say(v->note, sizeof v->note, "%.1f s lost: the disk was slow.", (double)d / REC_RATE);
+    } else if (a->has_pending && !s->ended && !on) {
+        v->note_k = K_ORANGE;
+        say(v->note, sizeof v->note, "A side is waiting in Review: save or discard it first.");
+    }
+
+    /* 4: the end */
+    v = &sv[3];
+    say(v->title, sizeof v->title, "It stops by itself");
+    v->done = s->ended;
+    char c1[16], c2[16];
+    fmt_mmss(c1, sizeof c1, secs);
+    fmt_mmss(c2, sizeof c2, total);
+    if (s->ended) {
+        say(v->detail, sizeof v->detail, "Stopped after 30 s of silence: %s copied.", c1);
+        v->frac = total > 0 ? (float)(secs / total) : 0;
+        v->btn = a->has_pending ? "Open in Review" : NULL;
+        v->btn_id = RH_OPEN_REVIEW;
+        v->btn_kind = KEY_GO;
+    } else if (on) {
+        say(v->detail, sizeof v->detail, a->set.rec_autostop ? "%s of %s copied. It ends after 30 s of silence."
+                                                              : "%s of %s copied. Auto-stop is off: stop it yourself.",
+            c1, c2);
+        v->frac = total > 0 ? (float)(secs / total) : 0;
+    } else {
+        say(v->detail, sizeof v->detail, a->set.rec_autostop ? "After 30 s of silence at the end of the side."
+                                                              : "Auto-stop is off: stop it yourself at the end.");
+        if (a->has_pending) v->frac = -1;
+    }
+    if (v->frac > 1) v->frac = 1;
+    if (s->end_note.text[0]) {
+        v->note_k = s->end_note.k;
+        say(v->note, sizeof v->note, "%s", s->end_note.text);
+    }
+
+    int cur = 1;
+    for (int i = 0; i < N_STEPS; i++) {
+        sv[i].cur = !sv[i].done && cur;
+        if (!sv[i].done) cur = 0;
+    }
+}
+
+#define STEP_PAD 8
+#define STEP_LINE 15
+
+/* Lays out one step at x, y of width w and draws it (draw 0: only measures);
+ * returns its height. */
+static float step_row(app *a, const step_view *sv, int n, float x, float y, float w, int draw)
 {
     ui *u = &a->ui;
-    float top = ui_panel(u, x, y, w, h, "Log", NULL);
-    float cy = top + 6, bottom = y + h - 6;
-    ui_font m = ui_f(T_MONO, 11), b = ui_body(u);
-    if (!s->n_log) {
-        ui_str(u, b, x + 10, cy + 11, "No events", UK(u, K_DIM));
-        return;
+    const float tx = x + 30, tw = w - 30;
+    ui_font tf = ui_f(T_SEMI, (float)u->t->base_px), df = ui_f(T_SANS, 11);
+    float cy = y;
+    /* title and the button after it */
+    float bw = sv->btn && sv->btn_inline ? ui_key_w(u, sv->btn) : 0;
+    if (draw) {
+        float mx = x + 10, my = y + 11;
+        if (sv->done) {
+            ui_circle(u, mx, my, 9, UK(u, K_GREEN));
+            ui_line(u, mx - 4, my, mx - 1, my + 3, 2, 0xFFFFFF);
+            ui_line(u, mx - 1, my + 3, mx + 4, my - 3, 2, 0xFFFFFF);
+        } else {
+            ui_circle(u, mx, my, 9, UK(u, K_WELL));
+            ui_ring(u, mx, my, 9, sv->cur ? 2 : 1, sv->cur ? UK(u, K_ACCENT) : UK(u, K_EDGE));
+            char num[4];
+            snprintf(num, sizeof num, "%d", n);
+            ui_str_c(u, ui_f(T_SEMI, 11), mx, my, num, sv->cur ? UK(u, K_ACCENT) : UK(u, K_DIM));
+        }
+        ui_str_fit(u, tf, tx, y + 11, tw - (bw ? bw + 8 : 0), sv->title, sv->done || sv->cur ? UK(u, K_TEXT) : UK(u, K_DIM));
+        if (bw) ui_key(u, x + w - bw, y + 1, bw, 22, sv->btn, sv->btn_kind, 0, sv->btn_id, 0);
     }
-    int fit = (int)((bottom - cy) / 22), first = s->n_log - fit > 0 ? s->n_log - fit : 0;
-    for (int i = first; i < s->n_log; i++) {
-        char t[16];
-        fmt_mmss(t, sizeof t, (double)s->log[i].frame / REC_RATE);
-        ui_str(u, m, x + 10, cy + 11, t, UK(u, K_DIM));
-        ui_str_fit(u, b, x + 10 + 62 + 8, cy + 11, w - 20 - 70, s->log[i].text, UK(u, s->log[i].k));
-        cy += 22;
+    cy += 24;
+    ui_span sp[6];
+    int nl = ui_wrap(u, df, sv->detail, tw, sp, 6);
+    if (nl > 3) nl = 3;
+    for (int l = 0; l < nl && draw; l++)
+        ui_strn(u, df, tx, cy + 7 + l * STEP_LINE, sv->detail + sp[l].start, sp[l].len, UK(u, K_DIM));
+    cy += nl * STEP_LINE;
+    if (sv->frac >= 0) {
+        if (draw) {
+            ui_box(u, tx, cy + 2, tw, 6, 2, UK(u, K_WELL), UK(u, K_EDGE));
+            if (sv->frac > 0) ui_rrect(u, tx + 1, cy + 3, (tw - 2) * sv->frac, 4, 1, UK(u, K_ACCENT));
+        }
+        cy += 10;
     }
+    if (sv->btn && !sv->btn_inline) {
+        if (draw) ui_key(u, tx, cy + 3, 0, 24, sv->btn, sv->btn_kind, 0, sv->btn_id, 0);
+        cy += 30;
+    }
+    if (sv->note[0]) {
+        nl = ui_wrap(u, df, sv->note, tw, sp, 6);
+        if (nl > 3) nl = 3;
+        for (int l = 0; l < nl && draw; l++)
+            ui_strn(u, df, tx, cy + 7 + l * STEP_LINE, sv->note + sp[l].start, sp[l].len, UK(u, sv->note_k));
+        cy += 2 + nl * STEP_LINE;
+    }
+    return cy - y + STEP_PAD;
+}
+
+/* The height the Steps panel needs. */
+static float steps_height(app *a, const step_view sv[N_STEPS], float w)
+{
+    float h = UI_STRIP + 1 + 6;
+    for (int i = 0; i < N_STEPS; i++) h += step_row(a, &sv[i], i + 1, 0, 0, w - 20, 0);
+    return h + 2;
+}
+
+static void draw_steps(app *a, const step_view sv[N_STEPS], float x, float y, float w, float h)
+{
+    ui *u = &a->ui;
+    float top = ui_panel(u, x, y, w, h, "Steps", "copy a side");
+    float cy = top + 8;
+    ui_clip(u, x + 1, top, w - 2, y + h - 1 - top);
+    for (int i = 0; i < N_STEPS; i++) cy += step_row(a, &sv[i], i + 1, x + 10, cy, w - 20, 1);
+    ui_unclip(u);
 }
 
 static void rec_draw(app *a, void *st_, float x, float y, float w, float h)
@@ -1463,8 +1672,7 @@ static void rec_draw(app *a, void *st_, float x, float y, float w, float h)
 
     /* left */
     float lx = x, lw = SIDE_W;
-    float tape_h = UI_STRIP + 1 + 4 + ROW + ROW * ((float)(s->n_tapes < 6 ? s->n_tapes : 6) + 1) + 8 +
-                   3 * (14 + 5 + 24) + 16 + 10 + 10 + 12;
+    float tape_h = UI_STRIP + 1 + 4 + ROW * ((float)(s->n_tapes < 6 ? s->n_tapes : 6) + 1) + tape_rest() + 4;
     float opt_h = UI_STRIP + 1 + 8 + 2 * 24 + 4 + 14 + 5 + 24 + 10;
     if (tape_h > h - opt_h - 8 - 120) tape_h = h - opt_h - 8 - 120;
     draw_tape_panel(a, s, lx, y, lw, tape_h, locked);
@@ -1474,15 +1682,18 @@ static void rec_draw(app *a, void *st_, float x, float y, float w, float h)
     draw_digitized(a, s, lx, dy, lw, y + h - dy);
 
     /* right */
-    float rx = x + w - SIDE_W;
-    float file_h = UI_STRIP + 1 + 10 + 2 * 15 + 4 + 16 + 10;
-    float live_h = h - LOG_H - file_h - 16;
-    draw_live(a, s, rx, y, SIDE_W, live_h, &st);
-    draw_file(a, s, rx, y + live_h + 8, SIDE_W, file_h, &st, locked);
-    draw_log(a, s, rx, y + h - LOG_H, SIDE_W, LOG_H);
+    float rx = x + w - STEPS_W;
+    step_view sv[N_STEPS];
+    build_steps(a, s, &st, sv);
+    float steps_h = steps_height(a, sv, STEPS_W);
+    if (steps_h < STEPS_H) steps_h = STEPS_H;           /* the panels beside it stay put as the steps change */
+    if (steps_h > h - LIVE_MIN_H - 8) steps_h = h - LIVE_MIN_H - 8;
+    float live_h = h - steps_h - 8;
+    draw_live(a, s, rx, y, STEPS_W, live_h, &st);
+    draw_steps(a, sv, rx, y + live_h + 8, STEPS_W, steps_h);
 
     /* middle */
-    float mx = x + SIDE_W + 8, mw = w - 2 * SIDE_W - 16;
+    float mx = x + SIDE_W + 8, mw = w - SIDE_W - STEPS_W - 16;
     draw_cassette_panel(a, s, mx, y, 226, TOP_H, &st);
     draw_counter(a, s, mx + 226 + 8, y, mw - 226 - 8, TOP_H, &st);
     draw_track(a, s, mx, y + TOP_H + 8, mw, TRACK_H, &st);
@@ -1529,6 +1740,14 @@ static void choose_side(app *a, recscreen *s, char side)
     s->ended = 0;
 }
 
+/* A new tape (made when a copy starts), from its first side. */
+static void choose_new_tape(recscreen *s)
+{
+    s->tape_id = 0;
+    s->side = 'A';
+    s->ended = 0;
+}
+
 static void rec_transport(app *a, void *st_, int action)
 {
     recscreen *s = st_;
@@ -1567,7 +1786,6 @@ static int on_click(app *a, recscreen *s, const SDL_MouseButtonEvent *b)
     if (b->button != SDL_BUTTON_LEFT) return 0;
     const ui_hitbox *h = ui_hit_at(&a->ui, b->x, b->y);
     int id = h ? h->id : 0, arg = h ? h->arg : 0;
-    if (s->editing && id != RH_NEWTAPE) newtape_end(a, s, 0);
     switch (id) {
     case RH_TAPE:
         if (arg >= 0 && (size_t)arg < s->n_tapes && s->tapes[arg].id != s->tape_id) {
@@ -1576,7 +1794,10 @@ static int on_click(app *a, recscreen *s, const SDL_MouseButtonEvent *b)
             first_free_side(s);
         }
         break;
-    case RH_NEWTAPE: if (!s->editing) newtape_start(a, s); break;
+    case RH_NEWTAPE: choose_new_tape(s); break;
+    case RH_WARN_NEW: choose_new_tape(s); break;
+    case RH_WARN_OTHER: choose_side(a, s, s->side == 'A' ? 'B' : 'A'); break;
+    case RH_START: record_start(a); break;
     case RH_SIDE: choose_side(a, s, arg ? 'B' : 'A'); break;
     case RH_CASSETTE: set_cassette(a, s, arg); break;
     case RH_SPEED:
@@ -1594,7 +1815,6 @@ static int on_click(app *a, recscreen *s, const SDL_MouseButtonEvent *b)
     case RH_DD_CHANNEL: open_dd(a, s, RH_DD_CHANNEL); break;
     case RH_DD_LANG: open_dd(a, s, RH_DD_LANG); break;
     case RH_LIVE: toggle_live(a); break;
-    case RH_IMPORT: record_choose_import(a); break;
     default: return 0;
     }
     return 1;
@@ -1621,14 +1841,6 @@ static void on_device(app *a, recscreen *s, const SDL_AudioDeviceEvent *d)
 static int rec_event(app *a, void *st, const SDL_Event *e)
 {
     recscreen *s = st;
-    if (s->editing && (e->type == SDL_EVENT_TEXT_INPUT || e->type == SDL_EVENT_KEY_DOWN)) {
-        switch (tf_event(&s->newtape, e)) {
-        case TF_ENTER: newtape_end(a, s, 1); return 1;
-        case TF_ESCAPE: newtape_end(a, s, 0); return 1;
-        case TF_IGNORED: break;
-        default: return 1;
-        }
-    }
     switch (e->type) {
     case SDL_EVENT_KEY_DOWN: return on_key(a, s, e);
     case SDL_EVENT_MOUSE_BUTTON_DOWN: return on_click(a, s, &e->button);
@@ -1659,45 +1871,30 @@ static void track_follow(recscreen *s, const rec_status *st)
     if (s->track_frames < st->frames - (int64_t)REC_TREND * TRACK_COL) s->track_frames = st->frames;
 }
 
-/* Follows the recording: the track lane and the events of the log. Timed by
- * the tape (frames), so fed audio gives the same log as a real recording. */
+/* Follows the recording: the track lane, and what the steps are told. Timed by
+ * the tape (frames), so fed audio gives the same as a real recording. */
 static void follow(app *a, recscreen *s, const rec_status *rs)
 {
     track_follow(s, rs);
-    if (rs->state != s->last_state) {
-        if (s->last_state == REC_ARMED && rs->state == REC_RECORDING) log_add(s, rs->frames, K_TEXT, "Sound" DOT "recording");
-        else if (s->last_state == REC_RECORDING && rs->state == REC_PAUSED) log_add(s, rs->frames, K_ORANGE, "Paused");
-        else if (s->last_state == REC_PAUSED && rs->state == REC_RECORDING) log_add(s, rs->frames, K_TEXT, "Resumed");
-        s->last_state = rs->state;
+    if (rs->state == REC_MONITORING) {
+        /* the level counts as checked once it has been good for a second */
+        if (verdict_of(a, rs) != V_GOOD) s->good_since = -1;
+        else if (s->good_since < 0) s->good_since = rs->fed;
+        else if (rs->fed - s->good_since >= REC_RATE) s->level_ok = 1;
     }
     if (rs->state == REC_RECORDING) {
-        /* a verdict goes into the log once it has held for a second */
+        if (rs->heard) s->sound_seen = 1;
+        s->level_ok = 1;
+        /* clipping that held for a second stays on the first step */
         int v = verdict_of(a, rs);
         if (v != s->verdict) {
             s->verdict = v;
             s->verdict_since = rs->frames;
-        } else if (v != s->verdict_logged && rs->frames - s->verdict_since >= REC_RATE) {
-            static const char *const what[] = { "", "No signal", "Level low", "Level good", "Too loud", "Clipping" };
-            static const int col[] = { K_TEXT, K_RED, K_ORANGE, K_GREEN, K_RED, K_RED };
-            if (v != V_NONE) log_add(s, s->verdict_since, col[v], "%s", what[v]);
-            s->verdict_logged = v;
-        }
-        if (rs->channel_fixed && !s->channel_logged) {
-            s->channel_logged = 1;
-            if (rs->channel == REC_CH_LEFT || rs->channel == REC_CH_RIGHT)
-                log_add(s, rs->channel_at, K_TEXT, "Using the %s input", rs->channel == REC_CH_LEFT ? "left" : "right");
-        }
-        if (rs->dropped > s->dropped_logged) {
-            log_add(s, rs->frames, K_RED, "%.1f s lost: the disk was slow", (double)(rs->dropped - s->dropped_logged) / REC_RATE);
-            s->dropped_logged = rs->dropped;
+        } else if (v == V_CLIP && s->clip_at < 0 && rs->frames - s->verdict_since >= REC_RATE) {
+            s->clip_at = s->verdict_since;
         }
     }
-    if (rs->stalled && busy(rs->state) && !a->virtual_input && !s->stalled_logged) {
-        log_add(s, rs->frames, K_RED, "No sound arriving");
-        s->stalled_logged = 1;
-    } else if (!rs->stalled) {
-        s->stalled_logged = 0;
-    }
+    if (busy(rs->state) && rs->dropped > s->dropped) s->dropped = rs->dropped;
 }
 
 static void rec_tick(app *a, void *st_)
@@ -1718,14 +1915,14 @@ static void rec_tick(app *a, void *st_)
     if (rs.state == REC_RECORDING) {
         int64_t free_b = app_disk_free(a), per_min = (int64_t)REC_RATE * (s->bits == 16 ? 2 : 3) * 60;
         if (free_b >= 0 && free_b < per_min) {
-            log_add(s, rs.frames, K_RED, "The disk is full: the side ends here and is kept");
+            end_note(s, K_RED, "The disk is full: the side ended here and is kept.");
             app_notice(a, K_RED, 15000, "the disk is nearly full: the recording stopped and is kept for Review");
             stop_and_review(a, s);
             return;
         }
         if (free_b >= 0 && free_b < 10 * per_min && !s->disk_warned) {
             s->disk_warned = 1;
-            log_add(s, rs.frames, K_ORANGE, "Less than 10 minutes of room left on the disk");
+            end_note(s, K_ORANGE, "Less than 10 minutes of room left on the disk.");
             app_notice(a, K_ORANGE, 15000, "less than 10 minutes of room left on the disk");
         }
     }
@@ -1740,9 +1937,7 @@ static void rec_tick(app *a, void *st_)
         recorder_close(a->rec);
         s->ended = f > 0;
         s->ended_frames = f;
-        /* the silence after the kept tail is not in the file: nor are its events */
-        while (s->n_log > 1 && s->log[s->n_log - 1].frame > f) s->n_log--;
-        log_add(s, f, K_GREEN, "End of side" DOT "auto-stop");
+        if (f > 0) s->sound_seen = 1;
         app_notice(a, K_GREEN, 8000, "side finished: stopped after 30 s of silence");
         return;
     }
@@ -1775,7 +1970,7 @@ static void rec_info(app *a, void *st_, view_info *vi)
     vi->nav_ok = 0;
     vi->play_ok = st.state == REC_RECORDING || st.state == REC_PAUSED;
     vi->playing = st.state == REC_RECORDING;
-    vi->rec_ready = st.state == REC_MONITORING && !a->has_pending && chosen_tape(s);
+    vi->rec_ready = st.state == REC_MONITORING && !a->has_pending;
     snprintf(vi->tc_label, sizeof vi->tc_label, "Tape");
     fmt_mmss(vi->tc, sizeof vi->tc, secs);
     char l[16];
@@ -1837,7 +2032,6 @@ static void rec_shown(app *a, void *st, int on)
         reload_tapes(a, s);
         monitor(a, s);
     } else {
-        if (s->editing) newtape_end(a, s, 0);
         if (!busy(rstate(a))) recorder_close(a->rec);
     }
 }
@@ -1852,10 +2046,11 @@ static void *rec_create(app *a)
 {
     recscreen *s = calloc(1, sizeof *s);
     if (!s) return NULL;
-    tf_init(&s->newtape);
     s->side = 'A';
     s->speed = a->set.rec_slow ? 1.2 : 2.4;   /* as last time */
     s->first_cass = 1;                  /* 60 min */
+    s->good_since = -1;
+    s->clip_at = -1;
     reload_tapes(a, s);
     return s;
 }
@@ -1865,7 +2060,6 @@ static void rec_destroy(app *a, void *st)
     recscreen *s = st;
     (void)a;
     lib_tapes_free(s->tapes, s->n_tapes);
-    tf_free(&s->newtape);
     free(s->track);
     free(s);
 }
@@ -1873,9 +2067,9 @@ static void rec_destroy(app *a, void *st)
 static const help_row rec_help[] = {
     { "1", "Cable from EAR on the recorder to LINE IN on this computer." },
     { "2", "Play a loud bit and set the volume wheel until the level says GOOD. Rewind." },
-    { "3", "Press RECORD here." },
+    { "3", "Choose the tape (the list starts on a new tape) and the side, then press Start here." },
     { "4", "Press PLAY on the recorder." },
-    { "5", "Wait. It stops by itself at the end of the side." },
+    { "5", "Wait. It stops by itself at the end of the side. The Steps panel ticks as it goes." },
     { "6", "Review the notes and save them." },
     { "r", "record" },
     { "space", "pause or go on" },
@@ -1887,6 +2081,19 @@ const screen record_screen = {
     "Record", rec_create, rec_destroy, rec_draw, rec_event, rec_tick, rec_changed, rec_shown, rec_info,
     rec_transport, rec_choose, NULL, rec_help, (int)(sizeof rec_help / sizeof *rec_help)
 };
+
+unsigned record_steps_done(app *a)
+{
+    recscreen *s = self(a);
+    if (!s) return 0;
+    rec_status st;
+    recorder_status(a->rec, &st);
+    step_view sv[N_STEPS];
+    build_steps(a, s, &st, sv);
+    unsigned m = 0;
+    for (int i = 0; i < N_STEPS; i++) m |= (unsigned)(sv[i].done != 0) << i;
+    return m;
+}
 
 int record_open_menu(app *a, const char *name)
 {
