@@ -107,9 +107,16 @@ Three views, chosen at the top left: **Library**, **Record** and **Review**
 transport keys (previous, play or pause, stop, next, record); they act on the
 view you are in. In Library and Review the tall meter on the right shows the sound
 going out (or coming in, while a side records). Record has no strip, because
-its own **Input level** panel shows the same thing. The bar at the bottom shows the input, the output, the recording
+its own **Input** panel shows the same thing. The bar at the bottom shows the input, the output, the recording
 format, the free disk space and the version. **?** shows the help and keys of
 the view; hovering over a control says what it does.
+
+In a window too narrow for its columns a view shows them as tabs. Record's are
+**Recorder** (Tape, On the recorder, Options), **Deck** (shown first) and **Live
+text**; where the window is also too short, the Deck column offers Deck, Side so
+far and Input as tabs, and the Recorder one Tape, Recorder and Options. The keys
+of Record (r, space, s, c, w; m for the Options) bring up the tab they act on, and
+the tab you chose is remembered.
 
 | View | What it is for | Main keys |
 | --- | --- | --- |

@@ -2201,7 +2201,7 @@ static void draw_centre(app *a, libscreen *s, float x, float y, float w, float h
         { .fixed = hh },
         { .weight = 55, .min = least, .max = s->text_centre ? need : 0 },
         { .weight = 45, .min = TEXT_MIN, .hidden = !s->text_centre },
-    } };
+    }, .tabs = 0 };
     lay_rect cr[3];
     lay_resolve(&a->lay, &a->set.layout[LAY_LIBRARY], 1, &col, x, y, w, h, cr);
     float ny = cr[1].y, nh = cr[1].h, th = cr[2].h;

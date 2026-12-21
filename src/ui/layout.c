@@ -456,7 +456,7 @@ int lay_state_parse(lay_state *st, int view, const char *text)
 
 /* ---- the tabs in the settings file ---- */
 
-static const char *const TAB_KEY[LAY_VIEWS] = { "tabs_library", "tabs_review" };
+static const char *const TAB_KEY[LAY_VIEWS] = { "tabs_library", "tabs_review", "tabs_record" };
 
 const char *lay_tabs_key(int view) { return view >= 0 && view < LAY_VIEWS ? TAB_KEY[view] : NULL; }
 

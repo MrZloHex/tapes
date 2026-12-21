@@ -464,7 +464,12 @@ int main(void)
     key(SDLK_2);
     CHECK(wait_for(connected, 5000));
     pump(100);
-    CHECK(record_dock_shown(&A));
+    CHECK(record_dock_shown(&A));                            /* the Deck is the tab that shows first */
+    CHECK(has_hit(RH_DOCK_COPY, 0) && has_hit(RH_DOCK_REC, 0));
+    for (int i = 0; i < A.ui.n_hits; i++) {
+        const ui_hitbox *h = &A.ui.hits[i];
+        CHECK(h->x >= 0 && h->y >= 0 && h->x + h->w <= A.lw + 0.5f && h->y + h->h <= A.lh + 0.5f);
+    }
     app_shutdown(&A);
 
     rm_tree(ROOT);

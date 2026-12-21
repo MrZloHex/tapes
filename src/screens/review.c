@@ -1496,15 +1496,6 @@ static void side_knob_sized(ui *u, float x, float cy, float size, float v, int s
     ui_str(u, ui_f(T_MONO, 12), x + size + 8, cy + 8, value, UK(u, K_TEXT));
 }
 
-static void side_knob(ui *u, float x, float cy, float v, int steps, int id, int arg, const char *name,
-                      const char *value, const char *tip)
-{
-    ui_knob(u, x, cy - 22, v, steps, id, arg);
-    ui_tip(u, tip);
-    ui_label(u, x + 52, cy - 8, name, UK(u, K_DIM));
-    ui_str(u, ui_f(T_MONO, 12), x + 52, cy + 8, value, UK(u, K_TEXT));
-}
-
 /* The deck's height: one row, or in a narrower side panel two. */
 static float deck_h(float w) { return w < DECK_WIDE ? DECK2_H : DECK_H; }
 
@@ -2342,7 +2333,7 @@ static void rv_draw(app *a, void *st, float x, float y, float w, float h)
         { .weight = 409, .min = side_min },
         { .weight = LOW_H + (tabs ? LAY_TAB_H + LAY_TAB_GAP : 0), .min = low_min },
         { .fixed = 46 },
-    } };
+    }, .tabs = 0 };
     lay_rect cr[3];
     memset(s->low_r, 0, sizeof s->low_r);
     lay_resolve(&a->lay, &a->set.layout[LAY_REVIEW], 0, &col, x, y, w, h, cr);

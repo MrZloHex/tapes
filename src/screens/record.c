@@ -2191,6 +2191,12 @@ static void draw_deck(app *a, recscreen *s, float x, float y, float w, float h, 
 
 /* ---- the columns ---- */
 
+/* The tabs of the narrow window: the root's items (left column, centre, right column) and, when
+ * a column is too short for its panels, the panels of the left and the centre column. */
+enum { RT_RECORDER, RT_DECK, RT_LIVE };         /* split 0 */
+enum { CT_TAB_DECK, CT_TAB_SIDE, CT_TAB_INPUT };    /* split 1 */
+enum { LT_TAPE, LT_RECORDER, LT_OPTIONS };      /* split 2 */
+
 static void draw_left(app *a, recscreen *s, float x, float y, float w, float h, int locked)
 {
     int dock = dock_here(s);
@@ -2199,13 +2205,15 @@ static void draw_left(app *a, recscreen *s, float x, float y, float w, float h, 
         { .weight = th, .min = tape_min_h() },
         { .weight = rh, .min = rh },
         { .weight = fmaxf(options_min_h(), h - 16 - th - rh), .min = options_min_h() },
-    } };
+    }, .tabs = 1, .tab_def = LT_TAPE, .label = { "Tape", "Recorder", "Options" } };
     lay_rect r[3];
     lay_resolve(&a->lay, &a->set.layout[LAY_RECORD], 2, &col, x, y, w, h, r);
-    draw_tape_panel(a, s, r[0].x, r[0].y, r[0].w, r[0].h, locked);
-    if (locked) ui_rrect_a(&a->ui, r[0].x, r[0].y, r[0].w, r[0].h, a->ui.t->r_panel, UK(&a->ui, K_APP), 0.45f);
-    draw_recorder_panel(a, s, r[1].x, r[1].y, r[1].w, r[1].h, locked);
-    draw_options(a, r[2].x, r[2].y, r[2].w, r[2].h, locked);
+    if (r[0].w > 0) {
+        draw_tape_panel(a, s, r[0].x, r[0].y, r[0].w, r[0].h, locked);
+        if (locked) ui_rrect_a(&a->ui, r[0].x, r[0].y, r[0].w, r[0].h, a->ui.t->r_panel, UK(&a->ui, K_APP), 0.45f);
+    }
+    if (r[1].w > 0) draw_recorder_panel(a, s, r[1].x, r[1].y, r[1].w, r[1].h, locked);
+    if (r[2].w > 0) draw_options(a, r[2].x, r[2].y, r[2].w, r[2].h, locked);
 }
 
 static void draw_centre(app *a, recscreen *s, float x, float y, float w, float h, const rec_status *st)
@@ -2214,12 +2222,12 @@ static void draw_centre(app *a, recscreen *s, float x, float y, float w, float h
         { .weight = DECK_H, .min = DECK_H, .max = DECK_H + 60 },
         { .weight = SIDE_H, .min = SIDE_H, .max = SIDE_H + 40 },
         { .weight = fmaxf(INPUT_MIN, h - 16 - DECK_H - SIDE_H), .min = INPUT_MIN },
-    } };
+    }, .tabs = 1, .tab_def = CT_TAB_DECK, .label = { "Deck", "Side so far", "Input" } };
     lay_rect r[3];
     lay_resolve(&a->lay, &a->set.layout[LAY_RECORD], 1, &col, x, y, w, h, r);
-    draw_deck(a, s, r[0].x, r[0].y, r[0].w, r[0].h, st);
-    draw_side(a, s, r[1].x, r[1].y, r[1].w, r[1].h, st);
-    draw_input(a, s, r[2].x, r[2].y, r[2].w, r[2].h, st);
+    if (r[0].w > 0) draw_deck(a, s, r[0].x, r[0].y, r[0].w, r[0].h, st);
+    if (r[1].w > 0) draw_side(a, s, r[1].x, r[1].y, r[1].w, r[1].h, st);
+    if (r[2].w > 0) draw_input(a, s, r[2].x, r[2].y, r[2].w, r[2].h, st);
 }
 
 static void rec_draw(app *a, void *st_, float x, float y, float w, float h)
@@ -2229,21 +2237,37 @@ static void rec_draw(app *a, void *st_, float x, float y, float w, float h)
     recorder_status(a->rec, &st);
     int locked = busy(st.state);
     s->dock_drawn = 0;
-    /* left | centre | right; by default the centre takes what the sides leave. For a tabs mode
-     * (narrow windows) these are three tabs: draw_left, draw_centre and draw_live each take a
-     * rectangle of their own. */
+    /* what a panel that is not on screen (behind a tab) had drawn is forgotten */
+    memset(s->r_input, 0, sizeof s->r_input);
+    memset(s->r_channel, 0, sizeof s->r_channel);
+    memset(s->r_lang, 0, sizeof s->r_lang);
+    /* left | centre | right; by default the centre takes what the sides leave. When they do not
+     * fit side by side the three are tabs (Recorder | Deck | Live text), and a column that is too
+     * short for its panels shows them as tabs too. */
     lay_spec root = { LAY_ROW, 8, 3, {
         { .weight = LEFT_W, .min = LEFT_MIN },
         { .weight = fmaxf(CENTRE_MIN, w - 16 - LEFT_W - RIGHT_W), .min = CENTRE_MIN },
         { .weight = RIGHT_W, .min = RIGHT_MIN },
-    } };
+    }, .tabs = 1, .tab_def = RT_DECK, .label = { "Recorder", "Deck", "Live text" } };
     lay_rect r[3];
     lay_resolve(&a->lay, &a->set.layout[LAY_RECORD], 0, &root, x, y, w, h, r);
-    draw_left(a, s, r[0].x, r[0].y, r[0].w, r[0].h, locked);
-    draw_centre(a, s, r[1].x, r[1].y, r[1].w, r[1].h, &st);
-    draw_live(a, s, r[2].x, r[2].y, r[2].w, r[2].h, &st);
+    if (r[0].w > 0) draw_left(a, s, r[0].x, r[0].y, r[0].w, r[0].h, locked);
+    if (r[1].w > 0) draw_centre(a, s, r[1].x, r[1].y, r[1].w, r[1].h, &st);
+    if (r[2].w > 0) draw_live(a, s, r[2].x, r[2].y, r[2].w, r[2].h, &st);
 }
 
+/* Brings the Deck up (its keys act on it), or the Options, when the window shows tabs. */
+static void show_deck(app *a)
+{
+    lay_show(&a->lay, &a->set.layout[LAY_RECORD], 0, RT_DECK);
+    lay_show(&a->lay, &a->set.layout[LAY_RECORD], 1, CT_TAB_DECK);
+}
+
+static void show_options(app *a)
+{
+    lay_show(&a->lay, &a->set.layout[LAY_RECORD], 0, RT_RECORDER);
+    lay_show(&a->lay, &a->set.layout[LAY_RECORD], 2, LT_OPTIONS);
+}
 
 /* ---- input ---- */
 
@@ -2317,17 +2341,19 @@ static int on_key(app *a, recscreen *s, const SDL_Event *e)
     SDL_Keycode k = e->key.key;
     if (e->key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI)) return 0;
     switch (k) {
-    case SDLK_R: rec_transport(a, s, TP_REC); return 1;
-    case SDLK_SPACE: rec_transport(a, s, TP_PLAY); return 1;
-    case SDLK_S: rec_transport(a, s, TP_STOP); return 1;
-    case SDLK_M: toggle_option(a, RO_SPEAKERS); return 1;
+    case SDLK_R: show_deck(a); rec_transport(a, s, TP_REC); return 1;
+    case SDLK_SPACE: show_deck(a); rec_transport(a, s, TP_PLAY); return 1;
+    case SDLK_S: show_deck(a); rec_transport(a, s, TP_STOP); return 1;
+    case SDLK_M: show_options(a); toggle_option(a, RO_SPEAKERS); return 1;
     case SDLK_C:
         if (!dock_here(s)) return 0;
+        show_deck(a);
         if (ct_running(&s->ct)) copy_cancel(a, s);
         else record_dock_copy(a);
         return 1;
     case SDLK_W:
         if (!dock_here(s)) return 0;
+        show_deck(a);
         review_press(a, s);                             /* a quick press: the whole rewind time */
         review_release(a, s);
         return 1;

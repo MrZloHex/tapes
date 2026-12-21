@@ -548,6 +548,86 @@ static void test_narrow_review(int w, int h)
     app_shutdown(&A);
 }
 
+/* Record in a window too narrow for three columns: Recorder | Deck | Live text as tabs (the Deck first),
+ * and where a column is too short for its panels, tabs for those too. */
+static void test_narrow_record(int w, int h)
+{
+    cleanup();
+    SDL_CreateDirectory(ROOT);
+    start_app(w, h);
+    key(SDLK_2, 0);
+    step();
+    char what[32];
+    snprintf(what, sizeof what, "record %dx%d", w, h);
+    CHECK(A.cur == TAB_RECORD && tab_sel(LAY_RECORD, 0) == 1);
+    int short_win = h < 700;                            /* the centre column is tabs too */
+    CHECK(tab_sel(LAY_RECORD, 1) == (short_win ? 0 : -1));
+    CHECK(find_hit(RH_REC_START, 0) && !find_hit(RH_CASSETTE, 0) && !find_hit(RH_LIVE, 0));
+    CHECK((find_hit(RH_DD_INPUT, 0) != NULL) == !short_win);
+    check_hits_inside((float)w, (float)h, what);
+
+    click_tab(LAY_RECORD, 0, 0);                        /* Recorder: Tape, On the recorder, Options */
+    CHECK(tab_sel(LAY_RECORD, 0) == 0 && file_has("tabs_record=0,"));
+    CHECK(tab_sel(LAY_RECORD, 2) == (short_win ? 0 : -1));
+    if (short_win) {
+        CHECK(find_hit(RH_TAPE, 0) || find_hit(RH_NEWTAPE, 0));
+        click_tab(LAY_RECORD, 2, 1);
+        CHECK(find_hit(RH_CASSETTE, 1) && find_hit(RH_SPEED, 0) && find_hit(RH_DOCK_AUTOREV, 1) && !find_hit(RH_LISTEN, 0));
+        check_hits_inside((float)w, (float)h, what);
+        click_tab(LAY_RECORD, 2, 2);
+        CHECK(find_hit(RH_LISTEN, 2) && find_hit(RH_OPTION, RO_AUTOSTOP) && !find_hit(RH_CASSETTE, 0));
+    } else {
+        CHECK(find_hit(RH_CASSETTE, 1) && find_hit(RH_LISTEN, 2) && find_hit(RH_OPTION, RO_WAIT) && find_hit(RH_SIDE, 1));
+    }
+    check_hits_inside((float)w, (float)h, what);
+    CHECK(!find_hit(RH_REC_START, 0));
+
+    click_tab(LAY_RECORD, 0, 2);                        /* Live text */
+    CHECK(tab_sel(LAY_RECORD, 0) == 2 && find_hit(RH_LIVE, 0) && find_hit(RH_DD_LANG, 0) && !find_hit(RH_REC_START, 0));
+    check_hits_inside((float)w, (float)h, what);
+
+    /* the keys act on the Deck and bring it up; m acts on the Options */
+    key(SDLK_R, 0);
+    CHECK(tab_sel(LAY_RECORD, 0) == 1 && app_recording(&A) && find_hit(RH_REC_STOP, 0));
+    key(SDLK_S, 0);
+    CHECK(!app_recording(&A));
+    click_tab(LAY_RECORD, 0, 2);
+    int speakers = A.set.rec_speakers;
+    key(SDLK_M, 0);
+    CHECK(tab_sel(LAY_RECORD, 0) == 0 && A.set.rec_speakers != speakers);
+    if (short_win) CHECK(tab_sel(LAY_RECORD, 2) == 2);
+    click_tab(LAY_RECORD, 0, 2);
+    key(SDLK_SPACE, 0);
+    CHECK(tab_sel(LAY_RECORD, 0) == 1);
+
+    if (short_win) {                                    /* the centre: Deck | Side so far | Input */
+        click_tab(LAY_RECORD, 1, 2);
+        CHECK(find_hit(RH_DD_INPUT, 0) && !find_hit(RH_REC_START, 0));
+        check_hits_inside((float)w, (float)h, what);
+        click_tab(LAY_RECORD, 1, 1);
+        CHECK(!find_hit(RH_DD_INPUT, 0) && !find_hit(RH_REC_START, 0));
+        check_hits_inside((float)w, (float)h, what);
+        key(SDLK_R, 0);                                 /* back to the Deck */
+        CHECK(tab_sel(LAY_RECORD, 1) == 0);
+        key(SDLK_S, 0);
+    }
+
+    /* the choice is remembered over a restart, and a wide window shows the columns again */
+    click_tab(LAY_RECORD, 0, 2);
+    app_shutdown(&A);
+    start_app(w, h);
+    key(SDLK_2, 0);
+    step();
+    CHECK(tab_sel(LAY_RECORD, 0) == 2);
+    app_shutdown(&A);
+    start_app(1440, 900);
+    key(SDLK_2, 0);
+    step();
+    CHECK(tab_sel(LAY_RECORD, 0) == -1 && tab_sel(LAY_RECORD, 1) == -1 && tab_sel(LAY_RECORD, 2) == -1);
+    CHECK(find_hit(RH_REC_START, 0) && find_hit(RH_CASSETTE, 0) && find_hit(RH_LIVE, 0) && find_hit(RH_DD_INPUT, 0));
+    app_shutdown(&A);
+}
+
 int main(void)
 {
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
@@ -562,6 +642,8 @@ int main(void)
     test_narrow_chrome();
     test_narrow_review(800, 940);
     test_narrow_review(640, 480);
+    test_narrow_record(800, 940);
+    test_narrow_record(640, 480);
     cleanup();
     TEST_DONE();
 }
