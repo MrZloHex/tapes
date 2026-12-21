@@ -56,7 +56,20 @@ static long long mono_ms(void)
     return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 typedef struct { pthread_mutex_t m; pthread_cond_t c; pthread_t th; } sync_t;
-static void sync_init(sync_t *s) { pthread_mutex_init(&s->m, NULL); pthread_cond_init(&s->c, NULL); }
+static void sync_init(sync_t *s)
+{
+    pthread_mutex_init(&s->m, NULL);
+#if defined(__APPLE__)
+    pthread_cond_init(&s->c, NULL);                     /* waits below are relative there */
+#else
+    /* the wait runs on the monotonic clock: a wall clock that is set back must not stall the thread */
+    pthread_condattr_t at;
+    pthread_condattr_init(&at);
+    pthread_condattr_setclock(&at, CLOCK_MONOTONIC);
+    pthread_cond_init(&s->c, &at);
+    pthread_condattr_destroy(&at);
+#endif
+}
 static void sync_free(sync_t *s) { pthread_mutex_destroy(&s->m); pthread_cond_destroy(&s->c); }
 static void lock(sync_t *s) { pthread_mutex_lock(&s->m); }
 static void unlock(sync_t *s) { pthread_mutex_unlock(&s->m); }
@@ -64,7 +77,13 @@ static void wake(sync_t *s) { pthread_cond_signal(&s->c); }
 static void wait_ms(sync_t *s, int ms)
 {
     struct timespec t;
-    clock_gettime(CLOCK_REALTIME, &t);
+#if defined(__APPLE__)
+    t.tv_sec = ms / 1000;
+    t.tv_nsec = (long)(ms % 1000) * 1000000L;
+    pthread_cond_timedwait_relative_np(&s->c, &s->m, &t);
+    return;
+#else
+    clock_gettime(CLOCK_MONOTONIC, &t);
     t.tv_sec += ms / 1000;
     t.tv_nsec += (long)(ms % 1000) * 1000000L;
     if (t.tv_nsec >= 1000000000L) {
@@ -72,6 +91,7 @@ static void wait_ms(sync_t *s, int ms)
         t.tv_nsec -= 1000000000L;
     }
     pthread_cond_timedwait(&s->c, &s->m, &t);
+#endif
 }
 typedef struct { void (*fn)(void *); void *arg; } thread_arg;
 static void *thread_main(void *p)
@@ -209,30 +229,43 @@ int dock_auto_rewind_s(int cassette_minutes)
 /* Sends one command line and reads until a reply (OK or ERR) comes; lines that
  * are not replies (anything stale) are skipped. 0 got a reply, SERIAL_TIMEOUT or
  * SERIAL_GONE otherwise. */
+/* Is this reply the answer to cmd? An error is. A late answer to an earlier command is not: the
+ * state it names has to be the one this command asks for. */
 static int reply_matches(const char *cmd, const dock_reply *r)
 {
-    if (!r->ok) return 1;                               /* an error is for what was just sent */
-    const char *want = !strncmp(cmd, "PING", 4) ? "TAPES-DOCK"
-                     : !strncmp(cmd, "REVIEW", 6) ? "REVIEW"
-                     : !strncmp(cmd, "LEVEL", 5) ? "LEVEL" : "STATE";
-    return !strncmp(r->text, want, strlen(want));
+    if (!r->ok) return 1;
+    if (!strncmp(cmd, "PING", 4)) return r->is_dock;
+    if (!strcmp(cmd, "STOP")) return r->state == DOCK_POS_STOP && !r->has_review;
+    if (!strcmp(cmd, "PLAY")) return r->state == DOCK_POS_PLAY && !r->has_review;
+    if (!strcmp(cmd, "REC")) return r->state == DOCK_POS_REC && !r->has_review;
+    if (!strcmp(cmd, "STATE?")) return r->state != DOCK_POS_UNKNOWN && r->has_review;
+    if (!strncmp(cmd, "REVIEW ", 7)) {
+        const char *a = cmd + 7;
+        if (!strcmp(a, "OFF")) return r->has_review && !r->review && !strncmp(r->text, "REVIEW OFF", 10);
+        if (!strcmp(a, "ON")) return r->has_review && r->review && r->review_ms == 0 && !strncmp(r->text, "REVIEW ON", 9);
+        return r->has_review && r->review && r->review_ms > 0;
+    }
+    return r->state == DOCK_POS_UNKNOWN && !r->is_dock;
 }
 
-static int exchange(serial *p, const char *cmd, int reply_ms, dock_reply *r)
+/* Sends one command line and reads until its reply comes. What was received before (a late reply
+ * to an earlier command) is thrown away first, and any other reply is skipped. quit (may be NULL)
+ * ends the wait early. 0 got the reply, SERIAL_TIMEOUT or SERIAL_GONE otherwise. */
+static int exchange(serial *p, const char *cmd, int reply_ms, dock_reply *r, const volatile int *quit)
 {
     char line[SERIAL_PATH + 8];
     snprintf(line, sizeof line, "%s\n", cmd);
+    serial_flush_input(p);
     if (serial_write(p, line, strlen(line), reply_ms) != 0) return SERIAL_GONE;
     long long end = mono_ms() + reply_ms;
     for (;;) {
         long long left = end - mono_ms();
-        if (left < 0) left = 0;
+        if (left <= 0 || (quit && *quit)) return SERIAL_TIMEOUT;
         char buf[256];
-        int n = serial_read_line(p, buf, sizeof buf, (int)left);
-        if (n == SERIAL_GONE || n == SERIAL_TIMEOUT) return n;
-        /* a late answer to an earlier command is not this one's */
+        int n = serial_read_line(p, buf, sizeof buf, left > 50 ? 50 : (int)left);   /* short slices: quit is looked at */
+        if (n == SERIAL_GONE) return n;
+        if (n == SERIAL_TIMEOUT) continue;
         if (dock_parse_reply(buf, r) == 0 && reply_matches(cmd, r)) return 0;
-        if (mono_ms() >= end) return SERIAL_TIMEOUT;
     }
 }
 
@@ -248,7 +281,7 @@ int dock_find(const char *const *paths, size_t n, int reply_ms, char *version, s
         dock_reply r;
         /* the dock may have been talking to a terminal before: what is stale goes first */
         serial_flush_input(p);
-        int rc = exchange(p, "PING", reply_ms, &r);
+        int rc = exchange(p, "PING", reply_ms > 300 ? 300 : reply_ms, &r, quit);
         serial_close(p);
         if (rc == 0 && r.ok && r.is_dock) {
             if (version && vcap) snprintf(version, vcap, "%s", r.version);
@@ -261,17 +294,19 @@ int dock_find(const char *const *paths, size_t n, int reply_ms, char *version, s
     return found;
 }
 
-/* ---------------------------------------------------------------- the dock thread */
 
 #define QUEUE 16
-#define REJECT_N 8
-#define REJECT_RETRY_MS 30000
 #define POLL_IDLE_MS 3000
+#define FINAL_STOP_MS 250               /* per try; two tries: quitting waits for the dock at most about 550 ms */
 
-typedef struct { char line[32]; } queued;
+typedef struct {
+    char line[32];
+    long seq;
+} queued;
 
 struct dock {
     dock_options o;
+    char extra[SERIAL_PATH];            /* the user's port, our copy */
     int rescan_ms, keepalive_ms, reply_ms;
     sync_t sy;
     volatile int quit;
@@ -283,7 +318,6 @@ struct dock {
     /* the dock thread only */
     serial *port;
     int failures;
-    struct { char path[SERIAL_PATH]; long long at; } rej[REJECT_N];
 };
 
 static void changed(dock *d)
@@ -305,6 +339,17 @@ static void set_error(dock *d, const char *fmt, const char *a)
     unlock(&d->sy);
 }
 
+/* Under the lock: tickets up to seq are dealt with; failed ones are remembered. */
+static void finish_ticket(dock *d, long seq, int ok, const char *why)
+{
+    if (seq > d->st.done_seq) d->st.done_seq = seq;
+    if (!ok && seq > 0) {
+        d->st.failed_seq = seq;
+        snprintf(d->st.failed_text, sizeof d->st.failed_text, "%s", why);
+    }
+    changed(d);
+}
+
 static void disconnect(dock *d, const char *why)
 {
     if (d->port) serial_close(d->port);
@@ -318,6 +363,7 @@ static void disconnect(dock *d, const char *why)
     d->st.pressed = DOCK_POS_UNKNOWN;
     d->st.review = 0;
     d->review_until = 0;
+    if (d->qn > 0 || d->st.issued_seq > d->st.done_seq) finish_ticket(d, d->st.issued_seq, 0, why);
     d->qn = 0;
     snprintf(d->st.error, sizeof d->st.error, "%s", why);
     changed(d);
@@ -335,6 +381,10 @@ static void apply(dock *d, const dock_reply *r)
             d->st.pressed = r->state;
             d->st.pressed_known = 1;
         }
+        if (r->state != DOCK_POS_UNKNOWN && !r->has_review) {    /* STOP / PLAY / REC end REVIEW */
+            d->st.review = 0;
+            d->review_until = 0;
+        }
         if (r->has_review) {
             d->st.review = r->review;
             d->review_until = r->review && r->review_ms > 0 ? mono_ms() + r->review_ms : 0;
@@ -346,26 +396,54 @@ static void apply(dock *d, const dock_reply *r)
     unlock(&d->sy);
 }
 
-/* One command to the port and its reply. */
-static void run(dock *d, const char *cmd)
+/* One command to the port and its reply, with what the ticket needs: 1 if the dock acknowledged it
+ * with the right state. STOP is tried up to three times and then checked with STATE?. */
+static int run(dock *d, const char *cmd, long seq)
 {
     dock_reply r;
-    int rc = exchange(d->port, cmd, d->reply_ms, &r);
-    if (rc == 0) {
-        d->failures = 0;
-        apply(d, &r);
-    } else if (rc == SERIAL_GONE) {
-        disconnect(d, "the dock was unplugged");
-        return;
-    } else {
-        /* no reply in time: say so; a few in a row mean the port is dead */
-        if (++d->failures >= 3) {
-            disconnect(d, "the dock does not answer");
-            return;
+    int is_stop = !strcmp(cmd, "STOP");
+    int rc = 0, ok = 0;
+    char why[160] = "";
+    for (int t = 0; t < (is_stop ? 3 : 1) && !ok; t++) {
+        rc = exchange(d->port, cmd, d->reply_ms, &r, &d->quit);
+        if (rc == 0 && r.ok) {
+            ok = 1;
+            d->failures = 0;
+            apply(d, &r);
+        } else if (rc == 0) {
+            d->failures = 0;
+            apply(d, &r);
+            snprintf(why, sizeof why, "the dock says: %s", r.text);
+        } else if (rc == SERIAL_GONE) {
+            break;
+        } else {
+            if (d->quit) break;
+            snprintf(why, sizeof why, "no reply from the dock to %s", cmd);
+            if (++d->failures >= 3) break;
         }
-        set_error(d, "no reply from the dock to %s", cmd);
     }
+    if (!ok && is_stop && rc != SERIAL_GONE && d->failures < 3 && !d->quit) {
+        /* no good answer to STOP: ask what it holds */
+        if (exchange(d->port, "STATE?", d->reply_ms, &r, &d->quit) == 0 && r.ok) {
+            apply(d, &r);
+            if (r.state == DOCK_POS_STOP && !r.review) ok = 1;
+            else snprintf(why, sizeof why, "STOP was not obeyed: the dock holds %s", dock_pos_name(r.state));
+        }
+    }
+    if (rc == SERIAL_GONE) {
+        disconnect(d, "the dock was unplugged");
+        return 0;
+    }
+    if (d->failures >= 3) {
+        disconnect(d, "the dock does not answer");
+        return 0;
+    }
+    if (!ok) set_error(d, "%s", why);
+    lock(&d->sy);
+    if (seq > 0) finish_ticket(d, seq, ok, why);
+    unlock(&d->sy);
     notify(d);
+    return ok;
 }
 
 static int is_stopped(dock *d)
@@ -376,53 +454,27 @@ static int is_stopped(dock *d)
     return s;
 }
 
-static int reject_find(dock *d, const char *path, long long now)
-{
-    for (int i = 0; i < REJECT_N; i++)
-        if (d->rej[i].path[0] && !strcmp(d->rej[i].path, path) && now - d->rej[i].at < REJECT_RETRY_MS) return 1;
-    return 0;
-}
-
-static void reject_add(dock *d, const char *path, long long now)
-{
-    int slot = 0;
-    for (int i = 0; i < REJECT_N; i++) {
-        if (!strcmp(d->rej[i].path, path)) { slot = i; break; }
-        if (d->rej[i].at < d->rej[slot].at) slot = i;
-    }
-    snprintf(d->rej[slot].path, sizeof d->rej[slot].path, "%s", path);
-    d->rej[slot].at = now;
-}
-
-/* Looks for the dock; connects if it finds it. Ports that are not named after the
- * dock and did not answer are left alone for 30 s: they may be somebody else's. */
+/* Looks for the dock; connects if it finds it. Only the ports that name themselves as the dock
+ * (serial_candidates) and the one the user named are opened. */
 static void search(dock *d)
 {
-    char cand[16][SERIAL_PATH];
-    const char *list[16];
-    size_t n = 0, named = 0;
+    char cand[17][SERIAL_PATH];
+    const char *list[17];
+    size_t n = 0;
     if (d->o.ports) {
-        for (size_t i = 0; i < d->o.n_ports && n < 16; i++) {
-            snprintf(cand[n], SERIAL_PATH, "%s", d->o.ports[i]);
-            n++;
-        }
-        named = 0;
+        for (size_t i = 0; i < d->o.n_ports && n < 16; i++) snprintf(cand[n++], SERIAL_PATH, "%s", d->o.ports[i]);
     } else {
-        n = serial_candidates(cand, 16, &named);
+        n = serial_candidates(cand, 15);
+        if (d->extra[0] && n < 16) {
+            int dup = 0;
+            for (size_t i = 0; i < n; i++)
+                if (!strcmp(cand[i], d->extra)) dup = 1;
+            if (!dup) snprintf(cand[n++], SERIAL_PATH, "%s", d->extra);
+        }
     }
-    long long now = mono_ms();
-    size_t m = 0;
-    int is_named[16];
-    for (size_t i = 0; i < n; i++) {
-        if (i >= named && reject_find(d, cand[i], now)) continue;
-        is_named[m] = i < named;
-        list[m++] = cand[i];
-    }
+    for (size_t i = 0; i < n; i++) list[i] = cand[i];
     char version[32] = "";
-    size_t tried = 0;
-    int k = dock_find(list, m, d->reply_ms, version, sizeof version, &tried, &d->quit);
-    for (size_t i = 0; i < tried && (k < 0 || i < (size_t)k); i++)
-        if (!is_named[i]) reject_add(d, list[i], now);
+    int k = dock_find(list, n, d->reply_ms, version, sizeof version, NULL, &d->quit);
     if (k < 0) return;
     char err[160];
     serial *p = serial_open(list[k], err, sizeof err);
@@ -445,7 +497,7 @@ static void search(dock *d)
     changed(d);
     unlock(&d->sy);
     notify(d);
-    run(d, "STATE?");                   /* what it holds now */
+    run(d, "STATE?", 0);                /* what it holds now */
 }
 
 static void thread_run(void *arg)
@@ -469,8 +521,8 @@ static void thread_run(void *arg)
             memmove(d->q, d->q + 1, (size_t)(d->qn - 1) * sizeof *d->q);
             d->qn--;
             unlock(&d->sy);
-            run(d, c.line);
-            next_poll = mono_ms() + (is_stopped(d) ? POLL_IDLE_MS : d->keepalive_ms);
+            run(d, c.line, c.seq);
+            next_poll = mono_ms() + (d->port && is_stopped(d) ? POLL_IDLE_MS : d->keepalive_ms);
             lock(&d->sy);
             continue;
         }
@@ -488,9 +540,9 @@ static void thread_run(void *arg)
             int stopped = d->st.pressed_known && d->st.pressed == DOCK_POS_STOP && !d->st.review;
             unlock(&d->sy);
             /* while anything is pressed the dock's watchdog wants to hear from us */
-            if (!stopped) run(d, "PING");
-            if (d->port) run(d, "STATE?");
-            next_poll = mono_ms() + (is_stopped(d) ? POLL_IDLE_MS : d->keepalive_ms);
+            if (!stopped) run(d, "PING", 0);
+            if (d->port) run(d, "STATE?", 0);
+            next_poll = mono_ms() + (d->port && is_stopped(d) ? POLL_IDLE_MS : d->keepalive_ms);
             lock(&d->sy);
             continue;
         }
@@ -502,10 +554,11 @@ static void thread_run(void *arg)
         wait_ms(&d->sy, (int)wait);
     }
     unlock(&d->sy);
-    /* quitting: the recorder must not be left running */
+    /* quitting: the recorder must not be left running. Two short tries, not waiting for anything else. */
     if (d->port) {
         dock_reply r;
-        exchange(d->port, "STOP", d->reply_ms, &r);
+        for (int t = 0; t < 2; t++)
+            if (exchange(d->port, "STOP", FINAL_STOP_MS, &r, NULL) == 0 && r.ok) break;
         serial_close(d->port);
         d->port = NULL;
     }
@@ -520,21 +573,21 @@ dock *dock_create(const dock_options *o)
     d->keepalive_ms = o->keepalive_ms > 0 ? o->keepalive_ms : 1500;
     d->reply_ms = o->reply_ms > 0 ? o->reply_ms : DOCK_REPLY_MS;
     if (d->reply_ms > DOCK_REPLY_MS) d->reply_ms = DOCK_REPLY_MS;
-    if (o->ports) {                         /* the caller's strings may go: keep our own copies */
-        d->o.ports = NULL;
-        d->o.n_ports = 0;
+    if (o->extra_port) snprintf(d->extra, sizeof d->extra, "%s", o->extra_port);
+    d->o.extra_port = NULL;
+    d->o.ports = NULL;
+    d->o.n_ports = 0;
+    if (o->ports) d->o.ports = (const char *const *)calloc(o->n_ports + 1, sizeof(char *));   /* our own copies */
+    if (o->ports && d->o.ports) {
+        for (size_t i = 0; i < o->n_ports; i++) ((char **)d->o.ports)[i] = strdup(o->ports[i]);
+        d->o.n_ports = o->n_ports;
     }
     snprintf(d->st.searched, sizeof d->st.searched, "%s", o->ports ? "the given port" : serial_search_text());
-    sync_init(&d->sy);
-    if (o->ports) {
-        /* copy the list */
-        char **copy = calloc(o->n_ports + 1, sizeof *copy);
-        if (copy) {
-            for (size_t i = 0; i < o->n_ports; i++) copy[i] = strdup(o->ports[i]);
-            d->o.ports = (const char *const *)copy;
-            d->o.n_ports = o->n_ports;
-        }
+    if (d->extra[0] && !o->ports) {
+        size_t n = strlen(d->st.searched);
+        snprintf(d->st.searched + n, sizeof d->st.searched - n, ", %.60s", d->extra);
     }
+    sync_init(&d->sy);
     if (thread_start(&d->sy, thread_run, d) != 0) {
         sync_free(&d->sy);
         free(d);
@@ -551,8 +604,8 @@ void dock_destroy(dock *d)
     wake(&d->sy);
     unlock(&d->sy);
     thread_join(&d->sy);
-    if (d->o.ports && d->o.n_ports) {
-        for (size_t i = 0; i < d->o.n_ports; i++) free((char *)d->o.ports[i]);
+    if (d->o.ports) {
+        for (size_t i = 0; i < d->o.n_ports; i++) free(((char **)d->o.ports)[i]);
         free((void *)d->o.ports);
     }
     sync_free(&d->sy);
@@ -566,24 +619,29 @@ void dock_get(dock *d, dock_status *out)
     unlock(&d->sy);
 }
 
-int dock_send(dock *d, dock_cmd c, int arg)
+long dock_send(dock *d, dock_cmd c, int arg)
 {
     queued q;
     dock_command_line(c, arg, q.line, sizeof q.line);
     if (!q.line[0]) return -1;
-    int rc = 0;
+    long rc;
     lock(&d->sy);
-    if (!d->st.connected) {
-        rc = -1;
-    } else if (c == DOCK_CMD_STOP) {
-        d->q[0] = q;                        /* STOP goes first and ends whatever waited */
-        d->qn = 1;
-    } else if (d->qn >= QUEUE) {
+    if (!d->st.connected || (c != DOCK_CMD_STOP && d->qn >= QUEUE)) {
         rc = -1;
     } else {
-        d->q[d->qn++] = q;
+        q.seq = ++d->st.issued_seq;
+        rc = q.seq;
+        if (c == DOCK_CMD_STOP) {
+            for (int i = 0; i < d->qn; i++)             /* STOP ends REVIEW anyway: that one is not lost */
+                finish_ticket(d, d->q[i].seq, !strcmp(d->q[i].line, "REVIEW OFF"), "dropped: STOP came first");
+            d->q[0] = q;                        /* STOP goes first and ends whatever waited */
+            d->qn = 1;
+        } else {
+            d->q[d->qn++] = q;
+        }
+        changed(d);
+        wake(&d->sy);
     }
-    if (rc == 0) wake(&d->sy);
     unlock(&d->sy);
     return rc;
 }

@@ -128,26 +128,43 @@ int serial_read_line(serial *s, char *out, size_t cap, int timeout_ms)
     }
 }
 
-size_t serial_candidates(char (*out)[SERIAL_PATH], size_t max, size_t *named)
+/* The COM ports of the USB devices with the dock's VID/PID (pid.codes test PID, the firmware's default):
+ * Enum\USB\VID_1209&PID_0001[&MI_xx]\<instance>\Device Parameters, PortName. A port whose device
+ * has a name that is not ours ("Tapes" missing while another name is given) is left out. */
+size_t serial_candidates(char (*out)[SERIAL_PATH], size_t max)
 {
     size_t n = 0;
-    if (named) *named = 0;
-    HKEY k;
-    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "HARDWARE\\DEVICEMAP\\SERIALCOMM", 0, KEY_READ, &k) != ERROR_SUCCESS) return 0;
+    HKEY usb;
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SYSTEM\\CurrentControlSet\\Enum\\USB", 0, KEY_READ, &usb) != ERROR_SUCCESS) return 0;
     for (DWORD i = 0; n < max; i++) {
-        char name[128], data[64];
-        DWORD nl = sizeof name, dl = sizeof data - 1, type = 0;
-        if (RegEnumValueA(k, i, name, &nl, NULL, &type, (BYTE *)data, &dl) != ERROR_SUCCESS) break;
-        if (type != REG_SZ) continue;
-        data[dl < sizeof data ? dl : sizeof data - 1] = 0;
-        if (!strncmp(name, "\\Device\\Serial", 14)) continue;      /* a real UART, not USB */
-        snprintf(out[n++], SERIAL_PATH, "%s", data);
+        char dev[128];
+        DWORD dl = sizeof dev;
+        if (RegEnumKeyExA(usb, i, dev, &dl, NULL, NULL, NULL, NULL) != ERROR_SUCCESS) break;
+        if (_strnicmp(dev, "VID_1209&PID_0001", 17) != 0) continue;
+        HKEY dk;
+        if (RegOpenKeyExA(usb, dev, 0, KEY_READ, &dk) != ERROR_SUCCESS) continue;
+        for (DWORD j = 0; n < max; j++) {
+            char inst[128];
+            DWORD il = sizeof inst;
+            if (RegEnumKeyExA(dk, j, inst, &il, NULL, NULL, NULL, NULL) != ERROR_SUCCESS) break;
+            char sub[300], port[64];
+            snprintf(sub, sizeof sub, "%s\\Device Parameters", inst);
+            HKEY pk;
+            if (RegOpenKeyExA(dk, sub, 0, KEY_READ, &pk) != ERROR_SUCCESS) continue;
+            DWORD pl = sizeof port - 1, type = 0;
+            int ok = RegQueryValueExA(pk, "PortName", NULL, &type, (BYTE *)port, &pl) == ERROR_SUCCESS && type == REG_SZ;
+            RegCloseKey(pk);
+            if (!ok) continue;
+            port[pl < sizeof port ? pl : sizeof port - 1] = 0;
+            snprintf(out[n++], SERIAL_PATH, "%s", port);
+        }
+        RegCloseKey(dk);
     }
-    RegCloseKey(k);
+    RegCloseKey(usb);
     return n;
 }
 
-const char *serial_search_text(void) { return "the COM ports"; }
+const char *serial_search_text(void) { return "COM ports of USB devices VID_1209&PID_0001"; }
 
 #else
 /* ---------------------------------------------------------- Linux, macOS */
@@ -191,7 +208,7 @@ serial *serial_open(const char *path, char *err, size_t errcap)
     t.c_oflag &= (tcflag_t)~OPOST;
     t.c_lflag &= (tcflag_t)~(ECHO | ECHONL | ICANON | ISIG | IEXTEN);
     t.c_cflag &= (tcflag_t)~(CSIZE | PARENB);
-    t.c_cflag |= CS8;
+    t.c_cflag |= CS8 | HUPCL;           /* closing the port drops DTR: the dock stops the recorder */
     t.c_cflag |= CLOCAL | CREAD;
 #ifdef CRTSCTS
     t.c_cflag &= (tcflag_t)~CRTSCTS;
@@ -327,16 +344,64 @@ static size_t add_glob(const char *pattern, char (*out)[SERIAL_PATH], size_t n, 
     return n;
 }
 
-size_t serial_candidates(char (*out)[SERIAL_PATH], size_t max, size_t *named)
+#if !defined(__APPLE__)
+/* A one-line sysfs file without its line end. */
+static int read_attr(const char *dir, const char *name, char *out, size_t cap)
+{
+    char path[PATH_MAX];
+    snprintf(path, sizeof path, "%s/%s", dir, name);
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    out[0] = 0;
+    if (!fgets(out, (int)cap, f)) out[0] = 0;
+    fclose(f);
+    out[strcspn(out, "\r\n")] = 0;
+    return out[0] != 0;
+}
+
+/* Is /dev/<tty> a port of a USB device that names itself "Tapes" (product or manufacturer string)? */
+static int usb_named_tapes(const char *tty)
+{
+    char link[PATH_MAX], dir[PATH_MAX];
+    snprintf(link, sizeof link, "/sys/class/tty/%s/device", tty);
+    if (!realpath(link, dir)) return 0;
+    for (int up = 0; up < 6; up++) {            /* the interface, then the USB device above it */
+        char tmp[64];
+        if (read_attr(dir, "idVendor", tmp, sizeof tmp)) {
+            char prod[128] = "", mfg[128] = "";
+            read_attr(dir, "product", prod, sizeof prod);
+            read_attr(dir, "manufacturer", mfg, sizeof mfg);
+            return strstr(prod, "Tapes") != NULL || strstr(mfg, "Tapes") != NULL;
+        }
+        char *sl = strrchr(dir, '/');
+        if (!sl || sl == dir) break;
+        *sl = 0;
+    }
+    return 0;
+}
+#endif
+
+size_t serial_candidates(char (*out)[SERIAL_PATH], size_t max)
 {
     size_t n = 0;
-#if defined(__APPLE__)
-    n = add_glob("/dev/cu.usbmodem*", out, n, max);
-    if (named) *named = 0;
-#else
+#if !defined(__APPLE__)
     n = add_glob("/dev/serial/by-id/*Tapes*", out, n, max);
-    if (named) *named = n;
-    n = add_glob("/dev/ttyACM*", out, n, max);
+    glob_t g;
+    if (glob("/dev/ttyACM*", 0, NULL, &g) == 0) {
+        for (size_t i = 0; i < g.gl_pathc && n < max; i++) {
+            const char *tty = strrchr(g.gl_pathv[i], '/');
+            tty = tty ? tty + 1 : g.gl_pathv[i];
+            int dup = 0;
+            for (size_t k = 0; k < n; k++)
+                if (same_device(out[k], g.gl_pathv[i])) dup = 1;
+            if (!dup && usb_named_tapes(tty)) snprintf(out[n++], SERIAL_PATH, "%s", g.gl_pathv[i]);
+        }
+        globfree(&g);
+    }
+#else
+    (void)out;
+    (void)max;
+    (void)add_glob;
 #endif
     return n;
 }
@@ -344,9 +409,9 @@ size_t serial_candidates(char (*out)[SERIAL_PATH], size_t max, size_t *named)
 const char *serial_search_text(void)
 {
 #if defined(__APPLE__)
-    return "/dev/cu.usbmodem*";
+    return "only a port you name (--dock-port)";
 #else
-    return "/dev/serial/by-id/*Tapes*, /dev/ttyACM*";
+    return "/dev/serial/by-id/*Tapes*, USB serial ports named Tapes";
 #endif
 }
 #endif

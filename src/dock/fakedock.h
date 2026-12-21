@@ -12,6 +12,7 @@ typedef struct {
     int watchdog_ms;            /* like the firmware: STOP when nothing was heard this long while not STOP; 0 off */
     const char *version;        /* "0.1.0" */
     const char *fail;           /* this command (upper case) is answered with "ERR relay fault" */
+    int fail_first_stops;       /* the first n STOPs are answered "ERR relay fault" and not carried out */
     const char *slow;           /* this command is answered only after 800 ms (past the program's timeout) */
 } fakedock_options;
 
@@ -27,5 +28,7 @@ int fakedock_saw_rec(fakedock *f);                         /* REC was ever asked
 /* The state the fake dock is in: "STOP", "PLAY" or "REC"; review 0/1. */
 void fakedock_state(fakedock *f, char *name, int cap, int *review);
 int fakedock_watchdog_fired(fakedock *f);
+/* From now on this command (upper case, NULL none) is answered with "ERR relay fault". */
+void fakedock_set_fail(fakedock *f, const char *cmd);
 
 #endif

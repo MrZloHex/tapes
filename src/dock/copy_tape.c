@@ -22,12 +22,13 @@ void ct_init(copy_tape *m)
 
 int ct_running(const copy_tape *m)
 {
-    return m->state == CT_REWIND || m->state == CT_SETTLE || m->state == CT_STARTING || m->state == CT_COPYING;
+    return m->state == CT_REWIND || m->state == CT_SETTLE || m->state == CT_STARTING || m->state == CT_PLAY ||
+           m->state == CT_COPYING;
 }
 
 const char *ct_state_name(ct_state s)
 {
-    static const char *const n[] = { "idle", "rewind", "settle", "starting", "copying", "done", "cancelled", "failed" };
+    static const char *const n[] = { "idle", "rewind", "settle", "starting", "play", "copying", "done", "cancelled", "failed" };
     return n[s];
 }
 
@@ -92,12 +93,27 @@ void ct_recording_started(copy_tape *m, long long now, int ok, const char *why)
         return;
     }
     push(m, CTA_PLAY);
-    enter(m, CT_COPYING, now);
+    enter(m, CT_PLAY, now);
+}
+
+void ct_play_acked(copy_tape *m, long long now)
+{
+    if (m->state == CT_PLAY) enter(m, CT_COPYING, now);
+}
+
+void ct_dock_failed(copy_tape *m, long long now, const char *why)
+{
+    if (!ct_running(m)) return;
+    snprintf(m->why, sizeof m->why, "%s", why && why[0] ? why : "the dock did not do what was asked");
+    push(m, CTA_STOP);                                  /* try to stop the recorder whatever happened */
+    if (m->state == CT_PLAY) push(m, CTA_DISCARD_RECORDING);     /* it never played: this is silence */
+    else if (m->state == CT_COPYING || m->state == CT_STARTING) push(m, CTA_STOP_RECORDING);
+    enter(m, CT_FAILED, now);
 }
 
 void ct_recording_ended(copy_tape *m, long long now, int by_silence, const char *why)
 {
-    if (m->state != CT_COPYING && m->state != CT_STARTING) return;
+    if (m->state != CT_COPYING && m->state != CT_STARTING && m->state != CT_PLAY) return;
     push(m, CTA_STOP);
     if (by_silence && m->state == CT_COPYING) {
         enter(m, CT_DONE, now);
@@ -113,7 +129,7 @@ void ct_dock_lost(copy_tape *m, long long now, const char *why)
     snprintf(m->why, sizeof m->why, "%s", why ? why : "the dock was lost");
     /* the dock is gone: nothing can be pressed (it stops the recorder itself),
      * but what Tapes has recorded is kept */
-    if (m->state == CT_COPYING || m->state == CT_STARTING) push(m, CTA_STOP_RECORDING);
+    if (m->state == CT_COPYING || m->state == CT_STARTING || m->state == CT_PLAY) push(m, CTA_STOP_RECORDING);
     enter(m, CT_FAILED, now);
 }
 
@@ -122,7 +138,7 @@ void ct_cancel(copy_tape *m, long long now)
     if (!ct_running(m)) return;
     if (m->state == CT_REWIND) push(m, CTA_REVIEW_OFF);
     push(m, CTA_STOP);
-    if (m->state == CT_COPYING || m->state == CT_STARTING) push(m, CTA_STOP_RECORDING);
+    if (m->state == CT_COPYING || m->state == CT_STARTING || m->state == CT_PLAY) push(m, CTA_STOP_RECORDING);
     snprintf(m->why, sizeof m->why, "cancelled");
     enter(m, CT_CANCELLED, now);
 }

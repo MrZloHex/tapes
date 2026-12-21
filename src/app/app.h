@@ -100,7 +100,8 @@ typedef struct {
     int virtual_input;          /* never open a capture device: audio only through
                                    recorder_feed (tests, screenshots) */
     const char *model;          /* --model: whisper model file, NULL = settings or search */
-    const char *dock_port;      /* the dock's serial port: only this one (tests); NULL = look for it */
+    const char *dock_port;      /* --dock-port: a serial port to try for the dock besides those that name themselves
+                                   (the settings' dock_port does the same); NULL none */
     int fake_dock;              /* --fake-dock: a pseudo-terminal that plays the dock (POSIX) */
 } app_options;
 

@@ -122,7 +122,18 @@ static void test_copy_happy(void)
     CHECK(n == 1 && v[0] == CTA_START_RECORDING && m.state == CT_STARTING);
     ct_recording_started(&m, 11000, 1, NULL);
     n = drain(&m, v, 16);
-    CHECK(n == 1 && v[0] == CTA_PLAY && m.state == CT_COPYING);
+    CHECK(n == 1 && v[0] == CTA_PLAY && m.state == CT_PLAY);     /* not copying until the dock says so */
+    ct_recording_ended(&m, 11500, 1, NULL);                     /* silence before PLAY was confirmed: no side */
+    CHECK(m.state == CT_FAILED);
+    ct_init(&m);
+    ct_start(&m, 0, 0);
+    drain(&m, v, 16);
+    ct_tick(&m, CT_SETTLE_MS);
+    drain(&m, v, 16);
+    ct_recording_started(&m, 11000, 1, NULL);
+    drain(&m, v, 16);
+    ct_play_acked(&m, 11100);
+    CHECK(m.state == CT_COPYING);
     ct_tick(&m, 600000);
     CHECK(drain(&m, v, 16) == 0 && m.state == CT_COPYING);      /* waits as long as it takes */
     ct_recording_ended(&m, 601000, 1, NULL);                    /* the auto-stop */
@@ -161,7 +172,7 @@ static void test_copy_cancel_everywhere(void)
         drain(&m, v, 16);
         if (stage >= 1) { ct_tick(&m, 1000); drain(&m, v, 16); }                        /* settle */
         if (stage >= 2) { ct_tick(&m, 1000 + CT_SETTLE_MS); drain(&m, v, 16); }         /* starting */
-        if (stage >= 3) { ct_recording_started(&m, 3000, 1, NULL); drain(&m, v, 16); }  /* copying */
+        if (stage >= 3) { ct_recording_started(&m, 3000, 1, NULL); drain(&m, v, 16); ct_play_acked(&m, 3100); }  /* copying */
         ct_cancel(&m, 5000);
         int n = drain(&m, v, 16);
         CHECK(m.state == CT_CANCELLED && !ct_running(&m));
@@ -197,6 +208,7 @@ static void test_copy_failures(void)
     drain(&m, v, 16);
     ct_recording_started(&m, 1000, 1, NULL);
     drain(&m, v, 16);
+    ct_play_acked(&m, 1100);
     ct_recording_ended(&m, 2000, 0, "the disk is full");          /* ended for another reason than silence */
     n = drain(&m, v, 16);
     CHECK(m.state == CT_FAILED && n == 1 && v[0] == CTA_STOP);
@@ -214,11 +226,43 @@ static void test_copy_failures(void)
     drain(&m, v, 16);
     ct_recording_started(&m, 1000, 1, NULL);
     drain(&m, v, 16);
+    ct_play_acked(&m, 1100);
     ct_dock_lost(&m, 2000, "gone");
     n = drain(&m, v, 16);
     CHECK(m.state == CT_FAILED && n == 1 && v[0] == CTA_STOP_RECORDING);   /* what was copied is kept */
     ct_recording_ended(&m, 3000, 1, NULL);                      /* a late event changes nothing */
     CHECK(m.state == CT_FAILED);
+
+    /* the dock did not do what was asked */
+    ct_init(&m);                                                /* REVIEW ON refused */
+    ct_start(&m, 0, 5000);
+    drain(&m, v, 16);
+    ct_dock_failed(&m, 100, "the dock says: relay fault");
+    n = drain(&m, v, 16);
+    CHECK(m.state == CT_FAILED && has(v, n, CTA_STOP) && !has(v, n, CTA_DISCARD_RECORDING) && !ct_running(&m));
+    CHECK(strstr(m.why, "relay fault"));
+    ct_init(&m);                                                /* PLAY refused: the recording is silence, thrown away */
+    ct_start(&m, 0, 0);
+    drain(&m, v, 16);
+    ct_tick(&m, CT_SETTLE_MS);
+    drain(&m, v, 16);
+    ct_recording_started(&m, 1000, 1, NULL);
+    drain(&m, v, 16);
+    CHECK(m.state == CT_PLAY);
+    ct_dock_failed(&m, 1200, "no reply from the dock to PLAY");
+    n = drain(&m, v, 16);
+    CHECK(m.state == CT_FAILED && has(v, n, CTA_STOP) && has(v, n, CTA_DISCARD_RECORDING) && !has(v, n, CTA_STOP_RECORDING));
+    ct_init(&m);                                                /* later: what was copied is kept */
+    ct_start(&m, 0, 0);
+    drain(&m, v, 16);
+    ct_tick(&m, CT_SETTLE_MS);
+    drain(&m, v, 16);
+    ct_recording_started(&m, 1000, 1, NULL);
+    drain(&m, v, 16);
+    ct_play_acked(&m, 1100);
+    ct_dock_failed(&m, 9000, "x");
+    n = drain(&m, v, 16);
+    CHECK(m.state == CT_FAILED && has(v, n, CTA_STOP) && has(v, n, CTA_STOP_RECORDING) && !has(v, n, CTA_DISCARD_RECORDING));
 }
 
 /* Whatever happens, the machine only asks for the actions it has: there is no
@@ -242,9 +286,11 @@ static void test_copy_never_rec(void)
             else if (r == 3) ct_recording_ended(&m, t, (seed >> 20) & 1, "x");
             else if (r == 4) ct_dock_lost(&m, t, "x");
             else if (r == 5) ct_rewind_done(&m, t);
+            else if (r == 6) ct_play_acked(&m, t);
+            else if (r == 7 && ((seed >> 22) & 3) == 0) ct_dock_failed(&m, t, "x");
             else ct_tick(&m, t);
             for (ct_action a; (a = ct_next(&m)) != CTA_NONE;) {
-                CHECK(a >= CTA_REVIEW_ON && a <= CTA_STOP_RECORDING);
+                CHECK(a >= CTA_REVIEW_ON && a <= CTA_DISCARD_RECORDING);
                 if (a == CTA_REVIEW_ON || a == CTA_PLAY) pressed = 1;
                 if (a == CTA_STOP) pressed = 0;
                 if (a == CTA_REVIEW_ON || a == CTA_REVIEW_OFF || a == CTA_PLAY || a == CTA_STOP) last_dock = (int)a;
@@ -313,11 +359,11 @@ static void test_dock_thread(void)
 
     /* commands run off this thread and the replies come back as status */
     long long t0 = mono();
-    CHECK(dock_send(d, DOCK_CMD_REVIEW_ON, 0) == 0);
+    CHECK(dock_send(d, DOCK_CMD_REVIEW_ON, 0) > 0);
     CHECK(mono() - t0 < 50);
     WAIT_FOR(d, st, 2000, st.review);
     CHECK(st.review);
-    CHECK(dock_send(d, DOCK_CMD_PLAY, 0) == 0);
+    CHECK(dock_send(d, DOCK_CMD_PLAY, 0) > 0);
     WAIT_FOR(d, st, 2000, st.pressed == DOCK_POS_PLAY && !st.review);
     CHECK(st.pressed == DOCK_POS_PLAY && !st.review);
 
@@ -327,13 +373,13 @@ static void test_dock_thread(void)
     CHECK(log_has(f, "PING") >= pings + 4);
     CHECK(log_has(f, "STATE?") >= 2);
 
-    CHECK(dock_send(d, DOCK_CMD_STOP, 0) == 0);
+    CHECK(dock_send(d, DOCK_CMD_STOP, 0) > 0);
     WAIT_FOR(d, st, 2000, st.pressed == DOCK_POS_STOP);
     CHECK(st.pressed == DOCK_POS_STOP);
     CHECK(!fakedock_saw_rec(f));
 
     /* the dock goes away: the status says so, nothing blocks */
-    CHECK(dock_send(d, DOCK_CMD_PLAY, 0) == 0);
+    CHECK(dock_send(d, DOCK_CMD_PLAY, 0) > 0);
     WAIT_FOR(d, st, 2000, st.pressed == DOCK_POS_PLAY);
     fakedock_destroy(f);
     WAIT_FOR(d, st, 3000, !st.connected);
@@ -392,6 +438,56 @@ static void test_dock_errors(void)
     fakedock_destroy(f);
 }
 
+/* Tickets: a command is done when the dock answered with the matching state; ERR, silence and
+ * a stale reply for an earlier command are failures or are skipped, and STOP is retried. */
+static void test_tickets(void)
+{
+    fakedock_options fo = { .fail = "REC", .slow = "PLAY", .fail_first_stops = 2 };
+    fakedock *f = fakedock_create(&fo);
+    CHECK(f != NULL);
+    if (!f) return;
+    const char *ports[1] = { fakedock_path(f) };
+    dock_options o = { .ports = ports, .n_ports = 1, .rescan_ms = 100, .keepalive_ms = 5000 };
+    dock *d = dock_create(&o);
+    dock_status st;
+    WAIT_FOR(d, st, 3000, st.connected && st.pressed_known);
+
+    long t1 = dock_send(d, DOCK_CMD_REVIEW_ON, 0);
+    CHECK(t1 > 0);
+    WAIT_FOR(d, st, 2000, st.done_seq >= t1);
+    CHECK(st.done_seq >= t1 && st.failed_seq == 0 && st.review);
+
+    long t2 = dock_send(d, DOCK_CMD_REC, 0);                    /* ERR: a failure with the dock's words */
+    WAIT_FOR(d, st, 2000, st.done_seq >= t2);
+    CHECK(st.failed_seq == t2 && strstr(st.failed_text, "relay fault"));
+
+    long t3 = dock_send(d, DOCK_CMD_PLAY, 0);                   /* answered after the 500 ms limit */
+    WAIT_FOR(d, st, 3000, st.done_seq >= t3);
+    CHECK(st.failed_seq == t3 && strstr(st.failed_text, "no reply"));
+    long t4 = dock_send(d, DOCK_CMD_STOP, 0);                   /* the late "OK STATE PLAY" is not STOP's answer;  */
+    WAIT_FOR(d, st, 4000, st.done_seq >= t4);                   /* the first two STOPs get ERR and are retried */
+    CHECK(st.failed_seq == t3 && st.pressed == DOCK_POS_STOP && !st.review);
+    char name[8];
+    int rv;
+    fakedock_state(f, name, sizeof name, &rv);
+    CHECK(!strcmp(name, "STOP") && !rv);
+    CHECK(fakedock_count(f, "STOP") >= 3);
+
+    dock_destroy(d);
+    fakedock_destroy(f);
+
+    /* the port goes away with commands waiting: their tickets fail */
+    f = fakedock_create(NULL);
+    ports[0] = fakedock_path(f);
+    d = dock_create(&o);
+    WAIT_FOR(d, st, 3000, st.connected && st.pressed_known);
+    fakedock_destroy(f);
+    long t5 = dock_send(d, DOCK_CMD_PLAY, 0);
+    WAIT_FOR(d, st, 3000, !st.connected);
+    CHECK(!st.connected && (t5 < 0 || st.failed_seq >= t5));
+    dock_destroy(d);
+}
+
 static void test_firmware_watchdog_model(void)
 {
     /* what the firmware does (firmware/README.md): STOP when nothing was heard for the
@@ -428,6 +524,7 @@ int main(void)
     test_dock_thread();
     test_dock_stop_on_destroy();
     test_dock_errors();
+    test_tickets();
     test_firmware_watchdog_model();
     TEST_DONE();
 }

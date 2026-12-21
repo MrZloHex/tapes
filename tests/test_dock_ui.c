@@ -138,6 +138,16 @@ static int wait_for(int (*cond)(void), int ms)
 static int copying(void) { return record_dock_copy_state(&A) == CT_COPYING; }
 static int rewinding(void) { return record_dock_copy_state(&A) == CT_REWIND; }
 static int copy_done(void) { return record_dock_copy_state(&A) == CT_DONE; }
+/* a side waiting in Review is thrown away so the next copy can start */
+static void drop_pending(void)
+{
+    lib_pending_clear(A.lib);
+    app_pending_reload(&A);
+    key(SDLK_1);                                             /* a new frame, with the side gone */
+    key(SDLK_2);
+    pump(100);
+}
+static int copy_failed(void) { return record_dock_copy_state(&A) == CT_FAILED; }
 static int copy_cancelled(void) { return record_dock_copy_state(&A) == CT_CANCELLED; }
 
 static rec_state rstate(void)
@@ -193,10 +203,9 @@ int main(void)
     CHECK(!record_dock_shown(&A));
     CHECK(!has_hit(RH_DOCK_COPY, 0) && !has_hit(RH_DOCK_REC, 0) && !has_hit(RH_DOCK_CHECK, 0));
     CHECK(has_hit(RH_DOCK_SCAN, 0));                         /* "Dock: not connected" with its Search */
-    CHECK(has_hit(RH_START, 0));                             /* the Steps panel is as it was */
     dock_status st;
     dock_get(A.dock, &st);
-    CHECK(!st.connected && strstr(st.searched, "ttyACM") != NULL);
+    CHECK(!st.connected && strstr(st.searched, "Tapes") != NULL);
     CHECK(record_dock_action(&A, "copy") == -1);
     key(SDLK_C);                                             /* no dock: the key does nothing */
     CHECK(record_dock_copy_state(&A) == CT_IDLE);
@@ -210,8 +219,8 @@ int main(void)
     pump(100);
     CHECK(record_dock_shown(&A));
     CHECK(has_hit(RH_DOCK_REVIEW, 0) && has_hit(RH_DOCK_PLAY, 0) && has_hit(RH_DOCK_STOP, 0) && has_hit(RH_DOCK_REC, 0));
-    CHECK(has_hit(RH_DOCK_COPY, 0) && has_hit(RH_DOCK_CHECK, 0) && has_hit(RH_DOCK_CHECK, 1) && has_hit(RH_DOCK_CHECK, 2));
-    CHECK(!has_hit(RH_DOCK_SCAN, 0) && !has_hit(RH_START, 0));
+    CHECK(has_hit(RH_DOCK_COPY, 0) && has_hit(RH_DOCK_CHECK, 0) && has_hit(RH_DOCK_CHECK, 1) && has_hit(RH_DOCK_AUTOREV, 0) && has_hit(RH_DOCK_AUTOREV, 1));
+    CHECK(!has_hit(RH_DOCK_SCAN, 0) );
     dock_get(A.dock, &st);
     CHECK(!strcmp(st.version, "0.1.0") && st.pressed == DOCK_POS_STOP);
 
@@ -298,6 +307,10 @@ int main(void)
     A.set.dock_rewind_s = 1;                                 /* a test does not wait for a rewind */
 
     /* ---- Copy whole tape: rewind, STOP, record, PLAY, the auto-stop, STOP ---- */
+    click(RH_DOCK_AUTOREV, 1);                               /* auto reverse ON: information, not a requirement */
+    CHECK(record_dock_checks(&A) == (1 | 2 | 8));
+    click(RH_DOCK_AUTOREV, 1);                               /* and not said again: still no obstacle */
+    CHECK(record_dock_checks(&A) == (1 | 2));
     click(RH_DOCK_COPY, 0);
     CHECK(rewinding());
     CHECK(wait_for(copying, 6000));
@@ -353,7 +366,40 @@ int main(void)
     CHECK(!strcmp(name, "STOP"));
     CHECK(rstate() != REC_RECORDING && A.has_pending);
     CHECK(!fakedock_saw_rec(A.fake_dock));
-    record_discard(&A);
+    drop_pending();
+
+    /* ---- the copy goes on in another view ---- */
+    A.set.dock_rewind_s = 1;
+    int stops_before = fakedock_count(A.fake_dock, "STOP");
+    click(RH_DOCK_COPY, 0);
+    CHECK(rewinding());
+    key(SDLK_1);                                             /* to the Library: nothing waits for the Record view */
+    CHECK(A.cur == TAB_LIBRARY);
+    CHECK(wait_for(copying, 8000));                          /* rewind over, recording started, PLAY acknowledged */
+    CHECK(A.cur == TAB_LIBRARY && rstate() == REC_RECORDING);
+    CHECK(fakedock_count(A.fake_dock, "PLAY") >= 1);
+    feed_noise(2);
+    record_feed_end(&A);                                     /* the silence ends the side: STOP follows */
+    CHECK(wait_for(copy_done, 3000));
+    pump(300);
+    fake_state(name, sizeof name, &rv);
+    CHECK(!strcmp(name, "STOP") && fakedock_count(A.fake_dock, "STOP") > stops_before + 1);
+    CHECK(A.has_pending && rstate() != REC_RECORDING);
+    CHECK(!fakedock_saw_rec(A.fake_dock));
+    drop_pending();
+    key(SDLK_2);
+
+    /* ---- a PLAY the dock refuses ends the copy; the silent recording is not kept ---- */
+    pump(100);
+    fakedock_set_fail(A.fake_dock, "PLAY");
+    click(RH_DOCK_COPY, 0);
+    CHECK(wait_for(copy_failed, 8000));
+    pump(300);
+    fake_state(name, sizeof name, &rv);
+    CHECK(!strcmp(name, "STOP"));
+    CHECK(rstate() != REC_RECORDING && !A.has_pending);      /* nothing pretends to be a side */
+    CHECK(strstr(app_notice_text(&A) ? app_notice_text(&A) : "", "stopped") != NULL);
+    fakedock_set_fail(A.fake_dock, NULL);
     app_shutdown(&A);
 
     /* ---- sizes: it lays out at 1100 x 700 too ---- */

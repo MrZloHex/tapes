@@ -44,7 +44,7 @@ const char *dock_pos_name(dock_pos p);
 /* ---- finding the dock ---- */
 
 /* Opens each port in turn and sends PING; the first that answers with
- * "OK TAPES-DOCK" wins. Returns its index in paths, or -1. `tried` (may be
+ * "OK TAPES-DOCK" wins (each port gets at most 300 ms). Returns its index in paths, or -1. `tried` (may be
  * NULL) is how many paths were looked at. `quit` (may be NULL) is polled
  * between ports. */
 int dock_find(const char *const *paths, size_t n, int reply_ms, char *version, size_t vcap, size_t *tried,
@@ -61,12 +61,19 @@ typedef struct {
     dock_pos pressed;               /* what the dock last pressed (STOP / PLAY / REC) */
     int review;                     /* the dock holds REVIEW (it may have ended by itself: timed) */
     char error[160];                /* the last problem ("" none): ERR reply, no reply, port lost */
+    /* what became of the commands queued by dock_send (their tickets count up from 1) */
+    long issued_seq;                /* the last ticket given */
+    long done_seq;                 /* every ticket up to this one has been dealt with: acknowledged, or failed */
+    long failed_seq;                /* the last ticket that failed (0 none): ERR, no reply, wrong state, port lost */
+    char failed_text[160];
     unsigned long gen;              /* changes whenever anything above does */
 } dock_status;
 
 typedef struct {
-    const char *const *ports;       /* these ports only (tests, --fake-dock); NULL: the system's */
+    const char *const *ports;       /* these ports only (tests, --fake-dock); NULL: the ports that name themselves */
     size_t n_ports;
+    const char *extra_port;         /* a port the user named, tried as well as those (the only way to a dock that
+                                       does not name itself, and on macOS); NULL none */
     int rescan_ms;                  /* between searches while not connected; 0 = 2000 */
     int keepalive_ms;               /* PING while not stopped; 0 = 1500 */
     int reply_ms;                   /* 0 = DOCK_REPLY_MS */
@@ -81,9 +88,11 @@ dock *dock_create(const dock_options *o);
 /* Presses STOP on the dock, closes the port and ends the thread. */
 void dock_destroy(dock *d);
 void dock_get(dock *d, dock_status *out);
-/* Queues a command. 0 if queued, -1 if no dock is connected or the queue is full.
- * STOP goes first and throws away what was waiting. */
-int dock_send(dock *d, dock_cmd c, int arg);
+/* Queues a command and returns its ticket (> 0), or -1 if no dock is connected or the queue is
+ * full. STOP goes first and throws away what was waiting (those tickets fail). The command counts as
+ * done when the dock answered with the matching state (PLAY: "OK STATE PLAY" ...); STOP is tried
+ * up to three times and then checked with STATE?. See done_seq / failed_seq in the status. */
+long dock_send(dock *d, dock_cmd c, int arg);
 /* Searches again now instead of at the next rescan (a no-op while connected). */
 void dock_rescan(dock *d);
 

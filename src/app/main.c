@@ -19,13 +19,15 @@ static int usage(void)
           "              [--pick-notes FIRST-LAST]\n"
           "              [--search TEXT] [--playing-at SECONDS] [--feed-demo SECONDS [--listen]]\n"
           "              [--feed-wav FILE.wav] [--feed-end] [--dock-demo idle|copy|rec]\n"
-          "             [--fake-dock]\n"
+          "             [--fake-dock] [--dock-port PATH]\n"
           "              [--cleaned] [--transcribing-demo PERCENT] [--menu NAME] [--help-overlay]\n"
           "              [--preferences [--reset-asking 0|1]] [--tip]]\n"
           "--size is the logical window size; a screenshot is size x scale x interface\n"
           "size pixels. --style (studio, light, deck, classic, l400) and --ui-size\n"
           "(0 normal, 1 bigger, 2 biggest) apply to this run only; without them the\n"
           "ones chosen in Preferences are used.\n"
+          "--dock-port PATH tries that serial port for the dock as well as the ports that call\n"
+          "themselves Tapes (the setting dock_port= does the same; on macOS it is the only way).\n"
           "--fake-dock plays the recorder dock on a pseudo-terminal (POSIX), so Record shows its\n"
           "panel without hardware; with --screenshot, --dock-demo puts that panel in a state:\n"
           "idle (some switches ticked), copy (Copy whole tape recording), rec (REC asked once).\n"
@@ -98,6 +100,10 @@ int main(int argc, char **argv)
         else if (!strcmp(k, "--feed-wav") && v) { feed_wav = v; i++; }
         else if (!strcmp(k, "--feed-end")) feed_end = 1;
         else if (!strcmp(k, "--fake-dock")) o.fake_dock = 1;
+        else if (!strcmp(k, "--dock-port") && v) {
+            o.dock_port = v;
+            i++;
+        }
         else if (!strcmp(k, "--dock-demo") && v) {
             dock_demo = v;
             if (strcmp(v, "idle") && strcmp(v, "copy") && strcmp(v, "rec")) return usage();

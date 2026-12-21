@@ -14,6 +14,7 @@ int fakedock_count(fakedock *f, const char *cmd) { (void)f; (void)cmd; return 0;
 int fakedock_saw_rec(fakedock *f) { (void)f; return 0; }
 void fakedock_state(fakedock *f, char *name, int cap, int *review) { (void)f; (void)name; (void)cap; (void)review; }
 int fakedock_watchdog_fired(fakedock *f) { (void)f; return 0; }
+void fakedock_set_fail(fakedock *f, const char *cmd) { (void)f; (void)cmd; }
 #else
 #include <ctype.h>
 #include <fcntl.h>
@@ -40,6 +41,7 @@ struct fakedock {
     long long review_until;
     long long last_cmd;
     int watchdog_fired;
+    char fail[48];              /* the command answered with an error, "" none */
 };
 
 static long long now_ms(void)
@@ -77,7 +79,15 @@ static void handle(fakedock *f, char *line)
     f->last_cmd = now_ms();
     pthread_mutex_unlock(&f->mu);
     if (f->o.deaf) return;
-    if (f->o.fail && !strcmp(line, f->o.fail)) {
+    pthread_mutex_lock(&f->mu);
+    int failing = (f->o.fail && !strcmp(line, f->o.fail)) || (f->fail[0] && !strcmp(line, f->fail));
+    pthread_mutex_unlock(&f->mu);
+    if (failing) {
+        reply(f, "ERR relay fault");
+        return;
+    }
+    if (f->o.fail_first_stops > 0 && !strcmp(line, "STOP")) {
+        f->o.fail_first_stops--;
         reply(f, "ERR relay fault");
         return;
     }
@@ -243,6 +253,13 @@ void fakedock_state(fakedock *f, char *name, int cap, int *review)
     pthread_mutex_lock(&f->mu);
     snprintf(name, (size_t)cap, "%s", NAMES[f->state]);
     if (review) *review = f->review;
+    pthread_mutex_unlock(&f->mu);
+}
+
+void fakedock_set_fail(fakedock *f, const char *cmd)
+{
+    pthread_mutex_lock(&f->mu);
+    snprintf(f->fail, sizeof f->fail, "%s", cmd ? cmd : "");
     pthread_mutex_unlock(&f->mu);
 }
 

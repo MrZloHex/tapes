@@ -1144,7 +1144,8 @@ static void dock_start(app *a, const app_options *o)
     memset(&d, 0, sizeof d);
     d.on_change = dock_changed;
     d.ctx = a;
-    const char *port[1], *only = o->dock_port;
+    const char *port[1], *only = NULL;
+    const char *extra = o->dock_port && o->dock_port[0] ? o->dock_port : a->set.dock_port[0] ? a->set.dock_port : NULL;
     if (o->fake_dock) {
         fakedock_options fo;
         memset(&fo, 0, sizeof fo);
@@ -1156,8 +1157,9 @@ static void dock_start(app *a, const app_options *o)
         port[0] = only;
         d.ports = port;
         d.n_ports = 1;
-    } else if (o->headless) {
-        d.offline = 1;
+    } else {
+        d.extra_port = extra;
+        d.offline = o->headless;                        /* a screenshot never opens a serial port */
     }
     a->dock = dock_create(&d);
 }
@@ -2067,6 +2069,7 @@ void app_draw(app *a)
     jobs_poll(a->jobs, a);
     transcribe_poll(a);
     if (a->n_screens && a->screens[a->cur]->tick) a->screens[a->cur]->tick(a, a->state[a->cur]);
+    if (a->n_screens > TAB_RECORD && a->cur != TAB_RECORD) record_background_tick(a);   /* the dock and a copy go on */
 
     ui *u = &a->ui;
     ui_begin(u, a->scale, a->lw, a->lh, SDL_GetTicks());

@@ -29,14 +29,16 @@ int serial_read_line(serial *s, char *out, size_t cap, int timeout_ms);
 /* Throws away what has been received and not read. */
 void serial_flush_input(serial *s);
 
-/* The ports a dock may be on, most likely first:
- *   Linux   /dev/serial/by-id/ *Tapes*, then /dev/ttyACM*
- *   macOS   /dev/cu.usbmodem*
- *   Windows the COM ports of the registry (HARDWARE\DEVICEMAP\SERIALCOMM)
- * Returns how many were stored (at most max). `named` (may be NULL) is set to
- * how many of the first ones are known to be the dock by their name (no need
- * to be careful probing them). */
-size_t serial_candidates(char (*out)[SERIAL_PATH], size_t max, size_t *named);
+/* The ports that identify themselves as the dock, most likely first. A port
+ * that does not is never opened here (an Arduino or a printer must not get
+ * a PING, nor have its DTR raised, which can reset it):
+ *   Linux   /dev/serial/by-id/ *Tapes*, and the /dev/ttyACM* whose USB device
+ *           (sysfs idVendor/idProduct/product/manufacturer) is named "Tapes"
+ *   macOS   none by itself (the name /dev/cu.usbmodem* says nothing about what
+ *           it is): only a port the user names
+ *   Windows the COM ports of USB devices VID_1209&PID_0001 (registry, Enum\USB)
+ * Returns how many were stored (at most max). */
+size_t serial_candidates(char (*out)[SERIAL_PATH], size_t max);
 
 /* The text for "searched": what serial_candidates looks at on this system. */
 const char *serial_search_text(void);

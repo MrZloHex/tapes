@@ -1,7 +1,7 @@
 /* Record: the tape in the recorder, the options and what is digitized on the
  * left; the small moving cassette, the counter, the track of this side, the
  * input scope and the input level (with the input and its channel) in the
- * middle; the live text draft and the Steps of copying a side on the right.
+ * middle; the live text draft (and the dock, if there is one) on the right.
  * Recording goes through the app's recorder and the toolbar's transport; a
  * finished side waits in Review.
  *
@@ -12,20 +12,15 @@
  * an existing one. When the chosen side already has audio, a line says a new
  * copy is added after it, with the quick choices New tape and Other side.
  *
- * Steps: 1 check the level (ticks when it was GOOD for a second while
- * monitoring), 2 rewind (words only), 3 start the copy then PLAY on the
- * recorder (ticks when sound has arrived), 4 the auto-stop (progress; ticks when
- * it ends the side, then Open in Review). What went wrong shows as one line on
- * the step it belongs to.
- *
  * The dock (src/dock, firmware/): when the ESP32 dock on the recorder's REMOTE
- * jack is connected, the right column shows its panel under Live text, in
- * place of the Steps panel (the same four steps are listed small inside it):
+ * jack is connected, the right column shows its panel under Live text:
  * status, the checklist of what the remote cannot set (the MAN/HOLD*REMOTE
  * switch, the speed switch, auto reverse; ticked per tape, kept in
  * <library>/dock.txt), the keys REVIEW / PLAY / STOP / REC (REC asks twice),
- * the rewind time, and Copy whole tape. Without a dock the column is as it was
- * with a line "Dock: not connected" under Steps. */
+ * the rewind time, and Copy whole tape with one status line about its progress.
+ * Without a dock the column is Live text and a line "Dock: not connected".
+ * Level and input problems are said on the input level panel; disk, write,
+ * lost-frames and clipping problems as notices and in the status bar. */
 #ifndef SCREENS_RECORD_SCREEN_H
 #define SCREENS_RECORD_SCREEN_H
 
@@ -46,14 +41,14 @@ enum {  /* hit ids */
     RH_LIVE,                          /* Live text on / off */
     RH_DD_LANG,
     RH_WARN_NEW, RH_WARN_OTHER,       /* the quick choices when the side already has audio */
-    RH_START,                         /* Start, on the third step */
     RH_DD_CHANNEL,                    /* which side of a stereo input */
     RH_LISTEN,                        /* arg = 0 off, 1 while recording, 2 always */
     RH_NONE_TIP,                      /* only carries a tooltip; a click does nothing */
     RH_DOCK_REVIEW,                   /* REVIEW: held while pressed; a quick click rewinds for the Rewind time */
     RH_DOCK_PLAY, RH_DOCK_STOP, RH_DOCK_REC,
     RH_DOCK_COPY,                     /* Copy whole tape / Cancel */
-    RH_DOCK_CHECK,                    /* arg 0 switch on REMOTE, 1 speed switch, 2 auto reverse off */
+    RH_DOCK_CHECK,                    /* arg 0 switch on REMOTE, 1 speed switch */
+    RH_DOCK_AUTOREV,                  /* arg 0 auto reverse off, 1 on (the recorder's switch, as set) */
     RH_DOCK_REW_DEC, RH_DOCK_REW_INC, RH_DOCK_REW_AUTO,
     RH_DOCK_SCAN                      /* "Search again" while no dock is there */
 };
@@ -87,15 +82,19 @@ void record_feed_demo(app *a, double seconds);
 int record_feed_wav(app *a, const char *path, double seconds);
 /* Feeds the silence after the end of a side: the auto-stop ends it. */
 void record_feed_end(app *a);
-/* Which Steps are ticked: bit 0 is step 1 (tests). */
-unsigned record_steps_done(app *a);
+/* The dock and the copy-a-tape steps go on whichever view is showing: the app
+ * calls this every step. */
+void record_background_tick(app *a);
 /* The dock panel's actions, as the keys do them: "review" (a quick press),
- * "play", "stop", "rec" (twice to send it), "copy", "cancel", "check0".."check2",
+ * "play", "stop", "rec" (twice to send it), "copy", "cancel", "check0" (REMOTE), "check1" (speed), "check2" / "check3" (auto reverse off / on),
  * "scan". 0 if done (or asked), -1 if there is no such action or no dock. */
 int record_dock_action(app *a, const char *name);
 /* Which ticks of the checklist are on for the chosen tape: bit 0 switch on REMOTE,
- * bit 1 speed switch (at the chosen speed), bit 2 auto reverse off. */
+ * bit 1 speed switch (at the chosen speed), bit 2 auto reverse said to be off,
+ * bit 3 said to be on. */
 unsigned record_dock_checks(app *a);
+/* Why the last copy ended (cancelled / failed), "" if it did not. */
+const char *record_dock_copy_why(app *a);
 /* The copy-a-tape machine's state (CT_IDLE if none). */
 ct_state record_dock_copy_state(app *a);
 /* The dock panel was drawn in the last frame. */

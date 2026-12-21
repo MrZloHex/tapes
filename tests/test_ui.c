@@ -416,12 +416,12 @@ static void test_record_steps(void)
     key(SDLK_2, 0);
     CHECK(A.cur == TAB_RECORD);
 
-    /* a new tape is the choice; the Steps are there, the file, log and R/M are not */
+    /* a new tape is the choice; no Steps panel, no file, log or R/M */
     CHECK(drawn("Tape 03 (new)") && drawn("nothing copied from this side yet") && !shows("already has"));
-    CHECK(drawn("Check the level") && drawn("Rewind the tape") && drawn("Start the copy") && drawn("It stops by itself"));
-    CHECK(drawn("Press REVIEW on the recorder"));
+    CHECK(!shows("Check the level") && !shows("Rewind the tape") && !shows("Start the copy") && !shows("It stops by itself"));
+    CHECK(!shows("Steps"));
     CHECK(!shows("\nFile\n") && !shows("\nLog\n") && !shows("Import a file") && !shows("\nR\n"));
-    CHECK(tape_count() == 2 && record_steps_done(&A) == 0);
+    CHECK(tape_count() == 2);
 
     /* Library's choice is explicit; a side with audio says so, with the quick choices */
     record_select(&A, ta, 'A', 2.4);
@@ -438,13 +438,11 @@ static void test_record_steps(void)
     click(RH_NEWTAPE, 0, 1);
     CHECK(drawn("Tape 03 (new)"));
 
-    /* step 1 ticks once the level has been good for a second; 2 only when it starts */
-    feed_tone(0.5, 0.25);
-    CHECK(record_steps_done(&A) == 0);
+    /* the level panel says GOOD once the sound is there */
     feed_tone(2, 0.25);
-    CHECK(record_steps_done(&A) == 1);
+    CHECK(drawn("GOOD"));
 
-    /* the copy makes the tape: Tape 03, side A; step 3 ticks when sound has arrived */
+    /* the copy makes the tape: Tape 03, side A */
     key(SDLK_R, 0);
     CHECK(app_recording(&A) && tape_count() == 3 && A.pending.side == 'A');
     {
@@ -453,12 +451,10 @@ static void test_record_steps(void)
         CHECK(lib_tapes_list(A.lib, &t, &n) == TC_OK && n == 3 && !strcmp(t[2].name, "Tape 03") && A.pending.tape_id == t[2].id);
         lib_tapes_free(t, n);
     }
-    CHECK((record_steps_done(&A) & 0xB) == 0x3);                    /* 1 and 2, not 3 or 4 yet */
     feed_tone(2, 0.25);
-    CHECK(record_steps_done(&A) == 0x7);
-    CHECK(drawn("Copying the sound") && !hit(RH_OPEN_REVIEW, 0));
+    CHECK(!hit(RH_OPEN_REVIEW, 0));
 
-    /* 30 s of silence: it stops by itself, step 4 ticks and Open in Review is offered */
+    /* 30 s of silence: it stops by itself and Open in Review is offered */
     {
         int64_t n = 31 * REC_RATE;
         float *x = calloc((size_t)n, sizeof *x);
@@ -470,8 +466,8 @@ static void test_record_steps(void)
         free(x);
         step();
     }
-    CHECK(!app_recording(&A) && A.has_pending && record_steps_done(&A) == 0xF);
-    CHECK(drawn("Stopped after 30 s of silence") && hit(RH_OPEN_REVIEW, 0));
+    CHECK(!app_recording(&A) && A.has_pending);
+    CHECK(drawn("SIDE FINISHED") && hit(RH_OPEN_REVIEW, 0));
     record_discard(&A);
     CHECK(!A.has_pending && tape_count() == 3);
 
