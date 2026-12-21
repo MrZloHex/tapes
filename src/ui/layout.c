@@ -377,6 +377,7 @@ static const struct {
 } SHAPE[LAY_VIEWS] = {
     { "layout_library", 2, { 3, 3 } },      /* browser | middle | inspector; the middle: head, notes, text */
     { "layout_review", 2, { 3, 3 } },       /* side, lower row, bar; the lower row: Notes, Split, Clean */
+    { "layout_record", 3, { 3, 3, 3 } },    /* left | centre | right; the centre: Deck, Side so far, Input; the left: Tape, On the recorder, Options */
 };
 
 const char *lay_view_key(int view) { return view >= 0 && view < LAY_VIEWS ? SHAPE[view].key : NULL; }

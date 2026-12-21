@@ -534,7 +534,7 @@ static void test_prefs(void)
         free(x);
     }
     step();
-    CHECK(drawn("48 kHz \xC2\xB7 16 bit \xC2\xB7 mono\n") && pending_bits() == 16);   /* the file on disk */
+    CHECK(drawn("48 kHz \xC2\xB7 16 bit \xC2\xB7 mono \xC2\xB7 ") && pending_bits() == 16);   /* the file on disk */
     key(SDLK_COMMA, SDL_KMOD_LCTRL);
     CHECK(A.dialog == DLG_PREFS);
     click(HIT_PREF_BITS, 0);

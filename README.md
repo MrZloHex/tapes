@@ -61,8 +61,8 @@ again with the switch changed, or fix it afterwards in Review, **Clean**
 panel, "Tape was played at": **Half** for chipmunks,
 **Double** for slow giants (and the **Fine speed** knob for a recorder that
 runs a little fast or slow).
-In Record, also set the **cassette** length printed on it: 30, 60 or 90 min
-(both sides at 2.4 cm/s). With the speed it sets the counter and the time
+In Record, panel **On the recorder**, also set the **cassette** length printed on
+it: 30, 60 or 90 min (both sides at 2.4 cm/s). With the speed it sets the counter and the time
 left on the side, and how much tape the little cassette shows on its reels.
 The speed switch is remembered for the next time; a new tape gets the cassette
 length of the tape chosen.
@@ -78,24 +78,27 @@ program silence, not an error.
 
 ### The dock (optional)
 
-When the ESP32 dock is plugged into the recorder's REMOTE jack, Record shows a
-**Dock** panel under Live text. Tick the two switches the dock cannot set (the
-side switch on REMOTE, and the speed switch), say whether auto reverse is on or
-off (remembered per tape), then use **REVIEW**, **PLAY**, **STOP** and **REC**
-or **Copy whole tape** (key `c`). REC records over the tape, so it asks
-every time: press it again within 5 seconds. "The dock pressed: PLAY" is what
-the dock sent, not what the tape does: the recorder gives no feedback.
+When the ESP32 dock is plugged into the recorder's REMOTE jack, the Record
+**Deck** shows its state in its header and gets the four keys **REVIEW**,
+**PLAY**, **STOP** and **REC**, the Rewind time and **Copy whole tape** (key
+`c`). In **On the recorder** say what the recorder is set to, as the dock cannot
+set it: MAN / REMOTE (REMOTE), the speed switch (click it once for the tape) and
+whether auto reverse is on or off (remembered per tape). REC records over the
+tape, so it asks every time: press it again within 5 seconds. The lit dot on a
+key is what the dock sent last, not what the tape does: the recorder gives no
+feedback.
 
 Copy whole tape rewinds (for the **Rewind** time: Auto works it out from the
 cassette, − and + set it), presses STOP, starts the recording, presses PLAY and
-ends on 30 seconds of silence; one line in the panel shows how far it is. It
+ends on 30 seconds of silence; one line under its button shows how far it is. It
 never presses REC. With auto reverse on, side B follows side A in the same
 recording. A command the dock does not confirm ends the copy with STOP and a
 reason. If Tapes quits or the cable comes out, the dock stops the recorder.
 
 The dock is found when it names itself "Tapes" on USB; any other serial port
 has to be given with `tapes --dock-port PATH` or `dock_port=` in the settings.
-Without a dock the panel is one line, "Dock: not connected", with a Search key.
+Without a dock the Deck's header says "No dock" with a Search key, and the Deck
+offers Record (R) / Stop (S) for Tapes' own recording instead of the dock's keys.
 
 ### The window
 

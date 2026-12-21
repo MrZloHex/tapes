@@ -85,7 +85,7 @@ typedef struct {
 } lay_state;
 
 /* The views that keep a layout; the order of the settings' layout array. */
-enum { LAY_LIBRARY, LAY_REVIEW, LAY_VIEWS };
+enum { LAY_LIBRARY, LAY_REVIEW, LAY_RECORD, LAY_VIEWS };
 
 /* ---- solving ---- */
 
