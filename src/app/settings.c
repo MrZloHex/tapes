@@ -1,6 +1,7 @@
 #include "settings.h"
 
 #include <errno.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,7 +15,7 @@
 
 void split_start_default(split_start *s)
 {
-    s->pause_s = 2.0;
+    s->pause_s = 4.0;
     s->quiet_db = -30;
     s->trim = 1;
     s->one_note = 0;
@@ -23,7 +24,7 @@ void split_start_default(split_start *s)
 void clean_start_default(clean_start *c)
 {
     c->hiss = 1;
-    c->strength = 60;
+    c->strength = 30;           /* the Light preset (clean_preset in dsp.h) */
     c->hum = 1;
     c->hum_hz = 0;
     c->even = 1;
@@ -133,6 +134,9 @@ int settings_load(settings *s, const char *path)
             if (sscanf(v, "%lf:%lf:%d:%d", &ps, &q, &tr, &one) == 4) {
                 s->split.pause_s = clampd(ps, 0.5, 10);
                 s->split.quiet_db = clampd(q, -60, -10);
+                /* the old default (a pause of 2 s) cut notes in continuous speech: a file
+                 * that never left it takes the new one */
+                if (fabs(ps - 2.0) < 1e-6 && fabs(q + 30) < 1e-6) s->split.pause_s = 4.0;
                 s->split.trim = tr != 0;
                 s->split.one_note = one != 0;
             }

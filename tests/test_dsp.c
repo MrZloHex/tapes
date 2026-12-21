@@ -478,6 +478,49 @@ static void test_clean_chain_steps(void)
     free(x);
 }
 
+/* The Off / Light / Strong presets: Off cleans nothing, Light takes some hiss out (and
+ * the hum, when there is some), Strong clearly more, and the voice keeps its level
+ * (the volume is evened out in both, so the voice-to-hiss distance is what is compared). */
+static void test_presets(void)
+{
+    int64_t n = SEC(24);
+    float *x = zeros(n), *y = NULL;
+    for (int k = 0; k < 8; k++) {                       /* a voice-like buzz of 1.6 s every 3 s, over hiss and hum */
+        int64_t a = SEC(0.5 + 3 * k), b = a + SEC(1.6);
+        for (int h = 1; h <= 6; h++) add_sine(x, a, b, 140 * h + 23 * k, 0.12 / h, SR);
+    }
+    add_noise(x, 0, n, -40);
+    add_sine(x, 0, n, 50, 0.01, SR);
+    int64_t m;
+    double dist[CLEAN_PRESETS];
+    for (int p = 0; p < CLEAN_PRESETS; p++) {
+        clean_settings c;
+        clean_defaults(&c);
+        c.speed_on = 0;
+        clean_preset(&c, p, 50);
+        CHECK(clean_apply(x, n, SR, &c, &y, &m) == TC_OK && m == n);
+        double voice = rms_db_range(y, SEC(1.0), SEC(1.8)), hiss = dsp_noise_floor_db(y, m, SR);
+        dist[p] = voice - hiss;
+        printf("preset %d: voice %.1f dB, hiss %.1f dB, distance %.1f dB, hum %.1f dB\n", p, voice, hiss, dist[p],
+               tone_db(y, SEC(12), SEC(24), 50, SR));
+        free(y);
+        CHECK((p == CLEAN_PRESET_OFF) == (!c.hiss_on && !c.hum_on && !c.level_on && !c.lowcut_on && !c.highcut_on &&
+                                          !c.clarity_on && !c.click_on && !c.gate_on));
+    }
+    CHECK(dist[CLEAN_PRESET_LIGHT] > dist[CLEAN_PRESET_OFF] + 4);
+    CHECK(dist[CLEAN_PRESET_STRONG] > dist[CLEAN_PRESET_LIGHT] + 4);
+    /* the hum step is on only when the side has hum, at its frequency; a preset leaves the speed alone */
+    clean_settings c;
+    clean_defaults(&c);
+    c.speed_on = 1;
+    c.speed_coarse = 2.0;
+    clean_preset(&c, CLEAN_PRESET_LIGHT, 0);
+    CHECK(!c.hum_on && c.speed_on && c.speed_coarse == 2.0);
+    clean_preset(&c, CLEAN_PRESET_STRONG, 60);
+    CHECK(c.hum_on && c.hum_f0 == 60 && c.speed_on);
+    free(x);
+}
+
 int main(void)
 {
     test_defaults_unchanged();
@@ -494,5 +537,6 @@ int main(void)
     test_level_out();
     test_speed();
     test_clean_apply();
+    test_presets();
     TEST_DONE();
 }

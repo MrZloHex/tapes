@@ -741,6 +741,35 @@ void clean_defaults(clean_settings *s)
 
 void clean_settings_default(clean_settings *s) { clean_defaults(s); }
 
+void clean_preset(clean_settings *s, int preset, int mains_hz)
+{
+    clean_settings d;
+    clean_defaults(&d);
+    s->hiss_on = s->hum_on = s->level_on = 0;
+    s->lowcut_on = s->highcut_on = s->clarity_on = s->click_on = s->gate_on = 0;
+    s->hiss_strength = d.hiss_strength;
+    s->hum_strength = d.hum_strength;
+    s->level_db = d.level_db;
+    s->lowcut_hz = d.lowcut_hz;
+    s->highcut_hz = d.highcut_hz;
+    s->clarity_db = d.clarity_db;
+    s->click_strength = d.click_strength;
+    s->gate_db = d.gate_db;
+    s->hum_f0 = mains_hz == 50 || mains_hz == 60 ? mains_hz : d.hum_f0;
+    if (preset != CLEAN_PRESET_LIGHT && preset != CLEAN_PRESET_STRONG) return;
+    int strong = preset == CLEAN_PRESET_STRONG;
+    s->hiss_on = 1;
+    s->hiss_strength = strong ? 60 : 30;
+    s->hum_on = mains_hz == 50 || mains_hz == 60;
+    s->level_on = 1;
+    if (strong) {
+        s->lowcut_on = 1;
+        s->highcut_on = 1;
+        s->click_on = 1;
+        s->click_strength = 40;
+    }
+}
+
 int clean_apply(const float *in, int64_t n, int sr, const clean_settings *s,
                 float **out, int64_t *n_out)
 {

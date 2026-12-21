@@ -100,6 +100,10 @@ struct review {
     int jog_drag;
     float jog_x, jog_turns;             /* where the drag took hold; the wheel's turn */
 
+    int split_more, clean_more;         /* the single knobs of the panels are shown */
+    int scale_drag;                     /* the Fewer / More notes slider is being dragged */
+    float scale_x, scale_w;             /* its track in the last frame */
+
     int saving, save_total;
     SDL_AtomicInt save_done;
     int visible;
@@ -161,6 +165,18 @@ static int cs_same(const clean_settings *x, const clean_settings *y)
     if (x->speed_on && (x->speed_coarse != y->speed_coarse || fabs(x->speed_fine_pct - y->speed_fine_pct) > 1e-9))
         return 0;
     return 1;
+}
+
+/* Which preset the cleaning is (CLEAN_PRESET_*), or -1: Custom. The speed repair
+ * is not part of a preset. */
+static int clean_preset_now(const review *s)
+{
+    for (int p = 0; p < CLEAN_PRESETS; p++) {
+        clean_settings c = s->cs;
+        clean_preset(&c, p, s->hum);
+        if (cs_same(&c, &s->cs)) return p;
+    }
+    return -1;
 }
 
 static int kept(const review *s, double *seconds)
@@ -603,6 +619,8 @@ static void keep_clean(app *a, review *s)
     st->click_strength = s->cs.click_strength;
     st->gate = s->cs.gate_on;
     st->gate_db = s->cs.gate_db;
+    if (clean_preset_now(s) >= 0) st->hum_hz = 0;       /* a preset: the hum of each side as found */
+    if (clean_preset_now(s) > CLEAN_PRESET_OFF) st->hum = 1;
     app_save_settings(a);
 }
 
@@ -825,6 +843,7 @@ static void reset(app *a, review *s)
     s->view_a = 0;
     s->seen_line = 0;
     s->bar_drag = 0;
+    s->scale_drag = 0;
     s->jog_drag = 0;
     s->err[0] = 0;
     s->load_gen++;
@@ -1417,7 +1436,7 @@ static void side_peaks(const review *s, int64_t a, int64_t b, float *out, int m)
 /* From the strip of the side panel down to the waveform: one row of icon keys
  * in groups (editing, then the deck) and the deck's wheel and knobs at the right. */
 #define DECK_H 60
-#define LOW_H 318                       /* Notes, Split, Clean: what their contents need */
+#define LOW_H 340                       /* Notes, Split, Clean: what their contents need (Clean with More open) */
 #define WAVE_MAX 520                    /* the waveform at most */
 #define PAD 14                          /* inside the Split and Clean panels */
 
@@ -1748,6 +1767,45 @@ static float keep_button(app *a, float right, float cy, int same, int id)
     return w;
 }
 
+/* The nearest slider position to the split's values (for a hand-set split, which is
+ * drawn as a hollow thumb there). */
+static int scale_near(const split_params *p)
+{
+    int at = split_scale_of(p->pause_longer_than_s, p->quieter_than_db), best = SPLIT_SCALE_DEFAULT;
+    double bd = 1e9;
+    for (int i = 0; at < 0 && i <= SPLIT_SCALE_MAX; i++) {
+        double ps, q;
+        split_scale(i, &ps, &q);
+        double d = fabs(log(ps / p->pause_longer_than_s));
+        if (d < bd) { bd = d; best = i; }
+    }
+    return at < 0 ? best : at;
+}
+
+/* The Fewer notes / More notes slider: a label at each end, the track with a tick at each
+ * position and the thumb; click or drag. */
+static void draw_scale(ui *u, review *s, const split_params *p, float x, float y, float w)
+{
+    ui_font lf = ui_f(T_SANS, 11);
+    ui_str(u, lf, x, y, "Fewer notes", UK(u, K_DIM));
+    ui_str_r(u, lf, x + w, y, "More notes", UK(u, K_DIM));
+    float tx = x + 9, tw = w - 18, ty = y + 22;
+    int pos = scale_near(p), exact = split_scale_of(p->pause_longer_than_s, p->quieter_than_db) >= 0 && !p->no_split;
+    s->scale_x = tx;
+    s->scale_w = tw;
+    ui_rrect(u, tx, ty - 2, tw, 4, 2, UK(u, K_WELL));
+    for (int i = 0; i <= SPLIT_SCALE_MAX; i++)
+        ui_rect(u, tx + tw * i / SPLIT_SCALE_MAX - 0.5f, ty + 6, 1, i == SPLIT_SCALE_DEFAULT ? 5 : 3, UK(u, K_FAINT));
+    float cx = tx + tw * pos / SPLIT_SCALE_MAX;
+    int hot = s->scale_drag || ui_hover(u, x, ty - 12, w, 24);
+    uint32_t face = hot ? ui_bright(UK(u, K_ACCENT), 1.15f) : UK(u, K_ACCENT);
+    ui_circle(u, cx, ty, 8, UK(u, K_FAINT));
+    ui_circle(u, cx, ty, 6.5f, exact ? face : UK(u, K_WELL));
+    if (!exact) ui_circle(u, cx, ty, 3, UK(u, K_DIM));
+    ui_hit(u, x, ty - 12, w, 24, VH_SCALE, 0);
+    ui_tip(u, "More notes cuts at shorter pauses; fewer only at long ones \xC2\xB7 click or drag; double-click: the usual setting");
+}
+
 static void draw_split(app *a, review *s, float x, float y, float w, float h)
 {
     ui *u = &a->ui;
@@ -1755,58 +1813,78 @@ static void draw_split(app *a, review *s, float x, float y, float w, float h)
     ui_hit(u, x, y, w, h, VH_PANEL, 0);
     keep_button(a, x + w - PAD + 6, y + UI_STRIP / 2, split_is_start(a, s), VH_SPLIT_KEEP);
     const split_params *p = s->confirm == 1 ? &s->sp_ask : &s->sp;
-    char v1[32], v2[32], v3[32];
-    snprintf(v1, sizeof v1, "%.1f s", p->pause_longer_than_s);
-    snprintf(v2, sizeof v2, MINUS "%.0f dB", p->quieter_than_db);
-    snprintf(v3, sizeof v3, "%.0f s", p->shortest_note_s);
-    /* the knobs in a row at the top, the two switches under them */
-    /* a taller panel keeps its contents together in the middle */
-    float off = h > LOW_H ? (h - LOW_H) / 2 : 0;
-    float ks = fminf(56, (w - 2 * PAD) / 3 - 24);
-    if (ks < 40) ks = 40;
-    float ky = top + off + PAD, cw = (w - 2 * PAD) / 3;
-    knob_block(u, x + PAD + cw * 0.5f, ky, ks, (float)((p->pause_longer_than_s - 0.5) / 9.5), 19, VK_PAUSE, v1, "Pause");
-    ui_tip(u, "Pause length: longer pauses start a new note \xC2\xB7 drag or turn; double-click: starting value");
-    knob_block(u, x + PAD + cw * 1.5f, ky, ks, (float)((60 - p->quieter_than_db) / 50), 25, VK_QUIET, v2, "Quiet below");
-    ui_tip(u, "How far under the speech a pause is (on a hissy tape: between hiss and speech) \xC2\xB7 drag or turn; double-click: starting value");
-    knob_block(u, x + PAD + cw * 2.5f, ky, ks, (float)(p->shortest_note_s / 30), 30, VK_SHORTEST, v3, "Shortest");
-    ui_tip(u, "Notes shorter than this are left out \xC2\xB7 drag or turn; double-click: starting value");
-    float cy = ky + ks + 3 + 16 + 3 + 12 + 18 + 11;
     ui_clip(u, x + 1, top, w - 2, y + h - top - 1);
-    ui_toggle(u, x + PAD, cy, "trim silence at both ends", NULL, p->trim_ends, 0, VH_SPLIT_OPT, 0);
-    cy += 26;
-    ui_toggle(u, x + PAD, cy, "do not cut, keep the side as one note", NULL, p->no_split, 0, VH_SPLIT_OPT, 1);
-
+    /* a taller panel keeps its contents together in the middle (shown with More only: the slider stays where it is) */
+    float off = s->split_more && h > LOW_H ? (h - LOW_H) / 2 : 0;
+    float cy = top + off + PAD + 6;
+    draw_scale(u, s, p, x + PAD, cy, w - 2 * PAD);
+    cy += 44;
     /* at the bottom: what the split did, or the question about hand cuts */
     float by = y + h - off - PAD - 6;
 
-    /* over it: where the hiss and the speech of the side sit, and where quiet
-     * starts between them (what Quiet below picks) */
-    float gy = by - 18 - 30;
-    if (s->have_lv && s->speech_db > -90 && gy > cy + 24) {
-        double thr = split_threshold_db(s->hiss_db, s->speech_db, p->quieter_than_db);
-        double lo = fmin(s->hiss_db, thr) - 8, hi = s->speech_db + 8;
-        float gx = x + PAD, gw = w - 2 * PAD;
+    if (!s->split_more) {
+        char t[160];
+        if (p->no_split) snprintf(t, sizeof t, "The side stays one note. Under More: switch cutting on again.");
+        else if (split_scale_of(p->pause_longer_than_s, p->quieter_than_db) < 0)
+            snprintf(t, sizeof t, "Set by hand under More: a pause of %.1f s counts.", p->pause_longer_than_s);
+        else snprintf(t, sizeof t, "A new note starts after a pause of %.1f s or more. A note ends at a real pause, not at a breath.",
+                      p->pause_longer_than_s);
+        ui_font f = ui_f(T_SANS, 11);
+        ui_span ln[5];
+        int nl = ui_wrap(u, f, t, w - 2 * PAD, ln, 5);
+        for (int i = 0; i < nl; i++) {
+            char one[160];
+            snprintf(one, sizeof one, "%.*s", ln[i].len, t + ln[i].start);
+            ui_str(u, f, x + PAD, cy + 4 + 15 * i, one, UK(u, K_DIM));
+        }
+    } else {
+        char v1[32], v2[32], v3[32];
+        snprintf(v1, sizeof v1, "%.1f s", p->pause_longer_than_s);
+        snprintf(v2, sizeof v2, MINUS "%.0f dB", p->quieter_than_db);
+        snprintf(v3, sizeof v3, "%.0f s", p->shortest_note_s);
+        /* the knobs in a row, the two switches under them */
+        float ks = fminf(48, (w - 2 * PAD) / 3 - 24);
+        if (ks < 36) ks = 36;
+        float ky = cy - 6, cw = (w - 2 * PAD) / 3;
+        knob_block(u, x + PAD + cw * 0.5f, ky, ks, (float)((p->pause_longer_than_s - 0.5) / 9.5), 19, VK_PAUSE, v1, "Pause");
+        ui_tip(u, "Pause length: longer pauses start a new note \xC2\xB7 drag or turn; double-click: starting value");
+        knob_block(u, x + PAD + cw * 1.5f, ky, ks, (float)((60 - p->quieter_than_db) / 50), 25, VK_QUIET, v2, "Quiet below");
+        ui_tip(u, "How far under the speech a pause is (on a hissy tape: between hiss and speech) \xC2\xB7 drag or turn; double-click: starting value");
+        knob_block(u, x + PAD + cw * 2.5f, ky, ks, (float)(p->shortest_note_s / 30), 30, VK_SHORTEST, v3, "Shortest");
+        ui_tip(u, "Notes shorter than this are left out \xC2\xB7 drag or turn; double-click: starting value");
+        cy = ky + ks + 3 + 16 + 3 + 12 + 14 + 11;
+        ui_toggle(u, x + PAD, cy, "trim silence at both ends", NULL, p->trim_ends, 0, VH_SPLIT_OPT, 0);
+        cy += 24;
+        ui_toggle(u, x + PAD, cy, "do not cut, keep the side as one note", NULL, p->no_split, 0, VH_SPLIT_OPT, 1);
+
+        /* over the bottom row: where the hiss and the speech of the side sit, and
+         * where quiet starts between them (what Quiet below picks) */
+        float gy = by - 18 - 30;
+        if (s->have_lv && s->speech_db > -90 && gy > cy + 24) {
+            double thr = split_threshold_db(s->hiss_db, s->speech_db, p->quieter_than_db);
+            double lo = fmin(s->hiss_db, thr) - 8, hi = s->speech_db + 8;
+            float gx = x + PAD, gw = w - 2 * PAD;
 #define GX(db) (gx + gw * (float)(((db) - lo) / (hi - lo)))
-        ui_font f = ui_f(T_MONO, 10);
-        char t[32];
-        ui_label(u, gx, gy - 14, "Levels of this side", UK(u, K_DIM));
-        ui_rrect(u, gx, gy, gw, 8, 3, UK(u, K_WELL));
-        ui_rect_a(u, gx, gy, GX(thr) - gx, 8, UK(u, K_FAINT), 0.9f);                  /* counts as a pause */
-        ui_rect_a(u, GX(thr), gy, GX(s->speech_db) - GX(thr), 8, UK(u, K_ACCENT), 0.35f);
-        ui_rect(u, GX(s->hiss_db) - 1, gy - 3, 2, 14, UK(u, K_DIM));
-        ui_rect(u, GX(s->speech_db) - 1, gy - 3, 2, 14, UK(u, K_TEXT));
-        ui_rect(u, GX(thr) - 1, gy - 5, 3, 18, UK(u, K_ACCENT));
-        snprintf(t, sizeof t, "hiss " MINUS "%.0f", fabs(s->hiss_db));
-        ui_str(u, f, fmaxf(gx, GX(s->hiss_db) - ui_str_w(u, f, t) / 2), gy + 8 + 10, t, UK(u, K_DIM));
-        snprintf(t, sizeof t, "speech " MINUS "%.0f", fabs(s->speech_db));
-        ui_str_r(u, f, fminf(gx + gw, GX(s->speech_db) + ui_str_w(u, f, t) / 2), gy + 8 + 10, t, UK(u, K_TEXT));
-        snprintf(t, sizeof t, "pause " MINUS "%.0f", fabs(thr));
-        float tw = ui_str_w(u, f, t), tx = fminf(fmaxf(gx, GX(thr) - tw / 2), gx + gw - tw);
-        ui_str(u, f, tx, gy + 8 + 22, t, UK(u, K_ACCENT));
-        ui_hit(u, gx, gy - 6, gw, 20, VH_PANEL, 0);
-        ui_tip(u, "Grey: counts as a pause; coloured: as speech. Quiet below moves the line between them");
+            ui_font f = ui_f(T_MONO, 10);
+            char t[32];
+            ui_label(u, gx, gy - 14, "Levels of this side", UK(u, K_DIM));
+            ui_rrect(u, gx, gy, gw, 8, 3, UK(u, K_WELL));
+            ui_rect_a(u, gx, gy, GX(thr) - gx, 8, UK(u, K_FAINT), 0.9f);                  /* counts as a pause */
+            ui_rect_a(u, GX(thr), gy, GX(s->speech_db) - GX(thr), 8, UK(u, K_ACCENT), 0.35f);
+            ui_rect(u, GX(s->hiss_db) - 1, gy - 3, 2, 14, UK(u, K_DIM));
+            ui_rect(u, GX(s->speech_db) - 1, gy - 3, 2, 14, UK(u, K_TEXT));
+            ui_rect(u, GX(thr) - 1, gy - 5, 3, 18, UK(u, K_ACCENT));
+            snprintf(t, sizeof t, "hiss " MINUS "%.0f", fabs(s->hiss_db));
+            ui_str(u, f, fmaxf(gx, GX(s->hiss_db) - ui_str_w(u, f, t) / 2), gy + 8 + 10, t, UK(u, K_DIM));
+            snprintf(t, sizeof t, "speech " MINUS "%.0f", fabs(s->speech_db));
+            ui_str_r(u, f, fminf(gx + gw, GX(s->speech_db) + ui_str_w(u, f, t) / 2), gy + 8 + 10, t, UK(u, K_TEXT));
+            snprintf(t, sizeof t, "pause " MINUS "%.0f", fabs(thr));
+            float tw = ui_str_w(u, f, t), tx = fminf(fmaxf(gx, GX(thr) - tw / 2), gx + gw - tw);
+            ui_str(u, f, tx, gy + 8 + 22, t, UK(u, K_ACCENT));
+            ui_hit(u, gx, gy - 6, gw, 20, VH_PANEL, 0);
+            ui_tip(u, "Grey: counts as a pause; coloured: as speech. Quiet below moves the line between them");
 #undef GX
+        }
     }
     if (s->confirm == 1) {
         float rr = x + w - PAD + 6;
@@ -1820,6 +1898,9 @@ static void draw_split(app *a, review *s, float x, float y, float w, float h)
         else snprintf(note, sizeof note, "%d %s" DOT "%d %s", cuts, cuts == 1 ? "cut" : "cuts", s->n_notes,
                       s->n_notes == 1 ? "note" : "notes");
         ui_str(u, ui_f(T_SANS, 11), x + PAD, by, note, UK(u, K_DIM));
+        float mw = ui_str_w(u, ui_body(u), "More") + 9 + 8;
+        ui_toggle(u, x + w - PAD - mw + 6, by, "More", NULL, s->split_more, 0, VH_SPLIT_MORE, 0);
+        ui_tip(u, "Show or hide the single knobs of the split");
     }
     ui_unclip(u);
 }
@@ -1866,6 +1947,57 @@ static void tool_unit(ui *u, const tgrid *g, int row, int col, float v, int step
     ui_tip(u, sw_tip);
 }
 
+#define PRESET_H 32                     /* the Off / Light / Strong row of the Clean panel */
+
+/* The Off | Light | Strong row, "Custom" when the knobs under More match none of
+ * them, and the More switch. cy is the middle of the row. */
+static void draw_presets(ui *u, review *s, float x, float cy, float w)
+{
+    static const char *const names[CLEAN_PRESETS] = { "Off", "Light", "Strong" };
+    int now = clean_preset_now(s);
+    float sw = ui_seg_w(u, names, CLEAN_PRESETS, 14);
+    ui_seg(u, x, cy - 12, sw, 24, names, CLEAN_PRESETS, now, 0, VH_PRESET);
+    ui_tip(u, "Off, Light or Strong: sets every cleaning tool at once. The single knobs are under More");
+    float mw = 9 + 8 + ui_str_w(u, ui_body(u), "More");
+    if (now < 0) ui_str(u, ui_body(u), x + sw + 12, cy, "Custom", UK(u, K_ORANGE));
+    ui_toggle(u, x + w - mw, cy, "More", NULL, s->clean_more, 0, VH_CLEAN_MORE, 0);
+    ui_tip(u, "Show or hide the single knobs of the cleaning");
+}
+
+/* What the cleaning does now, in plain words, wrapped under the preset row (the
+ * knobs are hidden). */
+static void clean_summary(ui *u, const review *s, float x, float y, float w)
+{
+    const clean_settings *c = &s->cs;
+    char t[320], b[48];
+    t[0] = 0;
+#define ITEM(on, ...) \
+    if (on) { \
+        snprintf(b, sizeof b, __VA_ARGS__); \
+        size_t l_ = strlen(t); \
+        snprintf(t + l_, sizeof t - l_, "%s%s", l_ ? DOT : "", b); \
+    }
+    ITEM(c->hiss_on, "hiss %d %%", c->hiss_strength);
+    ITEM(c->hum_on, "hum %d Hz", c->hum_f0);
+    ITEM(c->click_on, "clicks %d %%", c->click_strength);
+    ITEM(c->gate_on, "gate " MINUS "%.0f dB", c->gate_db);
+    ITEM(c->lowcut_on, "low cut %d Hz", c->lowcut_hz);
+    ITEM(c->highcut_on, "high cut %.1f kHz", c->highcut_hz / 1000.0);
+    ITEM(c->clarity_on, "clarity +%.1f dB", c->clarity_db);
+    ITEM(c->level_on, "volume " MINUS "%.0f dB", -c->level_db);
+#undef ITEM
+    if (!t[0]) snprintf(t, sizeof t, "Nothing is cleaned.");
+    else if (t[0] >= 'a' && t[0] <= 'z') t[0] = (char)(t[0] - 32);
+    ui_font f = ui_f(T_SANS, 12);
+    ui_span ln[4];
+    int nl = ui_wrap(u, f, t, w, ln, 4);
+    for (int i = 0; i < nl; i++) {
+        char one[160];
+        snprintf(one, sizeof one, "%.*s", ln[i].len, t + ln[i].start);
+        ui_str(u, f, x, y + 8 + 17 * i, one, UK(u, K_DIM));
+    }
+}
+
 static void draw_clean(app *a, review *s, float x, float y, float w, float h)
 {
     ui *u = &a->ui;
@@ -1882,17 +2014,20 @@ static void draw_clean(app *a, review *s, float x, float y, float w, float h)
     ui_clip(u, x + 1, top, w - 2, y + h - top - 1);
 
     /* the two rows of tools: a row is the knob, its value and name, and a gap */
-    float off = h > LOW_H ? (h - LOW_H) / 2 : 0;    /* a taller panel: the contents in the middle */
+    float off = s->clean_more && h > LOW_H ? (h - LOW_H) / 2 : 0;    /* a taller panel: the contents in the middle */
     float lx = x + PAD, iw = w - 2 * PAD;
-    const float row = TOOL_KNOB + 4 + 14 + 4 + 12 + 8;
+    float gtop = top + off + PAD + PRESET_H;        /* the preset row above, then the tools */
+    draw_presets(u, s, lx, top + off + PAD + 13, iw);
+    const float row = TOOL_KNOB + 4 + 14 + 4 + 12 + 4;
     float bottom = y + h - off - PAD - 38;                    /* the hiss readings */
     float speed_y = bottom - 14 - 24;                   /* the speed and mains row */
-    float room = speed_y - 10 - (top + off + PAD);
+    float room = speed_y - 10 - gtop;
     /* the grid as one block in the middle: a cell is at most TOOL_CELL wide */
     float cell = fminf(iw / TOOL_COLS, TOOL_CELL);
-    tgrid g = { lx + (iw - cell * TOOL_COLS) / 2, top + off + PAD + fmaxf(0, (room - 2 * row + 8) / 2), cell, row };
+    tgrid g = { lx + (iw - cell * TOOL_COLS) / 2, gtop + fmaxf(0, (room - 2 * row + 8) / 2), cell, row };
     const clean_settings *c = &s->cs;
     char fv[32];
+    if (s->clean_more) {
     snprintf(fv, sizeof fv, "%d %%", c->hiss_strength);
     tool_unit(u, &g, 0, 0, c->hiss_strength / 100.0f, 20, VK_STRENGTH, fv, "Hiss",
               "More takes away more hiss, and some of the voice \xC2\xB7 drag or turn; double-click: starting value",
@@ -1934,6 +2069,9 @@ static void draw_clean(app *a, review *s, float x, float y, float w, float h)
               (int)((CLEAN_LEVEL_MAX - CLEAN_LEVEL_MIN) / CLEAN_LEVEL_STEP), VK_LEVEL, fv, "Volume",
               "How loud the speech is made \xC2\xB7 drag or turn; double-click: starting value",
               c->level_on, VH_EVEN, "Even out the volume on or off");
+    } else {
+        clean_summary(u, s, lx, gtop + 4, iw);
+    }
 
     /* one row: played at (Half | Right | Double), the fine speed, the mains */
     ui_rect(u, lx, speed_y - 10, iw, 1, UK(u, K_ROWLINE));
@@ -2192,7 +2330,7 @@ static void rv_draw(app *a, void *st, float x, float y, float w, float h)
      * the waveform gives way first, down to 100); the waveform takes the rest */
     float fixed = 8 + 46 + 8 + UI_STRIP + 1 + DECK_H + 21;
     float wh = h - fixed - LOW_H;
-    if (wh < 100) wh = fmaxf(100, h - fixed - 262);
+    if (wh < 100) wh = fmaxf(100, h - fixed - 284);
     if (wh > WAVE_MAX) wh = WAVE_MAX;
     float sh = UI_STRIP + 1 + DECK_H + wh + 21;
     draw_side(a, s, x, y, w, sh, wh);
@@ -2215,6 +2353,18 @@ static int editable(app *a, review *s)
 static void set_split(app *a, review *s, const split_params *np)
 {
     if (memcmp(np, &s->sp, sizeof *np) || s->confirm == 1) propose_split(a, s, np);
+}
+
+/* The Fewer / More notes slider taken at pixel x (reset: the usual position). Cutting
+ * is switched on again if "do not cut" was on. */
+static void scale_to(app *a, review *s, float x, int reset)
+{
+    if (s->scale_w <= 0 && !reset) return;
+    int pos = reset ? SPLIT_SCALE_DEFAULT : (int)lroundf((x - s->scale_x) / s->scale_w * SPLIT_SCALE_MAX);
+    split_params p = s->confirm == 1 ? s->sp_ask : s->sp;
+    split_scale(pos, &p.pause_longer_than_s, &p.quieter_than_db);
+    p.no_split = 0;
+    set_split(a, s, &p);
 }
 
 /* Cleaning changed: previews start over. */
@@ -2420,6 +2570,19 @@ static int on_click(app *a, review *s, const SDL_MouseButtonEvent *b)
         }
         break;
     case VH_SPLIT_KEEP: keep_split(a, s); break;
+    case VH_SCALE:
+        if (!editable(a, s)) break;
+        s->scale_drag = b->clicks < 2;
+        scale_to(a, s, b->x, b->clicks >= 2);
+        break;
+    case VH_SPLIT_MORE: s->split_more = !s->split_more; break;
+    case VH_CLEAN_MORE: s->clean_more = !s->clean_more; break;
+    case VH_PRESET:
+        if (editable(a, s)) {
+            clean_preset(&s->cs, arg < 0 ? 0 : arg >= CLEAN_PRESETS ? CLEAN_PRESETS - 1 : arg, s->hum);
+            clean_changed(a, s);
+        }
+        break;
     case VH_RESPLIT:
         if (s->confirm == 1) {
             s->confirm = 0;
@@ -2506,12 +2669,14 @@ static int rv_event(app *a, void *st, const SDL_Event *e)
     case SDL_EVENT_MOUSE_WHEEL: return on_wheel(a, s, &e->wheel);
     case SDL_EVENT_MOUSE_MOTION:
         if (s->bar_drag) { bar_to(s, e->motion.x); return 1; }
+        if (s->scale_drag) { scale_to(a, s, e->motion.x, 0); return 1; }
         if (!s->jog_drag) return 0;
         jog_by(a, s, (e->motion.x - s->jog_x) * 0.05);      /* 20 px a second */
         s->jog_x = e->motion.x;
         return 1;
     case SDL_EVENT_MOUSE_BUTTON_UP:
         if (s->bar_drag) { s->bar_drag = 0; return 1; }
+        if (s->scale_drag) { s->scale_drag = 0; return 1; }
         if (!s->jog_drag) return 0;
         s->jog_drag = 0;
         return 1;
@@ -2693,6 +2858,7 @@ static void rv_shown(app *a, void *st, int on)
     s->visible = on;
     s->jog_drag = 0;
     s->bar_drag = 0;
+    s->scale_drag = 0;
     if (on) {
         if (s->pending_gen != a->pending_gen || (a->has_pending && s->state == RV_NONE)) load_pending(a, s);
     } else {
@@ -2737,7 +2903,8 @@ static const help_row rv_help[] = {
     { "knob", "drag sideways or up, or turn the wheel; double-click: the starting value" },
     { "volume", "the knob beside Original / Cleaned: how loud you hear it, here and in the library" },
     { "speed", "the knob under it: listen faster or slower (0.5 to 2 times); nothing saved changes" },
-    { "clean", "eight tools: click a tool's name to switch it on or off, turn its knob for how much" },
+    { "split", "Fewer notes / More notes: how long a pause must be to start a new note; the single knobs are under More" },
+    { "clean", "Off, Light or Strong cleaning; under More, eight tools: click a tool's name to switch it on or off, turn its knob for how much" },
     { "jog", "drag the wheel sideways or turn it: the blue line moves along the side" },
     { "options", "Save options beside Save: format, and speech to text with its language and quality" },
     { "title", "click a title to name the note" },
@@ -2782,6 +2949,14 @@ void review_set_cleaned(app *a, int on) { review *s = self(a); if (s) set_cleane
 int64_t review_side_frames(app *a) { review *s = self(a); return s ? s->n : 0; }
 int review_sample_rate(app *a) { review *s = self(a); return s ? s->sr : 0; }
 int review_hum(app *a) { review *s = self(a); return s ? s->hum : 0; }
+int review_clean_preset(app *a) { review *s = self(a); return s ? clean_preset_now(s) : -1; }
+int review_split_scale(app *a)
+{
+    review *s = self(a);
+    return s && !s->sp.no_split ? split_scale_of(s->sp.pause_longer_than_s, s->sp.quieter_than_db) : -1;
+}
+int review_split_more(app *a) { review *s = self(a); return s && s->split_more; }
+int review_clean_more(app *a) { review *s = self(a); return s && s->clean_more; }
 int review_split_is_start(app *a) { review *s = self(a); return s && split_is_start(a, s); }
 int review_clean_is_start(app *a) { review *s = self(a); return s && clean_is_start(a, s); }
 
@@ -2862,6 +3037,7 @@ int review_open_menu(app *a, const char *name)
     if (!s || !name || s->state != RV_READY) return 0;
     /* "format" was its own panel once */
     if ((!strcmp(name, "save") || !strcmp(name, "format")) && s->r_save[2] > 0) open_save(a, s);
+    else if (!strcmp(name, "more")) s->split_more = s->clean_more = 1;     /* the single knobs of both panels */
     else return 0;
     return 1;
 }

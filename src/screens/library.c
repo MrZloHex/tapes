@@ -2191,8 +2191,8 @@ static void draw_centre(app *a, libscreen *s, float x, float y, float w, float h
     size_t ns;
     shown_segs(s, &ns);
     char tmeta[300];
-    if (ns) snprintf(tmeta, sizeof tmeta, "%s" DOT "%u line%s", *n->title ? n->title : "Untitled", (unsigned)ns,
-                     ns == 1 ? "" : "s");
+    if (ns) snprintf(tmeta, sizeof tmeta, "%s" DOT "%u line%s" DOT "click a line to hear from there",
+                     *n->title ? n->title : "Untitled", (unsigned)ns, ns == 1 ? "" : "s");
     else snprintf(tmeta, sizeof tmeta, "%s", *n->title ? n->title : "Untitled");
     float ttop = ui_panel(u, x, ty, w, th, "Text", tmeta);
     ui_hit(u, x, ty, w, th, LH_TEXTPANE, 0);
@@ -2638,14 +2638,24 @@ static void draw_inspector(app *a, libscreen *s, float x, float y, float w, floa
     cy += 30 + 10;
     char lang[64];
     lang_value(a, lang, sizeof lang);
+    /* the text is in this panel (the window is not tall enough for it under the
+     * notes): Language and Quality share a row, to leave it all the room there is */
+    size_t nseg;
+    shown_segs(s, &nseg);
+    int shared = !s->text_centre && nseg > 0;
+    float dw = shared ? (cw - 8) / 2 : cw;
     s->r_lang = (lib_rect){ cx, cy, cw, 26 };
-    ui_dd(u, cx, cy, cw, 26, "Language", lang, LH_DD_LANG, 0);
-    cy += 26 + 10;
+    ui_dd(u, cx, cy, dw, 26, "Language", lang, LH_DD_LANG, 0);
+    if (!shared) cy += 26 + 10;
     s->r_quality = (lib_rect){ cx, cy, cw, 26 };
-    ui_dd(u, cx, cy, cw, 26, "Quality", quality_value(a), LH_DD_QUALITY, 0);
+    ui_dd(u, shared ? cx + dw + 8 : cx, cy, dw, 26, "Quality", quality_value(a), LH_DD_QUALITY, 0);
     cy += 26 + 10;
     ui_rect(u, cx, cy, cw, 1, UK(u, K_ROWLINE));
     cy += 1 + 10;
+    if (shared) {
+        ui_str_fit(u, ui_f(T_SANS, 11), cx, cy + 3, cw, "Click a line to hear from there \xC2\xB7 double-click to correct it", UK(u, K_DIM));
+        cy += 16;
+    }
 
     if (s->text_centre) {
         draw_on_tape(a, s, n, cx, draw_text_about(a, s, n, cx, cy, cw, bottom), cw, bottom);

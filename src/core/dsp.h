@@ -128,6 +128,19 @@ typedef struct {
 void clean_defaults(clean_settings *s);
 void clean_settings_default(clean_settings *s);
 
+/* The Review view's Off / Light / Strong. clean_preset sets every cleaning step
+ * (not the speed repair, not trim_on) at once and leaves the rest of s alone:
+ *   Off     every step off, the knobs at their defaults;
+ *   Light   hiss 30 % (the spectral gate sinks to -13 dB), mains hum out when the
+ *           side has any, the volume evened out: gentle, safe on any tape;
+ *   Strong  hiss 60 % (-20 dB, the voice stays natural), hum, low cut 80 Hz, high
+ *           cut 7 kHz, clicks 40 %, the volume evened out: clearly less hiss.
+ * Neither touches the gate (it pumps on some voices) or clarity (a taste).
+ * mains_hz is the hum found on the side (50 or 60, 0 = none): the hum step is
+ * on only when there is hum, at that frequency. */
+enum { CLEAN_PRESET_OFF, CLEAN_PRESET_LIGHT, CLEAN_PRESET_STRONG, CLEAN_PRESETS };
+void clean_preset(clean_settings *s, int preset, int mains_hz);
+
 /* Runs enabled steps in the order speed, low cut, hum, clicks, hiss, high cut,
  * clarity, gate, level (the reasons are in dsp.c). Each call judges only the
  * audio it gets (hiss floor, click scale, noise profile), so a side cleaned

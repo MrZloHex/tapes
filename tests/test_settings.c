@@ -20,6 +20,7 @@
 #include "library_screen.h"
 #include "record_screen.h"
 #include "review_screen.h"
+#include "split.h"
 #include "store.h"
 #include "testutil.h"
 #include "theme.h"
@@ -234,6 +235,10 @@ static void import_side(int64_t tape)
     record_import(&A, SIDE_WAV);
     CHECK(wait_for(review_idle, 20000) && A.cur == TAB_REVIEW);
     step();
+    /* the single knobs of Split and Clean are under More: the tests turn them */
+    if (!review_split_more(&A)) click(VH_SPLIT_MORE, 0);
+    if (!review_clean_more(&A)) click(VH_CLEAN_MORE, 0);
+    step();
 }
 
 /* ---- Preferences ---- */
@@ -408,14 +413,14 @@ static void test_prefs(void)
     click(VH_SPLIT_KEEP, 0);
     wheel(VH_KNOB, VK_STRENGTH, 1);
     click(VH_CLEAN_KEEP, 0);
-    CHECK(A.set.split.pause_s == 3.0 && A.set.clean.strength == 65);
+    CHECK(A.set.split.pause_s == 5.0 && A.set.clean.strength == 35);
     wheel(VH_KNOB, VK_PAUSE, 1);                        /* and one not kept */
     CHECK(wait_for(review_idle, 5000));
     step();
-    CHECK(drawn("3.5 s\n") && drawn("65 %\n"));
+    CHECK(drawn("5.5 s\n") && drawn("35 %\n"));
     key(SDLK_COMMA, SDL_KMOD_LCTRL);
     click(HIT_PREF_RESET, 0);
-    CHECK(A.pref_confirm == 1 && A.set.split.pause_s == 3.0);
+    CHECK(A.pref_confirm == 1 && A.set.split.pause_s == 5.0);
     step();
     CHECK(drawn("Reset? Click again\n") && drawn("Reset all settings\n"));
     click(HIT_PREF_RESET, 0);
@@ -425,13 +430,13 @@ static void test_prefs(void)
         settings_default(&d);
         CHECK(!memcmp(&A.set.split, &d.split, sizeof d.split) && !memcmp(&A.set.clean, &d.clean, sizeof d.clean));
     }
-    CHECK(file_has("split=2.00:-30.0:1:0\n") && file_has("clean=1:60:1:0:1\n"));
+    CHECK(file_has("split=4.00:-30.0:1:0\n") && file_has("clean=1:30:1:0:1\n"));
     step();
     CHECK(drawn("split and clean starting values are back to the factory values"));
     key(SDLK_ESCAPE, 0);
     CHECK(wait_for(review_idle, 5000));
     step();
-    CHECK(review_split_is_start(&A) && review_clean_is_start(&A) && drawn("2.0 s\n") && drawn("60 %\n"));
+    CHECK(review_split_is_start(&A) && review_clean_is_start(&A) && drawn("4.0 s\n") && drawn("30 %\n"));
 
     /* Reset all settings: asks first; then a fresh install's settings, applied at
      * once, the library folder and its recent notes kept; the dialog stays */
@@ -753,7 +758,7 @@ int main(void)
     import_side(tape);
     CHECK(review_split_is_start(&A) && review_clean_is_start(&A));
     CHECK(drawn_n("Starting values \xE2\x9C\x93") == 2 && !drawn("Keep as starting values"));
-    CHECK(drawn("2.0 s\n") && drawn(MINUS "30 dB\n") && drawn("60 %\n"));
+    CHECK(drawn("4.0 s\n") && drawn(MINUS "30 dB\n") && drawn("30 %\n"));
 
     /* Quiet below dragged 32 px to the right: -20 dB */
     drag(VH_KNOB, VK_QUIET, 32, 0);
@@ -761,38 +766,93 @@ int main(void)
     step();
     CHECK(!review_split_is_start(&A) && drawn(MINUS "20 dB\n"));
     CHECK(drawn_n("Starting values \xE2\x9C\x93") == 1 && drawn("Keep as starting values"));
-    /* Pause length two notches up the wheel: 3.0 s */
+    /* Pause length two notches up the wheel: 5.0 s */
     wheel(VH_KNOB, VK_PAUSE, 2);
     CHECK(wait_for(review_idle, 5000));
     step();
-    CHECK(drawn("3.0 s\n"));
+    CHECK(drawn("5.0 s\n"));
     click(VH_SPLIT_KEEP, 0);
-    CHECK(review_split_is_start(&A) && A.set.split.pause_s == 3.0 && A.set.split.quiet_db == -20);
-    CHECK(file_has("split=3.00:-20.0:1:0\n"));
+    CHECK(review_split_is_start(&A) && A.set.split.pause_s == 5.0 && A.set.split.quiet_db == -20);
+    CHECK(file_has("split=5.00:-20.0:1:0\n"));
     step();
     CHECK(drawn_n("Starting values \xE2\x9C\x93") == 2);
-    /* dragged upwards 16 px: 4.0 s; a double click goes back to the kept 3.0 s */
+    /* dragged upwards 16 px: 6.0 s; a double click goes back to the kept 5.0 s */
     drag(VH_KNOB, VK_PAUSE, 0, -16);
     CHECK(wait_for(review_idle, 5000));
     step();
-    CHECK(drawn("4.0 s\n") && !review_split_is_start(&A));
+    CHECK(drawn("6.0 s\n") && !review_split_is_start(&A));
     click_n(VH_KNOB, VK_PAUSE, 2);
     CHECK(wait_for(review_idle, 5000) && review_split_is_start(&A));
     step();
-    CHECK(drawn("3.0 s\n"));
+    CHECK(drawn("5.0 s\n"));
 
-    /* Strength one notch up: 65 %, kept */
+    /* Strength one notch up: 35 %, kept */
     wheel(VH_KNOB, VK_STRENGTH, 1);
     step();
-    CHECK(drawn("65 %\n") && !review_clean_is_start(&A) && review_split_is_start(&A));
+    CHECK(drawn("35 %\n") && !review_clean_is_start(&A) && review_split_is_start(&A));
     click(VH_CLEAN_KEEP, 0);
-    CHECK(review_clean_is_start(&A) && A.set.clean.strength == 65 && file_has("clean=1:65:"));
+    CHECK(review_clean_is_start(&A) && A.set.clean.strength == 35 && file_has("clean=1:35:"));
     wheel(VH_KNOB, VK_STRENGTH, -3);
     step();
-    CHECK(drawn("50 %\n"));
+    CHECK(drawn("20 %\n"));
     click_n(VH_KNOB, VK_STRENGTH, 2);
     step();
-    CHECK(drawn("65 %\n") && review_clean_is_start(&A));
+    CHECK(drawn("35 %\n") && review_clean_is_start(&A));
+
+    /* Off | Light | Strong set every tool at once; a knob by hand is Custom */
+    click(VH_PRESET, CLEAN_PRESET_STRONG);
+    step();
+    {
+        const clean_settings *c = review_clean(&A);
+        CHECK(review_clean_preset(&A) == CLEAN_PRESET_STRONG && c->hiss_on && c->hiss_strength == 60 && c->lowcut_on &&
+              c->highcut_on && c->click_on && c->level_on && !c->gate_on && !c->clarity_on && !drawn("Custom\n"));
+    }
+    click(VH_PRESET, CLEAN_PRESET_LIGHT);
+    step();
+    CHECK(review_clean_preset(&A) == CLEAN_PRESET_LIGHT && review_clean(&A)->hiss_strength == 30 &&
+          !review_clean(&A)->lowcut_on && !review_clean(&A)->click_on);
+    wheel(VH_KNOB, VK_STRENGTH, 1);
+    step();
+    CHECK(review_clean_preset(&A) < 0 && drawn("Custom\n"));
+    click(VH_PRESET, CLEAN_PRESET_OFF);
+    step();
+    CHECK(review_clean_preset(&A) == CLEAN_PRESET_OFF && !review_clean(&A)->hiss_on && !review_clean(&A)->level_on);
+    /* a kept preset stays a preset: each side's own hum is looked for, not one frequency */
+    click(VH_PRESET, CLEAN_PRESET_STRONG);
+    click(VH_CLEAN_KEEP, 0);
+    CHECK(review_clean_is_start(&A) && A.set.clean.strength == 60 && A.set.clean.hum && A.set.clean.hum_hz == 0 &&
+          A.set.clean.lowcut && A.set.clean.highcut && A.set.clean.click);
+    click(VH_PRESET, CLEAN_PRESET_LIGHT);                /* back to the 35 % the later checks expect */
+    wheel(VH_KNOB, VK_STRENGTH, 1);
+    click(VH_CLEAN_KEEP, 0);
+    CHECK(review_clean_is_start(&A) && A.set.clean.strength == 35 && !A.set.clean.lowcut && !A.set.clean.click);
+    /* the Fewer / More notes slider sets the pause and quiet level together; a knob by hand leaves it */
+    CHECK(review_split_scale(&A) < 0);                   /* 5.0 s, -20 dB: set by hand */
+    click(VH_SCALE, 0);                                  /* its hit box spans the track: the middle */
+    CHECK(wait_for(review_idle, 5000));
+    {
+        double ps, q;
+        int pos = review_split_scale(&A);
+        CHECK(pos >= 0 && pos <= SPLIT_SCALE_MAX);
+        split_scale(pos, &ps, &q);
+        CHECK(ps >= 0.8 && ps <= 10 && q >= 18 && q <= 38);
+    }
+    click_n(VH_SCALE, 0, 2);                             /* a double click: the usual position */
+    CHECK(wait_for(review_idle, 5000) && review_split_scale(&A) == SPLIT_SCALE_DEFAULT);
+    click(VH_SPLIT_KEEP, 0);
+    CHECK(A.set.split.pause_s == 4.0 && A.set.split.quiet_db == -30);
+    click(VH_SPLIT_MORE, 0);
+    step();
+    CHECK(!review_split_more(&A) && !has_hit(VH_KNOB, VK_PAUSE));
+    click(VH_SPLIT_MORE, 0);
+    step();
+    CHECK(review_split_more(&A) && has_hit(VH_KNOB, VK_PAUSE));
+    wheel(VH_KNOB, VK_PAUSE, 2);                         /* 5.0 s again, as the checks below expect */
+    CHECK(wait_for(review_idle, 5000));
+    drag(VH_KNOB, VK_QUIET, 32, 0);
+    CHECK(wait_for(review_idle, 5000) && !A.ui.drag);
+    click(VH_SPLIT_KEEP, 0);
+    CHECK(A.set.split.pause_s == 5.0 && A.set.split.quiet_db == -20);
 
     /* the bottom bar's one Save options button opens a panel upwards, with Language
      * in it; a choice there is kept and leaves it open */
@@ -836,11 +896,11 @@ int main(void)
         CHECK(rs.channel == REC_CH_RIGHT);             /* the recorder starts with it */
     }
     CHECK(!strcmp(A.set.language, "auto"));
-    CHECK(A.set.split.pause_s == 3.0 && A.set.split.quiet_db == -20 && A.set.split.trim == 1);
-    CHECK(A.set.clean.hiss == 1 && A.set.clean.strength == 65);
+    CHECK(A.set.split.pause_s == 5.0 && A.set.split.quiet_db == -20 && A.set.split.trim == 1);
+    CHECK(A.set.clean.hiss == 1 && A.set.clean.strength == 35);
     import_side(tape);
     CHECK(review_split_is_start(&A) && review_clean_is_start(&A));
-    CHECK(drawn("3.0 s\n") && drawn(MINUS "20 dB\n") && drawn("65 %\n"));
+    CHECK(drawn("5.0 s\n") && drawn(MINUS "20 dB\n") && drawn("35 %\n"));
     CHECK(drawn_n("Starting values \xE2\x9C\x93") == 2);
     click(VH_DISCARD, 0);
     click(VH_DISCARD, 0);
@@ -855,8 +915,22 @@ int main(void)
     app_shutdown(&A);
     CHECK(file_has("root=" ROOT2 "\n"));
     settings st;
-    CHECK(settings_load(&st, SETTINGS) == 0 && st.style == STYLE_LIGHT && st.split.pause_s == 3.0 &&
-          st.clean.strength == 65 && st.live_text == 0 && st.rec_channel == REC_CH_RIGHT);
+    CHECK(settings_load(&st, SETTINGS) == 0 && st.style == STYLE_LIGHT && st.split.pause_s == 5.0 &&
+          st.clean.strength == 35 && st.live_text == 0 && st.rec_channel == REC_CH_RIGHT);
+
+    /* the old default pause of 2 s cut notes in continuous speech: a file that kept it takes the new
+     * default, one that was set to something else keeps it */
+    {
+        static const char *const f[] = { "split=2.00:-30.0:1:0\n", "split=2.50:-30.0:1:0\n", "split=2.00:-25.0:1:0\n" };
+        static const double want[] = { 4.0, 2.5, 2.0 };
+        for (int i = 0; i < 3; i++) {
+            char txt[80];
+            snprintf(txt, sizeof txt, "# tapes settings\n%s", f[i]);
+            CHECK(SDL_SaveFile(SETTINGS, txt, strlen(txt)));
+            settings m;
+            CHECK(settings_load(&m, SETTINGS) == 0 && m.split.pause_s == want[i]);
+        }
+    }
 
     /* the channel in the file: every value round-trips; a file from before it
      * was kept, or with a value this version does not know, loads as Auto */
@@ -1027,7 +1101,7 @@ int main(void)
         memcpy(&want, &mod, sizeof want);
         split_start_default(&want.split);
         clean_start_default(&want.clean);
-        CHECK(memcmp(&got, &want, sizeof got) == 0 && got.split.pause_s == 2.0 && got.clean.strength == 60);
+        CHECK(memcmp(&got, &want, sizeof got) == 0 && got.split.pause_s == 4.0 && got.clean.strength == 30);
 
         memcpy(&got, &mod, sizeof got);
         settings_reset_all(&got);

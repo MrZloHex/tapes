@@ -11,14 +11,35 @@
 #define HISS_PCT 0.10           /* the hiss is the level the quietest tenth of the frames sit at */
 #define CLEAN_DIST_DB 50.0      /* hiss this far under the speech or more: the knob is plain dB */
 #define MIN_POS 0.1             /* ... less: the knob picks a place between hiss (0) and speech (1) */
+#define BLIP_FRAMES 6           /* a noise of up to 120 ms inside a pause (the REC button's click,
+                                   a bump of the recorder) does not end the pause */
 
 void split_params_default(split_params *p)
 {
     p->quieter_than_db = 30;
-    p->pause_longer_than_s = 2.0;
+    p->pause_longer_than_s = 4.0;
     p->shortest_note_s = 5.0;
     p->trim_ends = 1;
     p->no_split = 0;
+}
+
+static const double SCALE_PAUSE_S[SPLIT_SCALE_MAX + 1] = { 10, 8, 6, 5, 4, 3, 2.5, 2, 1.5, 1, 0.8 };
+
+void split_scale(int pos, double *pause_s, double *quieter_db)
+{
+    pos = pos < 0 ? 0 : pos > SPLIT_SCALE_MAX ? SPLIT_SCALE_MAX : pos;
+    *pause_s = SCALE_PAUSE_S[pos];
+    *quieter_db = 38 - 2 * pos;
+}
+
+int split_scale_of(double pause_s, double quieter_db)
+{
+    for (int i = 0; i <= SPLIT_SCALE_MAX; i++) {
+        double ps, q;
+        split_scale(i, &ps, &q);
+        if (fabs(ps - pause_s) < 1e-6 && fabs(q - quieter_db) < 1e-6) return i;
+    }
+    return -1;
 }
 
 static int cmp_double(const void *a, const void *b)
@@ -150,12 +171,14 @@ int split_notes_levels(const double *db, int64_t nf, int64_t n, int sr, const sp
     int64_t pad = (int64_t)(sr * PAD_S + 0.5);
     double *sorted = malloc((size_t)nf * sizeof(double));
     char *quiet = malloc((size_t)nf);
+    char *pq = malloc((size_t)nf);          /* quiet, with the blips inside pauses filled in */
+    char *inpause = calloc((size_t)nf, 1);  /* frames of a pause long enough to cut at */
     /* stretch boundaries (frame indices), at most nf + 1 */
     int64_t *bound = malloc((size_t)(nf + 1) * sizeof(int64_t));
     split_note *out = malloc((size_t)(nf + 1) * sizeof(split_note));
     int rc = TC_OK;
     int64_t nb = 0, nout = 0;
-    if (!sorted || !quiet || !bound || !out) { rc = TC_E_NOMEM; goto done; }
+    if (!sorted || !quiet || !pq || !inpause || !bound || !out) { rc = TC_E_NOMEM; goto done; }
 
     for (int64_t i = 0; i < nf; i++) sorted[i] = db[i];
     qsort(sorted, (size_t)nf, sizeof(double), cmp_double);
@@ -170,15 +193,31 @@ int split_notes_levels(const double *db, int64_t nf, int64_t n, int sr, const sp
     double thr = split_threshold_db(hiss, speech, p->quieter_than_db);
     for (int64_t i = 0; i < nf; i++) quiet[i] = db[i] < thr;
 
+    /* A pause is a run of quiet frames, a short blip of noise inside it included:
+     * a click between two notes would otherwise halve the pause, and a cut that a
+     * longer pause should have made would be lost. */
+    for (int64_t i = 0; i < nf; i++) pq[i] = quiet[i];
+    for (int64_t i = 1; i < nf;) {
+        if (quiet[i]) { i++; continue; }
+        int64_t j = i;
+        while (j < nf && !quiet[j]) j++;
+        if (j < nf && quiet[i - 1] && j - i <= BLIP_FRAMES)
+            for (int64_t k = i; k < j; k++) pq[k] = 1;
+        i = j;
+    }
+
     /* stretch i spans [bound[i], bound[i+1]); cuts sit in the middle of each pause */
     bound[nb++] = 0;
     if (!p->no_split) {
         int64_t min_run = (int64_t)ceil(p->pause_longer_than_s / FRAME_S - 1e-9);
         for (int64_t i = 0; i < nf;) {
-            if (!quiet[i]) { i++; continue; }
+            if (!pq[i]) { i++; continue; }
             int64_t j = i;
-            while (j < nf && quiet[j]) j++;
-            if (j - i >= min_run && i > 0 && j < nf) bound[nb++] = (i + j) / 2;   /* leading/trailing silence stays in its note */
+            while (j < nf && pq[j]) j++;
+            if (j - i >= min_run) {
+                for (int64_t k = i; k < j; k++) inpause[k] = 1;
+                if (i > 0 && j < nf) bound[nb++] = (i + j) / 2;   /* leading/trailing silence stays in its note */
+            }
             i = j;
         }
     }
@@ -187,7 +226,7 @@ int split_notes_levels(const double *db, int64_t nf, int64_t n, int sr, const sp
     for (int64_t s = 0; s + 1 < nb; s++) {
         int64_t fa = bound[s], fb = bound[s + 1], first = -1, last = -1;
         for (int64_t i = fa; i < fb; i++)
-            if (!quiet[i]) { if (first < 0) first = i; last = i; }
+            if (!quiet[i] && !inpause[i]) { if (first < 0) first = i; last = i; }
         if (first < 0) continue;                                   /* only silence */
         if (!p->no_split && (double)(last - first + 1) * FRAME_S < p->shortest_note_s) continue;
 
@@ -203,7 +242,7 @@ int split_notes_levels(const double *db, int64_t nf, int64_t n, int sr, const sp
     }
 
 done:
-    free(sorted); free(quiet); free(bound);
+    free(sorted); free(quiet); free(pq); free(inpause); free(bound);
     if (rc != TC_OK || nout == 0) { free(out); return rc; }
     *notes = out;
     *count = nout;

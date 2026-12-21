@@ -8,7 +8,7 @@
 typedef struct {
     double quieter_than_db;     /* silent = this far below speech level (on a hissy side:
                                    a place between hiss and speech); 10..60, default 30 */
-    double pause_longer_than_s; /* pause length that splits notes; 0.5..10, default 2 */
+    double pause_longer_than_s; /* pause length that splits notes; 0.5..10, default 4 */
     double shortest_note_s;     /* shorter notes are dropped; >= 0, default 5 */
     int trim_ends;              /* trim silence around each note, keeping 150 ms; default 1 */
     int no_split;               /* one note for the whole side */
@@ -17,6 +17,22 @@ typedef struct {
 typedef struct { int64_t start_frame, end_frame; } split_note;  /* [start, end) */
 
 void split_params_default(split_params *p);
+
+/* The "Fewer notes <-> More notes" scale of the Review view: positions 0..SPLIT_SCALE_MAX
+ * map onto the pause length and "quieter than" of split_params, so that a higher
+ * position never gives fewer notes (shorter pauses split, and a pause counts
+ * already at a level closer to the speech). Position 0 cuts only at pauses of
+ * 10 s, SPLIT_SCALE_DEFAULT is split_params_default, the top one cuts at 0.8 s. */
+#define SPLIT_SCALE_MAX 10
+#define SPLIT_SCALE_DEFAULT 4
+void split_scale(int pos, double *pause_s, double *quieter_db);
+/* The position that has exactly these two values, or -1 (they were set by hand). */
+int split_scale_of(double pause_s, double quieter_db);
+
+/* A pause is quiet frames for at least pause_longer_than_s; a noise of up to 120 ms
+ * inside it (a click of the REC button) does not end it, and is no part of the notes
+ * on either side. The default pause is longer than the dips and breaths of
+ * continuous speech, so those are not cut; notes are cut at the real pauses. */
 
 /* Allocates *notes (free() it); *count may be 0 with *notes NULL. */
 int split_notes(const float *x, int64_t n, int sample_rate, const split_params *p,

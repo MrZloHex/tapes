@@ -389,19 +389,31 @@ static void jog_drag(float dx)
     g_failures++;
 }
 
-/* The deck's, edit and Clean controls: in the view, none over another. */
-static void check_deck(const char *where)
+/* The deck's, edit, Split and Clean controls: in the view, none over another. With the
+ * single knobs of Split and Clean hidden (as a side starts) or shown (More). */
+static void check_controls(const char *where, int more)
 {
-    static const struct { int id, arg; } need[] = {
+    typedef struct { int id, arg; } ctl;
+    static const ctl always[] = {
         { VH_CUT, 0 }, { VH_AGAIN, 0 }, { VH_VERSION, 0 }, { VH_VOLUME, 0 }, { VH_START_HERE, 0 }, { VH_END_HERE, 0 },
         { VH_NUDGE, -1 }, { VH_NUDGE, 1 }, { VH_SEEK, -1 }, { VH_SEEK, 1 }, { VH_ZOOM, 1 }, { VH_LOOP, 0 },
-        { VH_JOG, 0 }, { VH_KNOB, VK_SPEED }, { VH_KNOB, VK_SHORTEST }, { VH_KNOB, VK_FINE },
+        { VH_JOG, 0 }, { VH_KNOB, VK_SPEED }, { VH_KNOB, VK_FINE },
+        { VH_SCALE, 0 }, { VH_SPLIT_MORE, 0 }, { VH_CLEAN_MORE, 0 },
+        { VH_PRESET, CLEAN_PRESET_OFF }, { VH_PRESET, CLEAN_PRESET_LIGHT }, { VH_PRESET, CLEAN_PRESET_STRONG },
+    };
+    static const ctl knobs[] = {
+        { VH_KNOB, VK_SHORTEST }, { VH_KNOB, VK_PAUSE }, { VH_KNOB, VK_QUIET },
         { VH_KNOB, VK_STRENGTH }, { VH_KNOB, VK_HUM }, { VH_KNOB, VK_CLICK }, { VH_KNOB, VK_GATE },
         { VH_KNOB, VK_LOWCUT }, { VH_KNOB, VK_HIGHCUT }, { VH_KNOB, VK_CLARITY }, { VH_KNOB, VK_LEVEL },
         { VH_CLICK, 0 }, { VH_GATE, 0 }, { VH_LOWCUT, 0 }, { VH_HIGHCUT, 0 }, { VH_CLARITY, 0 },
     };
-    enum { N = (int)(sizeof need / sizeof *need) };
-    const ui_hitbox *hb[N];
+    ctl need[sizeof always / sizeof *always + sizeof knobs / sizeof *knobs];
+    int nn = 0;
+    for (size_t i = 0; i < sizeof always / sizeof *always; i++) need[nn++] = always[i];
+    for (size_t i = 0; more && i < sizeof knobs / sizeof *knobs; i++) need[nn++] = knobs[i];
+    const int N = nn;
+    if (!more) CHECK(!has_hit(VH_KNOB, VK_PAUSE) && !has_hit(VH_KNOB, VK_STRENGTH));       /* nothing hides under More */
+    const ui_hitbox *hb[sizeof always / sizeof *always + sizeof knobs / sizeof *knobs];
     float right = A.lw - APP_METER - 16;
     for (int i = 0; i < N; i++) {
         hb[i] = NULL;
@@ -426,6 +438,25 @@ static void check_deck(const char *where)
                              need[k].arg);
             CHECK(!over);
         }
+}
+
+/* More shown (1) or hidden (0) in the Split and Clean panels. */
+static void set_more(int split, int clean)
+{
+    if (review_split_more(&A) != split) click(VH_SPLIT_MORE, 0);
+    if (review_clean_more(&A) != clean) click(VH_CLEAN_MORE, 0);
+    step();
+}
+
+/* Both ways: with the single knobs hidden (as a side starts), then shown; More stays as it was. */
+static void check_deck(const char *where)
+{
+    int was_split = review_split_more(&A), was_clean = review_clean_more(&A);
+    set_more(0, 0);
+    check_controls(where, 0);
+    set_more(1, 1);
+    check_controls(where, 1);
+    set_more(was_split, was_clean);
 }
 
 /* Bits per sample of a WAV file, -1 if it cannot be read. */
@@ -731,9 +762,10 @@ int main(void)
         CHECK(n->keep && n->title == NULL);
     }
     CHECK(review_hum(&A) == 0);
+    set_more(1, 1);                 /* the tests turn the single knobs */
 
-    /* the Pause length knob: 7.5 s joins everything; a double click goes back
-     * to the starting value (2 s) */
+    /* the Pause length knob: 9.5 s joins everything; a double click goes back
+     * to the starting value (4 s) */
     step();
     knob_wheel(VH_KNOB, VK_PAUSE, 11);
     CHECK(wait_for(settled, 5000) && review_note_count(&A) == 1 && review_confirm(&A) == 0);
