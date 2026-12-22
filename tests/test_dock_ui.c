@@ -366,7 +366,7 @@ int main(void)
     fake_state(name, sizeof name, &rv);
     CHECK(!strcmp(name, "STOP"));
     step();
-    CHECK(has_hit(DH_REC, 0));                               /* it says SURE? and stays a key */
+    CHECK(has_hit(DH_REC, 0));                               /* it asks beside the keys and stays a key */
     click(DH_STOP, 0);                                       /* anything else takes the question back */
     click(DH_REC, 0);
     pump(300);
@@ -582,15 +582,8 @@ int main(void)
         key(SDLK_4);
         CHECK(wait_for(connected, 5000));
         pump(100);
-        if (sizes[k][1] >= 700) {
-            check_dock(1);
-        } else {                                             /* Keys | Dock as tabs: the keys first */
-            CHECK(has_hit(DH_REVIEW, 0) && has_hit(DH_REC, 0) && has_hit(DH_COPY, 0) && !has_hit(DH_REMOTE, 1));
-            for (int i = 0; i < A.ui.n_hits; i++) {
-                const ui_hitbox *h = &A.ui.hits[i];
-                CHECK(h->x >= 0 && h->y >= 0 && h->x + h->w <= A.lw + 0.5f && h->y + h->h <= A.lh + 0.5f);
-            }
-        }
+        check_dock(1);                                       /* with a dock all of it fits, 640 x 480 too */
+        CHECK(!lay_tabbed(&A.set.layout[LAY_DOCK], 0));
         key(SDLK_2);
         step();
         if (sizes[k][0] >= 1100) check_record(1);
@@ -598,7 +591,15 @@ int main(void)
         start_app(sizes[k][0], sizes[k][1], 0);              /* and without a dock */
         key(SDLK_4);
         step();
-        if (sizes[k][1] >= 700) check_dock(0);
+        if (sizes[k][1] >= 700) {
+            check_dock(0);
+        } else {                                             /* too short without one: Dock first, with its keys */
+            CHECK(lay_tabbed(&A.set.layout[LAY_DOCK], 0) && has_hit(DH_SCAN, 0) && !has_hit(DH_REW_DEC, 0));
+            for (int i = 0; i < A.ui.n_hits; i++) {
+                const ui_hitbox *h = &A.ui.hits[i];
+                CHECK(h->x >= 0 && h->y >= 0 && h->x + h->w <= A.lw + 0.5f && h->y + h->h <= A.lh + 0.5f);
+            }
+        }
         app_shutdown(&A);
     }
 

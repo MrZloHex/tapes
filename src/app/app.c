@@ -1668,13 +1668,7 @@ static float chip_w(app *a, const char *text) { return 15 + ui_str_w(&a->ui, ui_
 static void tp_key(app *a, float x, float y, float w, int icon, uint32_t icol, int kind, int dim, int action,
                    const char *tip)
 {
-    ui *u = &a->ui;
-    const ui_theme *t = u->t;
-    ui_key_face(u, x, y, w, 30, kind, !dim && ui_hover(u, x, y, w, 30));
-    ui_icon(u, icon, x + w / 2, y + 15, icol);
-    if (dim) ui_rrect_a(u, x - 1, y - 1, w + 2, 32, t->r_key + 1, t->tb_top, 0.62f);
-    ui_hit(u, x, y, w, 30, HIT_TP, action);
-    ui_tip(u, tip);
+    ui_tp_key(&a->ui, x, y, w, icon, icol, kind, dim, a->ui.t->tb_top, HIT_TP, action, tip);
 }
 
 /* How much of the toolbar there is room for. Level 0 is the full one (the logo with its name, the

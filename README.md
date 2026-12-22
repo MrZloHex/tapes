@@ -79,14 +79,21 @@ program silence, not an error.
 ### The dock (optional)
 
 The ESP32 dock on the recorder's REMOTE jack is controlled in the **Dock** view
-(key `4`), next to Library, Record and Review. It has four panels:
+(key `4`), next to Library, Record and Review. It has three panels: **Dock**
+across the top, and **Copy whole tape** and **On the recorder** side by side
+under it.
 
-- **Keys**: a readout of the key the dock pressed last, and the recorder's keys
-  **REVIEW**, **PLAY**, **STOP** and **REC**. REVIEW rewinds while you hold it
-  down; a quick click rewinds for the whole Rewind time (STOP ends it). REC
-  records over the tape, so it asks every time: press it again within 5 seconds.
-  The lit dot on a key is what the dock sent last, not what the tape does: the
-  recorder gives no feedback.
+- **Dock**: its title strip holds the recorder's keys **REVIEW**, **PLAY**,
+  **STOP** and **REC**, small icon keys like the toolbar's (hover for their
+  names). REVIEW rewinds while you hold it down; a quick click rewinds for the
+  whole Rewind time (STOP ends it). REC records over the tape, so it asks every
+  time: press it again within 5 seconds (the strip says so in red). The lit key,
+  named beside them, is what the dock sent last, not what the tape does: the
+  recorder gives no feedback. Under it: connected or not, the port, the
+  firmware, the last error, where it looked (with **Search** to look again now),
+  and **Input at the dock**: the peak the dock measures at its input, asked for
+  four times a second while the view shows (a dock whose firmware does not
+  answer `LEVEL?` simply shows no level).
 - **Copy whole tape** (key `c`): the **Rewind** time (Auto works it out from the
   cassette, − and + set it), the button, a bar and one line that says how far the
   copy is. The copy rewinds, presses STOP, starts the recording of the tape and
@@ -95,10 +102,6 @@ The ESP32 dock on the recorder's REMOTE jack is controlled in the **Dock** view
   side A in the same recording. A command the dock does not confirm ends the copy
   with STOP and a reason. If Tapes quits or the cable comes out, the dock stops the
   recorder.
-- **Dock**: connected or not, the port, the firmware, the last error, where it
-  looked (with **Search** to look again now), and **Input at the dock**: the peak
-  the dock measures at its input, asked for four times a second while the view
-  shows (a dock whose firmware does not answer `LEVEL?` simply shows no level).
 - **On the recorder**: what the recorder is set to, as the dock cannot set it:
   the cassette, the speed switch (click it once for the tape), auto reverse
   (remembered per tape) and MAN / REMOTE (REMOTE, for the dock's keys to work).
@@ -134,8 +137,10 @@ In a window too narrow for its columns a view shows them as tabs. Record's are
 text**; where the window is also too short, the Deck column offers Deck, Side so
 far and Input as tabs, and the Recorder one Tape, Recorder and Options. The keys
 of Record (r, space, s; m for the Options) bring up the tab they act on, and
-the tab you chose is remembered. Dock's tabs are **Keys** (with Copy whole tape)
-and **Dock** (with On the recorder), and its keys (c, w, s) bring up the Keys.
+the tab you chose is remembered. Dock needs tabs only in a window too short for
+all of it (as 640 x 480 without a dock): **Dock** (with the keys) and **Copy
+whole tape · On the recorder**; its keys w and s bring up the Dock tab, c the
+copy.
 
 | View | What it is for | Main keys |
 | --- | --- | --- |

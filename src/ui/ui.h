@@ -183,12 +183,21 @@ int ui_hover(const ui *u, float x, float y, float w, float h);
 #define UI_STRIP 24
 /* Panel with a title strip (title NULL: none); returns the content top. */
 float ui_panel(ui *u, float x, float y, float w, float h, const char *title, const char *meta);
+/* The same with a title strip sh high (one that holds keys); ui_strip_rgb: the strip's colour at
+ * f (0..1) across it, for what is drawn over it. */
+float ui_panel_strip(ui *u, float x, float y, float w, float h, const char *title, const char *meta, float sh);
+uint32_t ui_strip_rgb(const ui *u, float f);
 enum { KEY_PLAIN, KEY_GO, KEY_REC, KEY_RECREADY, KEY_PLAYING, KEY_ON };
 float ui_key_w(ui *u, const char *label);
 /* Button (.btn) of height h; returns its width (w <= 0: fits the label). */
 float ui_key(ui *u, float x, float y, float w, float h, const char *label, int kind, int dim, int id, int arg);
 /* Key face only, for icon keys. */
 void ui_key_face(ui *u, float x, float y, float w, float h, int kind, int hover);
+/* A transport key, as on the toolbar: an icon (in icol) on a key face w x UI_TP_H. dim: greyed,
+ * veiled in veil (the colour around it), no hover. id 0: no hit box and no tooltip. */
+#define UI_TP_H 30
+void ui_tp_key(ui *u, float x, float y, float w, int icon, uint32_t icol, int kind, int dim, uint32_t veil, int id,
+               int arg, const char *tip);
 /* Segmented choice: n equal parts across w, hit arg = index; dim: bit i dims
  * part i (-1 all). */
 /* the pieces of a segmented control, for one with cells of its own widths */

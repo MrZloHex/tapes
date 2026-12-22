@@ -454,13 +454,25 @@ int ui_hover(const ui *u, float x, float y, float w, float h)
 
 float ui_panel(ui *u, float x, float y, float w, float h, const char *title, const char *meta)
 {
+    return ui_panel_strip(u, x, y, w, h, title, meta, UI_STRIP);
+}
+
+uint32_t ui_strip_rgb(const ui *u, float f)
+{
+    const ui_theme *t = u->t;
+    if (t->strip == STRIP_FILL) return t->strip_a;
+    if (t->strip == STRIP_GRADIENT) return ui_mix(t->strip_a, t->strip_b, f < 0 ? 0 : f > 1 ? 1 : f);
+    return t->pn_top;
+}
+
+float ui_panel_strip(ui *u, float x, float y, float w, float h, const char *title, const char *meta, float sh)
+{
     const ui_theme *t = u->t;
     ui_shadow(u, x, y, w, h, t->r_panel, &t->pn_shadow);
     ui_box(u, x, y, w, h, t->r_panel, t->pn_top, UK(u, K_EDGE));
     if (t->pn_top != t->pn_bot) ui_rrect_v(u, x + 1, y + 1, w - 2, h - 2, t->r_panel - 1, t->pn_top, t->pn_bot);
     if (t->pn_hi > 0) ui_line_a(u, x + t->r_panel, y + 1.5f, x + w - t->r_panel, y + 1.5f, 1, 0xFFFFFF, t->pn_hi);
     if (!title) return y + 1;
-    float sh = UI_STRIP;
     if (t->strip == STRIP_FILL) {
         ui_clip(u, x + 1, y + 1, w - 2, sh - 1);
         ui_rrect(u, x + 1, y + 1, w - 2, sh + 4, t->r_panel - 1, t->strip_a);
@@ -538,6 +550,21 @@ void ui_key_face(ui *u, float x, float y, float w, float h, int kind, int hover)
 static ui_font key_font(const ui *u)
 {
     return (ui_font){ T_SEMI, (uint8_t)u->t->key_upper, u->t->base_px, u->t->key_ls };
+}
+
+void ui_tp_key(ui *u, float x, float y, float w, int icon, uint32_t icol, int kind, int dim, uint32_t veil, int id,
+               int arg, const char *tip)
+{
+    const ui_theme *t = u->t;
+    ui_key_face(u, x, y, w, UI_TP_H, kind, !dim && ui_hover(u, x, y, w, UI_TP_H));
+    ui_icon(u, icon, x + w / 2, y + UI_TP_H / 2, icol);
+    if (dim) ui_rrect_a(u, x - 1, y - 1, w + 2, UI_TP_H + 2, t->r_key + 1, veil, 0.62f);
+    if (!id) {
+        u->tip_off = 1;
+        return;
+    }
+    ui_hit(u, x, y, w, UI_TP_H, id, arg);
+    if (tip) ui_tip(u, tip);
 }
 
 float ui_key_w(ui *u, const char *label) { return ui_str_w(u, key_font(u), label) + 28; }

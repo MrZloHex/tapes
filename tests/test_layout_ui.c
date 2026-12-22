@@ -649,32 +649,37 @@ static void click_hit(int id, int arg)
     step();
 }
 
-/* Dock in a short window: Keys (with Copy whole tape) | Dock (with On the recorder) as tabs, Keys
- * first; with room, the four panels at once, and the lower row's border dragged and kept. No dock
- * here: the keys are greyed (no hit boxes), the rest works. */
+/* Dock: the Dock panel (its title strip holds the keys) over Copy whole tape | On the recorder, each as
+ * high as what is in it. 800 x 940 has room for all of it; 640 x 480 without a dock is too short:
+ * Dock | Copy whole tape · On the recorder as tabs, Dock first. No dock here: the keys are greyed (no
+ * hit boxes of their own), the rest works. */
 static void test_narrow_dock(int w, int h)
 {
     cleanup();
     SDL_CreateDirectory(ROOT);
+    /* what an earlier version saved (three splits, the Keys panel's among them) is not taken */
+    write_settings("layout_dock=0.3,0.7;0.5,0.5;0.6,0.4\ntabs_dock=1,1,0\n");
     start_app(w, h);
     key(SDLK_4, 0);
     step();
     char what[32];
     snprintf(what, sizeof what, "dock %dx%d", w, h);
     CHECK(A.cur == TAB_DOCK);
+    const lay_state *ls = &A.set.layout[LAY_DOCK];
+    CHECK(ls->tab[0] == 0 && ls->tab[1] == 0 && ls->w[1][0] == 0 && ls->w[1][1] == 0);
     int small = h < 700;
     CHECK(tab_sel(LAY_DOCK, 0) == (small ? 0 : -1));
-    CHECK(tab_sel(LAY_DOCK, 1) == -1);                  /* Keys and Copy whole tape together */
-    CHECK(find_hit(DH_REW_DEC, 0) && find_hit(DH_REW_INC, 0) && find_hit(DH_REW_AUTO, 0));
-    CHECK((find_hit(DH_CASSETTE, 1) != NULL) == !small && (find_hit(DH_SCAN, 0) != NULL) == !small);
+    CHECK(find_hit(DH_SCAN, 0) != NULL);                /* Search, in the Dock panel's title */
     CHECK(!has_id(DH_REVIEW) && !has_id(DH_PLAY) && !has_id(DH_STOP) && !has_id(DH_REC) && !has_id(DH_COPY));
     check_hits_inside((float)w, (float)h, what);
     if (small) {
+        CHECK(!find_hit(DH_REW_DEC, 0) && !find_hit(DH_CASSETTE, 0));
         click_tab(LAY_DOCK, 0, 1);
         CHECK(tab_sel(LAY_DOCK, 0) == 1 && file_has("tabs_dock=1,"));
+        CHECK(find_hit(DH_REW_DEC, 0) && find_hit(DH_REW_INC, 0) && find_hit(DH_REW_AUTO, 0));
         CHECK(find_hit(DH_CASSETTE, 2) && find_hit(DH_SPEED, 1) && find_hit(DH_AUTOREV, 1) && find_hit(DH_REMOTE, 1));
-        CHECK(find_hit(DH_SCAN, 0) && !find_hit(DH_REW_DEC, 0));
-        CHECK(tab_sel(LAY_DOCK, 2) == -1);              /* Dock | On the recorder side by side */
+        CHECK(!find_hit(DH_SCAN, 0));
+        CHECK(tab_sel(LAY_DOCK, 1) == -1);              /* Copy whole tape | On the recorder side by side */
         check_hits_inside((float)w, (float)h, what);
         /* the switches are said without a dock too */
         CHECK((record_dock_checks(&A) & 1) == 0);
@@ -693,12 +698,17 @@ static void test_narrow_dock(int w, int h)
         step();
         CHECK(tab_sel(LAY_DOCK, 0) == 1);
     } else {
-        CHECK(find_hit(DH_CASSETTE, 0) && find_hit(DH_REMOTE, 1) && find_hit(DH_SCAN, 0));
-        /* the border between Dock and On the recorder drags, and is kept */
-        float before = panel_w(LAY_DOCK, 2, 1);
-        drag_border(LAY_DOCK, 2, 0, -60, 0);
+        CHECK(find_hit(DH_REW_DEC, 0) && find_hit(DH_CASSETTE, 0) && find_hit(DH_REMOTE, 1));
+        /* the Dock panel on top, the row under it, both no higher than their content: room is left below */
+        const lay_split *root = split_of(LAY_DOCK, 0);
+        CHECK(root && root->rect[0].h > 150 && root->rect[0].h < 320);
+        CHECK(root && root->rect[1].y > root->rect[0].y + root->rect[0].h && root->rect[1].h < 260);
+        CHECK(root && root->rect[1].y + root->rect[1].h < (float)h / 2);
+        /* the border between Copy whole tape and On the recorder drags, and is kept */
+        float before = panel_w(LAY_DOCK, 1, 1);
+        drag_border(LAY_DOCK, 1, 0, -60, 0);
         step();
-        CHECK(panel_w(LAY_DOCK, 2, 1) > before + 30);
+        CHECK(panel_w(LAY_DOCK, 1, 1) > before + 30);
         CHECK(file_has("layout_dock="));
         check_hits_inside((float)w, (float)h, what);
     }

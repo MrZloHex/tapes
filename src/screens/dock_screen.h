@@ -1,14 +1,17 @@
-/* Dock: the view that controls the ESP32 dock on the recorder's REMOTE jack (src/dock). Two
- * columns with draggable borders (src/ui/layout.h, LAY_DOCK); in a narrow window they are tabs
- * (Keys | Dock), and a column too short for its two panels shows them as tabs too.
+/* Dock: the view that controls the ESP32 dock on the recorder's REMOTE jack (src/dock). The Dock
+ * panel across the top, the lower row under it: Copy whole tape | On the recorder, with a draggable
+ * border (src/ui/layout.h, LAY_DOCK). Each panel is as high as what is in it; what is left of the
+ * window stays empty below. A row too narrow for its two panels shows them as tabs, and a window too
+ * short for the Dock panel and the row shows those two as tabs (Dock first).
  *
- * Left: Keys (a readout of what the dock pressed last, then REVIEW / PLAY / STOP / REC as
- * hardware keys: REVIEW is held while pressed and a quick click rewinds for the Rewind time, REC
- * asks twice) and Copy whole tape (the Rewind time, Copy whole tape / Cancel copy, a bar and one
- * line about where the copy is). Right: Dock (connected or not, port, firmware, the last error,
- * Search and where it looked, and the input level the dock measures, asked for with LEVEL? while
- * this view shows) and On the recorder (cassette, speed switch, auto reverse, MAN / REMOTE: what
- * is set on the L400 itself, the same values as Record's On the recorder).
+ * Dock: its title strip holds the recorder's keys REVIEW / PLAY / STOP / REC as icon keys like the
+ * toolbar's transport (the names in their tooltips; REVIEW is held while pressed and a quick click
+ * rewinds for the Rewind time, REC asks twice and says so beside the keys), the key the dock pressed
+ * last (lit, and in a word beside them) and Search. Under it: connected or not, port, firmware, the
+ * last error and where it looked, and the input level the dock measures, asked for with LEVEL? while
+ * this view shows. Copy whole tape: the Rewind time, Copy whole tape / Cancel copy, a bar and one line
+ * about where the copy is. On the recorder: cassette, speed switch, auto reverse, MAN / REMOTE: what
+ * is set on the L400 itself, the same values as Record's On the recorder.
  *
  * Without a dock the keys and Copy whole tape are greyed and the panel says how to connect it;
  * the switches stay editable. What the keys do, and the copy itself, belong to Record
