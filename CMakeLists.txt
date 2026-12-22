@@ -85,6 +85,9 @@ add_library(tapecore STATIC
   src/core/oggopus.c
   src/core/store.c
   src/core/dsp.c
+  src/core/fft.c
+  src/core/loudness.c
+  src/core/measure.c
   src/core/resample.c
   src/core/split.c
   src/core/peaks.c

@@ -84,12 +84,11 @@ enum {
     HIT_PREF_INFO               /* a folder shown, for its tooltip: arg 0 library, 1 speech files */
 };
 
-#define APP_TOOLBAR 48
-#define APP_STATUS 24
-#define APP_METER 54
+#define APP_TOOLBAR 44
+#define APP_GAP 5               /* around and between the panels of a view */
+#define APP_STATUS 22
 #define APP_MIN_W 640           /* the smallest window everything is laid out for */
 #define APP_MIN_H 480
-#define APP_METER_MIN_W 1100    /* narrower than this the level meter on the right is left out */
 
 typedef struct {
     const char *library;        /* --library, NULL = settings or <Documents>/Tapes */

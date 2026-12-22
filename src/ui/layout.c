@@ -130,7 +130,7 @@ void lay_resolve(lay_frame *f, lay_state *st, int id, const lay_spec *sp, float 
             s.tabbed = 1;
             s.sel = lay_tab_sel(&s.sp, st, id);
             s.strip = (lay_rect){ x, y, w, LAY_TAB_H };
-            float top = LAY_TAB_H + LAY_TAB_GAP;
+            float top = LAY_TAB_H + (sp->tab_attached ? 0 : LAY_TAB_GAP);
             for (int i = 0; i < s.sp.n; i++) {
                 s.rect[i] = i == s.sel ? (lay_rect){ x, y + top, w, h > top ? h - top : 0 } : (lay_rect){ x, y, 0, 0 };
                 s.size[i] = 0;
@@ -184,11 +184,23 @@ int lay_tab_rect(const lay_split *s, int item, lay_rect *out)
         if (i < item) at++;
         nv++;
     }
-    float cw = s->strip.w / (float)nv;
-    out->x = s->strip.x + cw * (float)at;
-    out->w = at == nv - 1 ? s->strip.x + s->strip.w - out->x : cw;
+    float room = s->strip.w - (s->sp.tab_room > 0 ? s->sp.tab_room : 0);
+    int sized = 0;
+    for (int i = 0; i < s->sp.n; i++)
+        if (s->sp.tab_w[i] > 0) sized = 1;
     out->y = s->strip.y;
     out->h = s->strip.h;
+    if (sized) {                /* tabs of their own widths, from the left */
+        float x = s->strip.x;
+        for (int i = 0; i < item; i++)
+            if (!s->sp.item[i].hidden) x += s->sp.tab_w[i];
+        out->x = x;
+        out->w = s->sp.tab_w[item];
+        return 1;
+    }
+    float cw = room / (float)nv;
+    out->x = s->strip.x + cw * (float)at;
+    out->w = at == nv - 1 ? s->strip.x + room - out->x : cw;
     return 1;
 }
 
@@ -376,7 +388,10 @@ static const struct {
     int slots[LAY_SPLITS];
 } SHAPE[LAY_VIEWS] = {
     [LAY_LIBRARY] = { "layout_library", 2, { 3, 3 } },      /* browser | middle | inspector; the middle: head, notes, text */
-    [LAY_REVIEW] = { "layout_review", 2, { 3, 3 } },        /* side, lower row, bar; the lower row: Notes, Split, Clean */
+    /* the view, then the top's row, the left column and the lower row of it, the right column:
+     * top | out strip | bar; left | right; editor | lower row; Notes, Split, Clean, Spectrum
+     * (Clean is in the lower row only when the window is narrow); Clean | Meters */
+    [LAY_REVIEW] = { "layout_review", 5, { 3, 2, 2, 4, 2 } },
     [LAY_RECORD] = { "layout_record", 3, { 3, 3, 3 } },     /* left | centre | right; the centre: Deck, Side so far, Input; the left: Tape, On the recorder, Options */
     [LAY_DOCK] = { "layout_dock", 2, { 2, 2 } },            /* the Dock panel over the lower row; the lower row: Copy whole tape, On the recorder */
 };

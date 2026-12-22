@@ -334,10 +334,25 @@ static void test_text(void)
     CHECK(back.w[1][0] == 0 && back.w[1][1] == 0);                         /* the unset split stays unset */
     /* the second split set as well (a fixed item's slot is 0) */
     st.w[1][0] = 0; st.w[1][1] = 1; st.w[1][2] = 3;
-    CHECK(lay_state_format(&st, LAY_REVIEW, t, sizeof t) > 0);
-    CHECK(lay_state_parse(&back, LAY_REVIEW, t));
+    CHECK(lay_state_format(&st, LAY_LIBRARY, t, sizeof t) > 0);
+    CHECK(lay_state_parse(&back, LAY_LIBRARY, t));
     CHECK_NEAR(back.w[1][2], 0.75, 1e-4);
     CHECK(back.w[1][0] == 0);
+
+    /* Review: five splits (the view; top | right; editor | lower row; the four of the lower row; Clean |
+     * Meters). What was saved for the earlier shape (two splits of three) is refused whole */
+    {
+        lay_state rv;
+        memset(&rv, 0, sizeof rv);
+        rv.w[3][0] = 5;
+        CHECK(!lay_state_parse(&rv, LAY_REVIEW, "0.5,0.5,0;0.3,0.3,0.4") && rv.w[3][0] == 5);
+        CHECK(!lay_state_parse(&rv, LAY_REVIEW, "0;0;0") && rv.w[3][0] == 5);
+        CHECK(lay_state_parse(&rv, LAY_REVIEW, "0;0;0.6,0.4;0.4,0.3,0.1,0.2;0") && rv.w[3][0] == 0.4f && rv.w[2][1] == 0.4f);
+        CHECK(!lay_state_parse(&rv, LAY_REVIEW, "0;0;0.6,0.4;0.4,0.3,0.2;0"));          /* three in the lower row: no */
+        lay_state_reset(&rv);
+        rv.w[3][0] = 2; rv.w[3][1] = 1; rv.w[3][2] = 1; rv.w[3][3] = 1;
+        CHECK(lay_state_format(&rv, LAY_REVIEW, t, sizeof t) > 0 && !strcmp(t, "0;0;0;0.4,0.2,0.2,0.2;0"));
+    }
 
     /* garbage and mismatches are refused whole and change nothing */
     static const char *const bad[] = {
@@ -470,6 +485,37 @@ static void test_tabs(void)
     lay_resolve(&f, &fresh, 0, &one, 0, 0, 50, 300, r);
     CHECK(!f.sp[0].tabbed);
 
+    /* tabs of their own widths from the left, room kept at the right, the item right under the strip */
+    {
+        lay_spec ws = tab_spec();
+        ws.tab_w[0] = 60; ws.tab_w[1] = 40; ws.tab_w[2] = 70;
+        ws.tab_room = 100;
+        ws.tab_attached = 1;
+        lay_state wst;
+        memset(&wst, 0, sizeof wst);
+        lay_frame_begin(&f);
+        lay_resolve(&f, &wst, 0, &ws, 10, 20, 300, 300, r);
+        CHECK(f.sp[0].tabbed && lay_tab_rect(&f.sp[0], 0, &t0) && lay_tab_rect(&f.sp[0], 1, &t1) && lay_tab_rect(&f.sp[0], 2, &t2));
+        CHECK_NEAR(t0.x, 10, 1e-4);
+        CHECK_NEAR(t0.w, 60, 1e-4);
+        CHECK_NEAR(t1.x, 70, 1e-4);
+        CHECK_NEAR(t2.x, 110, 1e-4);
+        CHECK_NEAR(t2.w, 70, 1e-4);
+        CHECK_NEAR(r[1].y, 20 + LAY_TAB_H, 1e-4);
+        CHECK_NEAR(r[1].h, 300 - LAY_TAB_H, 1e-4);
+        CHECK(!lay_tab_press(&f, 250, 25));                     /* the kept room is not a tab */
+        ws.item[1].hidden = 1;                                  /* a hidden one takes no room */
+        lay_frame_begin(&f);
+        lay_resolve(&f, &wst, 0, &ws, 10, 20, 200, 300, r);
+        CHECK(lay_tab_rect(&f.sp[0], 2, &t2) && fabsf(t2.x - 70) < 1e-4f);
+        /* equal shares leave the room out too */
+        lay_spec eq = tab_spec();
+        eq.tab_room = 90;
+        lay_frame_begin(&f);
+        lay_resolve(&f, &wst, 0, &eq, 10, 20, 300, 300, r);
+        CHECK(lay_tab_rect(&f.sp[0], 2, &t2) && fabsf(t2.x + t2.w - 220) < 1e-3f);
+    }
+
     /* vertical: tabs when the heights do not fit, the strip across the top */
     lay_spec col = { LAY_COL, 8, 2, { { .weight = 1, .min = 120 }, { .weight = 1, .min = 120 } }, .tabs = 1,
                      .label = { "Top", "Bottom" } };
@@ -498,8 +544,17 @@ static void test_tab_text(void)
     CHECK(lay_tabs_format(&st, LAY_LIBRARY, t, sizeof t) > 0 && !strcmp(t, "2,-1"));
     CHECK(lay_tabs_parse(&back, LAY_LIBRARY, t) && back.tab[0] == 3 && back.tab[1] == 0);
     st.tab[1] = 1;
-    CHECK(lay_tabs_format(&st, LAY_REVIEW, t, sizeof t) > 0 && !strcmp(t, "2,0"));
-    CHECK(lay_tabs_parse(&back, LAY_REVIEW, t) && back.tab[0] == 3 && back.tab[1] == 1);
+    CHECK(lay_tabs_format(&st, LAY_LIBRARY, t, sizeof t) > 0 && !strcmp(t, "2,0"));
+    CHECK(lay_tabs_parse(&back, LAY_LIBRARY, t) && back.tab[0] == 3 && back.tab[1] == 1);
+    /* Review's tabs are in its fourth split (of five); the earlier text of two is refused */
+    memset(&back, 0, sizeof back);
+    CHECK(!lay_tabs_parse(&back, LAY_REVIEW, "2,0") && back.tab[0] == 0);
+    CHECK(lay_tabs_parse(&back, LAY_REVIEW, "-1,-1,-1,3,-1") && back.tab[3] == 4);
+    CHECK(!lay_tabs_parse(&back, LAY_REVIEW, "-1,-1,-1,4,-1"));                       /* no fifth tab */
+    lay_state rt;
+    memset(&rt, 0, sizeof rt);
+    rt.tab[3] = 3;
+    CHECK(lay_tabs_format(&rt, LAY_REVIEW, t, sizeof t) > 0 && !strcmp(t, "-1,-1,-1,2,-1"));
     /* garbage and mismatches are refused whole */
     static const char *const bad[] = { "", "x", "1", "1,2,3", "1,", ",1", "1;2", "3,0", "0,3", "-2,0", "1,0 junk", "1e1,0" };
     for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {

@@ -2088,7 +2088,7 @@ static void draw_deck(app *a, recscreen *s, float x, float y, float w, float h, 
     /* the digits take what the "left" block leaves, at most 76 px tall */
     const char *left_l = "Left on this side";
     float blk = fmaxf(ui_str_w(u, lf, left_l), ui_str_w(u, mf, left_t));
-    ui_font c56 = { T_MONO, 0, 56, -0.02f };
+    ui_font c56 = { T_LCD, 0, 56, -0.02f };
     fmt_mmss(buf, sizeof buf, secs);
     float w56 = ui_str_w(u, c56, buf);
     if (w56 * 76 / 56 + 14 + blk > inw) {
@@ -2101,7 +2101,7 @@ static void draw_deck(app *a, recscreen *s, float x, float y, float w, float h, 
     uint32_t tc = s->ended ? UK(u, K_LCDEND) : UK(u, K_ACCENT);
     if (t->lcd) tc = ui_lcd(u, rx, ly, rw, lcd_h, tc);
     float base_y = ly + lcd_h - (t->lcd ? 4 : 0);
-    ui_font cf = { T_MONO, 0, fs, -0.02f };
+    ui_font cf = { T_LCD, 0, fs, -0.02f };
     float ca = ui_ascent(u, cf);
     ui_str(u, cf, rx + inset, base_y - ca * 0.42f, buf, tc);
     ui_str_r(u, lf, rx + inset + inw, base_y - 14 - 20, left_l, t->lcd ? tc : UK(u, K_DIM));
@@ -2172,7 +2172,7 @@ enum { LT_TAPE, LT_RECORDER, LT_OPTIONS };      /* split 2 */
 static void draw_left(app *a, recscreen *s, float x, float y, float w, float h, int locked)
 {
     float th = tape_h(s), rh = recorder_h();
-    lay_spec col = { LAY_COL, 8, 3, {
+    lay_spec col = { LAY_COL, APP_GAP, 3, {
         { .weight = th, .min = tape_min_h() },
         { .weight = rh, .min = rh },
         { .weight = fmaxf(options_min_h(), h - 16 - th - rh), .min = options_min_h() },
@@ -2189,7 +2189,7 @@ static void draw_left(app *a, recscreen *s, float x, float y, float w, float h, 
 
 static void draw_centre(app *a, recscreen *s, float x, float y, float w, float h, const rec_status *st)
 {
-    lay_spec col = { LAY_COL, 8, 3, {
+    lay_spec col = { LAY_COL, APP_GAP, 3, {
         { .weight = DECK_H, .min = DECK_H, .max = DECK_H + 60 },
         { .weight = SIDE_H, .min = SIDE_H, .max = SIDE_H + 40 },
         { .weight = fmaxf(INPUT_MIN, h - 16 - DECK_H - SIDE_H), .min = INPUT_MIN },
@@ -2214,7 +2214,7 @@ static void rec_draw(app *a, void *st_, float x, float y, float w, float h)
     /* left | centre | right; by default the centre takes what the sides leave. When they do not
      * fit side by side the three are tabs (Recorder | Deck | Live text), and a column that is too
      * short for its panels shows them as tabs too. */
-    lay_spec root = { LAY_ROW, 8, 3, {
+    lay_spec root = { LAY_ROW, APP_GAP, 3, {
         { .weight = LEFT_W, .min = LEFT_MIN },
         { .weight = fmaxf(CENTRE_MIN, w - 16 - LEFT_W - RIGHT_W), .min = CENTRE_MIN },
         { .weight = RIGHT_W, .min = RIGHT_MIN },

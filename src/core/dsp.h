@@ -39,13 +39,22 @@ int dsp_presence(float *x, int64_t n, int sample_rate, double gain_db);
  * NULL) gets the number of clicks fixed. */
 int dsp_click_remove(float *x, int64_t n, int sample_rate, int strength, int64_t *repaired);
 
+/* The clicks dsp_click_remove would mend, without changing x: *count of them, and the
+ * sample in the middle of each (the first max of them) into pos (NULL: only count). */
+int dsp_click_find(const float *x, int64_t n, int sample_rate, int strength, int64_t *pos, int64_t max,
+                   int64_t *count);
+
 /* In place: downward expander for the quiet parts between words. It opens at
  * a few dB over the hiss (dsp_noise_floor_db of x) and sinks the rest by up
  * to depth_db (0..30), closing slowly after the last word. */
 int dsp_gate(float *x, int64_t n, int sample_rate, double depth_db);
+#define DSP_GATE_CLOSED_DB 3.0  /* the gate is shut at or under the hiss + this ... */
+#define DSP_GATE_OPEN_DB 12.0   /* ... and open at or over the hiss + this */
 
 /* In place: STFT spectral gating. strength 0..100 (gentle: -6 dB floor, strong: -30 dB). */
 int dsp_hiss_reduce(float *x, int64_t n, int sample_rate, int strength);
+/* How far (dB, <= 0) the spectral gate sinks what is only hiss at that strength. */
+double dsp_hiss_floor_db(int strength);
 
 /* In place: slow gain riding toward -20 dBFS RMS (max +18 dB), then peak to -1 dBFS. */
 int dsp_level_out(float *x, int64_t n, int sample_rate);
@@ -54,6 +63,13 @@ int dsp_level_out(float *x, int64_t n, int sample_rate);
  * (-20 is dsp_level_out; quieter sinks the whole file, louder lifts it and a
  * look-ahead limiter holds the peaks at -1 dBFS). */
 int dsp_level_out_to(float *x, int64_t n, int sample_rate, double target_db);
+
+/* The gain (dB) dsp_level_out_to gives each 20 ms frame of a recording, worked out from
+ * the frames alone: their mean squares ms[] and peaks pk[] (nf frames of frame_len
+ * samples, as dsp_level_out_to cuts them). The riding and the peak step are the tool's
+ * own; the look-ahead limiter a louder target adds is not in it. */
+int dsp_level_gain_db(const float *ms, const float *pk, int64_t nf, int64_t frame_len, int sample_rate,
+                      double target_db, float *gain_db);
 
 /* Resamples by `factor`: 2.0 gives twice the length, an octave lower. Allocates *out. */
 int dsp_speed_fix(const float *in, int64_t n, int sample_rate, double factor,
@@ -65,6 +81,8 @@ void dsp_biquad_notch(dsp_biquad *b, double f, double q, double sample_rate);
 void dsp_biquad_highpass(dsp_biquad *b, double f, double q, double sample_rate);
 void dsp_biquad_lowpass(dsp_biquad *b, double f, double q, double sample_rate);
 void dsp_biquad_peak(dsp_biquad *b, double f, double q, double gain_db, double sample_rate);
+/* |H| in dB of a section at f Hz. */
+double dsp_biquad_db(const dsp_biquad *b, double f, double sample_rate);
 static inline float dsp_biquad_run(dsp_biquad *b, float x)
 {
     double y = b->b0 * x + b->z1;
@@ -145,6 +163,12 @@ void clean_preset(clean_settings *s, int preset, int mains_hz);
  * clarity, gate, level (the reasons are in dsp.c). Each call judges only the
  * audio it gets (hiss floor, click scale, noise profile), so a side cleaned
  * as one piece or note by note may differ a little. Allocates *out. */
+/* The response (dB) at f Hz of one cleaning tool with these settings, from the tool's own
+ * filters: the low and high cuts (two sections each), clarity (the bell at 3 kHz), the hum
+ * notches at the mains and four harmonics mixed by the strength. 0 where the tool does nothing. */
+enum { CURVE_LOWCUT, CURVE_HIGHCUT, CURVE_CLARITY, CURVE_HUM };
+double clean_curve_db(int tool, const clean_settings *s, double f, int sample_rate);
+
 int clean_apply(const float *in, int64_t n, int sample_rate, const clean_settings *s,
                 float **out, int64_t *n_out);
 

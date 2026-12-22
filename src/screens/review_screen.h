@@ -10,6 +10,7 @@
 
 #include "app.h"
 #include "dsp.h"
+#include "measure.h"
 
 extern const screen review_screen;
 
@@ -44,7 +45,9 @@ enum {  /* hit ids */
     VH_KEEP_ALL,        /* arg 1 keep all, 0 drop all */
     VH_SCROLL,          /* zoomed: the bar under the waveform, to drag along the side */
     VH_SCALE,           /* Split: the Fewer notes / More notes slider */
-    VH_PRESET           /* Clean: arg CLEAN_PRESET_* (dsp.h) */
+    VH_PRESET,          /* Clean: arg CLEAN_PRESET_* (dsp.h) */
+    VH_VIEW,            /* the editor's WAVE | SPECTRUM | BOTH, arg 0..2 */
+    VH_GRAPH            /* a graph or readout (for its tooltip), arg: which */
 };
 enum { VK_PAUSE, VK_QUIET, VK_STRENGTH, VK_SHORTEST, VK_FINE, VK_SPEED,
        VK_LEVEL, VK_HUM, VK_LOWCUT, VK_HIGHCUT, VK_CLARITY, VK_CLICK, VK_GATE };   /* the later cleaning steps */
@@ -56,6 +59,8 @@ typedef struct {
     int keep;
     float before_db;        /* hiss between the words of the original, if measured */
     int before_state;       /* 0 not measured, 1 measuring, 2 done */
+    int64_t meas_a, meas_b; /* the range m was measured for (meas_b 0: never) */
+    meas_range m;           /* peak, RMS, loudness, hiss, SNR, clipped (from the side's frames) */
 } rv_note;
 
 /* State for tests and the screenshot mode. */
@@ -101,5 +106,11 @@ void review_starting_values(app *a);
  * as it was called).
  * 1 if there is one. */
 int review_open_menu(app *a, const char *name);
+
+/* What is measured on the side for the graphs (tests): the whole side, the clicks found at
+ * the click tool's strength (-1: not yet), the hiss profile's bins (0: none). */
+const meas_range *review_side_measure(app *a);
+int64_t review_clicks_found(app *a);
+int review_hiss_bins(app *a);
 
 #endif

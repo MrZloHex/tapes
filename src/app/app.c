@@ -1688,6 +1688,19 @@ static const tb_level TB_LEVEL[4] = {
     { 0, 0, 0, 1, 10, { 28, 34, 28, 28, 28 }, 16 },
 };
 
+/* The workstation look shows a side waiting as a badge on Review ("Review · 1" elsewhere): its width. */
+static float tb_badge_w(app *a, int tab)
+{
+    return a->ui.t->sg_lit && tab == TAB_REVIEW && a->has_pending && !app_recording(a) ? 21 : 0;
+}
+
+/* The small label on the time display. */
+static ui_font tb_lcd_label(const ui *u)
+{
+    if (u->t->lcd_face > 0) return (ui_font){ T_LCD, 1, 10.5f, 0.08f };
+    return ui_label_font(u);
+}
+
 /* Where the toolbar's left part (to the end of the counter) ends at a level. */
 static float toolbar_left_end(app *a, const view_info *vi, const tb_level *lv, const char *rv)
 {
@@ -1698,12 +1711,12 @@ static float toolbar_left_end(app *a, const view_info *vi, const tb_level *lv, c
     else x += 24 + 8;
     const char *labels[TAB_COUNT] = { [TAB_LIBRARY] = "Library", [TAB_RECORD] = "Record", [TAB_REVIEW] = rv,
                                       [TAB_DOCK] = "Dock" };
-    ui_font nf = { T_SEMI, (uint8_t)t->sg_upper, 12, t->sg_ls };
+    ui_font nf = { T_SEMI, (uint8_t)t->sg_upper, t->sg_lit ? 11.5f : 12, t->sg_ls };
     float total = 2 * t->sg_pad + 2;
-    for (int i = 0; i < TAB_COUNT; i++) total += ui_str_w(u, nf, labels[i]) + lv->tab_pad;
+    for (int i = 0; i < TAB_COUNT; i++) total += ui_str_w(u, nf, labels[i]) + lv->tab_pad + tb_badge_w(a, i);
     x += total + 14 + 10;
     x += lv->key[0] + lv->key[1] + lv->key[2] + lv->key[3] + lv->key[4] + 4 * 4 + 14;
-    ui_font lf = ui_label_font(u), vf = ui_f(T_MONO, lv->tc_px), sf = ui_f(T_MONO, 11);
+    ui_font lf = tb_lcd_label(u), vf = ui_f(T_LCD, lv->tc_px), sf = ui_f(T_LCD, 11);
     float bw_ = 12 + (lv->tc_label ? ui_str_w(u, lf, vi->tc_label) + 10 : 0) + ui_str_w(u, vf, vi->tc) +
                 (lv->tc_sub && vi->tc_sub[0] ? 10 + ui_str_w(u, sf, vi->tc_sub) : 0) + 12;
     return x + bw_;
@@ -1719,7 +1732,7 @@ static void draw_toolbar(app *a, const view_info *vi)
     u->band = 1;
 
     char rv[32];
-    if (a->has_pending && !app_recording(a)) snprintf(rv, sizeof rv, "Review \xC2\xB7 1");
+    if (a->has_pending && !app_recording(a) && !t->sg_lit) snprintf(rv, sizeof rv, "Review \xC2\xB7 1");
     else snprintf(rv, sizeof rv, "Review");
     /* the fullest level whose left part and the two buttons on the right fit */
     int level = 0;
@@ -1727,10 +1740,10 @@ static void draw_toolbar(app *a, const view_info *vi)
     const tb_level *lv = &TB_LEVEL[level];
 
     /* mark */
-    float x = 12, cy = h / 2;
+    float x = 12, cy = h / 2, ty = (h - UI_TP_H) / 2;
     ui_icon(u, ICON_MARK, x + 12, cy, t->tb_mark);
     if (lv->mark_text) {
-        ui_font mark = { T_SEMI, 0, 12, 0.16f };
+        ui_font mark = { T_SEMI, 0, t->sg_lit ? 12.5f : 12, t->sg_lit ? 0.14f : 0.16f };
         x += 32 + ui_str(u, mark, x + 32, cy, "TAPES", t->tb_mark) + 14 + 8;
     } else {
         x += 24 + 8;
@@ -1739,53 +1752,58 @@ static void draw_toolbar(app *a, const view_info *vi)
     /* view switch */
     const char *labels[TAB_COUNT] = { [TAB_LIBRARY] = "Library", [TAB_RECORD] = "Record", [TAB_REVIEW] = rv,
                                       [TAB_DOCK] = "Dock" };
-    ui_font nf = { T_SEMI, (uint8_t)t->sg_upper, 12, t->sg_ls };
-    float pad = t->sg_pad, ny = 9;
+    ui_font nf = { T_SEMI, (uint8_t)t->sg_upper, t->sg_lit ? 11.5f : 12, t->sg_ls };
+    float pad = t->sg_pad, ny = t->sg_lit ? ty : 9;
     float tw[TAB_COUNT], total = 2 * pad + 2;
-    for (int i = 0; i < TAB_COUNT; i++) total += tw[i] = ui_str_w(u, nf, labels[i]) + lv->tab_pad;
+    for (int i = 0; i < TAB_COUNT; i++) total += tw[i] = ui_str_w(u, nf, labels[i]) + lv->tab_pad + tb_badge_w(a, i);
     ui_segbox sg;
-    ui_seg_frame(u, x, ny, total, 28 + 2 * pad, &sg);
+    ui_seg_frame(u, x, ny, total, (t->sg_lit ? UI_TP_H - 2 * pad : 28) + 2 * pad, &sg);
     for (int i = 0; i < TAB_COUNT; i++) {
         float nx, nw;
         ui_seg_cell(u, &sg, tw, TAB_COUNT, i, &nx, &nw);
         int on = i == a->cur;
-        uint32_t face = on ? UK(u, K_ACCENT) : UK(u, K_KEY), tc = on ? UK(u, K_ONACCENT) : UK(u, K_KEYTEXT);
-        if (!on && ui_hover(u, nx, sg.y, nw, sg.h)) face = ui_bright(face, 1.1f);
-        ui_seg_face(u, &sg, nx, nw, face);
-        ui_str_c(u, nf, nx + nw / 2, sg.y + sg.h / 2, labels[i], tc);
+        uint32_t tc = ui_seg_cell_look(u, &sg, nx, nw, on, ui_hover(u, nx, sg.y, nw, sg.h), 0);
+        float bw = tb_badge_w(a, i), lx = nx + (nw - bw) / 2;
+        ui_str_c(u, nf, lx, sg.y + sg.h / 2, labels[i], tc);
+        if (bw > 0) {           /* the badge: a side is waiting */
+            float bx = lx + ui_str_w(u, nf, labels[i]) / 2 + 6 + 7.5f;
+            ui_circle(u, bx, sg.y + sg.h / 2, 7.5f, UK(u, K_ACCENT));
+            ui_str_c(u, (ui_font){ T_SEMI, 0, 10.5f, 0 }, bx, sg.y + sg.h / 2, "1", UK(u, K_ONACCENT));
+        }
         ui_hit(u, nx, sg.y, nw, sg.h, HIT_TAB, i);
     }
     x += total + 14 + 10;
 
     /* the transport */
     uint32_t ic = UK(u, K_TEXT);
-    tp_key(a, x, 9, lv->key[0], ICON_PREV, ic, KEY_PLAIN, !vi->nav_ok, TP_PREV, "Previous note");
+    tp_key(a, x, ty, lv->key[0], ICON_PREV, ic, KEY_PLAIN, !vi->nav_ok, TP_PREV, "Previous note");
     x += lv->key[0] + 4;
-    tp_key(a, x, 9, lv->key[1], vi->playing ? ICON_PAUSE : ICON_PLAY, vi->playing ? UK(u, K_ACCENT) : ic, KEY_PLAIN,
+    tp_key(a, x, ty, lv->key[1], vi->playing ? ICON_PAUSE : ICON_PLAY, vi->playing ? UK(u, K_ACCENT) : ic, KEY_PLAIN,
            !vi->play_ok, TP_PLAY, "Play / pause \xC2\xB7 Space");
     x += lv->key[1] + 4;
-    tp_key(a, x, 9, lv->key[2], ICON_STOP, ic, KEY_PLAIN, 0, TP_STOP, "Stop \xC2\xB7 S");
+    tp_key(a, x, ty, lv->key[2], ICON_STOP, ic, KEY_PLAIN, 0, TP_STOP, "Stop \xC2\xB7 S");
     x += lv->key[2] + 4;
-    tp_key(a, x, 9, lv->key[3], ICON_NEXT, ic, KEY_PLAIN, !vi->nav_ok, TP_NEXT, "Next note");
+    tp_key(a, x, ty, lv->key[3], ICON_NEXT, ic, KEY_PLAIN, !vi->nav_ok, TP_NEXT, "Next note");
     x += lv->key[3] + 4;
     rec_status rs;
     recorder_status(a->rec, &rs);
     int recording = rs.state == REC_RECORDING || rs.state == REC_ARMED;
-    tp_key(a, x, 9, lv->key[4], ICON_RECORD, recording ? 0xFFFFFF : UK(u, K_RED),
+    tp_key(a, x, ty, lv->key[4], ICON_RECORD, recording ? 0xFFFFFF : UK(u, K_RED),
            recording ? KEY_REC : vi->rec_ready ? KEY_RECREADY : KEY_PLAIN, 0, TP_REC, "Record \xC2\xB7 R");
     x += lv->key[4] + 14;
 
     /* time display */
-    ui_font lf = ui_label_font(u), vf = ui_f(T_MONO, lv->tc_px), sf = ui_f(T_MONO, 11);
+    ui_font lf = tb_lcd_label(u), vf = ui_f(T_LCD, lv->tc_px), sf = ui_f(T_LCD, 11);
     float lw_ = lv->tc_label ? ui_str_w(u, lf, vi->tc_label) : 0, vw = ui_str_w(u, vf, vi->tc);
     float sw = lv->tc_sub && vi->tc_sub[0] ? ui_str_w(u, sf, vi->tc_sub) : 0;
     float lgap = lv->tc_label ? 10 : 0;
     float bw_ = 12 + lw_ + lgap + vw + (sw > 0 ? 10 + sw : 0) + 12;
     float tc_end = x + bw_;
-    uint32_t lcd = ui_lcd(u, x, 8, bw_, 32, UK(u, K_ACCENT));
+    float ly = t->sg_lit ? ty : 8, lh = t->sg_lit ? UI_TP_H : 32;
+    uint32_t lcd = ui_lcd(u, x, ly, bw_, lh, UK(u, K_ACCENT));
     float a20, base;
     a20 = ui_ascent(u, vf);
-    base = 8 + 1 + 4 + 2 + a20 * 0.86f;
+    base = ly + 1 + 4 + 2 + a20 * 0.86f - (32 - lh) / 2;
     {
         /* the three on one baseline: centre each on its own cap height */
         float cy_v = lv->tc_px == 20 ? base - a20 * 0.36f : base - a20 * 0.36f + 1;
@@ -1796,13 +1814,14 @@ static void draw_toolbar(app *a, const view_info *vi)
 
     /* right: Help and Preferences, then the chips right to left */
     float r = w - 12;
-    r -= 30;
-    ui_key(u, r, 9, 30, 30, "?", KEY_PLAIN, 0, HIT_HELP, 0);
+    float kh = t->sg_lit ? 26 : 30, kt = (h - kh) / 2, kw = t->sg_lit ? 28 : 30, gw = t->sg_lit ? 28 : 34;
+    r -= kw;
+    ui_key(u, r, kt, kw, kh, "?", KEY_PLAIN, 0, HIT_HELP, 0);
     ui_tip(u, "Help \xC2\xB7 ?");
-    r -= 6 + 34;
-    ui_key_face(u, r, 9, 34, 30, KEY_PLAIN, ui_hover(u, r, 9, 34, 30));
-    ui_icon(u, ICON_GEAR, r + 17, 24, UK(u, K_TEXT));
-    ui_hit(u, r, 9, 34, 30, HIT_GEAR, 0);
+    r -= 6 + gw;
+    ui_key_face(u, r, kt, gw, kh, KEY_PLAIN, ui_hover(u, r, kt, gw, kh));
+    ui_icon(u, ICON_GEAR, r + gw / 2, cy, UK(u, K_TEXT));
+    ui_hit(u, r, kt, gw, kh, HIT_GEAR, 0);
     ui_tip(u, "Preferences \xC2\xB7 " UI_CMD "+,");
     r -= 18;
     float left = tc_end + 18;
@@ -1868,59 +1887,6 @@ static void draw_toolbar(app *a, const view_info *vi)
     }
 #undef CHIP
     u->band = 0;
-}
-
-static void draw_meter(app *a, float x, float y, float w, float h)
-{
-    ui *u = &a->ui;
-    rec_status rs;
-    recorder_status(a->rec, &rs);
-    int is_in = a->cur == TAB_RECORD || rs.state == REC_RECORDING || rs.state == REC_ARMED || rs.state == REC_PAUSED;
-    float db = -200, hold = -200, rms = -200;
-    if (is_in) {
-        if (rs.state != REC_OFF) {
-            db = rs.level_db;
-            hold = rs.hold_db;
-            rms = rs.rms_db;
-        }
-    } else {
-        /* playback has no held peak, so no marker is drawn */
-        db = player_level_db(a->pl);
-        rms = player_rms_db(a->pl);
-    }
-    float top = ui_panel(u, x, y, w, h, NULL, NULL);
-    /* title strip, centred */
-    {
-        const ui_theme *t = u->t;
-        if (t->strip == STRIP_FILL || t->strip == STRIP_GRADIENT) {
-            ui_clip(u, x + 1, y + 1, w - 2, UI_STRIP - 1);
-            ui_rrect(u, x + 1, y + 1, w - 2, UI_STRIP + 4, t->r_panel - 1, t->strip_a);
-            ui_unclip(u);
-        }
-        ui_rect(u, x + 1, y + UI_STRIP, w - 2, 1, UK(u, K_EDGE));
-        ui_font tf = { (uint8_t)(t->strip_semi ? T_SEMI : T_SANS), 1, t->strip_px, t->strip_ls };
-        ui_str_c(u, tf, x + w / 2, y + UI_STRIP / 2 + 0.5f, is_in ? "In" : "Out", t->strip_text);
-        top = y + UI_STRIP + 1;
-    }
-    float bot = y + h - 1 - 22;
-    float mx = x + 8, my = top + 8, mh = bot - 6 - my;
-    /* fractions of the 48 dB scale; nothing playing or recording is -200 */
-    float pk = db > -200 ? (db - REC_METER_MIN) / -REC_METER_MIN : 0;
-    float rm = rms > -200 ? (rms - REC_METER_MIN) / -REC_METER_MIN : 0;
-    float hd = hold > -200 ? (hold - REC_METER_MIN) / -REC_METER_MIN : -1;
-    ui_meter_v(u, mx, my, 16, mh, pk, rm, hd);
-    ui_font sf = ui_f(T_MONO, 9);
-    const char *marks[5] = { "0", "\xE2\x88\x92" "12", "\xE2\x88\x92" "24", "\xE2\x88\x92" "36", "\xE2\x88\x92" "48" };
-    for (int i = 0; i < 5; i++) {
-        float yy = my + 1 + 5 + (mh - 12) * i / 4.0f;
-        ui_str(u, sf, mx + 16 + 5, yy, marks[i], UK(u, K_DIM));
-    }
-    ui_rect(u, x + 1, bot, w - 2, 1, UK(u, K_EDGE));
-    char v[16];
-    if (hold > -200 && hold > -99) snprintf(v, sizeof v, "%s%.1f", hold < 0 ? "\xE2\x88\x92" : "", fabs(hold));
-    else snprintf(v, sizeof v, "\xE2\x80\x94");
-    uint32_t vc = is_in && (rs.clipped || hold > REC_LIMIT_DB) && rs.state != REC_OFF ? UK(u, K_RED) : u->t->strip_text;
-    ui_str_c(u, ui_f(T_MONO, 10), x + w / 2, bot + 11.5f, v, vc);
 }
 
 static void draw_status(app *a, const view_info *vi)
@@ -2223,15 +2189,12 @@ void app_draw(app *a)
         vi.chip_k = K_ACCENT;
         snprintf(vi.chip, sizeof vi.chip, "%s", a->screens[a->cur]->name);
         if (a->screens[a->cur]->info) a->screens[a->cur]->info(a, a->state[a->cur], &vi);
-        /* Record has its own input meter, so it gets the strip's width; so does Dock (the dock's
-         * level is on it) and a Review with no side yet (or one still loading): nothing plays there */
-        int strip = a->cur != TAB_RECORD && a->cur != TAB_DOCK && !(a->cur == TAB_REVIEW && !review_ready(a)) &&
-                    a->lw >= APP_METER_MIN_W;
-        float bx = 8, by = APP_TOOLBAR + 8, bw_ = a->lw - 16 - (strip ? APP_METER + 8 : 0),
-              bh = a->lh - APP_TOOLBAR - APP_STATUS - 16;
+        /* the views have the whole width: the output level is in each view's own meters (Review's
+         * Meters panel, the Library player), the input's on Record and Dock */
+        float bx = APP_GAP, by = APP_TOOLBAR + APP_GAP, bw_ = a->lw - 2 * APP_GAP,
+              bh = a->lh - APP_TOOLBAR - APP_STATUS - 2 * APP_GAP;
         a->screens[a->cur]->draw(a, a->state[a->cur], bx, by, bw_, bh);
         splitter_draw(u, &a->lay, !a->dialog && !u->menu.open);
-        if (strip) draw_meter(a, a->lw - 8 - APP_METER, by, APP_METER, bh);
         draw_toolbar(a, &vi);
         draw_status(a, &vi);
         if (a->dialog == DLG_HELP) {

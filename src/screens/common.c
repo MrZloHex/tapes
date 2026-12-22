@@ -28,14 +28,23 @@ void cols_layout(cols *c, float x, float w, const float *spec, int n, float gap,
 
 void table_head(ui *u, float x, float y, float w, const cols *c, const char *const *labels, int right_last)
 {
+    table_head_r(u, x, y, w, c, labels, right_last ? 1u << (c->n - 1) : 0);
+}
+
+ui_font table_head_font(const ui *u)
+{
+    return u->t->sg_lit ? (ui_font){ T_SEMI, 0, 11, 0 } : ui_label_font(u);
+}
+
+void table_head_r(ui *u, float x, float y, float w, const cols *c, const char *const *labels, unsigned right)
+{
     ui_rect(u, x, y, w, 24, UK(u, K_BAR));
-    ui_rect(u, x, y + 23, w, 1, UK(u, K_ROWLINE));
+    ui_rect(u, x, y + 23, w, 1, u->t->strip_edge ? u->t->strip_edge : UK(u, K_ROWLINE));
+    ui_font f = table_head_font(u);
     for (int i = 0; i < c->n; i++) {
         if (!labels[i] || !labels[i][0]) continue;
-        if (right_last && i == c->n - 1)
-            ui_label(u, c->x[i] + c->w[i] - ui_label_w(u, labels[i]), y + 12, labels[i], UK(u, K_DIM));
-        else
-            ui_label(u, c->x[i], y + 12, labels[i], UK(u, K_DIM));
+        if (right >> i & 1) ui_str_r(u, f, c->x[i] + c->w[i], y + 12, labels[i], UK(u, K_DIM));
+        else ui_str(u, f, c->x[i], y + 12, labels[i], UK(u, K_DIM));
     }
 }
 

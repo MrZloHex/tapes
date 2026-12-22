@@ -27,7 +27,7 @@ typedef struct {
 typedef struct { int start, len; } ui_span;   /* byte range of a wrapped line */
 
 /* text styles: role (face from the style), size in logical px, letter spacing in em */
-enum { T_SANS, T_SEMI, T_MONO };
+enum { T_SANS, T_SEMI, T_MONO, T_LCD };     /* T_LCD: digits on an LCD window (the style's LCD face) */
 typedef struct {
     uint8_t role, upper;
     float px, ls;
@@ -146,6 +146,13 @@ void ui_circle(ui *u, float cx, float cy, float r, uint32_t rgb);
 void ui_circle_a(ui *u, float cx, float cy, float r, uint32_t rgb, float a);
 void ui_ring(ui *u, float cx, float cy, float r, float w, uint32_t rgb);
 void ui_hatch(ui *u, float x, float y, float w, float h);
+/* A line through n points (graphs), and the area between it and a level y = base; a dashed line. */
+void ui_polyline(ui *u, const float *x, const float *y, int n, float w, uint32_t rgb, float a);
+void ui_area(ui *u, const float *x, const float *y, int n, float base, uint32_t rgb, float a);
+void ui_dashed(ui *u, float x0, float y0, float x1, float y1, float w, float dash, float gap, uint32_t rgb, float a);
+/* n columns side by side from x, colw wide each: column i from top[i] to bot[i], in rgb[i]; one draw. */
+void ui_columns(ui *u, float x, float colw, int n, const float *top, const float *bot, const uint32_t *rgb, float a);
+void ui_dashed_poly(ui *u, const float *x, const float *y, int n, float w, float dash, float gap, uint32_t rgb, float a);
 void ui_clip(ui *u, float x, float y, float w, float h);
 void ui_unclip(ui *u);
 /* device pixel helpers for drawings with their own geometry */
@@ -180,7 +187,7 @@ void ui_hits_clip(ui *u, int first, float x, float y, float w, float h);
 int ui_hover(const ui *u, float x, float y, float w, float h);
 
 /* ---- widgets ---- */
-#define UI_STRIP 24
+#define UI_STRIP 26
 /* Panel with a title strip (title NULL: none); returns the content top. */
 float ui_panel(ui *u, float x, float y, float w, float h, const char *title, const char *meta);
 /* The same with a title strip sh high (one that holds keys); ui_strip_rgb: the strip's colour at
@@ -206,6 +213,9 @@ uint32_t ui_key_edge(const ui *u);                  /* the edge of keys here (th
 void ui_seg_frame(ui *u, float x, float y, float w, float h, ui_segbox *g);
 void ui_seg_cell(const ui *u, const ui_segbox *g, const float *weight, int n, int i, float *cx, float *cw);
 void ui_seg_face(ui *u, const ui_segbox *g, float cx, float cw, uint32_t face);
+/* One cell of a segmented control in the style's look (the accent fill, or a raised face with
+ * a short accent bar); returns the colour for its text. */
+uint32_t ui_seg_cell_look(ui *u, const ui_segbox *g, float cx, float cw, int on, int hover, int dim);
 void ui_seg(ui *u, float x, float y, float w, float h, const char *const *labels, int n, int sel, int dim,
             int id);
 float ui_seg_w(ui *u, const char *const *labels, int n, float pad);
@@ -223,6 +233,10 @@ float ui_hb(ui *u, float right, float cy, const char *label, uint32_t rgb, int i
 void ui_knob(ui *u, float x, float y, float value, int steps, int id, int arg);
 /* The same, size x size (a smaller or larger one). */
 void ui_knob_sized(ui *u, float x, float y, float size, float value, int steps, int id, int arg);
+/* The same, drawn quieter (its tool is off: a grey pointer and scale). */
+void ui_knob_dim(ui *u, float x, float y, float size, float value, int steps, int id, int arg, int dim);
+/* The selected row of a table: its ground, and (where the style has it) a short accent mark at its left. */
+void ui_row_sel(ui *u, float x, float y, float w, float h);
 /* Jog wheel of d x d at x, y, its grip turned by `turns` (1 = a full turn); a
  * plain hit box (id 0: none), which the owner drags and turns itself. */
 void ui_jog(ui *u, float x, float y, float d, float turns, int id, int arg);

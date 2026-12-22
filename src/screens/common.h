@@ -25,6 +25,10 @@ void cols_layout(cols *c, float x, float w, const float *spec, int n, float gap,
 /* Table head row (24 high, bar colour, labels); right_last puts the last label
  * flush right. */
 void table_head(ui *u, float x, float y, float w, const cols *c, const char *const *labels, int right_last);
+/* The font of table heads: words in the workstation look, small capitals in the others. */
+ui_font table_head_font(const ui *u);
+/* The same, the labels of the columns in the bits of right flush right. */
+void table_head_r(ui *u, float x, float y, float w, const cols *c, const char *const *labels, unsigned right);
 
 /* Resamples peaks v[n] to out[m] (maximum of each span). */
 void peaks_to(const float *v, int n, float *out, int m);

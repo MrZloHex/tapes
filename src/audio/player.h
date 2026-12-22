@@ -58,5 +58,8 @@ int player_set_device(player *p, SDL_AudioDeviceID dev);
 float player_level_db(player *p);
 /* The same window, as loudness (RMS) instead of the peak; -200 when nothing plays. */
 float player_rms_db(player *p);
+/* Short-term loudness (BS.1770, the last 3 s before the position, after the volume), LUFS;
+ * -200 when nothing plays. */
+float player_lufs_short(player *p);
 
 #endif

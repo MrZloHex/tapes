@@ -575,15 +575,16 @@ static void test_layout_settings(void)
     a.layout[LAY_LIBRARY].w[0][0] = 3;
     a.layout[LAY_LIBRARY].w[0][1] = 5;
     a.layout[LAY_LIBRARY].w[0][2] = 2;
-    a.layout[LAY_REVIEW].w[1][0] = 7;
-    a.layout[LAY_REVIEW].w[1][1] = 1;
-    a.layout[LAY_REVIEW].w[1][2] = 2;
+    a.layout[LAY_REVIEW].w[3][0] = 7;            /* Review's lower row: Notes, Split, Clean, Spectrum */
+    a.layout[LAY_REVIEW].w[3][1] = 1;
+    a.layout[LAY_REVIEW].w[3][2] = 1;
+    a.layout[LAY_REVIEW].w[3][3] = 1;
     CHECK(settings_save(&a, path) == 0 && settings_load(&b, path) == 0);
     txt = SDL_LoadFile(path, NULL);
-    CHECK(txt && strstr(txt, "layout_library=0.3,0.5,0.2;0\n") && strstr(txt, "layout_review=0;0.7,0.1,0.2\n"));
+    CHECK(txt && strstr(txt, "layout_library=0.3,0.5,0.2;0\n") && strstr(txt, "layout_review=0;0;0;0.7,0.1,0.1,0.1;0\n"));
     SDL_free(txt);
     CHECK_NEAR(b.layout[LAY_LIBRARY].w[0][1], 0.5, 1e-4);
-    CHECK_NEAR(b.layout[LAY_REVIEW].w[1][0], 0.7, 1e-4);
+    CHECK_NEAR(b.layout[LAY_REVIEW].w[3][0], 0.7, 1e-4);
     CHECK(b.layout[LAY_REVIEW].w[0][0] == 0 && b.layout[LAY_LIBRARY].w[1][1] == 0);
     /* the other resets leave it; Reset layout and Reset all clear it */
     settings_reset_split_clean(&b);
@@ -846,7 +847,8 @@ int main(void)
     {
         const clean_settings *c = review_clean(&A);
         CHECK(review_clean_preset(&A) == CLEAN_PRESET_STRONG && c->hiss_on && c->hiss_strength == 60 && c->lowcut_on &&
-              c->highcut_on && c->click_on && c->level_on && !c->gate_on && !c->clarity_on && !drawn("Custom\n"));
+              c->highcut_on && c->click_on && c->level_on && !c->gate_on && !c->clarity_on);
+        CHECK(drawn("Custom\n"));             /* the fourth cell is always there; it is lit only for hand-set knobs */
     }
     click(VH_PRESET, CLEAN_PRESET_LIGHT);
     step();

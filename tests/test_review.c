@@ -326,7 +326,7 @@ static void check_bar(const char *where)
     static const int ids[] = { VH_DD_SAVE, VH_DISCARD, VH_SAVE };
     enum { N = (int)(sizeof ids / sizeof *ids) };
     const ui_hitbox *hb[N];
-    float right = A.lw - (A.lw >= APP_METER_MIN_W ? APP_METER + 16 : 8);   /* the view's right edge */
+    float right = A.lw - APP_GAP;   /* the view's right edge */
     for (int i = 0; i < N; i++) {
         hb[i] = NULL;
         for (int k = 0; k < A.ui.n_hits; k++)
@@ -397,53 +397,112 @@ static void jog_drag(float dx)
     g_failures++;
 }
 
-/* The deck's, edit, Split and Clean controls: in the view, none over another. */
-static void check_controls(const char *where)
+/* The deck's, edit, Split and Clean controls: in the view, none over another. A narrow (or low) window
+ * has the lower row as tabs (Notes · Split · Clean · Spectrum): the controls of each tab are looked for
+ * on it, scrolled down to where the tab is taller than its room. */
+enum { CG_ED = 1, CG_SPLIT = 2, CG_CLEAN = 4 };
+typedef struct { int id, arg, grp; } ctl;
+static const ctl CTLS[] = {
+    { VH_CUT, 0, CG_ED }, { VH_AGAIN, 0, CG_ED }, { VH_VERSION, 0, CG_ED }, { VH_VOLUME, 0, CG_ED },
+    { VH_START_HERE, 0, CG_ED }, { VH_END_HERE, 0, CG_ED }, { VH_NUDGE, -1, CG_ED }, { VH_NUDGE, 1, CG_ED },
+    { VH_SEEK, -1, CG_ED }, { VH_SEEK, 1, CG_ED }, { VH_ZOOM, 1, CG_ED }, { VH_LOOP, 0, CG_ED }, { VH_JOG, 0, CG_ED },
+    { VH_KNOB, VK_SPEED, CG_ED },
+    { VH_SCALE, 0, CG_SPLIT }, { VH_KNOB, VK_SHORTEST, CG_SPLIT }, { VH_KNOB, VK_PAUSE, CG_SPLIT },
+    { VH_KNOB, VK_QUIET, CG_SPLIT }, { VH_SPLIT_OPT, 0, CG_SPLIT }, { VH_SPLIT_OPT, 1, CG_SPLIT },
+    { VH_PRESET, CLEAN_PRESET_OFF, CG_CLEAN }, { VH_PRESET, CLEAN_PRESET_LIGHT, CG_CLEAN },
+    { VH_PRESET, CLEAN_PRESET_STRONG, CG_CLEAN }, { VH_KNOB, VK_FINE, CG_CLEAN }, { VH_PLAYED, 1, CG_CLEAN },
+    { VH_KNOB, VK_STRENGTH, CG_CLEAN }, { VH_KNOB, VK_HUM, CG_CLEAN }, { VH_KNOB, VK_CLICK, CG_CLEAN },
+    { VH_KNOB, VK_GATE, CG_CLEAN }, { VH_KNOB, VK_LOWCUT, CG_CLEAN }, { VH_KNOB, VK_HIGHCUT, CG_CLEAN },
+    { VH_KNOB, VK_CLARITY, CG_CLEAN }, { VH_KNOB, VK_LEVEL, CG_CLEAN },
+    { VH_HISS, 0, CG_CLEAN }, { VH_HUM, 0, CG_CLEAN }, { VH_CLICK, 0, CG_CLEAN }, { VH_GATE, 0, CG_CLEAN },
+    { VH_LOWCUT, 0, CG_CLEAN }, { VH_HIGHCUT, 0, CG_CLEAN }, { VH_CLARITY, 0, CG_CLEAN }, { VH_EVEN, 0, CG_CLEAN },
+};
+#define N_CTLS ((int)(sizeof CTLS / sizeof *CTLS))
+
+/* The controls of groups grp in this frame: each in the view, none over another; seen[] marks them. */
+static void check_frame(const char *where, int grp, int *seen)
 {
-    typedef struct { int id, arg; } ctl;
-    static const ctl always[] = {
-        { VH_CUT, 0 }, { VH_AGAIN, 0 }, { VH_VERSION, 0 }, { VH_VOLUME, 0 }, { VH_START_HERE, 0 }, { VH_END_HERE, 0 },
-        { VH_NUDGE, -1 }, { VH_NUDGE, 1 }, { VH_SEEK, -1 }, { VH_SEEK, 1 }, { VH_ZOOM, 1 }, { VH_LOOP, 0 },
-        { VH_JOG, 0 }, { VH_KNOB, VK_SPEED }, { VH_KNOB, VK_FINE },
-        { VH_SCALE, 0 },
-        { VH_PRESET, CLEAN_PRESET_OFF }, { VH_PRESET, CLEAN_PRESET_LIGHT }, { VH_PRESET, CLEAN_PRESET_STRONG },
-    };
-    static const ctl knobs[] = {
-        { VH_KNOB, VK_SHORTEST }, { VH_KNOB, VK_PAUSE }, { VH_KNOB, VK_QUIET },
-        { VH_KNOB, VK_STRENGTH }, { VH_KNOB, VK_HUM }, { VH_KNOB, VK_CLICK }, { VH_KNOB, VK_GATE },
-        { VH_KNOB, VK_LOWCUT }, { VH_KNOB, VK_HIGHCUT }, { VH_KNOB, VK_CLARITY }, { VH_KNOB, VK_LEVEL },
-        { VH_CLICK, 0 }, { VH_GATE, 0 }, { VH_LOWCUT, 0 }, { VH_HIGHCUT, 0 }, { VH_CLARITY, 0 },
-    };
-    ctl need[sizeof always / sizeof *always + sizeof knobs / sizeof *knobs];
-    int nn = 0;
-    for (size_t i = 0; i < sizeof always / sizeof *always; i++) need[nn++] = always[i];
-    for (size_t i = 0; i < sizeof knobs / sizeof *knobs; i++) need[nn++] = knobs[i];
-    const int N = nn;
-    const ui_hitbox *hb[sizeof always / sizeof *always + sizeof knobs / sizeof *knobs];
-    float right = A.lw - (A.lw >= APP_METER_MIN_W ? APP_METER + 16 : 8);
-    for (int i = 0; i < N; i++) {
+    const ui_hitbox *hb[N_CTLS];
+    float right = A.lw - APP_GAP;
+    for (int i = 0; i < N_CTLS; i++) {
         hb[i] = NULL;
+        if (!(CTLS[i].grp & grp)) continue;
         for (int k = 0; k < A.ui.n_hits; k++)
-            if (A.ui.hits[k].id == need[i].id && A.ui.hits[k].arg == need[i].arg) hb[i] = &A.ui.hits[k];
-        if (!hb[i]) printf("%s: control %d/%d missing\n", where, need[i].id, need[i].arg);
-        CHECK(hb[i]);
+            if (A.ui.hits[k].id == CTLS[i].id && A.ui.hits[k].arg == CTLS[i].arg) hb[i] = &A.ui.hits[k];
         if (!hb[i]) continue;
-        int in = hb[i]->x >= 8 && hb[i]->x + hb[i]->w <= right && hb[i]->y >= 0 && hb[i]->y + hb[i]->h <= A.lh;
-        if (!in) printf("%s: control %d/%d at %.0f,%.0f %.0fx%.0f is out of the view\n", where, need[i].id,
-                        need[i].arg, hb[i]->x, hb[i]->y, hb[i]->w, hb[i]->h);
+        seen[i] = 1;
+        int in = hb[i]->x >= APP_GAP && hb[i]->x + hb[i]->w <= right && hb[i]->y >= 0 && hb[i]->y + hb[i]->h <= A.lh;
+        if (!in) printf("%s: control %d/%d at %.0f,%.0f %.0fx%.0f is out of the view\n", where, CTLS[i].id,
+                        CTLS[i].arg, hb[i]->x, hb[i]->y, hb[i]->w, hb[i]->h);
         CHECK(in);
     }
-    for (int i = 0; i < N; i++)
-        for (int k = i + 1; k < N; k++) {
+    for (int i = 0; i < N_CTLS; i++)
+        for (int k = i + 1; k < N_CTLS; k++) {
             const ui_hitbox *p = hb[i], *q = hb[k];
             if (!p || !q) continue;
-            if (need[i].id >= VH_LOWCUT && need[i].id <= VH_GATE) continue;     /* a switch sits at its knob's corner */
-            if (need[k].id >= VH_LOWCUT && need[k].id <= VH_GATE) continue;
             int over = p->x < q->x + q->w - 1 && q->x < p->x + p->w - 1 && p->y < q->y + q->h - 1 && q->y < p->y + p->h - 1;
-            if (over) printf("%s: controls %d/%d and %d/%d overlap\n", where, need[i].id, need[i].arg, need[k].id,
-                             need[k].arg);
+            if (over) printf("%s: controls %d/%d and %d/%d overlap\n", where, CTLS[i].id, CTLS[i].arg, CTLS[k].id,
+                             CTLS[k].arg);
             CHECK(!over);
         }
+}
+
+/* The wheel over the right edge of the shown tab's panel: up (+1) or down (-1). */
+static void tab_wheel(int item, int dir)
+{
+    lay_state *ls = &A.set.layout[LAY_REVIEW];
+    for (int i = 0; i < A.lay.n; i++)
+        if (A.lay.sp[i].st == ls && A.lay.sp[i].id == 3) {
+            const lay_rect *r = &A.lay.sp[i].rect[item];
+            SDL_Event e;
+            SDL_zero(e);
+            e.type = SDL_EVENT_MOUSE_WHEEL;
+            e.wheel.y = (float)dir;
+            e.wheel.integer_y = dir;
+            e.wheel.mouse_x = win_px(r->x + r->w - 3);
+            e.wheel.mouse_y = win_px(r->y + r->h / 2);
+            push(&e);
+            step();
+            return;
+        }
+}
+
+/* Shows tab item of the lower row and looks for grp there: scrolled to the top (where first shows),
+ * then down until every one of grp was seen. */
+static void check_tab(const char *where, int item, int grp, int first_id, int *seen)
+{
+    lay_select(&A.lay, &A.set.layout[LAY_REVIEW], 3, item);
+    step();
+    step();
+    for (int k = 0; k < 20 && !has_hit(first_id, 0); k++) tab_wheel(item, 1);
+    for (int k = 0; k < 20; k++) {
+        check_frame(where, grp, seen);
+        int all = 1;
+        for (int i = 0; i < N_CTLS; i++)
+            if ((CTLS[i].grp & grp & ~CG_ED) && !seen[i]) all = 0;
+        if (all) break;
+        tab_wheel(item, -1);
+    }
+}
+
+static void check_controls(const char *where)
+{
+    int seen[N_CTLS] = { 0 };
+    lay_state *ls = &A.set.layout[LAY_REVIEW];
+    if (!lay_tabbed(ls, 3)) {
+        check_frame(where, CG_ED | CG_SPLIT | CG_CLEAN, seen);
+    } else {
+        int was = lay_tab_sel(&(lay_spec){ .n = 4, .tab_def = 0 }, ls, 3);
+        check_frame(where, CG_ED, seen);
+        check_tab(where, 1, CG_ED | CG_SPLIT, VH_SCALE, seen);
+        check_tab(where, 2, CG_ED | CG_CLEAN, VH_PRESET, seen);
+        lay_select(&A.lay, ls, 3, was);
+        step();
+    }
+    for (int i = 0; i < N_CTLS; i++) {
+        if (!seen[i]) printf("%s: control %d/%d missing\n", where, CTLS[i].id, CTLS[i].arg);
+        CHECK(seen[i]);
+    }
 }
 
 /* All the controls of the view are there, none over another. */
@@ -658,6 +717,15 @@ int main(void)
     CHECK(A.cur == TAB_REVIEW);
     CHECK(wait_for(ready, 10000));
     CHECK(review_side_frames(&A) == kept && review_sample_rate(&A) == REC_RATE);
+    /* what the graphs show is measured on the side when it is read: its frames (peak, loudness,
+     * hiss), the hiss profile of its quietest stretches, the clicks the click tool finds */
+    CHECK(wait_for(settled, 10000));
+    {
+        const meas_range *m = review_side_measure(&A);
+        CHECK(m && m->peak_db > -40 && m->peak_db <= 0.01f && m->lufs > -70 && m->lufs < 0 && m->clipped >= 0);
+        CHECK(m && m->floor_db < m->rms_db && m->floor_db > -200);
+        CHECK(review_hiss_bins(&A) == 2049 && review_clicks_found(&A) >= 0);
+    }
 
     /* quit and start again: the side is still waiting and REVIEW shows it */
     app_shutdown(&A);
@@ -1213,7 +1281,7 @@ int main(void)
                 check_bar(where);
                 key(SDLK_PERIOD, 0);                    /* a line, for Start here and End here */
                 step();
-                if (A.lw >= 1100 && A.lh >= 700) check_deck(where);   /* every panel side by side: windows of 1100 x 700 and more (Biggest in a 1100 px one is narrower: tabs, test_layout_ui) */
+                check_deck(where);                      /* side by side, or tab by tab (narrow or low) */
             }
             key(SDLK_ESCAPE, 0);
             CHECK(review_confirm(&A) == 0 && A.has_pending);

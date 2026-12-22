@@ -281,6 +281,9 @@ static const glyph *get_glyph(fonts *f, size_cache *c, uint32_t cp)
     ng.face = (int16_t)face;
     ng.glyph = gi;
     ng.adv = adv * scx;
+    /* glyphs land on whole pixels, so at small sizes a condensed face's narrow space can all but
+     * vanish between two words: a space is never narrower than a quarter of the em */
+    if (cp == ' ' && ng.adv < 0.25f * c->px) ng.adv = 0.25f * c->px;
     ng.page = -1;
     int w = x1 - x0, h = y1 - y0;
     if (w > 0 && h > 0) {

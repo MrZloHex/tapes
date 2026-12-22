@@ -1,4 +1,4 @@
-foreach(name wav flac lossy dsp split peaks library)
+foreach(name wav flac lossy dsp split peaks library analysis)
   add_executable(test_${name} test_${name}.c)
   target_link_libraries(test_${name} PRIVATE tapecore)
   target_compile_definitions(test_${name} PRIVATE _POSIX_C_SOURCE=200809L)

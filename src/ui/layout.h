@@ -72,6 +72,10 @@ typedef struct {
     int tabs;                   /* 1: turns into tabs when the minimums do not fit */
     int tab_def;                /* the tab shown until one is chosen */
     const char *label[LAY_SLOTS];   /* the tabs' names, by item */
+    float tab_w[LAY_SLOTS];     /* the tabs' widths, by item (all 0: the strip shared alike) */
+    float tab_room;             /* room the view keeps at the right end of the strip, for its own keys
+                                 * (the view paints that part of the strip, before the tabs are drawn) */
+    int tab_attached;           /* the item starts right under the strip (it has no title of its own) */
 } lay_spec;
 
 typedef struct { float x, y, w, h; } lay_rect;

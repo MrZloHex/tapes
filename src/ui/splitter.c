@@ -34,6 +34,31 @@ static void set_cursor(int kind)
 /* The strip of a tab group: the segmented look, one equal cell per tab, the chosen one in the accent. */
 static void draw_tabs(ui *u, const lay_split *s, int allowed)
 {
+    if (u->t->sg_lit) {
+        /* a panel's title strip with text tabs: the chosen one in the panel's colour, lit along its top */
+        const lay_rect *st = &s->strip;
+        const ui_theme *t = u->t;
+        float room = s->sp.tab_room > 0 ? s->sp.tab_room : 0;   /* the view paints its part of the strip */
+        if (room > 0) ui_clip(u, st->x, st->y, st->w - room, st->h);
+        ui_box(u, st->x, st->y, st->w, st->h, t->r_panel, t->strip_a, UK(u, K_EDGE));
+        ui_rect(u, st->x + 1, st->y + st->h - 1, st->w - 2, 1, t->strip_edge ? t->strip_edge : UK(u, K_EDGE));
+        if (room > 0) ui_unclip(u);
+        for (int k = 0; k < s->sp.n; k++) {
+            lay_rect r;
+            if (!lay_tab_rect(s, k, &r)) continue;
+            int on = k == s->sel, hov = !on && allowed && ui_hover(u, r.x, r.y, r.w, r.h);
+            if (on) {
+                ui_rect(u, r.x + 1, r.y + 1, r.w - 1, r.h - 1, t->pn_top);
+                ui_rect(u, r.x + 1, r.y + 1, r.w - 1, 2, UK(u, K_ACCENT));
+            }
+            ui_font f = { (uint8_t)(on ? T_SEMI : T_SANS), 0, 12, 0 };
+            ui_clip(u, r.x, r.y, r.w, r.h);
+            ui_str_c(u, f, r.x + r.w / 2, r.y + r.h / 2 + 0.5f, s->sp.label[k] ? s->sp.label[k] : "",
+                     on ? UK(u, K_TEXT) : hov ? UK(u, K_TEXT) : UK(u, K_DIM));
+            ui_unclip(u);
+        }
+        return;
+    }
     ui_segbox g;
     ui_seg_frame(u, s->strip.x, s->strip.y, s->strip.w, s->strip.h, &g);
     ui_font nf = { T_SEMI, (uint8_t)u->t->sg_upper, 11, u->t->sg_ls };
@@ -49,9 +74,7 @@ static void draw_tabs(ui *u, const lay_split *s, int allowed)
         float bx, cw;
         ui_seg_cell(u, &g, NULL, nv, at, &bx, &cw);
         int on = k == s->sel;
-        uint32_t face = on ? UK(u, K_ACCENT) : UK(u, K_KEY), tc = on ? UK(u, K_ONACCENT) : UK(u, K_KEYTEXT);
-        if (!on && allowed && ui_hover(u, bx, g.y, cw, g.h)) face = ui_bright(face, 1.1f);
-        ui_seg_face(u, &g, bx, cw, face);
+        uint32_t tc = ui_seg_cell_look(u, &g, bx, cw, on, allowed && ui_hover(u, bx, g.y, cw, g.h), 0);
         ui_clip(u, bx, g.y, cw, g.h);
         ui_str_c(u, nf, bx + cw / 2, g.y + g.h / 2, s->sp.label[k] ? s->sp.label[k] : "", tc);
         ui_unclip(u);

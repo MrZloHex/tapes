@@ -1219,12 +1219,15 @@ int main(void)
     click_at(mx, my, 1);
     CHECK(!A.ui.menu.open && !strcmp(A.set.language, "ru"));
     click(LH_DD_LANG, 0, 1);
-    float ax = A.ui.menu.x;
+    float ax = A.ui.menu.ax, ay = A.ui.menu.ay;
     menu_row(5, &mx, &my);                                              /* Another language… */
     click_at(mx, my, 1);
     CHECK(A.ui.menu.open && A.ui.menu.id == MENU_LANG && A.ui.menu.n > 50);
     step();
-    CHECK_NEAR(A.ui.menu.x, ax, 0.5);
+    /* from the same drop-down; the longer list may shift left to stay in the window */
+    CHECK_NEAR(A.ui.menu.ax, ax, 0.5);
+    CHECK_NEAR(A.ui.menu.ay, ay, 0.5);
+    CHECK(A.ui.menu.x >= 0 && A.ui.menu.x + A.ui.menu.w <= A.lw);
     /* the keys move in the whole list; Enter chooses */
     key(SDLK_DOWN, 0);
     key(SDLK_RETURN, 0);

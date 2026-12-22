@@ -2048,17 +2048,18 @@ static void draw_table(app *a, libscreen *s, float x, float y, float w, float h)
 
     /* the heads: click to sort, the sorted one lit with its direction */
     ui_rect(u, x, y, w, 24, UK(u, K_BAR));
-    ui_rect(u, x, y + 23, w, 1, UK(u, K_ROWLINE));
+    ui_rect(u, x, y + 23, w, 1, u->t->strip_edge ? u->t->strip_edge : UK(u, K_ROWLINE));
     for (int i = 0; i < c.n; i++) {
         int k = kind[i], srt = COLS[k].sort;
         int lit = srt >= 0 && srt == s->sort && (srt != SORT_NONE || s->sort_desc);
         const char *arrow = !lit ? "" : s->sort_desc ? " \xE2\x96\xBC" : " \xE2\x96\xB2";
         char lb[32];
         snprintf(lb, sizeof lb, "%s%s", COLS[k].head, arrow);
-        float lw = ui_label_w(u, lb);
+        ui_font hf = table_head_font(u);
+        float lw = ui_str_w(u, hf, lb);
         float lx = i == c.n - 1 ? c.x[i] + c.w[i] - lw : c.x[i];
         int hov = srt >= 0 && ui_hover(u, c.x[i] - 4, y, c.w[i] + 8, 24);
-        ui_label(u, lx, y + 12, lb, lit ? UK(u, K_ACCENT) : hov ? UK(u, K_TEXT) : UK(u, K_DIM));
+        ui_str(u, hf, lx, y + 12, lb, lit ? UK(u, K_ACCENT) : hov ? UK(u, K_TEXT) : UK(u, K_DIM));
         if (srt >= 0) {
             ui_hit(u, c.x[i] - 4, y, c.w[i] + 8, 24, LH_HEAD, srt);
             ui_tip(u, COLS[k].tip);
@@ -2197,7 +2198,7 @@ static void draw_centre(app *a, libscreen *s, float x, float y, float w, float h
     s->text_centre = s->n_notes && h - hh - 8 >= least + 8 + TEXT_MIN;
     /* the head is as tall as its content; Notes and Text share the rest (Notes never need more
      * than their rows), and the border between them can be dragged */
-    lay_spec col = { LAY_COL, 8, 3, {
+    lay_spec col = { LAY_COL, APP_GAP, 3, {
         { .fixed = hh },
         { .weight = 55, .min = least, .max = s->text_centre ? need : 0 },
         { .weight = 45, .min = TEXT_MIN, .hidden = !s->text_centre },
@@ -2711,6 +2712,27 @@ static void draw_inspector(app *a, libscreen *s, float x, float y, float w, floa
 
 /* The player bar in two rows, for a bar too narrow for everything in one: the note and its
  * waveform above; the version, Play through and the volume below. */
+/* The level of what plays, small (the full-height meter of the window is gone; stage 2 gives the
+ * player its OUT and LUFS bars): "Out", a bar, the peak; w wide, centred on cy. */
+#define OUT_MINI_W 150
+static void out_mini(app *a, float x, float cy, float w)
+{
+    ui *u = &a->ui;
+    float db = player_level_db(a->pl), rms = player_rms_db(a->pl);
+    if (!a->has_now) db = rms = -200;
+    ui_font lf = ui_label_font(u), m = ui_f(T_MONO, 11);
+    float lw = ui_str(u, lf, x, cy, "Out", UK(u, K_DIM)) + 8;
+    float vw = ui_str_w(u, m, "\xE2\x88\x92" "00.0"), bw = w - lw - 8 - vw;
+    float pk = db > -200 ? (db + 48) / 48 : 0, rm = rms > -200 ? (rms + 48) / 48 : -1;
+    ui_meter_h(u, x + lw, cy - 5, bw, 10, pk < 0 ? 0 : pk, rm, -1);
+    char v[16];
+    if (db > -200) snprintf(v, sizeof v, "%s%.1f", db < 0 ? "\xE2\x88\x92" : "", fabs(db));
+    else snprintf(v, sizeof v, "\xE2\x80\x94");
+    ui_str_r(u, m, x + w, cy, v, UK(u, K_TEXT));
+    ui_hit(u, x, cy - 8, w, 16, LH_PLAYER, 0);
+    ui_tip(u, "What you hear: the peak (and the average inside the bar), dBFS");
+}
+
 static void draw_player_compact(app *a, libscreen *s, float x, float y, float w, float h, int loaded,
                                 const lib_note *n, const char *tape)
 {
@@ -2733,6 +2755,10 @@ static void draw_player_compact(app *a, libscreen *s, float x, float y, float w,
     ui_seg(u, cx, cy2 - 12, sw, 24, ver, 2, on_clean, has_clean ? 0 : 2, LH_VERSION);
     ui_tip(u, "Original or cleaned \xC2\xB7 O");
     float dx = cx + sw + 10, dw = kx - 8 - pw - 12 - dx;
+    if (dw - 110 - 12 > 60 + 40) {           /* the level beside the volume, where there is room */
+        out_mini(a, kx - 8 - pw - 12 - 110, cy2, 110);
+        dw -= 110 + 12;
+    }
     char out[256];
     output_value(a, out, sizeof out);
     if (dw > 60) {
@@ -2798,7 +2824,9 @@ static void draw_player(app *a, libscreen *s, float x, float y, float w, float h
     float cy = y + h / 2, cx = x + 14, right = x + w - 14;
     char buf[300];
 
-    /* right to left: volume, play through, version */
+    /* right to left: the level, volume, play through, version */
+    out_mini(a, right - OUT_MINI_W, cy, OUT_MINI_W);
+    right -= OUT_MINI_W + 18;
     ui_font lb = ui_label_font(u);
     float vw = fmaxf(ui_str_w(u, lb, "Volume"), ui_str_w(u, m, "100 %"));
     float kx = right - vw - 8 - 44;
@@ -2861,7 +2889,7 @@ static void lib_draw(app *a, void *st, float x, float y, float w, float h)
     libscreen *s = st;
     float mh = h - PLAYER_H - 8;
     /* browser | middle | inspector, borders draggable; the player bar under them is a fixed height */
-    lay_spec row = { LAY_ROW, 8, 3, {
+    lay_spec row = { LAY_ROW, APP_GAP, 3, {
         { .weight = BROWSE_W, .min = BROWSE_MIN },
         { .weight = MIDDLE_W, .min = MIDDLE_MIN },
         { .weight = INSPECT_W, .min = INSPECT_MIN },

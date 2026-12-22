@@ -1,5 +1,7 @@
 #include "player.h"
 
+#include "loudness.h"
+
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -358,6 +360,18 @@ float player_level_db(player *p)
     }
     pk *= p->gain;
     return pk > 0 ? 20.0f * log10f(pk) : -200;
+}
+
+float player_lufs_short(player *p)
+{
+    if (p->state != PL_PLAYING || !p->buf || p->rate <= 0) return -200;
+    int64_t b = (int64_t)(player_pos(p) * p->rate), a = b - 3 * (int64_t)p->rate;
+    if (a < 0) a = 0;
+    if (b > p->n) b = p->n;
+    if (b - a < p->rate / 10) return -200;
+    double l = lufs_window(p->buf + a, b - a, p->rate);
+    if (l <= LUFS_NONE || p->gain <= 0) return -200;
+    return (float)(l + 20.0 * log10(p->gain));
 }
 
 float player_rms_db(player *p)

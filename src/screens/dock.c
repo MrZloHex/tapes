@@ -412,7 +412,7 @@ static void dk_draw(app *a, void *st_, float x, float y, float w, float h)
     record_dock_view_get(a, &v);
     lay_state *ls = &a->set.layout[LAY_DOCK];
     /* the lower row: Copy whole tape | On the recorder (tabs when they do not fit side by side) */
-    lay_spec row = { LAY_ROW, 8, 2, {
+    lay_spec row = { LAY_ROW, APP_GAP, 2, {
         { .weight = COPY_W, .min = COPY_MIN_W },
         { .weight = REC_W, .min = REC_MIN_W, .max = REC_MAX_W },
     }, .tabs = 1, .tab_def = TAB_COPY, .label = { "Copy whole tape", "On the recorder" } };
@@ -428,7 +428,7 @@ static void dk_draw(app *a, void *st_, float x, float y, float w, float h)
     }
     float dh = dock_h(u, &v, w);
     /* the two as tabs when the window is too short for both */
-    lay_spec root = { LAY_COL, 8, 2, {
+    lay_spec root = { LAY_COL, APP_GAP, 2, {
         { .fixed = dh },
         { .fixed = low },
     }, .tabs = 1, .tab_def = TAB_DOCKP, .label = { "Dock", "Copy whole tape" DOT "On the recorder" } };

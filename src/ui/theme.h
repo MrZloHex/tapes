@@ -133,6 +133,19 @@ typedef struct ui_theme {
     int cass_outline_label;     /* classic: dark label with a green edge */
     float cass_shadow;
     uint32_t swatch[3];         /* Preferences: ground, panel, accent */
+    /* the workstation look (the default style; 0 everywhere else: the older look) */
+    int lcd_face;               /* FACE_* of the digits on LCD windows (T_LCD; 0: the mono face) */
+    float key_px;               /* key labels (0: base_px) */
+    float key_grad;             /* key faces this much lighter at the top, darker at the bottom */
+    uint32_t strip_edge;        /* the line under a filled title strip (0: K_EDGE) */
+    int meta_sans;              /* a strip's meta text in the body face, meta_px (else mono 11) */
+    float meta_px;
+    int sg_lit;                 /* the chosen cell of a segmented control: a raised face with a short
+                                 * accent bar under its text (else filled with the accent) */
+    uint32_t sg_on_top, sg_on_bot, sg_on_text;
+    int led_glow;               /* lights: small, with a glow when on */
+    uint32_t row_sel;           /* the selected row of a table (0: K_KEY) */
+    float lb_px;                /* small labels (0: 10) */
 } ui_theme;
 
 const ui_theme *theme_get(int id);

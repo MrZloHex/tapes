@@ -221,6 +221,80 @@ void ui_hatch(ui *u, float x, float y, float w, float h)
     ui_unclip(u);
 }
 
+void ui_polyline(ui *u, const float *x, const float *y, int n, float w, uint32_t rgb, float a)
+{
+    enum { CH = 256 };
+    gpt p[CH];
+    gpaint pa = gp_solid(rgb, a);
+    /* in pieces that share their end points */
+    for (int i = 0; i < n - 1; i += CH - 1) {
+        int m = n - i < CH ? n - i : CH;
+        for (int k = 0; k < m; k++) p[k] = (gpt){ x[i + k] * u->s, y[i + k] * u->s };
+        g_stroke(u->r, p, m, 0, w * u->s, &pa, 0);
+    }
+}
+
+void ui_area(ui *u, const float *x, const float *y, int n, float base, uint32_t rgb, float a)
+{
+    gpaint pa = gp_solid(rgb, a);
+    float b = base * u->s;
+    for (int i = 0; i + 1 < n; i++) {
+        float y0 = y[i] * u->s, y1 = y[i + 1] * u->s;
+        if ((y0 - b) * (y1 - b) < 0) {          /* it crosses the base: two triangles */
+            float t = (b - y0) / (y1 - y0), xc = (x[i] + (x[i + 1] - x[i]) * t) * u->s;
+            gpt q0[3] = { { x[i] * u->s, y0 }, { xc, b }, { x[i] * u->s, b } };
+            gpt q1[3] = { { xc, b }, { x[i + 1] * u->s, y1 }, { x[i + 1] * u->s, b } };
+            g_fill_path(u->r, q0, 3, &pa, 0);
+            g_fill_path(u->r, q1, 3, &pa, 0);
+            continue;
+        }
+        gpt q[4] = { { x[i] * u->s, y0 }, { x[i + 1] * u->s, y1 }, { x[i + 1] * u->s, b }, { x[i] * u->s, b } };
+        g_fill_path(u->r, q, 4, &pa, 0);
+    }
+}
+
+void ui_dashed(ui *u, float x0, float y0, float x1, float y1, float w, float dash, float gap, uint32_t rgb, float a)
+{
+    gpt p[2] = { { x0 * u->s, y0 * u->s }, { x1 * u->s, y1 * u->s } };
+    gpaint pa = gp_solid(rgb, a);
+    g_dash(u->r, p, 2, 0, w * u->s, &pa, dash * u->s, gap * u->s, 0, 0);
+}
+
+void ui_columns(ui *u, float x, float colw, int n, const float *top, const float *bot, const uint32_t *rgb, float a)
+{
+    enum { CH = 1024 };
+    SDL_Vertex v[CH * 4];
+    int ix[CH * 6];
+    for (int i0 = 0; i0 < n; i0 += CH) {
+        int m = n - i0 < CH ? n - i0 : CH;
+        for (int k = 0; k < m; k++) {
+            int i = i0 + k;
+            float x0 = sn(u, x + i * colw), x1 = sn(u, x + (i + 1) * colw), y0 = top[i] * u->s, y1 = bot[i] * u->s;
+            if (x1 - x0 < 1) x1 = x0 + 1;
+            if (y1 - y0 < 1) { float c = (y0 + y1) / 2; y0 = c - 0.5f; y1 = c + 0.5f; }
+            SDL_FColor c = g_col(rgb[i], a);
+            v[k * 4 + 0] = (SDL_Vertex){ { x0, y0 }, c, { 0, 0 } };
+            v[k * 4 + 1] = (SDL_Vertex){ { x1, y0 }, c, { 0, 0 } };
+            v[k * 4 + 2] = (SDL_Vertex){ { x1, y1 }, c, { 0, 0 } };
+            v[k * 4 + 3] = (SDL_Vertex){ { x0, y1 }, c, { 0, 0 } };
+            int b = k * 4;
+            int q[6] = { b, b + 1, b + 2, b, b + 2, b + 3 };
+            memcpy(ix + k * 6, q, sizeof q);
+        }
+        SDL_RenderGeometry(u->r, NULL, v, m * 4, ix, m * 6);
+    }
+}
+
+void ui_dashed_poly(ui *u, const float *x, const float *y, int n, float w, float dash, float gap, uint32_t rgb, float a)
+{
+    enum { CH = 1024 };
+    gpt p[CH];
+    if (n > CH) n = CH;
+    for (int k = 0; k < n; k++) p[k] = (gpt){ x[k] * u->s, y[k] * u->s };
+    gpaint pa = gp_solid(rgb, a);
+    g_dash(u->r, p, n, 0, w * u->s, &pa, dash * u->s, gap * u->s, 0, 0);
+}
+
 void ui_clip(ui *u, float x, float y, float w, float h)
 {
     drect d = dev(u, x, y, w, h);
@@ -249,11 +323,12 @@ ui_font ui_body(const ui *u) { return (ui_font){ T_SANS, 0, u->t->base_px, 0 }; 
 
 ui_font ui_label_font(const ui *u)
 {
-    return (ui_font){ (uint8_t)(u->t->lb_semi ? T_SEMI : T_SANS), 1, 10, u->t->lb_ls };
+    return (ui_font){ (uint8_t)(u->t->lb_semi ? T_SEMI : T_SANS), 1, u->t->lb_px > 0 ? u->t->lb_px : 10, u->t->lb_ls };
 }
 
 static int face_of(const ui *u, ui_font f)
 {
+    if (f.role == T_LCD) return u->t->lcd_face > 0 ? u->t->lcd_face : u->t->mono;
     return f.role == T_MONO ? u->t->mono : f.role == T_SEMI ? u->t->semi : u->t->sans;
 }
 
@@ -477,7 +552,7 @@ float ui_panel_strip(ui *u, float x, float y, float w, float h, const char *titl
         ui_clip(u, x + 1, y + 1, w - 2, sh - 1);
         ui_rrect(u, x + 1, y + 1, w - 2, sh + 4, t->r_panel - 1, t->strip_a);
         ui_unclip(u);
-        ui_rect(u, x + 1, y + sh, w - 2, 1, UK(u, K_EDGE));
+        ui_rect(u, x + 1, y + sh, w - 2, 1, t->strip_edge ? t->strip_edge : UK(u, K_EDGE));
     } else if (t->strip == STRIP_GRADIENT) {
         drect d = dev(u, x + 1, y + 1, w - 2, sh - 1);
         gpaint p = gp_solid(0, 1);
@@ -499,7 +574,7 @@ float ui_panel_strip(ui *u, float x, float y, float w, float h, const char *titl
     float cy = y + sh / 2 + 0.5f, tx = x + 10;
     float tw = ui_str(u, tf, tx, cy, title, t->strip_text);
     if (meta && *meta) {
-        ui_font mf = ui_f(T_MONO, 11);
+        ui_font mf = t->meta_sans ? ui_f(T_SANS, t->meta_px) : ui_f(T_MONO, 11);
         float mw = ui_str_w(u, mf, meta), mx = x + w - 10 - mw;
         if (mx < tx + tw + 10) {            /* too long: shortened with an ellipsis */
             mx = tx + tw + 10;
@@ -527,8 +602,8 @@ static uint32_t key_face(const ui *u, int kind)
 static uint32_t key_text(const ui *u, int kind)
 {
     switch (kind) {
-    case KEY_GO:
-    case KEY_ON: return UK(u, K_ONACCENT);
+    case KEY_ON: return u->t->sg_lit ? ui_mix(UK(u, K_ACCENT), 0xFFFFFF, 0.25f) : UK(u, K_ONACCENT);
+    case KEY_GO: return UK(u, K_ONACCENT);
     case KEY_REC: return 0xFFFFFF;
     default: return UK(u, K_TEXT);
     }
@@ -538,9 +613,17 @@ void ui_key_face(ui *u, float x, float y, float w, float h, int kind, int hover)
 {
     const ui_theme *t = u->t;
     uint32_t face = key_face(u, kind);
+    if (kind == KEY_ON && t->sg_lit) face = t->sg_on_bot;      /* lit: a raised face, the text in the accent */
     if (hover) face = ui_bright(face, t->id == STYLE_LIGHT || t->id == STYLE_L400 ? 1.04f : 1.12f);
     ui_shadow(u, x, y, w, h, t->r_key, &t->key_shadow);
-    ui_box(u, x, y, w, h, t->r_key, face, ui_key_edge(u));
+    uint32_t edge = ui_key_edge(u);
+    if (t->key_grad > 0 && (kind == KEY_GO || kind == KEY_ON)) edge = kind == KEY_GO ? ui_bright(face, 0.35f) : edge;
+    ui_box(u, x, y, w, h, t->r_key, face, edge);
+    if (t->key_grad > 0) {
+        uint32_t top = kind == KEY_GO ? ui_mix(face, 0xFFFFFF, 0.1f) : ui_bright(face, 1 + t->key_grad);
+        uint32_t bot = ui_bright(face, 1 - t->key_grad);
+        ui_rrect_v(u, x + 1, y + 1, w - 2, h - 2, t->r_key - 1, top, bot);
+    }
     if (t->bev_hi > 0) ui_line_a(u, x + t->r_key, y + 1.5f, x + w - t->r_key, y + 1.5f, 1, 0xFFFFFF, t->bev_hi);
     if (t->bev_lo > 0)
         ui_rect_a(u, x + 1 + t->r_key * 0.5f, y + h - 1 - t->bev_lo_w, w - 2 - t->r_key, t->bev_lo_w,
@@ -549,7 +632,7 @@ void ui_key_face(ui *u, float x, float y, float w, float h, int kind, int hover)
 
 static ui_font key_font(const ui *u)
 {
-    return (ui_font){ T_SEMI, (uint8_t)u->t->key_upper, u->t->base_px, u->t->key_ls };
+    return (ui_font){ T_SEMI, (uint8_t)u->t->key_upper, u->t->key_px > 0 ? u->t->key_px : u->t->base_px, u->t->key_ls };
 }
 
 void ui_tp_key(ui *u, float x, float y, float w, int icon, uint32_t icol, int kind, int dim, uint32_t veil, int id,
@@ -621,7 +704,39 @@ void ui_seg_frame(ui *u, float x, float y, float w, float h, ui_segbox *g)
     drect d = dev(u, x, y, w, h);
     gpaint pe = gp_solid(ui_key_edge(u), 1);
     g_fill_rrect(u->r, d.x, d.y, d.w, d.h, t->r_sg * u->s, &pe);
+    if (t->sg_lit) {                /* the cells sit in a well */
+        float b = bw(u);
+        gpaint pw = gp_solid(UK(u, K_WELL), 1);
+        g_fill_rrect(u->r, d.x + b, d.y + b, d.w - 2 * b, d.h - 2 * b, (t->r_sg - 1) * u->s, &pw);
+    }
     seg_inside(u, x, y, w, h, g);
+}
+
+uint32_t ui_seg_cell_look(ui *u, const ui_segbox *g, float cx, float cw, int on, int hover, int dim)
+{
+    const ui_theme *t = u->t;
+    if (t->sg_lit) {
+        if (on) {
+            ui_clip(u, cx, g->y, cw, g->h);
+            ui_rrect_v(u, g->x, g->y, g->w, g->h, t->r_sgb, t->sg_on_top, t->sg_on_bot);
+            ui_unclip(u);
+            ui_rect_a(u, cx, g->y, cw, 1, 0xFFFFFF, 0.07f);
+            float in = cw >= 30 ? 6 : 3;
+            ui_rect(u, cx + in, g->y + g->h - 2, cw - 2 * in, 2, dim ? UK(u, K_FAINT) : UK(u, K_ACCENT));
+            return dim ? UK(u, K_DIM) : t->sg_on_text;
+        }
+        if (hover && !dim) {
+            ui_clip(u, cx, g->y, cw, g->h);
+            ui_rrect(u, g->x, g->y, g->w, g->h, t->r_sgb, ui_mix(UK(u, K_WELL), t->sg_on_bot, 0.45f));
+            ui_unclip(u);
+        }
+        return dim ? UK(u, K_FAINT) : UK(u, K_KEYTEXT);
+    }
+    uint32_t face = on ? UK(u, K_ACCENT) : UK(u, K_KEY), tc = on ? UK(u, K_ONACCENT) : UK(u, K_KEYTEXT);
+    if (!on && !dim && hover) face = ui_bright(face, 1.1f);
+    ui_seg_face(u, g, cx, cw, face);
+    if (dim) tc = ui_mix(tc, face, 0.55f);
+    return tc;
 }
 
 /* Cell i of n: widths in proportion to weight[] (NULL: equal). */
@@ -661,10 +776,7 @@ void ui_seg(ui *u, float x, float y, float w, float h, const char *const *labels
         float bx, bw_;
         ui_seg_cell(u, &g, NULL, n, i, &bx, &bw_);
         int on = i == sel, dm = (dim >> i) & 1;
-        uint32_t face = on ? UK(u, K_ACCENT) : UK(u, K_KEY), tc = on ? UK(u, K_ONACCENT) : UK(u, K_KEYTEXT);
-        if (!on && !dm && ui_hover(u, bx, g.y, bw_, g.h)) face = ui_bright(face, 1.1f);
-        ui_seg_face(u, &g, bx, bw_, face);
-        if (dm) tc = ui_mix(tc, face, 0.55f);
+        uint32_t tc = ui_seg_cell_look(u, &g, bx, bw_, on, ui_hover(u, bx, g.y, bw_, g.h), dm);
         ui_clip(u, bx, g.y, bw_, g.h);
         ui_str_c(u, f, bx + bw_ / 2, g.y + g.h / 2, labels[i], tc);
         ui_unclip(u);
@@ -677,6 +789,21 @@ void ui_led(ui *u, float x, float cy, int on, uint32_t on_rgb, int round)
 {
     float y = cy - 4.5f;
     uint32_t c = on ? on_rgb : UK(u, K_LEDOFF);
+    if (u->t->led_glow) {           /* a small light in a dark ring; lit, it glows */
+        float lx = x + 4.5f;
+        ui_circle_a(u, lx, cy, 4.6f, 0xFFFFFF, 0.08f);
+        if (on) {
+            ui_shade glow = { 0, 5, 0.75f, on_rgb };
+            ui_shadow(u, lx - 3.5f, cy - 3.5f, 7, 7, 3.5f, &glow);
+            ui_circle(u, lx, cy, 3.6f, on_rgb);
+            ui_circle_a(u, lx - 0.8f, cy - 1, 1.6f, ui_mix(on_rgb, 0xFFFFFF, 0.65f), 0.9f);
+        } else {
+            ui_circle(u, lx, cy, 3.6f, c);
+            ui_circle_a(u, lx, cy - 0.5f, 3.1f, 0x000000, 0.25f);
+            ui_circle(u, lx, cy + 0.4f, 2.8f, c);
+        }
+        return;
+    }
     if (round || u->t->led_round) {
         if (u->t->led_round) ui_circle(u, x + 4.5f, y + 4.5f, 5.5f, u->t->tb_edge);
         ui_circle(u, x + 4.5f, y + 4.5f, 4.5f, c);
@@ -722,6 +849,15 @@ void ui_dd(ui *u, float x, float y, float w, float h, const char *label, const c
 
 float ui_hb(ui *u, float right, float cy, const char *label, uint32_t rgb, int id, int arg)
 {
+    if (u->t->sg_lit) {         /* a small key */
+        ui_font f = { T_SANS, 0, 11.5f, 0 };
+        float w = ui_str_w(u, f, label) + 16, x = right - w;
+        ui_key_face(u, x, cy - 10, w, 20, KEY_PLAIN, id && ui_hover(u, x, cy - 10, w, 20));
+        ui_str(u, f, x + 8, cy, label, rgb);
+        if (!id) u->tip_off = 1;
+        else ui_hit(u, x, cy - 10, w, 20, id, arg);
+        return w;
+    }
     ui_font f = { T_SEMI, 0, 10, 0.04f };
     float w = ui_str_w(u, f, label) + 12, x = right - w;
     if (id && ui_hover(u, x, cy - 9, w, 18)) ui_rrect(u, x, cy - 9, w, 18, u->t->r_hb, UK(u, K_KEY));
@@ -729,6 +865,12 @@ float ui_hb(ui *u, float right, float cy, const char *label, uint32_t rgb, int i
     if (!id) u->tip_off = 1;
     else ui_hit(u, x, cy - 9, w, 18, id, arg);
     return w;
+}
+
+void ui_row_sel(ui *u, float x, float y, float w, float h)
+{
+    ui_rect(u, x, y, w, h, u->t->row_sel ? u->t->row_sel : UK(u, K_KEY));
+    if (u->t->row_sel) ui_rect(u, x, y, 2, h, UK(u, K_ACCENT));
 }
 
 /* knob geometry: a 44 x 44 drawing scaled to device pixels */
@@ -791,6 +933,11 @@ static void k_pointer(ui *u, kmap m, float v, float y0, float y1, float w, uint3
 
 void ui_knob_sized(ui *u, float x, float y, float size, float value, int steps, int id, int arg)
 {
+    ui_knob_dim(u, x, y, size, value, steps, id, arg, 0);
+}
+
+void ui_knob_dim(ui *u, float x, float y, float size, float value, int steps, int id, int arg, int dim)
+{
     if (value < 0) value = 0;
     if (value > 1) value = 1;
     kmap m = { x * u->s, y * u->s, u->s * size / 44 };
@@ -807,16 +954,29 @@ void ui_knob_sized(ui *u, float x, float y, float size, float value, int steps, 
         }
         break;
     case KNOB_DECK: {
-        k_arc_dash(u, m, 19, 2.4f, 0xC4BFB1, 0.9f, 9.01f);
-        k_circle(u, m, 22, 23.5f, 14.5f, 0x000000, 0.6f);
-        k_circle(u, m, 22, 22, 15, 0x6B6860, 1);
-        k_circle(u, m, 22, 22, 13, 0x1B1B1C, 1);
-        k_ring(u, m, 14, 2, 0x6B6860, 1.1f);
-        k_circle(u, m, 22, 22, 11.9f, 0x050505, 1);
+        /* a dark cap with an orange pointer; big ones have a scale of 11 ticks and the value's arc */
+        int small = size < 30;
+        float r = small ? 19.4f : 15.4f;
+        if (!small) {
+            for (int i = 0; i <= 10; i++) {
+                float a = (-225 + 27 * i) * PI_F / 180, ca = cosf(a), sa = sinf(a);
+                gpaint p = gp_solid(0x575A60, 1);
+                g_line(u->r, KX(m, 22 + 18.9f * ca), KY(m, 22 + 18.9f * sa), KX(m, 22 + 21.5f * ca), KY(m, 22 + 21.5f * sa),
+                       1.1f * m.s, &p, 1);
+            }
+            if (value > 0.005f) k_arc(u, m, 17.7f, 0, value, 1.6f, dim ? 0x6A6D74 : 0xE8641F, 0);
+        }
+        k_circle(u, m, 22, 23.2f, r, 0x000000, 0.55f);
+        k_circle(u, m, 22, 22, r + 0.6f, 0x08090A, 1);
         static const float off[3] = { 0, 0.55f, 1 };
-        static const uint32_t c[3] = { 0x8A8B8D, 0x3F4042, 0x19191A };
-        k_radial(u, m, 11.5f, 0.38f, 0.3f, 0.9f, 3, off, c);
-        k_pointer(u, m, value, 20, 9.5f, 2.4f, 0xFF6A1F, 1);
+        static const uint32_t c[3] = { 0x484A50, 0x2A2C30, 0x17181B };
+        k_radial(u, m, r, 0.40f, 0.32f, 0.75f, 3, off, c);
+        {
+            float ang = (-135 + 270 * value) * PI_F / 180, sx = sinf(ang), cy_ = -cosf(ang);
+            gpaint p = gp_solid(dim ? 0x9A9DA4 : 0xFF6A1F, 1);
+            g_line(u->r, KX(m, 22 + sx * r * 0.15f), KY(m, 22 + cy_ * r * 0.15f), KX(m, 22 + sx * r * 0.86f),
+                   KY(m, 22 + cy_ * r * 0.86f), (small ? 2.6f : 2.2f) * m.s, &p, 1);
+        }
         break;
     }
     case KNOB_CLASSIC:
@@ -845,7 +1005,7 @@ void ui_knob_sized(ui *u, float x, float y, float size, float value, int steps, 
         k_circle(u, m, 22, 22, 13.5f, UK(u, K_EDGE), 1);
         k_circle(u, m, 22, 22, 12.5f, UK(u, K_KEY), 1);
         k_arc(u, m, 16, 0, 1, 3, UK(u, K_WELL), 0);
-        k_arc(u, m, 16, 0, value, 3, UK(u, K_ACCENT), 0);
+        k_arc(u, m, 16, 0, value, 3, dim ? UK(u, K_DIM) : UK(u, K_ACCENT), 0);
         k_pointer(u, m, value, 20, 11, 2.5f, UK(u, K_TEXT), 1);
         break;
     }
@@ -885,18 +1045,16 @@ void ui_jog(ui *u, float x, float y, float d, float turns, int id, int arg)
     kmap m = { x * u->s, y * u->s, u->s * d / 44 };
     float t = turns - floorf(turns);
     switch (u->t->knob) {
-    case KNOB_DECK: {       /* a deck's jog: a rubber grip ring, a brushed metal plate, a finger dimple */
-        k_circle(u, m, 22, 23.5f, 21.5f, 0x000000, 0.55f);
-        k_circle(u, m, 22, 22, 21.5f, 0x141414, 1);
-        for (int i = 0; i < 48; i++) j_tick(u, m, (float)i / 48 + t, 17.6f, 20.6f, 1.1f, 0x34332F);
-        k_ring(u, m, 17.2f, 1, 0x6B6860, 0);
-        static const float off[3] = { 0, 0.55f, 1 };
-        static const uint32_t c[3] = { 0x8A8B8D, 0x4A4B4D, 0x232425 };
-        k_radial(u, m, 16.4f, 0.38f, 0.3f, 0.95f, 3, off, c);
-        k_ring(u, m, 9, 0.8f, 0x2A2A2B, 0);
-        j_dot(u, m, t, 11.5f, 3.6f, 0x0B0B0B, 0.9f);             /* the dimple */
-        j_dot(u, m, t, 11.5f, 2.6f, 0x2E2F31, 1);
-        j_dot(u, m, t, 11.5f, 1.2f, 0xFF6A1F, 1);
+    case KNOB_DECK: {       /* a dark wheel: a ridged rim, a ring, a finger dimple that turns */
+        k_circle(u, m, 22, 23.2f, 21, 0x000000, 0.5f);
+        k_circle(u, m, 22, 22, 21.6f, 0x08090A, 1);
+        static const float off[2] = { 0, 1 };
+        static const uint32_t c[2] = { 0x55575C, 0x1E1F22 };
+        k_radial(u, m, 21, 0.45f, 0.35f, 0.7f, 2, off, c);
+        for (int i = 0; i < 48; i++) j_tick(u, m, (float)i / 48 + t, 18, 21, 0.9f, 0x0E0F11);
+        k_ring(u, m, 13.4f, 0.8f, 0x2E3034, 0);
+        j_dot(u, m, t + 0.14f, 9.6f, 3.6f, 0x141517, 1);
+        j_dot(u, m, t + 0.14f, 9.6f, 3.6f, 0x000000, 0.25f);
         break;
     }
     case KNOB_LIGHT: {      /* printed: a white disc, a fixed scale of ticks, one line that turns */
@@ -1569,9 +1727,7 @@ static void panel_draw(ui *u)
                 float cx = r->cell_x[k], cw = r->cell_w[k];
                 int on = k == r->sel;
                 int hov = u->mouse_in && u->mx >= cx && u->mx < cx + cw && u->my >= g.y && u->my < g.y + g.h;
-                uint32_t face = on ? UK(u, K_ACCENT) : UK(u, K_KEY), tc = on ? UK(u, K_ONACCENT) : UK(u, K_KEYTEXT);
-                if (!on && hov) face = ui_bright(face, 1.1f);
-                ui_seg_face(u, &g, cx, cw, face);
+                uint32_t tc = ui_seg_cell_look(u, &g, cx, cw, on, hov, 0);
                 ui_clip(u, cx, g.y, cw, g.h);
                 ui_str_c(u, f, cx + cw / 2, g.y + g.h / 2, r->cell[k], tc);
                 ui_unclip(u);

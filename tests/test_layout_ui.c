@@ -1,7 +1,7 @@
 /* Dragging the borders between panels in the headless app (dummy drivers), through
  * SDL events: Library's columns and its Notes / Text border, the weights saved in the
  * settings file and read back after a restart, the double click, Preferences' Reset
- * layout, a settings file with garbage in it, and Review's two splits. */
+ * layout, a settings file with garbage in it, and Review's splits. */
 #include <stdlib.h>
 #include <string.h>
 
@@ -163,14 +163,21 @@ static int wait_for(int (*cond)(void), int ms)
     return cond();
 }
 
+/* The Library's default columns at 1440 x 900: its weights (240, 784, 320) over the room its view has
+ * (the window less the gaps around and between the panels). */
+#define LIB_ROOM (1440.0f - 4 * APP_GAP)
+#define LIB_B (240 * LIB_ROOM / 1344)
+#define LIB_M (784 * LIB_ROOM / 1344)
+#define LIB_I (320 * LIB_ROOM / 1344)
+
 static void test_library(void)
 {
     start_app(1440, 900);
     CHECK(A.cur == TAB_LIBRARY);
     CHECK(file_text() == NULL || !file_has("layout_"));
-    /* the defaults: the widths of the old fixed layout at this size */
-    CHECK_NEAR(panel_w(LAY_LIBRARY, 0, 0), 240, 1);
-    CHECK_NEAR(panel_w(LAY_LIBRARY, 0, 2), 320, 1);
+    /* the defaults: the weights' shares at this size */
+    CHECK_NEAR(panel_w(LAY_LIBRARY, 0, 0), LIB_B, 1);
+    CHECK_NEAR(panel_w(LAY_LIBRARY, 0, 2), LIB_I, 1);
     float mid0 = panel_w(LAY_LIBRARY, 0, 1);
 
     /* hovering a border shows the highlight and does not change anything */
@@ -182,16 +189,16 @@ static void test_library(void)
 
     drag_border(LAY_LIBRARY, 0, 0, 80, 0);
     step();
-    CHECK_NEAR(panel_w(LAY_LIBRARY, 0, 0), 320, 1);
+    CHECK_NEAR(panel_w(LAY_LIBRARY, 0, 0), LIB_B + 80, 1);
     CHECK_NEAR(panel_w(LAY_LIBRARY, 0, 1), mid0 - 80, 1);
-    CHECK_NEAR(panel_w(LAY_LIBRARY, 0, 2), 320, 1);
+    CHECK_NEAR(panel_w(LAY_LIBRARY, 0, 2), LIB_I, 1);
     CHECK(!A.lay.dragging);
     CHECK(file_has("layout_library="));
 
     /* the second border, to the left: the inspector grows */
     drag_border(LAY_LIBRARY, 0, 1, -60, 0);
-    CHECK_NEAR(panel_w(LAY_LIBRARY, 0, 2), 380, 1);
-    CHECK_NEAR(panel_w(LAY_LIBRARY, 0, 0), 320, 1);
+    CHECK_NEAR(panel_w(LAY_LIBRARY, 0, 2), LIB_I + 60, 1);
+    CHECK_NEAR(panel_w(LAY_LIBRARY, 0, 0), LIB_B + 80, 1);
 
     /* Notes over Text (the demo-less library has no notes: no text panel, hence no border yet) */
     CHECK(!split_of(LAY_LIBRARY, 1) || !lay_band(split_of(LAY_LIBRARY, 1), 1, &b));
@@ -252,7 +259,7 @@ static void test_files(void)
     write_settings("style=light\nlayout_library=1,2;9,x\nlayout_review=abc\nvolume=33\n");
     start_app(1440, 900);
     CHECK(A.set.style == STYLE_LIGHT && A.set.volume == 33);
-    CHECK_NEAR(panel_w(LAY_LIBRARY, 0, 0), 240, 1);
+    CHECK_NEAR(panel_w(LAY_LIBRARY, 0, 0), LIB_B, 1);
     app_shutdown(&A);
     /* weights of the right shape are taken */
     write_settings("layout_library=1,3,1;0\n");
@@ -262,24 +269,38 @@ static void test_files(void)
     /* garbage in the tabs: none chosen; good tabs are taken */
     write_settings("tabs_library=9,9\ntabs_review=abc\nvolume=34\n");
     start_app(1440, 900);
-    CHECK(A.set.volume == 34 && A.set.layout[LAY_LIBRARY].tab[0] == 0 && A.set.layout[LAY_REVIEW].tab[1] == 0);
+    CHECK(A.set.volume == 34 && A.set.layout[LAY_LIBRARY].tab[0] == 0 && A.set.layout[LAY_REVIEW].tab[3] == 0);
     app_shutdown(&A);
-    write_settings("tabs_library=2,-1\ntabs_review=-1,1\n");
+    write_settings("tabs_library=2,-1\ntabs_review=-1,-1,-1,1,-1\n");
     start_app(1440, 900);
-    CHECK(A.set.layout[LAY_LIBRARY].tab[0] == 3 && A.set.layout[LAY_LIBRARY].tab[1] == 0 && A.set.layout[LAY_REVIEW].tab[1] == 2);
+    CHECK(A.set.layout[LAY_LIBRARY].tab[0] == 3 && A.set.layout[LAY_LIBRARY].tab[1] == 0 && A.set.layout[LAY_REVIEW].tab[3] == 2);
+    app_shutdown(&A);
+    /* what the earlier Review (two splits of three) saved is refused, the rest of the file is read */
+    write_settings("layout_review=0.5,0.5,0;0.5,0.2,0.3\ntabs_review=-1,1\nvolume=35\n");
+    start_app(1440, 900);
+    {
+        const lay_state *rv = &A.set.layout[LAY_REVIEW];
+        CHECK(A.set.volume == 35 && rv->w[0][0] == 0 && rv->w[1][1] == 0 && rv->tab[1] == 0 && rv->tab[3] == 0);
+    }
     app_shutdown(&A);
     /* a file written before layouts existed */
     write_settings("# tapes settings\nstyle=studio\nsize=0\nwindow=1440x900\nvolume=67\n");
     start_app(1440, 900);
-    CHECK_NEAR(panel_w(LAY_LIBRARY, 0, 1), 784, 2);
+    CHECK_NEAR(panel_w(LAY_LIBRARY, 0, 1), LIB_M, 2);
     app_shutdown(&A);
 }
+
+/* Review's splits (review.c): the view (top, the narrow out line, the bar), top (left, Clean's rack),
+ * left (the editor, the lower row), the lower row (Notes, Split, Clean when narrow, Spectrum), right
+ * (Clean, Meters). */
+enum { RS_VIEW, RS_TOP, RS_LEFT, RS_LOW, RS_RIGHT };
+static const ui_hitbox *find_hit(int id, int arg);
 
 static void test_review(void)
 {
     cleanup();
     SDL_CreateDirectory(ROOT);
-    start_app(1440, 900);
+    start_app(1600, 1000);
     int64_t tape = 0;
     CHECK(lib_tape_create(A.lib, "Tape 01", "MC-60", &tape) == TC_OK);
     record_select(&A, tape, 'A', 2.4);
@@ -291,31 +312,37 @@ static void test_review(void)
     CHECK(wait_for(review_idle, 20000) && A.cur == TAB_REVIEW);
     step();
     step();
-    float side0 = panel_h(LAY_REVIEW, 0, 0), low0 = panel_h(LAY_REVIEW, 0, 1);
-    float notes0 = panel_w(LAY_REVIEW, 1, 0), split0 = panel_w(LAY_REVIEW, 1, 1), clean0 = panel_w(LAY_REVIEW, 1, 2);
-    CHECK_NEAR(low0, 340, 1);
-    CHECK_NEAR(panel_h(LAY_REVIEW, 0, 2), 46, 1e-3);
-    CHECK_NEAR(split0, 250, 1);
-    CHECK_NEAR(clean0, 412, 1);
+    /* as the mockup at this size: the bar, Clean's rack and the meters fixed; Notes | Split | Spectrum */
+    CHECK_NEAR(panel_h(LAY_REVIEW, RS_VIEW, 2), 42, 1e-3);
+    CHECK(panel_h(LAY_REVIEW, RS_VIEW, 1) == 0);                    /* no out line: the Meters panel */
+    CHECK_NEAR(panel_w(LAY_REVIEW, RS_TOP, 1), 392, 1e-3);
+    CHECK_NEAR(panel_h(LAY_REVIEW, RS_RIGHT, 1), 172, 1e-3);
+    float ed0 = panel_h(LAY_REVIEW, RS_LEFT, 0), low0 = panel_h(LAY_REVIEW, RS_LEFT, 1);
+    float notes0 = panel_w(LAY_REVIEW, RS_LOW, 0), split0 = panel_w(LAY_REVIEW, RS_LOW, 1), spec0 = panel_w(LAY_REVIEW, RS_LOW, 3);
+    CHECK_NEAR(notes0, 473, 1);
+    CHECK_NEAR(split0, 330, 1);
+    CHECK_NEAR(spec0, 380, 1);
+    CHECK(panel_w(LAY_REVIEW, RS_LOW, 2) == 0);                     /* Clean is not in the lower row */
+    CHECK(find_hit(VH_PRESET, 0) && find_hit(VH_GRAPH, 3) && find_hit(VH_GRAPH, 6) && find_hit(VH_SCALE, 0));
 
-    /* the waveform and the lower row: up makes the lower row taller */
-    drag_border(LAY_REVIEW, 0, 0, 0, -60);
-    CHECK_NEAR(panel_h(LAY_REVIEW, 0, 0), side0 - 60, 1);
-    CHECK_NEAR(panel_h(LAY_REVIEW, 0, 1), low0 + 60, 1);
-    CHECK_NEAR(panel_h(LAY_REVIEW, 0, 2), 46, 1e-3);
+    /* the editor and the lower row: up makes the lower row taller */
+    drag_border(LAY_REVIEW, RS_LEFT, 0, 0, -60);
+    CHECK_NEAR(panel_h(LAY_REVIEW, RS_LEFT, 0), ed0 - 60, 1);
+    CHECK_NEAR(panel_h(LAY_REVIEW, RS_LEFT, 1), low0 + 60, 1);
+    CHECK_NEAR(panel_h(LAY_REVIEW, RS_VIEW, 2), 42, 1e-3);
     /* the lower row cannot get lower than its contents need */
-    drag_border(LAY_REVIEW, 0, 0, 0, 200);
-    CHECK_NEAR(panel_h(LAY_REVIEW, 0, 1), 340, 1);
-    /* Notes | Split and Split | Clean */
-    drag_border(LAY_REVIEW, 1, 0, -40, 0);
-    CHECK_NEAR(panel_w(LAY_REVIEW, 1, 0), notes0 - 40, 1);
-    CHECK_NEAR(panel_w(LAY_REVIEW, 1, 1), split0 + 40, 1);
-    drag_border(LAY_REVIEW, 1, 1, 30, 0);
-    CHECK_NEAR(panel_w(LAY_REVIEW, 1, 1), split0 + 70, 1);
-    CHECK_NEAR(panel_w(LAY_REVIEW, 1, 2), clean0 - 30, 1);
+    drag_border(LAY_REVIEW, RS_LEFT, 0, 0, 400);
+    CHECK_NEAR(panel_h(LAY_REVIEW, RS_LEFT, 1), 362, 1);
+    /* Notes | Split and Split | Spectrum */
+    drag_border(LAY_REVIEW, RS_LOW, 0, -40, 0);
+    CHECK_NEAR(panel_w(LAY_REVIEW, RS_LOW, 0), notes0 - 40, 1);
+    CHECK_NEAR(panel_w(LAY_REVIEW, RS_LOW, 1), split0 + 40, 1);
+    drag_border(LAY_REVIEW, RS_LOW, 1, 30, 0);
+    CHECK_NEAR(panel_w(LAY_REVIEW, RS_LOW, 1), split0 + 70, 1);
+    CHECK_NEAR(panel_w(LAY_REVIEW, RS_LOW, 3), spec0 - 30, 1);
     /* Split cannot grow past what its contents use: the border stops there */
-    drag_border(LAY_REVIEW, 1, 0, -300, 0);
-    CHECK_NEAR(panel_w(LAY_REVIEW, 1, 1), 380, 1);
+    drag_border(LAY_REVIEW, RS_LOW, 0, -300, 0);
+    CHECK_NEAR(panel_w(LAY_REVIEW, RS_LOW, 1), 420, 1);
     CHECK(file_has("layout_review="));
     CHECK(!file_has("layout_library="));
     app_shutdown(&A);
@@ -405,8 +432,6 @@ static void test_narrow_library(int w, int h)
     CHECK(find_hit(LH_ROW, 0) != NULL && find_hit(LH_SEARCH, 0) == NULL);        /* the notes are there, the search is not */
     CHECK(find_hit(LH_VERSION, 0) && find_hit(LH_VOLUME, 0) && find_hit(LH_DD_OUT, 0) && find_hit(LH_SCRUB, 0));
     check_hits_inside((float)w, (float)h, what);
-    /* the level meter on the right is left out below its width */
-    CHECK(w < APP_METER_MIN_W);
 
     /* the tabs: Tapes has the browser (and nothing of the notes), Details the inspector */
     click_tab(LAY_LIBRARY, 0, 0);
@@ -448,7 +473,7 @@ static void test_narrow_library(int w, int h)
     app_shutdown(&A);
     start_app(1440, 900);
     CHECK(tab_sel(LAY_LIBRARY, 0) == -1);
-    CHECK_NEAR(panel_w(LAY_LIBRARY, 0, 0), 240, 1);
+    CHECK_NEAR(panel_w(LAY_LIBRARY, 0, 0), LIB_B, 1);
     app_shutdown(&A);
 }
 
@@ -517,32 +542,39 @@ static void test_narrow_review(int w, int h)
     step();
     char what[32];
     snprintf(what, sizeof what, "review %dx%d", w, h);
-    /* the lower row: Notes | Split | Clean as tabs; the waveform stays on top */
-    CHECK(tab_sel(LAY_REVIEW, 1) == 0);
-    const lay_split *s = split_of(LAY_REVIEW, 1);
-    CHECK(s && s->rect[0].w > (float)w - 20 && s->rect[1].w == 0 && s->rect[2].w == 0);
+    /* the lower row: Notes · Split · Clean · Spectrum as tabs; the editor stays on top */
+    CHECK(tab_sel(LAY_REVIEW, RS_LOW) == 0);
+    const lay_split *s = split_of(LAY_REVIEW, RS_LOW);
+    CHECK(s && s->rect[0].w > (float)w - 20 && s->rect[1].w == 0 && s->rect[2].w == 0 && s->rect[3].w == 0);
+    CHECK(panel_w(LAY_REVIEW, RS_TOP, 1) == 0);                     /* no rack on the right */
+    CHECK(panel_h(LAY_REVIEW, RS_VIEW, 1) == 30);                   /* the output in a line */
     CHECK(find_hit(VH_ROW, 0) != NULL && find_hit(VH_WAVE, 0) != NULL);
     CHECK(find_hit(VH_SAVE, 0) && find_hit(VH_DISCARD, 0) && find_hit(VH_VERSION, 0) && find_hit(VH_VERSION, 1) &&
           find_hit(VH_VOLUME, 0) && find_hit(VH_CUT, 0) && find_hit(VH_ZOOM, 1));       /* the deck is all there */
+    CHECK(find_hit(VH_KEEP_ALL, 0) || find_hit(VH_KEEP_ALL, 1) || h < 600);               /* Notes' keys in the tab strip */
     check_hits_inside((float)w, (float)h, what);
 
-    click_tab(LAY_REVIEW, 1, 2);
-    CHECK(tab_sel(LAY_REVIEW, 1) == 2 && find_hit(VH_PRESET, 0) && !find_hit(VH_ROW, 0));
+    click_tab(LAY_REVIEW, RS_LOW, 2);
+    CHECK(tab_sel(LAY_REVIEW, RS_LOW) == 2 && find_hit(VH_PRESET, 0) && !find_hit(VH_ROW, 0));
+    CHECK(find_hit(VH_HISS, 0) && find_hit(VH_KNOB, VK_STRENGTH));
     check_hits_inside((float)w, (float)h, what);
-    CHECK(file_has("tabs_review=-1,2"));
-    click_tab(LAY_REVIEW, 1, 1);
-    CHECK(tab_sel(LAY_REVIEW, 1) == 1 && has_id(VH_SCALE) && !find_hit(VH_ROW, 0));
+    CHECK(file_has("tabs_review=-1,-1,-1,2,-1"));
+    click_tab(LAY_REVIEW, RS_LOW, 1);
+    CHECK(tab_sel(LAY_REVIEW, RS_LOW) == 1 && has_id(VH_SCALE) && !find_hit(VH_ROW, 0));
+    check_hits_inside((float)w, (float)h, what);
+    click_tab(LAY_REVIEW, RS_LOW, 3);
+    CHECK(tab_sel(LAY_REVIEW, RS_LOW) == 3 && find_hit(VH_GRAPH, 3) && !has_id(VH_SCALE));
     check_hits_inside((float)w, (float)h, what);
     /* the keys that act on the notes bring the list up */
     key(SDLK_E, 0);
-    CHECK(tab_sel(LAY_REVIEW, 1) == 0 && A.ui.n_hits > 0);
+    CHECK(tab_sel(LAY_REVIEW, RS_LOW) == 0 && A.ui.n_hits > 0);
     key(SDLK_ESCAPE, 0);
-    click_tab(LAY_REVIEW, 1, 2);
+    click_tab(LAY_REVIEW, RS_LOW, 2);
     key(SDLK_X, 0);
-    CHECK(tab_sel(LAY_REVIEW, 1) == 0);
-    click_tab(LAY_REVIEW, 1, 1);
+    CHECK(tab_sel(LAY_REVIEW, RS_LOW) == 0);
+    click_tab(LAY_REVIEW, RS_LOW, 1);
     key(SDLK_DOWN, 0);
-    CHECK(tab_sel(LAY_REVIEW, 1) == 0);
+    CHECK(tab_sel(LAY_REVIEW, RS_LOW) == 0);
     check_hits_inside((float)w, (float)h, what);
     /* a wide window has no tabs and the same file */
     app_shutdown(&A);
@@ -551,7 +583,7 @@ static void test_narrow_review(int w, int h)
     CHECK(wait_for(review_idle, 20000) && A.cur == TAB_REVIEW);
     step();
     step();
-    CHECK(tab_sel(LAY_REVIEW, 1) == -1);
+    CHECK(tab_sel(LAY_REVIEW, RS_LOW) == -1);
     app_shutdown(&A);
 }
 

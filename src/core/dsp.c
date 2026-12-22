@@ -1,4 +1,5 @@
 #include "dsp.h"
+#include "fft.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -97,6 +98,15 @@ void dsp_biquad_peak(dsp_biquad *b, double f, double q, double gain_db, double s
 {
     double w = 2 * PI * f / sr, c = cos(w), al = sin(w) / (2 * q), A = pow(10.0, gain_db / 40.0);
     biquad_set(b, 1 + al * A, -2 * c, 1 - al * A, 1 + al / A, -2 * c, 1 - al / A);
+}
+
+double dsp_biquad_db(const dsp_biquad *b, double f, double sr)
+{
+    double w = 2 * PI * f / sr, c1 = cos(w), s1 = sin(w), c2 = cos(2 * w), s2 = sin(2 * w);
+    double nr = b->b0 + b->b1 * c1 + b->b2 * c2, ni = -(b->b1 * s1 + b->b2 * s2);
+    double dr = 1 + b->a1 * c1 + b->a2 * c2, di = -(b->a1 * s1 + b->a2 * s2);
+    double num = nr * nr + ni * ni, den = dr * dr + di * di;
+    return den > 0 && num > 0 ? 10 * log10(num / den) : -200;
 }
 
 /* ---- hum detection ---- */
@@ -232,6 +242,50 @@ int dsp_presence(float *x, int64_t n, int sr, double gain_db)
     return TC_OK;
 }
 
+double clean_curve_db(int tool, const clean_settings *s, double f, int sr)
+{
+    if (!s || sr <= 0 || f <= 0) return 0;
+    dsp_biquad b[5];
+    double db = 0;
+    switch (tool) {
+    case CURVE_LOWCUT:
+    case CURVE_HIGHCUT: {
+        double hz = tool == CURVE_LOWCUT ? s->lowcut_hz : s->highcut_hz;
+        if (!(hz > 0) || hz >= 0.45 * sr) return 0;                /* the tool leaves it alone */
+        if (tool == CURVE_HIGHCUT) { dsp_biquad_lowpass(&b[0], hz, BW4_Q1, sr); dsp_biquad_lowpass(&b[1], hz, BW4_Q2, sr); }
+        else { dsp_biquad_highpass(&b[0], hz, BW4_Q1, sr); dsp_biquad_highpass(&b[1], hz, BW4_Q2, sr); }
+        return dsp_biquad_db(&b[0], f, sr) + dsp_biquad_db(&b[1], f, sr);
+    }
+    case CURVE_CLARITY:
+        if (s->clarity_db <= 0 || PRESENCE_HZ >= 0.45 * sr) return 0;
+        dsp_biquad_peak(&b[0], PRESENCE_HZ, PRESENCE_Q, s->clarity_db, sr);
+        return dsp_biquad_db(&b[0], f, sr);
+    case CURVE_HUM: {
+        int f0 = s->hum_f0 == 60 ? 60 : 50, nb = 0;
+        double k = s->hum_strength / 100.0;
+        for (int h = 1; h <= 5; h++)
+            if (f0 * h < 0.45 * sr) dsp_biquad_notch(&b[nb++], f0 * h, 30.0, sr);
+        /* the notched signal mixed with the original by the strength: 1 + k (H - 1), complex */
+        double w = 2 * PI * f / sr, c1 = cos(w), s1 = sin(w), c2 = cos(2 * w), s2 = sin(2 * w);
+        double hr = 1, hi = 0;
+        for (int j = 0; j < nb; j++) {
+            double nr = b[j].b0 + b[j].b1 * c1 + b[j].b2 * c2, ni = -(b[j].b1 * s1 + b[j].b2 * s2);
+            double dr = 1 + b[j].a1 * c1 + b[j].a2 * c2, di = -(b[j].a1 * s1 + b[j].a2 * s2);
+            double den = dr * dr + di * di;
+            double qr = (nr * dr + ni * di) / den, qi = (ni * dr - nr * di) / den;
+            double tr = hr * qr - hi * qi, ti = hr * qi + hi * qr;
+            hr = tr;
+            hi = ti;
+        }
+        double mr = 1 + k * (hr - 1), mi = k * hi, p = mr * mr + mi * mi;
+        db = p > 1e-20 ? 10 * log10(p) : -200;
+        return db;
+    }
+    default:
+        return 0;
+    }
+}
+
 /* ---- click removal ---- */
 
 #define CLICK_FLOOR 1e-3        /* |second difference| under this is never a click (-60 dBFS) */
@@ -256,7 +310,8 @@ static void click_fill(float *x, int64_t s, int64_t e)
     }
 }
 
-int dsp_click_remove(float *x, int64_t n, int sr, int strength, int64_t *repaired)
+/* Finds and mends clicks in x; the middle of each into pos (up to max) when pos is not NULL. */
+static int click_scan(float *x, int64_t n, int sr, int strength, int64_t *repaired, int64_t *pos, int64_t max)
 {
     if (repaired) *repaired = 0;
     if ((!x && n > 0) || n < 0 || sr <= 0 || strength < 0 || strength > 100) return TC_E_ARG;
@@ -295,6 +350,7 @@ int dsp_click_remove(float *x, int64_t n, int sr, int strength, int64_t *repaire
             for (int64_t k = s - 1 > 0 ? s - 1 : 0; k <= e + 1 && k < n; k++) {
                 if (k >= i - W && k <= i + W) { sum -= ring[k % RS]; ring[k % RS] = 0; }
             }
+            if (pos && count < max) pos[count] = (s + e) / 2;
             count++;
         }
         last = e;
@@ -304,51 +360,22 @@ int dsp_click_remove(float *x, int64_t n, int sr, int strength, int64_t *repaire
     return TC_OK;
 }
 
-/* ---- FFT (radix-2, in place) ---- */
-
-typedef struct { int n; float *wr, *wi; } fft_plan;
-
-static int fft_plan_init(fft_plan *p, int n)
+int dsp_click_remove(float *x, int64_t n, int sr, int strength, int64_t *repaired)
 {
-    p->n = n;
-    p->wr = malloc((size_t)n / 2 * sizeof(float));
-    p->wi = malloc((size_t)n / 2 * sizeof(float));
-    if (!p->wr || !p->wi) { free(p->wr); free(p->wi); return TC_E_NOMEM; }
-    for (int k = 0; k < n / 2; k++) {
-        p->wr[k] = (float)cos(2 * PI * k / n);
-        p->wi[k] = (float)-sin(2 * PI * k / n);
-    }
-    return TC_OK;
+    return click_scan(x, n, sr, strength, repaired, NULL, 0);
 }
 
-static void fft_plan_free(fft_plan *p) { free(p->wr); free(p->wi); }
-
-/* Forward FFT; calling with (im, re) swapped gives the unnormalized inverse. */
-static void fft(const fft_plan *p, float *re, float *im)
+int dsp_click_find(const float *x, int64_t n, int sr, int strength, int64_t *pos, int64_t max, int64_t *count)
 {
-    int n = p->n;
-    for (int i = 1, j = 0; i < n; i++) {
-        int bit = n >> 1;
-        for (; j & bit; bit >>= 1) j ^= bit;
-        j ^= bit;
-        if (i < j) {
-            float t = re[i]; re[i] = re[j]; re[j] = t;
-            t = im[i]; im[i] = im[j]; im[j] = t;
-        }
-    }
-    for (int len = 2; len <= n; len <<= 1) {
-        int half = len / 2, step = n / len;
-        for (int i = 0; i < n; i += len) {
-            for (int k = 0; k < half; k++) {
-                float wr = p->wr[k * step], wi = p->wi[k * step];
-                int a = i + k, b = a + half;
-                float tr = re[b] * wr - im[b] * wi;
-                float ti = re[b] * wi + im[b] * wr;
-                re[b] = re[a] - tr; im[b] = im[a] - ti;
-                re[a] += tr; im[a] += ti;
-            }
-        }
-    }
+    if (count) *count = 0;
+    if ((!x && n > 0) || n < 0 || sr <= 0 || strength < 0 || strength > 100 || max < 0) return TC_E_ARG;
+    if (strength == 0 || n < 32) return TC_OK;
+    float *y = malloc((size_t)n * sizeof *y);
+    if (!y) return TC_E_NOMEM;
+    memcpy(y, x, (size_t)n * sizeof *y);
+    int rc = click_scan(y, n, sr, strength, count, pos, max);
+    free(y);
+    return rc;
 }
 
 /* ---- hiss reduction ---- */
@@ -403,7 +430,7 @@ static void stft_analyze(const stft *s, const float *x, int64_t n, int64_t start
         re[k] = (i >= 0 && i < n) ? x[i] * s->win[k] : 0.0f;
         im[k] = 0.0f;
     }
-    fft(&s->plan, re, im);
+    fft_run(&s->plan, re, im);
 }
 
 /* Raw per-bin gain from the signal power in re/im against the noise profile. */
@@ -427,6 +454,13 @@ static void stft_raw_gain(const stft *s, const float *re, const float *im,
     for (int b = 1; b < nb - 1; b++) g[b] = 0.25f * pw[b - 1] + 0.5f * pw[b] + 0.25f * pw[b + 1];
 }
 
+double dsp_hiss_floor_db(int strength)
+{
+    if (strength <= 0) return 0;
+    if (strength > 100) strength = 100;
+    return -6.0 - 24.0 * (strength / 100.0);
+}
+
 int dsp_hiss_reduce(float *x, int64_t n, int sr, int strength)
 {
     stft s;
@@ -440,7 +474,7 @@ int dsp_hiss_reduce(float *x, int64_t n, int sr, int strength)
     /* frame f covers x[f*hop - N, f*hop) shifted by N: start = f*hop - N */
     int64_t F = (N + n - 1) / hop + 1;
     double t = strength / 100.0;
-    float gmin = (float)pow(10.0, (-6.0 - 24.0 * t) / 20.0);
+    float gmin = (float)pow(10.0, dsp_hiss_floor_db(strength) / 20.0);
     float alpha = (float)(1.0 + 2.0 * t);
 
     /* Pass 1: energy of the frames fully inside the signal. */
@@ -504,7 +538,7 @@ int dsp_hiss_reduce(float *x, int64_t n, int sr, int strength)
             re[b] *= g; im[b] *= g;
             if (b > 0 && b < N / 2) { re[N - b] *= g; im[N - b] *= g; }
         }
-        fft(&s.plan, im, re);                      /* inverse; result in re */
+        fft_run(&s.plan, im, re);                      /* inverse; result in re */
         int64_t start = (f - 1) * hop - N;
         for (int k = 0; k < N; k++) {
             int64_t i = start + k;
@@ -560,18 +594,12 @@ static int limit_peaks(float *x, int64_t n, int sr, double ceiling)
     return TC_OK;
 }
 
-int dsp_level_out_to(float *x, int64_t n, int sr, double target_db)
+/* The slow gain riding of the volume tool: the gain of each 20 ms frame (linear) from the
+ * frames' mean squares (pwd, or pwf when pwd is NULL), riding toward target_db and never
+ * lifting what is under gate_db. */
+static int level_gains(const double *pwd, const float *pwf, int64_t nf, int64_t fl, int sr, double target_db,
+                       double gate_db, float *g)
 {
-    if ((!x && n > 0) || n < 0 || sr <= 0 || !(target_db >= -60 && target_db <= 0)) return TC_E_ARG;
-    if (n == 0) return TC_OK;
-
-    int64_t nf, fl;
-    double *pw = frame_powers(x, n, sr, &nf, &fl);
-    if (!pw) return TC_E_NOMEM;
-    float *g = malloc((size_t)nf * sizeof(float));
-    if (!g) { free(pw); return TC_E_NOMEM; }
-
-    double gate_db = dsp_noise_floor_db(x, n, sr) + 6.0;
     double frame_s = (double)fl / sr;
     double a_att = exp(-frame_s / 0.050), a_rel = exp(-frame_s / 0.500);
     int64_t half = (int64_t)(0.2 / frame_s + 0.5);       /* 400 ms window, centered */
@@ -579,9 +607,9 @@ int dsp_level_out_to(float *x, int64_t n, int sr, double target_db)
 
     /* running sum of frame powers for the 400 ms window */
     double *cum = malloc((size_t)(nf + 1) * sizeof(double));
-    if (!cum) { free(pw); free(g); return TC_E_NOMEM; }
+    if (!cum) return TC_E_NOMEM;
     cum[0] = 0;
-    for (int64_t i = 0; i < nf; i++) cum[i + 1] = cum[i] + pw[i];
+    for (int64_t i = 0; i < nf; i++) cum[i + 1] = cum[i] + (pwd ? pwd[i] : (double)pwf[i]);
 
     double gain_db = 0;
     for (int64_t k = 0; k < nf; k++) {
@@ -596,7 +624,22 @@ int dsp_level_out_to(float *x, int64_t n, int sr, double target_db)
         g[k] = (float)pow(10.0, gain_db / 20.0);
     }
     free(cum);
+    return TC_OK;
+}
+
+int dsp_level_out_to(float *x, int64_t n, int sr, double target_db)
+{
+    if ((!x && n > 0) || n < 0 || sr <= 0 || !(target_db >= -60 && target_db <= 0)) return TC_E_ARG;
+    if (n == 0) return TC_OK;
+
+    int64_t nf, fl;
+    double *pw = frame_powers(x, n, sr, &nf, &fl);
+    if (!pw) return TC_E_NOMEM;
+    float *g = malloc((size_t)nf * sizeof(float));
+    if (!g) { free(pw); return TC_E_NOMEM; }
+    int rc = level_gains(pw, NULL, nf, fl, sr, target_db, dsp_noise_floor_db(x, n, sr) + 6.0, g);
     free(pw);
+    if (rc != TC_OK) { free(g); return rc; }
 
     /* apply with linear interpolation between frame centers */
     double peak = 0;
@@ -620,10 +663,40 @@ int dsp_level_out_to(float *x, int64_t n, int sr, double target_db)
     return TC_OK;
 }
 
+int dsp_level_gain_db(const float *ms, const float *pk, int64_t nf, int64_t fl, int sr, double target_db,
+                      float *gain_db)
+{
+    if (!ms || !pk || !gain_db || nf < 0 || fl <= 0 || sr <= 0 || !(target_db >= -60 && target_db <= 0))
+        return TC_E_ARG;
+    if (nf == 0) return TC_OK;
+    /* the hiss as dsp_noise_floor_db finds it: the quietest tenth of the frames */
+    double *tmp = malloc((size_t)nf * sizeof *tmp);
+    if (!tmp) return TC_E_NOMEM;
+    for (int64_t i = 0; i < nf; i++) tmp[i] = ms[i];
+    qsort(tmp, (size_t)nf, sizeof *tmp, cmp_double);
+    int64_t k = nf / 10 > 0 ? nf / 10 : 1;
+    double q = 0;
+    for (int64_t i = 0; i < k; i++) q += tmp[i];
+    free(tmp);
+    double gate_db = pow_to_db(q / (double)k) + 6.0;
+    int rc = level_gains(NULL, ms, nf, fl, sr, target_db, gate_db, gain_db);
+    if (rc != TC_OK) return rc;
+    /* the peak step: the loudest frame after the riding lands at -1 dBFS (+ the target's shift) */
+    double peak = 0;
+    for (int64_t i = 0; i < nf; i++) {
+        double v = (double)pk[i] * gain_db[i];
+        if (v > peak) peak = v;
+    }
+    double shift = target_db - LEVEL_TARGET_DB, step = 1;
+    if (peak > 0) step = pow(10.0, LEVEL_PEAK_DB / 20.0) / peak * pow(10.0, shift / 20.0);
+    for (int64_t i = 0; i < nf; i++) gain_db[i] = (float)(20.0 * log10(gain_db[i] * step + 1e-12));
+    return TC_OK;
+}
+
 /* ---- gate ---- */
 
-#define GATE_CLOSED_DB 3.0      /* at or under hiss + this the gate is shut ... */
-#define GATE_OPEN_DB 12.0       /* ... at or over hiss + this it is open */
+#define GATE_CLOSED_DB DSP_GATE_CLOSED_DB
+#define GATE_OPEN_DB DSP_GATE_OPEN_DB
 
 int dsp_gate(float *x, int64_t n, int sr, double depth_db)
 {
