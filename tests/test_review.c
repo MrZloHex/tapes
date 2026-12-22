@@ -356,6 +356,14 @@ static void check_bar(const char *where)
     CHECK(vk && vs && vk->x >= 8 && vk->x + vk->w <= vs->x && vk->y >= 0 && vk->y + vk->h <= vs->y + vs->h + 20);
 }
 
+/* How far apart two turns of a wheel are, the short way round. */
+static double turn_off(double a, double b)
+{
+    double d = fabs(a - b);
+    d -= floor(d);
+    return d < 0.5 ? d : 1 - d;
+}
+
 /* Drags the jog wheel sideways by dx logical px. */
 static void jog_drag(float dx)
 {
@@ -796,10 +804,30 @@ int main(void)
         /* the speed reaches the player */
         key(SDLK_RETURN, 0);
         CHECK(wait_for(playing, 5000));
+        {
+            /* playing, the jog wheel turns with the line: a turn is 10 s, as when it is dragged */
+            step();
+            int64_t p0 = review_line(&A);
+            float t0 = review_jog(&A);
+            for (Uint64 end = SDL_GetTicks() + 400; SDL_GetTicks() < end;) app_step(&A, 10);
+            step();
+            int64_t p1 = review_line(&A);
+            double want = t0 + (double)(p1 - p0) / SR / 10;
+            CHECK(playing() && p1 > p0);
+            CHECK(turn_off(review_jog(&A), want) < 1e-4);
+        }
         knob_wheel(VH_KNOB, VK_SPEED, 2);
         CHECK_NEAR(player_speed(A.pl), 1.2, 1e-6);
+        float jt = review_jog(&A);
+        int64_t jl = review_line(&A);
         key(SDLK_PERIOD, 0);                                    /* on from where it plays */
         CHECK(player_state(A.pl) == PL_PLAYING && review_line(&A) >= l0 + 5 * SR - SR);
+        {
+            /* a seek turns the wheel as far as the line went */
+            int64_t jl1 = review_line(&A);
+            double want = jt + (double)(jl1 - jl) / SR / 10;
+            CHECK(turn_off(review_jog(&A), want) < 1e-4);
+        }
         click_n(VH_KNOB, VK_SPEED, 2);
         CHECK_NEAR(player_speed(A.pl), 1.0, 1e-6);
         key(SDLK_SPACE, 0);

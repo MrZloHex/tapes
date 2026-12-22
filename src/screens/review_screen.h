@@ -83,6 +83,7 @@ int64_t review_view_start(app *a);
 int review_loop(app *a);
 const clean_settings *review_clean(app *a);          /* the side's cleaning as it stands */
 double review_speed(app *a);
+float review_jog(app *a);                            /* the jog wheel's turn, 0..1 */
 /* Which Clean preset the cleaning is (CLEAN_PRESET_*), or -1: Custom. */
 int review_clean_preset(app *a);
 /* The Fewer / More notes slider position (0..SPLIT_SCALE_MAX), or -1 when the
