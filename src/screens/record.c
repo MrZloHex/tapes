@@ -85,7 +85,6 @@ typedef struct {
     dock_rec_guard recg;                /* REC asks twice */
     dock_status dst;                    /* the dock as of the last tick */
     int dock_up;                        /* it was connected at the last tick */
-    int dock_drawn;                     /* the panel was drawn in the last frame */
     int review_held;                    /* the REVIEW key is down */
     Uint64 review_down;
     Uint64 rev_until, rev_refresh;      /* a timed REVIEW (a quick click): when it ends, last refreshed; 0 none */
@@ -101,6 +100,8 @@ static recscreen *self(app *a) { return a->n_screens > TAB_RECORD ? a->state[TAB
 static void chk_load(app *a, recscreen *s);
 static void dock_drain(app *a, recscreen *s);
 static void stop_and_review(app *a, recscreen *s);
+static int copy_line(app *a, recscreen *s, const rec_status *st, char *out, size_t n);
+static void set_speed(app *a, recscreen *s, int slow, int said);
 
 /* "48 kHz · 24 bit · mono": the format of a file of these bits per sample. */
 static const char *format_text(int bits)
@@ -1049,7 +1050,7 @@ static float tape_h(const recscreen *s)
     size_t rows = s->n_tapes + 1;
     return UI_STRIP + 1 + 4 + (float)(rows > 7 ? 7 : rows) * ROW + 4 + (24 + 6) + NOTE_H + 6;
 }
-static float recorder_h(int dock) { return UI_STRIP + 1 + 10 + (dock ? 4 : 3) * 32 + 4 + 14 + 8; }
+static float recorder_h(void) { return UI_STRIP + 1 + 10 + 3 * 32 + 4 + 14 + 8; }
 static float options_min_h(void) { return UI_STRIP + 1 + 8 + 2 * 24 + 4 + 14 + 5 + 24 + 10; }
 
 static void draw_tape_panel(app *a, recscreen *s, float x, float y, float w, float h, int locked)
@@ -1129,18 +1130,12 @@ static void draw_recorder_panel(app *a, recscreen *s, float x, float y, float w,
     /* with a dock the speed counts as set once it was chosen here for this tape */
     int sp = s->speed < 1.8 ? 1 : 0;
     rec_row(u, px, pw, lw, cy, "Speed switch", speeds, 2, dock && !on[1] ? -1 : sp, lk, locked ? 0 : RH_SPEED,
-            "The recorder's speed switch. With a dock, choose it once for the tape: Copy whole tape needs it");
+            "The recorder's speed switch. With a dock, choose it once for the tape (here or on Dock): Copy whole tape needs it");
     cy += 32;
     static const char *const ar[2] = { "Off", "On" };
     rec_row(u, px, pw, lw, cy, "Auto reverse", ar, 2, on[2] - 1, 0, RH_DOCK_AUTOREV,
             "The recorder's auto reverse, as you set it on the recorder. On: when side A ends the recorder turns over and side B follows, all in one recording that ends after 30 s of silence.");
     cy += 32;
-    if (dock) {
-        static const char *const rm[2] = { "MAN", "REMOTE" };
-        rec_row(u, px, pw, lw, cy, "MAN " DOT " REMOTE", rm, 2, on[0], 0, RH_REMOTE,
-                "The recorder's MAN / HOLD" DOT "REMOTE switch must be on REMOTE for the dock's keys to work. The dock cannot move it.");
-        cy += 32;
-    }
     ui_str_fit(u, ui_f(T_SANS, 11), px, cy + 3 + 7, pw, "Set these on the L400 itself.", UK(u, K_DIM));
 }
 
@@ -1806,6 +1801,20 @@ int record_dock_action(app *a, const char *name)
         if (a->dock) dock_rescan(a->dock);
         return a->dock ? 0 : -1;
     }
+    /* the rewind time and the switches do not need the dock */
+    if (!strcmp(name, "rewind-") || !strcmp(name, "rewind+")) {
+        rewind_nudge(a, s, name[6] == '-' ? -10 : 10);
+        return 0;
+    }
+    if (!strcmp(name, "rewind-auto")) {
+        a->set.dock_rewind_s = 0;
+        app_save_settings(a);
+        return 0;
+    }
+    if (!strncmp(name, "check", 5) && name[5] >= '0' && name[5] <= '3' && !name[6]) {
+        chk_toggle(a, s, name[5] - '0');
+        return 0;
+    }
     if (!dock_here(s)) return -1;
     if (!strcmp(name, "review")) {
         review_press(a, s);
@@ -1819,9 +1828,90 @@ int record_dock_action(app *a, const char *name)
     else if (!strcmp(name, "rec")) dock_rec_click(a, s);
     else if (!strcmp(name, "copy")) return record_dock_copy(a);
     else if (!strcmp(name, "cancel")) copy_cancel(a, s);
-    else if (!strncmp(name, "check", 5) && name[5] >= '0' && name[5] <= '3' && !name[6]) chk_toggle(a, s, name[5] - '0');
     else return -1;
     return 0;
+}
+
+void record_dock_review(app *a, int down)
+{
+    recscreen *s = self(a);
+    if (!s) return;
+    if (down > 0) {
+        review_press(a, s);
+    } else if (down == 0) {
+        review_release(a, s);                           /* the key lets go wherever the mouse is */
+    } else if (s->review_held) {                        /* the window lost the mouse: let go at once */
+        s->review_held = 0;
+        if (a->dock) dock_send(a->dock, DOCK_CMD_REVIEW_OFF, 0);
+    }
+}
+
+void record_dock_switch(app *a, int which, int value)
+{
+    recscreen *s = self(a);
+    if (!s) return;
+    int locked = busy(rstate(a)), on[3];
+    chk_state(s, on);
+    switch (which) {
+    case RSW_CASSETTE: if (!locked) set_cassette(a, s, value); break;
+    case RSW_SPEED: if (!locked && (value == 0 || value == 1)) set_speed(a, s, value, 1); break;
+    case RSW_AUTOREV: if (value == 0 || value == 1) chk_toggle(a, s, 2 + value); break;
+    case RSW_REMOTE: if ((value == 0 || value == 1) && on[0] != value) chk_toggle(a, s, 0); break;
+    default: break;
+    }
+}
+
+void record_dock_view_get(app *a, record_dock_view *v)
+{
+    memset(v, 0, sizeof *v);
+    v->frac = -1;
+    v->copy = CT_IDLE;
+    recscreen *s = self(a);
+    if (!s) return;
+    rec_status st;
+    recorder_status(a->rec, &st);
+    v->st = s->dst;
+    v->searching = a->dock != NULL;
+    long long now = ms_now();
+    v->rec_armed = dock_rec_armed(&s->recg, now);
+    v->review_held = s->review_held;
+    v->running = ct_running(&s->ct);
+    v->copy = s->ct.state;
+    v->blocked = copy_blocked(a, s);
+    v->line_k = copy_line(a, s, &st, v->line, sizeof v->line);
+    if (!dock_here(s) && s->ct.state == CT_IDLE) v->line_k = K_DIM;       /* no dock: nothing to warn about */
+    v->rewind_s = rewind_s(a, s);
+    v->rewind_auto = a->set.dock_rewind_s <= 0;
+    int on[3];
+    chk_state(s, on);
+    /* the bar: how far the rewind is, then how far the side (with auto reverse from A: both sides) */
+    double total = side_total(s) * (on[2] == 2 && s->side == 'A' ? 2 : 1);
+    double secs = (double)(s->ended ? s->ended_frames : st.frames) / REC_RATE;
+    switch (s->ct.state) {
+    case CT_REWIND: {
+        long long left = s->ct_rewind_end - now;
+        v->frac = s->ct.rewind_ms > 0 ? 1.0f - (float)((double)(left > 0 ? left : 0) / (double)s->ct.rewind_ms) : 1;
+        v->frac_k = K_ORANGE;
+        break;
+    }
+    case CT_SETTLE: case CT_STARTING: case CT_PLAY: v->frac = 0; v->frac_k = K_ACCENT; break;
+    case CT_COPYING: case CT_CANCELLED: case CT_FAILED:
+        v->frac = total > 0 ? (float)(secs / total) : 0;
+        v->frac_k = s->ct.state == CT_COPYING ? K_ACCENT : s->ct.state == CT_FAILED ? K_RED : K_ORANGE;
+        break;
+    case CT_DONE: v->frac = 1; v->frac_k = K_GREEN; break;
+    default: break;
+    }
+    if (v->frac > 1) v->frac = 1;
+    char nm[64];
+    tape_label(s, nm, sizeof nm);
+    snprintf(v->target, sizeof v->target, "%s" DOT "side %c", nm, s->side);
+    v->cassette = cass_cell(s);
+    v->speed = s->speed < 1.8 ? 1 : 0;
+    v->speed_said = on[1];
+    v->autorev = on[2];
+    v->remote = on[0];
+    v->locked = busy(st.state);
 }
 
 unsigned record_dock_checks(app *a)
@@ -1844,12 +1934,6 @@ ct_state record_dock_copy_state(app *a)
     return s ? s->ct.state : CT_IDLE;
 }
 
-int record_dock_shown(app *a)
-{
-    recscreen *s = self(a);
-    return s && s->dock_drawn;
-}
-
 int record_dock_demo(app *a, const char *name)
 {
     recscreen *s = self(a);
@@ -1862,6 +1946,12 @@ int record_dock_demo(app *a, const char *name)
     }
     if (!st.connected) return -1;
     app_step(a, 20);
+    /* the Dock view watches the dock's level: its first answer */
+    for (Uint64 end = SDL_GetTicks() + 1500; SDL_GetTicks() < end && a->cur == TAB_DOCK;) {
+        dock_get(a->dock, &st);
+        if (st.has_level || st.level_unsupported) break;
+        app_step(a, 20);
+    }
     int on[3];
     chk_state(s, on);
     int want_all = strcmp(name, "idle") != 0;
@@ -1900,10 +1990,14 @@ static int copy_line(app *a, recscreen *s, const rec_status *st, char *out, size
     case CT_SETTLE: case CT_STARTING: case CT_PLAY:
         snprintf(out, n, "Starting" DOT "PLAY next");
         return K_TEXT;
-    case CT_COPYING:
+    case CT_COPYING: {
+        int on[3];
+        chk_state(s, on);
         fmt_mmss(t, sizeof t, secs);
-        snprintf(out, n, "Copying" DOT "side %c" DOT "%s", s->side, t);
+        if (on[2] == 2 && s->side == 'A') snprintf(out, n, "Copying" DOT "side A, then B" DOT "%s", t);
+        else snprintf(out, n, "Copying" DOT "side %c" DOT "%s", s->side, t);
         return K_TEXT;
+    }
     case CT_DONE:
         snprintf(out, n, "Done" DOT "side waiting in Review");
         return K_GREEN;
@@ -1918,75 +2012,6 @@ static int copy_line(app *a, recscreen *s, const rec_status *st, char *out, size
     const char *why = copy_blocked(a, s);
     snprintf(out, n, "%s", why ? why : "Ready");
     return why ? K_ORANGE : K_DIM;
-}
-
-/* The dock's state at the right of the Deck's header: connected with its port and firmware (or
- * what went wrong), or not there, with Search. */
-static void draw_dock_status(app *a, recscreen *s, float x, float y, float w)
-{
-    ui *u = &a->ui;
-    const dock_status *d = &s->dst;
-    float cy = y + UI_STRIP / 2 + 0.5f, right = x + w - 10, maxw = w * 0.55f;
-    ui_font mf = ui_f(T_MONO, 11);
-    char buf[480];
-    if (dock_here(s)) {
-        uint32_t c = UK(u, K_DIM);
-        if (d->error[0]) {
-            snprintf(buf, sizeof buf, "Dock" DOT "%s", d->error);
-            c = UK(u, K_RED);
-        } else {
-            const char *port = strrchr(d->port, '/');
-            snprintf(buf, sizeof buf, "Dock" DOT "%s" DOT "firmware %s", port ? port + 1 : d->port,
-                     d->version[0] ? d->version : "?");
-        }
-        float tw = fminf(ui_str_w(u, mf, buf), maxw - 16);
-        ui_str_fit(u, mf, right - tw, cy, tw, buf, c);
-        ui_led(u, right - tw - 15, cy, 1, UK(u, K_GREEN), 1);
-        ui_hit(u, right - tw - 15, y + 2, tw + 15, UI_STRIP - 4, RH_NONE_TIP, 0);
-        ui_tip(u, d->error[0] ? d->error : d->port);
-        return;
-    }
-    float left = right;
-    if (a->dock) {
-        float bw = ui_hb(u, right + 4, cy, "Search", UK(u, K_ACCENT), RH_DOCK_SCAN, 0);
-        ui_tip(u, "Look for the dock again now (it is searched for every few seconds anyway)");
-        left = right + 4 - bw;
-    }
-    float tw = ui_str_w(u, mf, "No dock" DOT);
-    ui_str_r(u, mf, left, cy, "No dock" DOT, UK(u, K_DIM));
-    ui_led(u, left - tw - 15, cy, 0, UK(u, K_GREEN), 1);
-    snprintf(buf, sizeof buf, "looked in %s", d->searched[0] ? d->searched : "no port");
-    ui_hit(u, left - tw - 15, y + 2, tw + 15, UI_STRIP - 4, RH_NONE_TIP, 0);
-    ui_tip(u, buf);
-}
-
-/* A hardware-style key of the dock: a vector glyph over its name. lit: the dock pressed this one
- * last (an LED dot); red: REC; armed: REC asking for its second press. */
-static void hw_key(ui *u, float x, float y, float w, float h, int icon, const char *label, int red, int lit, int dim,
-                   int armed, int id)
-{
-    const ui_theme *t = u->t;
-    int hover = !dim && id && ui_hover(u, x, y, w, h);
-    ui_key_face(u, x, y, w, h, armed ? KEY_REC : KEY_PLAIN, hover);
-    if (red && !armed) ui_frame(u, x, y, w, h, t->r_key, ui_mix(ui_key_edge(u), UK(u, K_RED), 0.55f));
-    if (lit) ui_frame(u, x, y, w, h, t->r_key, UK(u, K_ACCENT));
-    uint32_t face = armed ? UK(u, K_RECBG) : UK(u, K_KEY);
-    uint32_t ic = armed ? 0xFFFFFF : red ? UK(u, K_RED) : UK(u, K_TEXT);
-    uint32_t tc = armed ? 0xFFFFFF : UK(u, K_KEYTEXT);
-    if (dim) {
-        ic = ui_mix(ic, face, 0.6f);
-        tc = ui_mix(tc, face, 0.6f);
-    }
-    ui_icon_k(u, icon, x + w / 2, y + h / 2 - 8, 1.45f, ic);
-    ui_clip(u, x + 2, y, w - 4, h);
-    ui_str_c(u, (ui_font){ T_SEMI, 0, 10, 0.12f }, x + w / 2, y + h - 14, label, tc);
-    ui_unclip(u);
-    if (lit) {
-        ui_circle_a(u, x + w - 10, y + 10, 5.5f, UK(u, K_ACCENT), 0.25f);
-        ui_circle(u, x + w - 10, y + 10, 3, UK(u, K_ACCENT));
-    }
-    if (!id || dim) u->tip_off = 1;
-    else ui_hit(u, x, y, w, h, id, 0);
 }
 
 /* A key with a vector icon before its name; returns its width (w <= 0: fits it). */
@@ -2017,14 +2042,10 @@ static void draw_deck(app *a, recscreen *s, float x, float y, float w, float h, 
 {
     ui *u = &a->ui;
     const ui_theme *t = u->t;
-    const dock_status *d = &s->dst;
     char title[128], nm[64];
     tape_label(s, nm, sizeof nm);
     snprintf(title, sizeof title, "Deck" DOT "%s" DOT "side %c", nm, s->side);
     float top = ui_panel(u, x, y, w, h, title, NULL);
-    draw_dock_status(a, s, x, y, w);
-    int dock = dock_here(s);
-    s->dock_drawn = dock;
     double total = side_total(s), secs = (double)(s->ended ? s->ended_frames : st->frames) / REC_RATE;
 
     /* the cassette */
@@ -2089,84 +2110,34 @@ static void draw_deck(app *a, recscreen *s, float x, float y, float w, float h, 
     /* the keys */
     float sy = top + DECK_BODY_H;
     ui_rect(u, x + 1, sy, w - 2, 1, UK(u, K_EDGE));
-    float ky = sy + 1 + 10, kh = 62, kx = x + 16, kend = x + w - 16;
+    float ky = sy + 1 + 10, kx = x + 16, kend = x + w - 16;
     char line[200];
     int running = ct_running(&s->ct);
-    if (dock) {
-        int armed = dock_rec_armed(&s->recg, ms_now());
-        float gap = 8, rwb = 146, actmin = 150;
-        float kw = (kend - kx - rwb - 16 - actmin - 16 - 3 * gap) / 4;
-        kw = fminf(86, fmaxf(56, kw));
-        int pr = d->pressed_known ? (int)d->pressed : (int)DOCK_POS_UNKNOWN;
-        hw_key(u, kx, ky, kw, kh, ICON_REWIND, "REVIEW", 0, d->review, running, 0, running ? 0 : RH_DOCK_REVIEW);
-        if (!running) ui_tip(u, "Rewind. Hold it down to rewind while you hold; a quick click rewinds for the whole Rewind time (STOP ends it)");
-        kx += kw + gap;
-        hw_key(u, kx, ky, kw, kh, ICON_PLAY, "PLAY", 0, !d->review && pr == DOCK_POS_PLAY, running, 0,
-               running ? 0 : RH_DOCK_PLAY);
-        if (!running) ui_tip(u, "Presses PLAY on the recorder. The lit dot marks the key the dock pressed last, not what the tape is doing: the recorder gives no feedback");
-        kx += kw + gap;
-        hw_key(u, kx, ky, kw, kh, ICON_STOP, "STOP", 0, !d->review && pr == DOCK_POS_STOP, 0, 0, RH_DOCK_STOP);
-        ui_tip(u, running ? "Stops the recorder and ends the copy" : "Presses STOP on the recorder");
-        kx += kw + gap;
-        hw_key(u, kx, ky, kw, kh, ICON_RECORD, armed ? "SURE?" : "REC", 1, !d->review && pr == DOCK_POS_REC, running,
-               armed, running ? 0 : RH_DOCK_REC);
-        if (!running) ui_tip(u, "REC records over what is on the tape. It asks every time");
-        kx += kw + 16;
-
-        /* how long REVIEW is held for a copy and for a quick click */
-        char rwt[16];
-        fmt_mmss(rwt, sizeof rwt, rewind_s(a, s));
-        ui_label(u, kx, ky + 12, "Rewind", UK(u, K_DIM));
-        float bx = kx, cyr = ky + 26;
-        ui_key(u, bx, cyr, 24, 22, MINUS, KEY_PLAIN, 0, RH_DOCK_REW_DEC, 0);
-        ui_tip(u, "10 s shorter");
-        bx += 24 + 4;
-        ui_str_c(u, ui_f(T_MONO, 13), bx + 23, cyr + 11, rwt, UK(u, K_TEXT));
-        ui_hit(u, bx, cyr, 46, 22, RH_NONE_TIP, 0);
-        ui_tip(u, "How long REVIEW is held before a copy starts. Longer than needed does no harm: the tape just stops at its start");
-        bx += 46 + 4;
-        ui_key(u, bx, cyr, 24, 22, "+", KEY_PLAIN, 0, RH_DOCK_REW_INC, 0);
-        ui_tip(u, "10 s longer");
-        bx += 24 + 4;
-        ui_key(u, bx, cyr, 40, 22, "Auto", a->set.dock_rewind_s == 0 ? KEY_ON : KEY_PLAIN, 0, RH_DOCK_REW_AUTO, 0);
-        ui_tip(u, "Worked out from the cassette: its tape over the recorder's rewind speed, with some to spare");
-        kx = bx + 40 + 16;
-
-        /* Copy whole tape, and where the copy is: one line */
-        float aw = kend - kx;
-        if (running) {
-            float bw = fmaxf(ui_key_w(u, "Cancel copy"), 120);
-            ui_key(u, kend - bw, ky + 2, bw, 34, "Cancel copy", KEY_PLAIN, 0, RH_DOCK_COPY, 0);
-            ui_tip(u, "Stops the recorder and ends the copy; what was copied is kept for Review");
-        } else {
-            float bw = fmaxf(ui_key_w(u, "Copy whole tape"), 120);
-            ui_key(u, kend - bw, ky + 2, bw, 34, "Copy whole tape", KEY_GO, copy_blocked(a, s) != NULL, RH_DOCK_COPY, 0);
-            ui_tip(u, "Rewinds, starts the recording, presses PLAY and waits for the end of the side. It never presses REC");
-        }
-        if (armed) {
-            str_r_wrap(u, ui_f(T_SEMI, 11), kend, ky + 48, aw, 13, 2,
-                       aw >= 200 ? "REC records over the tape. Press again to confirm" : "Records over the tape. Press REC again.",
-                       UK(u, K_RED));
-        } else {
-            int lk = copy_line(a, s, st, line, sizeof line);
-            str_r_wrap(u, ui_body(u), kend, ky + 48, aw, 15, 2, line, UK(u, lk));
-        }
-    } else {
-        /* no dock: the recorder's own keys, and Tapes' own recording */
+    {
+        /* the recorder's own keys and Tapes' own recording; the dock's keys are on the Dock view.
+         * Stop also ends a copy of the dock (the rewind before it too) */
         int recording = busy(st->state);
-        int can_rec = st->state == REC_MONITORING && !a->has_pending && a->n_inputs && !s->importing;
+        int can_rec = st->state == REC_MONITORING && !a->has_pending && a->n_inputs && !s->importing && !running;
         float bw = fmaxf(150, icon_key(u, 0, -100, 0, 34, ICON_STOP, 0, "Stop (S)", KEY_PLAIN, 0, 0));
         float tx_w = fmaxf(120, kend - bw - 16 - kx);
-        ui_span sp[3];
         ui_font f1 = ui_f(T_SANS, 12), f2 = ui_f(T_SANS, 11);
-        const char *m2 = "Rewind with REVIEW, start here (R), then press PLAY on the recorder.";
-        ui_str_fit(u, f1, kx, ky + 12, tx_w, "No dock: use the recorder's own keys.", UK(u, K_TEXT));
-        int nl = ui_wrap(u, f2, m2, tx_w, sp, 3);
-        if (nl > 3) nl = 3;
-        for (int l = 0; l < nl; l++) ui_strn(u, f2, kx, ky + 32 + l * 14, m2 + sp[l].start, sp[l].len, UK(u, K_DIM));
-        if (recording) {
+        if (dock_here(s)) {
+            const char *m1 = "Dock connected" DOT "control it in Dock (4)";
+            float lw = ui_str_fit(u, f2, kx, ky + 12, tx_w, m1, UK(u, K_DIM));
+            ui_hit(u, kx, ky + 2, fmaxf(lw, 1), 20, RH_GO_DOCK, 0);
+            ui_tip(u, "The dock's keys, Copy whole tape and MAN " DOT " REMOTE are on the Dock view");
+        } else {
+            ui_span sp[3];
+            const char *m2 = "Rewind with REVIEW, start here (R), then press PLAY on the recorder.";
+            ui_str_fit(u, f1, kx, ky + 12, tx_w, "No dock: use the recorder's own keys.", UK(u, K_TEXT));
+            int nl = ui_wrap(u, f2, m2, tx_w, sp, 3);
+            if (nl > 3) nl = 3;
+            for (int l = 0; l < nl; l++) ui_strn(u, f2, kx, ky + 32 + l * 14, m2 + sp[l].start, sp[l].len, UK(u, K_DIM));
+        }
+        if (recording || running) {
             icon_key(u, kend - bw, ky + 2, bw, 34, ICON_STOP, UK(u, K_TEXT), "Stop (S)", KEY_PLAIN, 0, RH_REC_STOP);
-            ui_tip(u, "Stops the recording and opens it in Review");
+            ui_tip(u, running ? "Stops the recorder and ends the copy; what was copied is kept for Review"
+                              : "Stops the recording and opens it in Review");
         } else {
             icon_key(u, kend - bw, ky + 2, bw, 34, ICON_RECORD, UK(u, K_RED), "Record (R)", KEY_PLAIN, !can_rec,
                      can_rec ? RH_REC_START : 0);
@@ -2175,7 +2146,8 @@ static void draw_deck(app *a, recscreen *s, float x, float y, float w, float h, 
         char tt[16];
         fmt_mmss(tt, sizeof tt, secs);
         int sk = K_DIM;
-        switch (st->state) {
+        if (running) sk = copy_line(a, s, st, line, sizeof line);     /* the copy says where it is */
+        else switch (st->state) {
         case REC_RECORDING: snprintf(line, sizeof line, "Recording" DOT "%s", tt); sk = K_TEXT; break;
         case REC_PAUSED: snprintf(line, sizeof line, "Paused" DOT "%s", tt); sk = K_ORANGE; break;
         case REC_ARMED: snprintf(line, sizeof line, "Waiting for the sound"); sk = K_ORANGE; break;
@@ -2199,8 +2171,7 @@ enum { LT_TAPE, LT_RECORDER, LT_OPTIONS };      /* split 2 */
 
 static void draw_left(app *a, recscreen *s, float x, float y, float w, float h, int locked)
 {
-    int dock = dock_here(s);
-    float th = tape_h(s), rh = recorder_h(dock);
+    float th = tape_h(s), rh = recorder_h();
     lay_spec col = { LAY_COL, 8, 3, {
         { .weight = th, .min = tape_min_h() },
         { .weight = rh, .min = rh },
@@ -2236,7 +2207,6 @@ static void rec_draw(app *a, void *st_, float x, float y, float w, float h)
     rec_status st;
     recorder_status(a->rec, &st);
     int locked = busy(st.state);
-    s->dock_drawn = 0;
     /* what a panel that is not on screen (behind a tab) had drawn is forgotten */
     memset(s->r_input, 0, sizeof s->r_input);
     memset(s->r_channel, 0, sizeof s->r_channel);
@@ -2315,6 +2285,19 @@ static void choose_new_tape(recscreen *s)
     s->ended = 0;
 }
 
+/* The speed switch as set (slow: 1.2 cm/s); said: it counts as said for the tape (the dock's copy needs it). */
+static void set_speed(app *a, recscreen *s, int slow, int said)
+{
+    s->speed = slow ? 1.2 : 2.4;
+    a->set.rec_slow = slow ? 1 : 0;
+    app_save_settings(a);
+    if (said) {
+        dock_chk *c = chk_ensure(s, s->tape_id);
+        c->speed10 = (unsigned char)speed10(s);
+        if (s->tape_id) chk_save(a, s);
+    }
+}
+
 static void rec_transport(app *a, void *st_, int action)
 {
     recscreen *s = st_;
@@ -2345,18 +2328,6 @@ static int on_key(app *a, recscreen *s, const SDL_Event *e)
     case SDLK_SPACE: show_deck(a); rec_transport(a, s, TP_PLAY); return 1;
     case SDLK_S: show_deck(a); rec_transport(a, s, TP_STOP); return 1;
     case SDLK_M: show_options(a); toggle_option(a, RO_SPEAKERS); return 1;
-    case SDLK_C:
-        if (!dock_here(s)) return 0;
-        show_deck(a);
-        if (ct_running(&s->ct)) copy_cancel(a, s);
-        else record_dock_copy(a);
-        return 1;
-    case SDLK_W:
-        if (!dock_here(s)) return 0;
-        show_deck(a);
-        review_press(a, s);                             /* a quick press: the whole rewind time */
-        review_release(a, s);
-        return 1;
     default: return 0;
     }
 }
@@ -2379,43 +2350,17 @@ static int on_click(app *a, recscreen *s, const SDL_MouseButtonEvent *b)
     case RH_WARN_OTHER: choose_side(a, s, s->side == 'A' ? 'B' : 'A'); break;
     case RH_SIDE: choose_side(a, s, arg ? 'B' : 'A'); break;
     case RH_CASSETTE: set_cassette(a, s, arg); break;
-    case RH_SPEED:
-        s->speed = arg ? 1.2 : 2.4;
-        a->set.rec_slow = arg ? 1 : 0;
-        app_save_settings(a);
-        if (dock_here(s)) {                             /* with a dock: this is the speed the recorder is set to */
-            dock_chk *c = chk_ensure(s, s->tape_id);
-            c->speed10 = (unsigned char)speed10(s);
-            if (s->tape_id) chk_save(a, s);
-        }
-        break;
+    case RH_SPEED: set_speed(a, s, arg, dock_here(s)); break;     /* with a dock: this is the speed the recorder is set to */
     case RH_OPTION: toggle_option(a, arg); break;
     case RH_LISTEN:
         if (arg >= 0 && arg <= 2) a->set.rec_speakers = arg;
         app_save_settings(a);
         break;
     case RH_OPEN_REVIEW: app_set_tab(a, TAB_REVIEW); break;
-    case RH_DOCK_REVIEW: review_press(a, s); break;
-    case RH_DOCK_PLAY: dock_manual(a, s, DOCK_CMD_PLAY); break;
-    case RH_DOCK_STOP: dock_manual(a, s, DOCK_CMD_STOP); break;
-    case RH_DOCK_REC: dock_rec_click(a, s); break;
-    case RH_DOCK_COPY:
-        if (ct_running(&s->ct)) copy_cancel(a, s);
-        else record_dock_copy(a);
-        break;
-    case RH_REMOTE: {
-        int on[3];
-        chk_state(s, on);
-        if (on[0] != (arg == 1)) chk_toggle(a, s, 0);
-        break;
-    }
+    case RH_GO_DOCK: app_set_tab(a, TAB_DOCK); break;
     case RH_REC_START: rec_transport(a, s, TP_REC); break;
     case RH_REC_STOP: rec_transport(a, s, TP_STOP); break;
     case RH_DOCK_AUTOREV: chk_toggle(a, s, 2 + arg); break;
-    case RH_DOCK_REW_DEC: rewind_nudge(a, s, -10); break;
-    case RH_DOCK_REW_INC: rewind_nudge(a, s, 10); break;
-    case RH_DOCK_REW_AUTO: a->set.dock_rewind_s = 0; app_save_settings(a); break;
-    case RH_DOCK_SCAN: if (a->dock) dock_rescan(a->dock); break;
     case RH_DD_INPUT: open_dd(a, s, RH_DD_INPUT); break;
     case RH_DD_CHANNEL: open_dd(a, s, RH_DD_CHANNEL); break;
     case RH_DD_LANG: open_dd(a, s, RH_DD_LANG); break;
@@ -2449,13 +2394,6 @@ static int rec_event(app *a, void *st, const SDL_Event *e)
     switch (e->type) {
     case SDL_EVENT_KEY_DOWN: return on_key(a, s, e);
     case SDL_EVENT_MOUSE_BUTTON_DOWN: return on_click(a, s, &e->button);
-    case SDL_EVENT_MOUSE_BUTTON_UP:
-        review_release(a, s);                           /* the REVIEW key lets go wherever the mouse is */
-        return 0;
-    case SDL_EVENT_WINDOW_FOCUS_LOST: case SDL_EVENT_WINDOW_MOUSE_LEAVE:
-        if (s->review_held) dock_send(a->dock, DOCK_CMD_REVIEW_OFF, 0);
-        s->review_held = 0;
-        return 0;
     case SDL_EVENT_AUDIO_DEVICE_ADDED: case SDL_EVENT_AUDIO_DEVICE_REMOVED:
         on_device(a, s, &e->adevice);
         return 1;
@@ -2693,13 +2631,11 @@ static const help_row rec_help[] = {
     { "3", "Choose the tape (the list starts on a new tape) and the side, then press r or Record on the Deck." },
     { "4", "Press PLAY on the recorder. It stops by itself at the end of the side." },
     { "5", "Review the notes and save them." },
-    { "dock", "With the dock connected the Deck has its keys REVIEW, PLAY, STOP and REC (REC asks twice), and On the recorder gets MAN \xC2\xB7 REMOTE: set the switches there as you set them on the recorder, then Copy whole tape rewinds, records, presses PLAY and waits for the end." },
+    { "dock", "With the dock connected, its keys, Copy whole tape and MAN \xC2\xB7 REMOTE are on the Dock view (4). A copy records here like any other side; Stop ends it." },
     { "r", "record" },
     { "space", "pause or go on" },
-    { "s", "stop and review" },
+    { "s", "stop and review (during a copy of the dock: end the copy)" },
     { "m", "listen to the input: off, while recording, always" },
-    { "c", "with a dock: Copy whole tape, or cancel it" },
-    { "w", "with a dock: rewind for the Rewind time (STOP ends it)" },
 };
 
 const screen record_screen = {

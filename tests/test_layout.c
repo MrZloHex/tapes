@@ -311,6 +311,12 @@ static void test_text(void)
         lay_state rs;
         CHECK(lay_state_parse(&rs, LAY_RECORD, "1,2,3;1,1,2;0") && !lay_state_parse(&rs, LAY_RECORD, "1,2,3;1,1,2"));
     }
+    {   /* Dock: three splits of two; every view has its key */
+        lay_state ds;
+        CHECK(!strcmp(lay_view_key(LAY_DOCK), "layout_dock"));
+        CHECK(lay_state_parse(&ds, LAY_DOCK, "1,2;0;3,1") && !lay_state_parse(&ds, LAY_DOCK, "1,2,3;0;3,1"));
+        for (int v = 0; v < LAY_VIEWS; v++) CHECK(lay_view_key(v) && lay_tabs_key(v));
+    }
 
     st.w[0][0] = 340; st.w[0][1] = 684; st.w[0][2] = 320;
     CHECK(lay_state_format(&st, LAY_LIBRARY, t, sizeof t) > 0);
@@ -479,6 +485,9 @@ static void test_tab_text(void)
     memset(&back, 0, sizeof back);
     char t[64];
     CHECK(!strcmp(lay_tabs_key(LAY_LIBRARY), "tabs_library") && !strcmp(lay_tabs_key(LAY_REVIEW), "tabs_review"));
+    CHECK(!strcmp(lay_tabs_key(LAY_RECORD), "tabs_record") && !strcmp(lay_tabs_key(LAY_DOCK), "tabs_dock"));
+    CHECK(lay_tabs_parse(&back, LAY_DOCK, "1,-1,0") && back.tab[0] == 2 && back.tab[2] == 1 && !lay_tabs_parse(&back, LAY_DOCK, "2,0,0"));
+    memset(&back, 0, sizeof back);
     CHECK(lay_tabs_format(&st, LAY_LIBRARY, t, sizeof t) == 0 && !t[0]);           /* none chosen: nothing written */
     st.tab[0] = 3;                                                                    /* the third tab of split 0 */
     CHECK(lay_tabs_format(&st, LAY_LIBRARY, t, sizeof t) > 0 && !strcmp(t, "2,-1"));

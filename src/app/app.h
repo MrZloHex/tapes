@@ -1,5 +1,5 @@
 /* The application: window (or headless surface), renderer, library, player,
- * recorder, settings and the three views (Library, Record, Review). The app
+ * recorder, settings and the four views (Library, Record, Review, Dock). The app
  * draws the toolbar (view switch, the one transport, time display, status
  * chips, Preferences and Help), the level meter docked on the right and the
  * status bar; each view draws the space between. The interactive main loop, the
@@ -61,7 +61,7 @@ typedef struct screen {
     int n_help;
 } screen;
 
-enum { TAB_LIBRARY, TAB_RECORD, TAB_REVIEW, TAB_COUNT };
+enum { TAB_LIBRARY, TAB_RECORD, TAB_REVIEW, TAB_DOCK, TAB_COUNT };
 
 /* An audio device as SDL lists it. */
 typedef struct {
@@ -207,7 +207,8 @@ struct app {
 };
 
 int app_init(app *a, const app_options *o);   /* 0 on success, message on stderr */
-/* Switches views (calls shown); refused while a recording runs. 0 if switched. */
+/* Switches views (calls shown); refused while a recording runs, but for between Record and
+ * Dock (a copy of the dock records). 0 if switched. */
 int app_set_tab(app *a, int tab);
 int app_recording(app *a);                    /* armed, recording or paused */
 void app_refresh_inputs(app *a);

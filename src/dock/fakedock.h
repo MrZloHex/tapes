@@ -14,6 +14,7 @@ typedef struct {
     const char *fail;           /* this command (upper case) is answered with "ERR relay fault" */
     int fail_first_stops;       /* the first n STOPs are answered "ERR relay fault" and not carried out */
     const char *slow;           /* this command is answered only after 800 ms (past the program's timeout) */
+    const char *mute;           /* this command is never answered */
 } fakedock_options;
 
 fakedock *fakedock_create(const fakedock_options *o);
@@ -21,7 +22,9 @@ void fakedock_destroy(fakedock *f);
 /* The port to open (the slave side of the pseudo-terminal). */
 const char *fakedock_path(const fakedock *f);
 
-/* What the program asked for, oldest first; returns how many there were in total. */
+/* What the program asked for, oldest first; returns how many there were in total. LEVEL? (asked
+ * four times a second while the level is watched) is left out of it: only fakedock_count counts it.
+ * The level it answers wanders between about -27 and -9 dBFS. */
 int fakedock_commands(fakedock *f, char (*out)[48], int max);
 int fakedock_count(fakedock *f, const char *cmd);          /* how many times this exact command came */
 int fakedock_saw_rec(fakedock *f);                         /* REC was ever asked for */

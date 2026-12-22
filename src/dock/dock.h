@@ -20,6 +20,8 @@ typedef enum { DOCK_CMD_STOP, DOCK_CMD_PLAY, DOCK_CMD_REC, DOCK_CMD_REVIEW_ON, D
                DOCK_CMD_REVIEW_MS /* arg = ms, 1..60000 */ } dock_cmd;
 
 #define DOCK_REPLY_MS 500           /* longest wait for one reply */
+#define DOCK_LEVEL_EVERY_MS 250     /* LEVEL? while the level is watched: four times a second */
+#define DOCK_LEVEL_REPLY_MS 150     /* and its wait for the answer (a command queued meanwhile cuts it short) */
 
 /* ---- the protocol (pure) ---- */
 
@@ -61,6 +63,11 @@ typedef struct {
     dock_pos pressed;               /* what the dock last pressed (STOP / PLAY / REC) */
     int review;                     /* the dock holds REVIEW (it may have ended by itself: timed) */
     char error[160];                /* the last problem ("" none): ERR reply, no reply, port lost */
+    char last_error[160];           /* the same, kept after things went well again (until the next one) */
+    /* the dock's input level (LEVEL?), only while dock_watch_level asks for it */
+    int has_level;                  /* level_db is fresh */
+    float level_db;                 /* peak of the last 100 ms, dBFS (-120 silence) */
+    int level_unsupported;          /* this dock's firmware answered LEVEL? with an error: not asked again */
     /* what became of the commands queued by dock_send (their tickets count up from 1) */
     long issued_seq;                /* the last ticket given */
     long done_seq;                 /* every ticket up to this one has been dealt with: acknowledged, or failed */
@@ -95,6 +102,11 @@ void dock_get(dock *d, dock_status *out);
 long dock_send(dock *d, dock_cmd c, int arg);
 /* Searches again now instead of at the next rescan (a no-op while connected). */
 void dock_rescan(dock *d);
+/* Asks the dock for its input level (LEVEL?) every DOCK_LEVEL_EVERY_MS while on, and only when nothing
+ * else waits: commands, the keepalive and STATE? go first, and a command queued while LEVEL? waits for
+ * its answer cuts that wait short. A LEVEL? that gets no answer is no failure of the dock (it does not
+ * count towards losing it, and sets no error); three in a row pause the asking for 2 s. Off: has_level 0. */
+void dock_watch_level(dock *d, int on);
 
 /* ---- REC asks every time ---- */
 

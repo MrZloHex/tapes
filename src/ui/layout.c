@@ -375,9 +375,10 @@ static const struct {
     int n;
     int slots[LAY_SPLITS];
 } SHAPE[LAY_VIEWS] = {
-    { "layout_library", 2, { 3, 3 } },      /* browser | middle | inspector; the middle: head, notes, text */
-    { "layout_review", 2, { 3, 3 } },       /* side, lower row, bar; the lower row: Notes, Split, Clean */
-    { "layout_record", 3, { 3, 3, 3 } },    /* left | centre | right; the centre: Deck, Side so far, Input; the left: Tape, On the recorder, Options */
+    [LAY_LIBRARY] = { "layout_library", 2, { 3, 3 } },      /* browser | middle | inspector; the middle: head, notes, text */
+    [LAY_REVIEW] = { "layout_review", 2, { 3, 3 } },        /* side, lower row, bar; the lower row: Notes, Split, Clean */
+    [LAY_RECORD] = { "layout_record", 3, { 3, 3, 3 } },     /* left | centre | right; the centre: Deck, Side so far, Input; the left: Tape, On the recorder, Options */
+    [LAY_DOCK] = { "layout_dock", 3, { 2, 2, 2 } },         /* keys and copy | dock and recorder; the left: Keys, Copy whole tape; the right: Dock, On the recorder */
 };
 
 const char *lay_view_key(int view) { return view >= 0 && view < LAY_VIEWS ? SHAPE[view].key : NULL; }
@@ -456,7 +457,9 @@ int lay_state_parse(lay_state *st, int view, const char *text)
 
 /* ---- the tabs in the settings file ---- */
 
-static const char *const TAB_KEY[LAY_VIEWS] = { "tabs_library", "tabs_review", "tabs_record" };
+static const char *const TAB_KEY[LAY_VIEWS] = {
+    [LAY_LIBRARY] = "tabs_library", [LAY_REVIEW] = "tabs_review", [LAY_RECORD] = "tabs_record", [LAY_DOCK] = "tabs_dock",
+};
 
 const char *lay_tabs_key(int view) { return view >= 0 && view < LAY_VIEWS ? TAB_KEY[view] : NULL; }
 

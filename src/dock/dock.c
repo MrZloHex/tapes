@@ -239,6 +239,7 @@ static int reply_matches(const char *cmd, const dock_reply *r)
     if (!strcmp(cmd, "PLAY")) return r->state == DOCK_POS_PLAY && !r->has_review;
     if (!strcmp(cmd, "REC")) return r->state == DOCK_POS_REC && !r->has_review;
     if (!strcmp(cmd, "STATE?")) return r->state != DOCK_POS_UNKNOWN && r->has_review;
+    if (!strcmp(cmd, "LEVEL?")) return r->has_level;
     if (!strncmp(cmd, "REVIEW ", 7)) {
         const char *a = cmd + 7;
         if (!strcmp(a, "OFF")) return r->has_review && !r->review && !strncmp(r->text, "REVIEW OFF", 10);
@@ -298,6 +299,8 @@ int dock_find(const char *const *paths, size_t n, int reply_ms, char *version, s
 #define QUEUE 16
 #define POLL_IDLE_MS 3000
 #define FINAL_STOP_MS 250               /* per try; two tries: quitting waits for the dock at most about 550 ms */
+#define LEVEL_MISSES 3                  /* LEVEL? unanswered this many times in a row: */
+#define LEVEL_PAUSE_MS 2000             /* not asked for this long */
 
 typedef struct {
     char line[32];
@@ -315,9 +318,14 @@ struct dock {
     int qn;
     dock_status st;
     long long review_until;             /* a timed REVIEW ends by itself then; 0 none */
+    int watch_level;                    /* dock_watch_level: LEVEL? is asked */
+    volatile int level_cut;             /* a command was queued (or quitting): a LEVEL? waiting for its answer gives up */
     /* the dock thread only */
     serial *port;
     int failures;
+    int no_level;                       /* this dock refused LEVEL? */
+    int level_misses;                   /* LEVEL? unanswered in a row */
+    long long level_pause_until;
 };
 
 static void changed(dock *d)
@@ -331,10 +339,19 @@ static void notify(dock *d)
     if (d->o.on_change) d->o.on_change(d->o.ctx);
 }
 
+/* Under the lock: a problem (also kept as the last one). */
+static void put_error(dock *d, const char *text)
+{
+    snprintf(d->st.error, sizeof d->st.error, "%s", text);
+    if (text[0]) snprintf(d->st.last_error, sizeof d->st.last_error, "%s", text);
+}
+
 static void set_error(dock *d, const char *fmt, const char *a)
 {
+    char text[sizeof d->st.error];
+    snprintf(text, sizeof text, fmt, a ? a : "");
     lock(&d->sy);
-    snprintf(d->st.error, sizeof d->st.error, fmt, a ? a : "");
+    put_error(d, text);
     changed(d);
     unlock(&d->sy);
 }
@@ -365,7 +382,9 @@ static void disconnect(dock *d, const char *why)
     d->review_until = 0;
     if (d->qn > 0 || d->st.issued_seq > d->st.done_seq) finish_ticket(d, d->st.issued_seq, 0, why);
     d->qn = 0;
-    snprintf(d->st.error, sizeof d->st.error, "%s", why);
+    d->st.has_level = 0;
+    d->st.level_unsupported = 0;
+    put_error(d, why);
     changed(d);
     unlock(&d->sy);
     notify(d);
@@ -390,7 +409,9 @@ static void apply(dock *d, const dock_reply *r)
             d->review_until = r->review && r->review_ms > 0 ? mono_ms() + r->review_ms : 0;
         }
     } else {
-        snprintf(d->st.error, sizeof d->st.error, "the dock says: %s", r->text);
+        char text[sizeof d->st.error];
+        snprintf(text, sizeof text, "the dock says: %.140s", r->text);
+        put_error(d, text);
     }
     changed(d);
     unlock(&d->sy);
@@ -494,16 +515,55 @@ static void search(dock *d)
     d->st.pressed = DOCK_POS_UNKNOWN;
     d->st.review = 0;
     d->st.error[0] = 0;
+    d->st.has_level = 0;
+    d->st.level_unsupported = 0;
+    d->no_level = 0;
+    d->level_misses = 0;
+    d->level_pause_until = 0;
     changed(d);
     unlock(&d->sy);
     notify(d);
     run(d, "STATE?", 0);                /* what it holds now */
 }
 
+/* One LEVEL? (not through run: it has no ticket, and an answer that does not come is no failure of
+ * the dock; the keepalive and STATE? find out if the dock is gone). It gives up as soon as a command
+ * is queued (level_cut, cleared by the caller under the lock). */
+static void poll_level(dock *d)
+{
+    dock_reply r;
+    int ms = d->reply_ms < DOCK_LEVEL_REPLY_MS ? d->reply_ms : DOCK_LEVEL_REPLY_MS;
+    int rc = exchange(d->port, "LEVEL?", ms, &r, &d->level_cut);
+    if (rc == SERIAL_GONE) {
+        disconnect(d, "the dock was unplugged");
+        return;
+    }
+    lock(&d->sy);
+    int had = d->st.has_level;
+    float was = d->st.level_db;
+    if (rc == 0 && !r.ok) {                             /* a firmware without it: not asked again */
+        d->no_level = 1;
+        d->st.level_unsupported = 1;
+        d->st.has_level = 0;
+    } else if (rc == 0) {
+        d->level_misses = 0;
+        d->st.has_level = d->watch_level;
+        d->st.level_db = r.level_db < -120 ? -120 : r.level_db > 0 ? 0 : r.level_db;
+    } else if (!d->level_cut && ++d->level_misses >= LEVEL_MISSES) {
+        d->level_misses = 0;
+        d->level_pause_until = mono_ms() + LEVEL_PAUSE_MS;
+        d->st.has_level = 0;
+    }
+    int news = had != d->st.has_level || (d->st.has_level && was != d->st.level_db) || d->no_level;
+    if (news) changed(d);
+    unlock(&d->sy);
+    if (news) notify(d);
+}
+
 static void thread_run(void *arg)
 {
     dock *d = arg;
-    long long next_poll = 0;
+    long long next_poll = 0, next_level = 0;
     lock(&d->sy);
     while (!d->quit) {
         if (!d->port) {
@@ -547,7 +607,20 @@ static void thread_run(void *arg)
             continue;
         }
         if (!next_poll) next_poll = now + d->keepalive_ms;
+        /* the level comes last: commands, the keepalive and STATE? went first */
+        int level = d->watch_level && !d->no_level && now >= d->level_pause_until;
+        if (level && now >= next_level) {
+            d->level_cut = 0;
+            unlock(&d->sy);
+            poll_level(d);
+            next_level = mono_ms() + DOCK_LEVEL_EVERY_MS;
+            lock(&d->sy);
+            continue;
+        }
         long long wait = next_poll - now;
+        if (level && next_level - now < wait) wait = next_level - now;
+        if (d->watch_level && !d->no_level && now < d->level_pause_until && d->level_pause_until - now < wait)
+            wait = d->level_pause_until - now;
         if (d->review_until && d->review_until - now < wait) wait = d->review_until - now;
         if (wait > 200) wait = 200;
         if (wait < 1) wait = 1;
@@ -601,6 +674,7 @@ void dock_destroy(dock *d)
     if (!d) return;
     lock(&d->sy);
     d->quit = 1;
+    d->level_cut = 1;
     wake(&d->sy);
     unlock(&d->sy);
     thread_join(&d->sy);
@@ -639,11 +713,25 @@ long dock_send(dock *d, dock_cmd c, int arg)
         } else {
             d->q[d->qn++] = q;
         }
+        d->level_cut = 1;                       /* a LEVEL? waiting for its answer gives way */
         changed(d);
         wake(&d->sy);
     }
     unlock(&d->sy);
     return rc;
+}
+
+void dock_watch_level(dock *d, int on)
+{
+    if (!d) return;
+    lock(&d->sy);
+    if (d->watch_level != (on != 0)) {
+        d->watch_level = on != 0;
+        if (!on) d->st.has_level = 0;
+        changed(d);
+        wake(&d->sy);
+    }
+    unlock(&d->sy);
 }
 
 void dock_rescan(dock *d)

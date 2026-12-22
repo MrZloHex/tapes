@@ -510,6 +510,85 @@ static void test_firmware_watchdog_model(void)
     fakedock_destroy(f);
 }
 
+/* The level (LEVEL?): asked only while watched, about four times a second, and never at the cost of a
+ * command; a firmware without it, or one that does not answer it, is no failure of the dock. */
+static void test_level(void)
+{
+    fakedock *f = fakedock_create(NULL);
+    CHECK(f != NULL);
+    if (!f) return;
+    const char *ports[1] = { fakedock_path(f) };
+    dock_options o = { .ports = ports, .n_ports = 1, .rescan_ms = 100 };
+    dock *d = dock_create(&o);
+    dock_status st;
+    WAIT_FOR(d, st, 3000, st.connected && st.pressed_known);
+    CHECK(st.connected);
+    sleep_ms(400);
+    dock_get(d, &st);
+    CHECK(fakedock_count(f, "LEVEL?") == 0 && !st.has_level);     /* not watched: not asked */
+    dock_watch_level(d, 1);
+    WAIT_FOR(d, st, 1000, st.has_level);
+    CHECK(st.has_level && st.level_db < -5 && st.level_db > -30);
+    int n0 = fakedock_count(f, "LEVEL?");
+    sleep_ms(1000);
+    int n = fakedock_count(f, "LEVEL?") - n0;
+    CHECK(n >= 3 && n <= 6);
+    /* commands go first: PLAY and STOP are acknowledged at once while the level is asked for */
+    for (int k = 0; k < 4; k++) {
+        long long t0 = mono();
+        long t = dock_send(d, k % 2 ? DOCK_CMD_STOP : DOCK_CMD_PLAY, 0);
+        WAIT_FOR(d, st, 2000, st.done_seq >= t);
+        CHECK(st.done_seq >= t && st.failed_seq < t && mono() - t0 < 150);
+        sleep_ms(90 + 37 * k);
+    }
+    CHECK(fakedock_count(f, "PLAY") == 2 && st.pressed == DOCK_POS_STOP && !st.error[0]);
+    dock_watch_level(d, 0);
+    dock_get(d, &st);
+    CHECK(!st.has_level);
+    sleep_ms(100);
+    n0 = fakedock_count(f, "LEVEL?");
+    sleep_ms(600);
+    CHECK(fakedock_count(f, "LEVEL?") == n0);                        /* off: no more */
+    dock_destroy(d);
+    fakedock_destroy(f);
+
+    /* a firmware that refuses LEVEL?: asked once, no error, still connected */
+    fakedock_options fo = { .fail = "LEVEL?" };
+    f = fakedock_create(&fo);
+    ports[0] = fakedock_path(f);
+    d = dock_create(&o);
+    WAIT_FOR(d, st, 3000, st.connected && st.pressed_known);
+    dock_watch_level(d, 1);
+    WAIT_FOR(d, st, 1000, st.level_unsupported);
+    sleep_ms(600);
+    dock_get(d, &st);
+    CHECK(st.connected && st.level_unsupported && !st.has_level && !st.error[0] && !st.last_error[0]);
+    CHECK(fakedock_count(f, "LEVEL?") == 1);
+    dock_destroy(d);
+    fakedock_destroy(f);
+
+    /* one that never answers it: no error, the dock is not lost, the asking pauses, commands still go */
+    fakedock_options fm = { .mute = "LEVEL?" };
+    f = fakedock_create(&fm);
+    ports[0] = fakedock_path(f);
+    dock_options ok = { .ports = ports, .n_ports = 1, .rescan_ms = 100, .keepalive_ms = 200 };
+    d = dock_create(&ok);
+    WAIT_FOR(d, st, 3000, st.connected && st.pressed_known);
+    dock_watch_level(d, 1);
+    long t = dock_send(d, DOCK_CMD_PLAY, 0);                        /* the keepalive runs while PLAY is held */
+    sleep_ms(2500);
+    dock_get(d, &st);
+    CHECK(st.connected && !st.has_level && !st.error[0] && st.done_seq >= t && st.failed_seq < t);
+    n = fakedock_count(f, "LEVEL?");
+    CHECK(n >= 3 && n <= 7);                                         /* three, a 2 s pause, then again */
+    long long t0 = mono();
+    t = dock_send(d, DOCK_CMD_STOP, 0);
+    WAIT_FOR(d, st, 2000, st.done_seq >= t);
+    CHECK(st.failed_seq < t && mono() - t0 < 150 && st.pressed == DOCK_POS_STOP);
+    dock_destroy(d);
+    fakedock_destroy(f);
+}
+
 int main(void)
 {
     test_parse();
@@ -526,5 +605,6 @@ int main(void)
     test_dock_errors();
     test_tickets();
     test_firmware_watchdog_model();
+    test_level();
     TEST_DONE();
 }

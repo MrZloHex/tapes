@@ -78,36 +78,54 @@ program silence, not an error.
 
 ### The dock (optional)
 
-When the ESP32 dock is plugged into the recorder's REMOTE jack, the Record
-**Deck** shows its state in its header and gets the four keys **REVIEW**,
-**PLAY**, **STOP** and **REC**, the Rewind time and **Copy whole tape** (key
-`c`). In **On the recorder** say what the recorder is set to, as the dock cannot
-set it: MAN / REMOTE (REMOTE), the speed switch (click it once for the tape) and
-whether auto reverse is on or off (remembered per tape). REC records over the
-tape, so it asks every time: press it again within 5 seconds. The lit dot on a
-key is what the dock sent last, not what the tape does: the recorder gives no
-feedback.
+The ESP32 dock on the recorder's REMOTE jack is controlled in the **Dock** view
+(key `4`), next to Library, Record and Review. It has four panels:
 
-Copy whole tape rewinds (for the **Rewind** time: Auto works it out from the
-cassette, − and + set it), presses STOP, starts the recording, presses PLAY and
-ends on 30 seconds of silence; one line under its button shows how far it is. It
-never presses REC. With auto reverse on, side B follows side A in the same
-recording. A command the dock does not confirm ends the copy with STOP and a
-reason. If Tapes quits or the cable comes out, the dock stops the recorder.
+- **Keys**: a readout of the key the dock pressed last, and the recorder's keys
+  **REVIEW**, **PLAY**, **STOP** and **REC**. REVIEW rewinds while you hold it
+  down; a quick click rewinds for the whole Rewind time (STOP ends it). REC
+  records over the tape, so it asks every time: press it again within 5 seconds.
+  The lit dot on a key is what the dock sent last, not what the tape does: the
+  recorder gives no feedback.
+- **Copy whole tape** (key `c`): the **Rewind** time (Auto works it out from the
+  cassette, − and + set it), the button, a bar and one line that says how far the
+  copy is. The copy rewinds, presses STOP, starts the recording of the tape and
+  side chosen on Record, presses PLAY and ends on 30 seconds of silence; the side
+  then waits in Review. It never presses REC. With auto reverse on, side B follows
+  side A in the same recording. A command the dock does not confirm ends the copy
+  with STOP and a reason. If Tapes quits or the cable comes out, the dock stops the
+  recorder.
+- **Dock**: connected or not, the port, the firmware, the last error, where it
+  looked (with **Search** to look again now), and **Input at the dock**: the peak
+  the dock measures at its input, asked for four times a second while the view
+  shows (a dock whose firmware does not answer `LEVEL?` simply shows no level).
+- **On the recorder**: what the recorder is set to, as the dock cannot set it:
+  the cassette, the speed switch (click it once for the tape), auto reverse
+  (remembered per tape) and MAN / REMOTE (REMOTE, for the dock's keys to work).
+  The cassette, the speed switch and auto reverse are the same settings as in
+  Record's **On the recorder**.
+
+A copy records like any other side, so while it records you can switch between
+Dock and Record (and only those) to watch the input and the live text; Record's
+**Stop (S)** ends the copy as **Cancel copy** does. With a dock connected the
+Record Deck says so in one line (a click on it opens Dock); its Record (R) and
+Stop (S) stay for Tapes' own recording.
 
 The dock is found when it names itself "Tapes" on USB; any other serial port
 has to be given with `tapes --dock-port PATH` or `dock_port=` in the settings.
-Without a dock the Deck's header says "No dock" with a Search key, and the Deck
-offers Record (R) / Stop (S) for Tapes' own recording instead of the dock's keys.
+Without a dock the Dock view shows "No dock" with Search, where it looked and
+how to connect it; its keys and Copy whole tape are greyed, the switches still
+work.
 
 ### The window
 
-Three views, chosen at the top left: **Library**, **Record** and **Review**
-("Review · 1" when a recorded side is waiting). The toolbar has the only
+Four views, chosen at the top left: **Library**, **Record**, **Review**
+("Review · 1" when a recorded side is waiting) and **Dock**. The toolbar has the only
 transport keys (previous, play or pause, stop, next, record); they act on the
 view you are in. In Library and Review the tall meter on the right shows the sound
 going out (or coming in, while a side records). Record has no strip, because
-its own **Input** panel shows the same thing. The bar at the bottom shows the input, the output, the recording
+its own **Input** panel shows the same thing, and neither has Dock, which shows the
+dock's own level. The bar at the bottom shows the input, the output, the recording
 format, the free disk space and the version. **?** shows the help and keys of
 the view; hovering over a control says what it does.
 
@@ -115,16 +133,18 @@ In a window too narrow for its columns a view shows them as tabs. Record's are
 **Recorder** (Tape, On the recorder, Options), **Deck** (shown first) and **Live
 text**; where the window is also too short, the Deck column offers Deck, Side so
 far and Input as tabs, and the Recorder one Tape, Recorder and Options. The keys
-of Record (r, space, s, c, w; m for the Options) bring up the tab they act on, and
-the tab you chose is remembered.
+of Record (r, space, s; m for the Options) bring up the tab they act on, and
+the tab you chose is remembered. Dock's tabs are **Keys** (with Copy whole tape)
+and **Dock** (with On the recorder), and its keys (c, w, s) bring up the Keys.
 
 | View | What it is for | Main keys |
 | --- | --- | --- |
 | **Library** | Your tapes and notes: browse tapes and tags, search, play, edit titles, tags and text, speech to text, export, move notes to another tape, delete. Click a column head to sort the notes (again: the other way, a third time: as on the tape); **No text**, **With text** and **Untitled** narrow the list. Ctrl-click (Cmd-click on a Mac) or Shift-click picks several notes: the Inspector then tags, moves, exports, turns into text or deletes them together. A note's tags show as chips (a click lists that tag's notes); typing a tag offers the ones in use (Tab takes the first). The chosen note's text is shown at every window size: under the notes where the window is tall enough, in the Inspector where it is not, with the search's words lit in it. Click a line of the text to hear the note from there; double-click it to correct it. Above the notes, the tape's two sides are drawn as lanes with each note where it sits on the side; outside a tape's own view they show the selected note's tape, its notes that are not in the list dimmed (a click on one opens the tape there). The Inspector then shows the cassette wound to where the note sits on its side, the reels turning as it plays. Right-click a note or a tape for its menu. | ↑↓ choose (shift: pick), Ctrl A pick all, esc back to one, enter play, space pause, / search, e edit, t speech to text, o original or cleaned, c copy the text, x export, del delete (twice) |
-| **Record** | Choose the tape, the side and the input, check the level, record a side, and with the dock control the recorder. Live text shows a draft of what is said while it records. | r record, space pause, s stop and review, m listen through the speakers |
+| **Record** | Choose the tape, the side and the input, check the level, record a side. Live text shows a draft of what is said while it records. | r record, space pause, s stop and review, m listen through the speakers |
 | **Review** | The side you just recorded, or one waiting: split it into notes, clean it (hiss, hum, volume, speed), cut, join, name, keep or drop notes, set the volume you hear, then save them to the library with the format and speech to text you choose in **Save options**. | enter play, `\` cut at the line, j join, u undo my cuts, `[` `]` start and end here, `,` `.` 5 s back and on, `+` `−` zoom, l loop, x keep or drop, e name, o original or cleaned, w save |
+| **Dock** | The dock on the recorder's REMOTE jack: the recorder's keys, Copy whole tape, the dock's state and level, and how the recorder's switches are set. | c Copy whole tape or cancel it, w rewind, s STOP |
 
-Everywhere: **1**–**3** switch views, **?** or **F1** help, **Ctrl ,**
+Everywhere: **1**–**4** switch views, **?** or **F1** help, **Ctrl ,**
 Preferences, **Ctrl +** / **Ctrl −** / **Ctrl 0** the interface size, and
 **Ctrl Q** quits (while recording, press it twice; the side is kept for Review).
 On a Mac these are **Cmd ,**, **Cmd +** and so on, and **Cmd V** pastes.

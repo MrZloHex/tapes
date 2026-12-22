@@ -9,6 +9,7 @@
 
 #include "app.h"
 #include "common.h"
+#include "dock_screen.h"
 #include "library_screen.h"
 #include "record_screen.h"
 #include "review_screen.h"
@@ -459,8 +460,14 @@ static void test_narrow_chrome(void)
     start_app(APP_MIN_W, APP_MIN_H);
     CHECK(A.lw == APP_MIN_W && A.lh == APP_MIN_H);
     check_hits_inside(APP_MIN_W, APP_MIN_H, "chrome");
-    CHECK(find_hit(HIT_TAB, 0) && find_hit(HIT_TAB, 2) && find_hit(HIT_TP, TP_PLAY) && find_hit(HIT_GEAR, 0) &&
-          find_hit(HIT_HELP, 0));
+    CHECK(find_hit(HIT_TAB, 0) && find_hit(HIT_TAB, 2) && find_hit(HIT_TAB, TAB_DOCK) && find_hit(HIT_TP, TP_PLAY) &&
+          find_hit(HIT_GEAR, 0) && find_hit(HIT_HELP, 0));
+    /* the toolbar's parts do not run into each other: the view switch, the transport, Preferences */
+    {
+        const ui_hitbox *dk = find_hit(HIT_TAB, TAB_DOCK), *pv = find_hit(HIT_TP, TP_PREV), *rc = find_hit(HIT_TP, TP_REC),
+                        *gear = find_hit(HIT_GEAR, 0);
+        CHECK(dk && pv && rc && gear && dk->x + dk->w <= pv->x && rc->x + rc->w + 60 <= gear->x);
+    }
     key(SDLK_COMMA, SDL_KMOD_LCTRL);
     CHECK(A.dialog == DLG_PREFS);
     step();
@@ -628,6 +635,76 @@ static void test_narrow_record(int w, int h)
     app_shutdown(&A);
 }
 
+static void click_hit(int id, int arg)
+{
+    const ui_hitbox *b = find_hit(id, arg);
+    if (!b) {
+        printf("no hit %d/%d\n", id, arg);
+        g_failures++;
+        return;
+    }
+    float x = b->x + b->w / 2, y = b->y + b->h / 2;
+    mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, x, y, 1);
+    mouse(SDL_EVENT_MOUSE_BUTTON_UP, x, y, 1);
+    step();
+}
+
+/* Dock in a short window: Keys (with Copy whole tape) | Dock (with On the recorder) as tabs, Keys
+ * first; with room, the four panels at once, and the lower row's border dragged and kept. No dock
+ * here: the keys are greyed (no hit boxes), the rest works. */
+static void test_narrow_dock(int w, int h)
+{
+    cleanup();
+    SDL_CreateDirectory(ROOT);
+    start_app(w, h);
+    key(SDLK_4, 0);
+    step();
+    char what[32];
+    snprintf(what, sizeof what, "dock %dx%d", w, h);
+    CHECK(A.cur == TAB_DOCK);
+    int small = h < 700;
+    CHECK(tab_sel(LAY_DOCK, 0) == (small ? 0 : -1));
+    CHECK(tab_sel(LAY_DOCK, 1) == -1);                  /* Keys and Copy whole tape together */
+    CHECK(find_hit(DH_REW_DEC, 0) && find_hit(DH_REW_INC, 0) && find_hit(DH_REW_AUTO, 0));
+    CHECK((find_hit(DH_CASSETTE, 1) != NULL) == !small && (find_hit(DH_SCAN, 0) != NULL) == !small);
+    CHECK(!has_id(DH_REVIEW) && !has_id(DH_PLAY) && !has_id(DH_STOP) && !has_id(DH_REC) && !has_id(DH_COPY));
+    check_hits_inside((float)w, (float)h, what);
+    if (small) {
+        click_tab(LAY_DOCK, 0, 1);
+        CHECK(tab_sel(LAY_DOCK, 0) == 1 && file_has("tabs_dock=1,"));
+        CHECK(find_hit(DH_CASSETTE, 2) && find_hit(DH_SPEED, 1) && find_hit(DH_AUTOREV, 1) && find_hit(DH_REMOTE, 1));
+        CHECK(find_hit(DH_SCAN, 0) && !find_hit(DH_REW_DEC, 0));
+        CHECK(tab_sel(LAY_DOCK, 2) == -1);              /* Dock | On the recorder side by side */
+        check_hits_inside((float)w, (float)h, what);
+        /* the switches are said without a dock too */
+        CHECK((record_dock_checks(&A) & 1) == 0);
+        click_hit(DH_REMOTE, 1);
+        CHECK((record_dock_checks(&A) & 1) == 1);
+        click_hit(DH_REMOTE, 0);
+        CHECK((record_dock_checks(&A) & 1) == 0);
+        /* a key that acts on the keys brings them up */
+        key(SDLK_W, 0);
+        CHECK(tab_sel(LAY_DOCK, 0) == 0);
+        /* the choice is remembered over a restart */
+        click_tab(LAY_DOCK, 0, 1);
+        app_shutdown(&A);
+        start_app(w, h);
+        key(SDLK_4, 0);
+        step();
+        CHECK(tab_sel(LAY_DOCK, 0) == 1);
+    } else {
+        CHECK(find_hit(DH_CASSETTE, 0) && find_hit(DH_REMOTE, 1) && find_hit(DH_SCAN, 0));
+        /* the border between Dock and On the recorder drags, and is kept */
+        float before = panel_w(LAY_DOCK, 2, 1);
+        drag_border(LAY_DOCK, 2, 0, -60, 0);
+        step();
+        CHECK(panel_w(LAY_DOCK, 2, 1) > before + 30);
+        CHECK(file_has("layout_dock="));
+        check_hits_inside((float)w, (float)h, what);
+    }
+    app_shutdown(&A);
+}
+
 int main(void)
 {
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
@@ -644,6 +721,8 @@ int main(void)
     test_narrow_review(640, 480);
     test_narrow_record(800, 940);
     test_narrow_record(640, 480);
+    test_narrow_dock(800, 940);
+    test_narrow_dock(640, 480);
     cleanup();
     TEST_DONE();
 }

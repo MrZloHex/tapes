@@ -14,6 +14,7 @@
 #endif
 
 #include "common.h"
+#include "dock_screen.h"
 #include "help.h"
 #include "library_screen.h"
 #include "peaks.h"
@@ -1264,6 +1265,7 @@ int app_init(app *a, const app_options *o)
     a->screens[a->n_screens++] = &library_screen;
     a->screens[a->n_screens++] = &record_screen;
     a->screens[a->n_screens++] = &review_screen;
+    a->screens[a->n_screens++] = &dock_screen;
     for (int i = 0; i < a->n_screens; i++) {
         a->state[i] = a->screens[i]->create(a);
         if (!a->state[i]) { fprintf(stderr, "tapes: cannot create a view\n"); return -1; }
@@ -1332,7 +1334,9 @@ int app_set_tab(app *a, int tab)
 {
     if (tab < 0 || tab >= a->n_screens) return -1;
     if (tab == a->cur) return 0;
-    if (app_recording(a)) {
+    /* a recording keeps to Record and Dock: a copy of the dock is followed on either */
+    int rec_views = (tab == TAB_RECORD || tab == TAB_DOCK) && (a->cur == TAB_RECORD || a->cur == TAB_DOCK);
+    if (app_recording(a) && !rec_views) {
         app_notice(a, K_ORANGE, 4000, "recording: stop it first (S)");
         return -1;
     }
@@ -1676,16 +1680,18 @@ static void tp_key(app *a, float x, float y, float w, int icon, uint32_t icol, i
 /* How much of the toolbar there is room for. Level 0 is the full one (the logo with its name, the
  * counter with its label and the line after it, the chips as text); level 1 drops the logo's name
  * and the counter's second line and turns the chips into dots with tooltips; level 2 also drops the
- * counter's label and narrows the view switch, the transport and the counter's digits. */
+ * counter's label and narrows the view switch, the transport and the counter's digits; level 3
+ * (the smallest window with "Review · 1") narrows the view switch and the transport further. */
 typedef struct {
     int mark_text, tc_label, tc_sub, dots;
     float tab_pad, key[5], tc_px;
 } tb_level;
 
-static const tb_level TB_LEVEL[3] = {
+static const tb_level TB_LEVEL[4] = {
     { 1, 1, 1, 0, 32, { 34, 44, 34, 34, 34 }, 20 },
     { 0, 1, 0, 1, 32, { 34, 44, 34, 34, 34 }, 20 },
     { 0, 0, 0, 1, 18, { 30, 38, 30, 30, 30 }, 16 },
+    { 0, 0, 0, 1, 10, { 28, 34, 28, 28, 28 }, 16 },
 };
 
 /* Where the toolbar's left part (to the end of the counter) ends at a level. */
@@ -1696,10 +1702,11 @@ static float toolbar_left_end(app *a, const view_info *vi, const tb_level *lv, c
     float x = 12;
     if (lv->mark_text) x += 32 + ui_str_w(u, (ui_font){ T_SEMI, 0, 12, 0.16f }, "TAPES") + 14 + 8;
     else x += 24 + 8;
-    const char *labels[3] = { "Library", "Record", rv };
+    const char *labels[TAB_COUNT] = { [TAB_LIBRARY] = "Library", [TAB_RECORD] = "Record", [TAB_REVIEW] = rv,
+                                      [TAB_DOCK] = "Dock" };
     ui_font nf = { T_SEMI, (uint8_t)t->sg_upper, 12, t->sg_ls };
     float total = 2 * t->sg_pad + 2;
-    for (int i = 0; i < 3; i++) total += ui_str_w(u, nf, labels[i]) + lv->tab_pad;
+    for (int i = 0; i < TAB_COUNT; i++) total += ui_str_w(u, nf, labels[i]) + lv->tab_pad;
     x += total + 14 + 10;
     x += lv->key[0] + lv->key[1] + lv->key[2] + lv->key[3] + lv->key[4] + 4 * 4 + 14;
     ui_font lf = ui_label_font(u), vf = ui_f(T_MONO, lv->tc_px), sf = ui_f(T_MONO, 11);
@@ -1722,7 +1729,7 @@ static void draw_toolbar(app *a, const view_info *vi)
     else snprintf(rv, sizeof rv, "Review");
     /* the fullest level whose left part and the two buttons on the right fit */
     int level = 0;
-    while (level < 2 && toolbar_left_end(a, vi, &TB_LEVEL[level], rv) + 18 + 82 > w) level++;
+    while (level < 3 && toolbar_left_end(a, vi, &TB_LEVEL[level], rv) + 18 + 82 > w) level++;
     const tb_level *lv = &TB_LEVEL[level];
 
     /* mark */
@@ -1736,16 +1743,17 @@ static void draw_toolbar(app *a, const view_info *vi)
     }
 
     /* view switch */
-    const char *labels[3] = { "Library", "Record", rv };
+    const char *labels[TAB_COUNT] = { [TAB_LIBRARY] = "Library", [TAB_RECORD] = "Record", [TAB_REVIEW] = rv,
+                                      [TAB_DOCK] = "Dock" };
     ui_font nf = { T_SEMI, (uint8_t)t->sg_upper, 12, t->sg_ls };
     float pad = t->sg_pad, ny = 9;
-    float tw[3], total = 2 * pad + 2;
-    for (int i = 0; i < 3; i++) total += tw[i] = ui_str_w(u, nf, labels[i]) + lv->tab_pad;
+    float tw[TAB_COUNT], total = 2 * pad + 2;
+    for (int i = 0; i < TAB_COUNT; i++) total += tw[i] = ui_str_w(u, nf, labels[i]) + lv->tab_pad;
     ui_segbox sg;
     ui_seg_frame(u, x, ny, total, 28 + 2 * pad, &sg);
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < TAB_COUNT; i++) {
         float nx, nw;
-        ui_seg_cell(u, &sg, tw, 3, i, &nx, &nw);
+        ui_seg_cell(u, &sg, tw, TAB_COUNT, i, &nx, &nw);
         int on = i == a->cur;
         uint32_t face = on ? UK(u, K_ACCENT) : UK(u, K_KEY), tc = on ? UK(u, K_ONACCENT) : UK(u, K_KEYTEXT);
         if (!on && ui_hover(u, nx, sg.y, nw, sg.h)) face = ui_bright(face, 1.1f);
@@ -2221,9 +2229,10 @@ void app_draw(app *a)
         vi.chip_k = K_ACCENT;
         snprintf(vi.chip, sizeof vi.chip, "%s", a->screens[a->cur]->name);
         if (a->screens[a->cur]->info) a->screens[a->cur]->info(a, a->state[a->cur], &vi);
-        /* Record has its own input meter, so it gets the strip's width; so does an
-         * Review with no side yet (or one still loading): nothing plays there */
-        int strip = a->cur != TAB_RECORD && !(a->cur == TAB_REVIEW && !review_ready(a)) && a->lw >= APP_METER_MIN_W;
+        /* Record has its own input meter, so it gets the strip's width; so does Dock (the dock's
+         * level is on it) and a Review with no side yet (or one still loading): nothing plays there */
+        int strip = a->cur != TAB_RECORD && a->cur != TAB_DOCK && !(a->cur == TAB_REVIEW && !review_ready(a)) &&
+                    a->lw >= APP_METER_MIN_W;
         float bx = 8, by = APP_TOOLBAR + 8, bw_ = a->lw - 16 - (strip ? APP_METER + 8 : 0),
               bh = a->lh - APP_TOOLBAR - APP_STATUS - 16;
         a->screens[a->cur]->draw(a, a->state[a->cur], bx, by, bw_, bh);

@@ -1,13 +1,11 @@
 /* Record: three columns with draggable borders (src/ui/layout.h, LAY_RECORD).
  * Left: Tape (the tape list with what is digitized per side, Side A / B, and the line about a
- * side that already has audio), On the recorder (cassette, speed switch, auto reverse, and with
- * a dock MAN / REMOTE: what is set on the L400 itself) and Options. Centre: the Deck (the
- * cassette, the state, the counter and what is left; the dock's four keys REVIEW / PLAY / STOP /
- * REC, the rewind time and Copy whole tape, or without a dock Record / Stop of Tapes' own
- * recording; the dock's state in its header), Side so far (the track of the recording) and Input
- * (source and channel, the scope, the level verdict, meter and readings). Right: Live text.
- * Recording goes through the app's recorder and the toolbar's transport; a finished side waits
- * in Review.
+ * side that already has audio), On the recorder (cassette, speed switch, auto reverse: what is
+ * set on the L400 itself) and Options. Centre: the Deck (the cassette, the state, the counter and
+ * what is left, Record / Stop of Tapes' own recording, and with a dock connected a line that leads
+ * to the Dock view), Side so far (the track of the recording) and Input (source and channel, the
+ * scope, the level verdict, meter and readings). Right: Live text. Recording goes through the
+ * app's recorder and the toolbar's transport; a finished side waits in Review.
  *
  * The tape is chosen on purpose: the list starts on the new tape, which is only a choice; the
  * tape becomes a row of the library when a copy (or an import with no tape chosen) starts, and
@@ -15,11 +13,14 @@
  * a tape picks an existing one. When the chosen side already has audio, a line says a new copy
  * is added after it, with the quick choices New tape and Other side.
  *
- * The dock (src/dock, firmware/): when the ESP32 dock on the recorder's REMOTE jack is
- * connected, what the remote cannot set is said here instead: MAN / REMOTE and the speed switch
- * (chosen once per tape), and auto reverse (kept per tape in <library>/dock.txt). Copy whole
- * tape needs REMOTE and the speed. REC asks twice. Level and input problems are said on Input;
- * disk, write, lost-frames and clipping problems as notices and in the status bar. */
+ * The dock (src/dock, firmware/): Record owns it, though its keys, Copy whole tape and MAN / REMOTE
+ * are on the Dock view (dock_screen.h), which acts through the record_dock_* calls below: the dock's
+ * state as of the last tick, the copy (it records like any other side, whichever view shows), and
+ * what the remote cannot set, said once per tape: MAN / REMOTE, the speed switch and auto reverse
+ * (kept per tape in <library>/dock.txt). Copy whole tape needs REMOTE and the speed. REC asks
+ * twice. Stop (S) on the Deck during a copy ends it, as Cancel copy does. Level and input problems
+ * are said on Input; disk, write, lost-frames and clipping problems as notices and in the status
+ * bar. */
 #ifndef SCREENS_RECORD_SCREEN_H
 #define SCREENS_RECORD_SCREEN_H
 
@@ -43,14 +44,9 @@ enum {  /* hit ids */
     RH_DD_CHANNEL,                    /* which side of a stereo input */
     RH_LISTEN,                        /* arg = 0 off, 1 while recording, 2 always */
     RH_NONE_TIP,                      /* only carries a tooltip; a click does nothing */
-    RH_DOCK_REVIEW,                   /* REVIEW: held while pressed; a quick click rewinds for the Rewind time */
-    RH_DOCK_PLAY, RH_DOCK_STOP, RH_DOCK_REC,
-    RH_DOCK_COPY,                     /* Copy whole tape / Cancel */
-    RH_REMOTE,                        /* On the recorder: arg 0 MAN, 1 REMOTE (the recorder's MAN / HOLD-REMOTE switch) */
-    RH_REC_START, RH_REC_STOP,        /* without a dock: Record (R) / Stop (S) on the Deck */
+    RH_REC_START, RH_REC_STOP,        /* Record (R) / Stop (S) on the Deck (Stop also ends a copy of the dock) */
     RH_DOCK_AUTOREV,                  /* arg 0 auto reverse off, 1 on (the recorder's switch, as set) */
-    RH_DOCK_REW_DEC, RH_DOCK_REW_INC, RH_DOCK_REW_AUTO,
-    RH_DOCK_SCAN                      /* "Search again" while no dock is there */
+    RH_GO_DOCK                        /* the Deck's "Dock connected" line: to the Dock view */
 };
 enum { RO_AUTOSTOP, RO_SPEAKERS, RO_WAIT, RO_COUNT };
 enum { MENU_CHANNEL = 100 };          /* rows in REC_CH_* order */
@@ -85,10 +81,49 @@ void record_feed_end(app *a);
 /* The dock and the copy-a-tape steps go on whichever view is showing: the app
  * calls this every step. */
 void record_background_tick(app *a);
-/* The dock panel's actions, as the keys do them: "review" (a quick press),
- * "play", "stop", "rec" (twice to send it), "copy", "cancel", "check0" (REMOTE), "check1" (speed), "check2" / "check3" (auto reverse off / on),
- * "scan". 0 if done (or asked), -1 if there is no such action or no dock. */
+
+/* ---- the dock, for the Dock view ---- */
+
+/* What the Dock view shows. */
+typedef struct {
+    dock_status st;             /* the dock as of the last tick (all 0 when none is looked for) */
+    int searching;              /* a dock is looked for: Search works */
+    int rec_armed;              /* REC was pressed once: a second press within 5 s sends it */
+    int review_held;            /* the REVIEW key is held down */
+    int running;                /* Copy whole tape runs: only STOP and Cancel copy act */
+    ct_state copy;              /* where the last copy is (CT_IDLE: none yet) */
+    const char *blocked;        /* why Copy whole tape cannot start now, NULL if it can */
+    char line[200];             /* the one line about the copy */
+    int line_k;                 /* its K_* colour */
+    float frac;                 /* the bar: the rewind, then the side (0..1); < 0 empty */
+    int frac_k;                 /* the bar's K_* colour */
+    int rewind_s, rewind_auto;  /* the Rewind time, and whether it is worked out from the cassette */
+    char target[96];            /* what a copy records onto: "Tape 01 (new) · side A" */
+    /* the recorder's switches as said (the same values as Record's On the recorder) */
+    int cassette;               /* 0 30 min, 1 60, 2 90 */
+    int speed;                  /* 0 2.4 cm/s, 1 1.2 */
+    int speed_said;             /* the speed switch was said for this tape (Copy whole tape needs it) */
+    int autorev;                /* 0 not said, 1 off, 2 on */
+    int remote;                 /* MAN / REMOTE said to be on REMOTE */
+    int locked;                 /* a recording runs: the cassette and the speed stay as they are */
+} record_dock_view;
+void record_dock_view_get(app *a, record_dock_view *v);
+
+/* The dock's actions, as the Dock view's keys do them: "review" (a held press), "review-click" (a
+ * quick press: rewinds for the Rewind time), "play", "stop" (also ends a copy), "rec" (twice to send
+ * it), "copy", "cancel", "rewind-" / "rewind+" (10 s shorter / longer), "rewind-auto", "scan" (Search),
+ * "check0" (REMOTE), "check1" (speed), "check2" / "check3" (auto reverse off / on). 0 if done (or
+ * asked), -1 if there is no such action or no dock. */
 int record_dock_action(app *a, const char *name);
+/* The REVIEW key: 1 pressed (held until released), 0 released (a quick click goes on for the
+ * Rewind time), -1 the window lost the mouse (lets go at once). */
+void record_dock_review(app *a, int down);
+/* A switch said on the Dock view's On the recorder: RSW_CASSETTE 0..2 (30, 60, 90 min),
+ * RSW_SPEED 0 / 1 (2.4, 1.2; it counts as said for the tape), RSW_AUTOREV 0 / 1 (off, on; the one
+ * already said again: not said), RSW_REMOTE 0 / 1 (MAN, REMOTE). The cassette and the speed do not
+ * change while recording. */
+enum { RSW_CASSETTE, RSW_SPEED, RSW_AUTOREV, RSW_REMOTE };
+void record_dock_switch(app *a, int which, int value);
 /* Which ticks of the checklist are on for the chosen tape: bit 0 switch on REMOTE,
  * bit 1 speed switch (at the chosen speed), bit 2 auto reverse said to be off,
  * bit 3 said to be on. */
@@ -97,9 +132,7 @@ unsigned record_dock_checks(app *a);
 const char *record_dock_copy_why(app *a);
 /* The copy-a-tape machine's state (CT_IDLE if none). */
 ct_state record_dock_copy_state(app *a);
-/* The dock panel was drawn in the last frame. */
-int record_dock_shown(app *a);
-/* Screenshot mode: waits for the (fake) dock and puts the view in a state:
+/* Screenshot mode: waits for the (fake) dock and puts the Dock view in a state:
  * "idle" (some checks ticked), "copy" (Copy whole tape running, recording),
  * "rec" (REC asked once). Returns 1 if a recording was started (record_discard
  * ends it), 0 otherwise, -1 if no dock came. */

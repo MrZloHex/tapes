@@ -438,6 +438,7 @@ add_library(tapesapp STATIC
   src/audio/player.c
   src/audio/recorder.c
   src/screens/common.c
+  src/screens/dock.c
   src/screens/library.c
   src/screens/record.c
   src/screens/review.c

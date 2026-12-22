@@ -35,6 +35,7 @@ struct fakedock {
     pthread_mutex_t mu;
     char log[LOG_MAX][48];
     int n_log;
+    int n_level;                /* LEVEL? asked (not in the log) */
     int saw_rec;
     int state;                  /* 0 STOP 1 PLAY 2 REC */
     int review;
@@ -75,10 +76,11 @@ static void handle(fakedock *f, char *line)
 {
     for (char *p = line; *p; p++) *p = (char)toupper((unsigned char)*p);
     pthread_mutex_lock(&f->mu);
-    if (f->n_log < LOG_MAX) { memcpy(f->log[f->n_log], line, strnlen(line, 47)); f->log[f->n_log][strnlen(line, 47)] = 0; f->n_log++; }
+    if (!strcmp(line, "LEVEL?")) f->n_level++;
+    else if (f->n_log < LOG_MAX) { memcpy(f->log[f->n_log], line, strnlen(line, 47)); f->log[f->n_log][strnlen(line, 47)] = 0; f->n_log++; }
     f->last_cmd = now_ms();
     pthread_mutex_unlock(&f->mu);
-    if (f->o.deaf) return;
+    if (f->o.deaf || (f->o.mute && !strcmp(line, f->o.mute))) return;
     pthread_mutex_lock(&f->mu);
     int failing = (f->o.fail && !strcmp(line, f->o.fail)) || (f->fail[0] && !strcmp(line, f->fail));
     pthread_mutex_unlock(&f->mu);
@@ -135,7 +137,11 @@ static void handle(fakedock *f, char *line)
         reply(f, "OK STATE %s REVIEW=%d RELAYS=0x%X RAW=0", NAMES[st], rv, rv ? 3 : st == 1 ? 2 : st == 2 ? 1 : 0);
     } else if (!strcmp(line, "LEVEL?")) {
         pthread_mutex_unlock(&f->mu);
-        reply(f, "OK LEVEL -30.0");
+        /* a level that wanders: a slow triangle between -27 and -9 dB, with some flutter */
+        long long ms = now_ms();
+        int ph = (int)(ms % 3000);
+        double tri = (ph < 1500 ? ph : 3000 - ph) / 1500.0;
+        reply(f, "OK LEVEL %.1f", -27.0 + 18.0 * tri + (double)((ms / 90) % 5 - 2) * 0.8);
     } else {
         pthread_mutex_unlock(&f->mu);
         reply(f, "ERR unknown command");
@@ -234,6 +240,7 @@ int fakedock_count(fakedock *f, const char *cmd)
 {
     int c = 0;
     pthread_mutex_lock(&f->mu);
+    if (!strcmp(cmd, "LEVEL?")) c = f->n_level;
     for (int i = 0; i < f->n_log; i++)
         if (!strcmp(f->log[i], cmd)) c++;
     pthread_mutex_unlock(&f->mu);

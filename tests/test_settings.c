@@ -661,9 +661,9 @@ int main(void)
 
     /* first start: Tape deck, normal size, Library */
     start_app();
-    CHECK(A.n_screens == 3 && A.cur == TAB_LIBRARY);
+    CHECK(A.n_screens == TAB_COUNT && A.n_screens == 4 && A.cur == TAB_LIBRARY);
     CHECK(A.set.style == STYLE_DECK && A.ui.t->id == STYLE_DECK && A.set.size == 0 && A.scale == 1);
-    CHECK(drawn("Library\n") && drawn("Record\n") && drawn("Review\n"));
+    CHECK(drawn("Library\n") && drawn("Record\n") && drawn("Review\n") && drawn("Dock\n"));
 
     /* ---- Preferences ---- */
     key(SDLK_COMMA, SDL_KMOD_LCTRL);

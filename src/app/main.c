@@ -14,7 +14,7 @@
 static int usage(void)
 {
     fputs("usage: tapes [--library DIR] [--settings FILE] [--size WxH] [--style NAME] [--ui-size N]\n"
-          "             [--tab library|record|review] [--import FILE] [--model FILE.bin]\n"
+          "             [--tab library|record|review|dock] [--import FILE] [--model FILE.bin]\n"
           "             [--screenshot OUT.bmp [--scale F] [--select-tape N|all] [--select-note N]\n"
           "              [--pick-notes FIRST-LAST]\n"
           "              [--search TEXT] [--playing-at SECONDS] [--feed-demo SECONDS [--listen]]\n"
@@ -28,9 +28,9 @@ static int usage(void)
           "ones chosen in Preferences are used.\n"
           "--dock-port PATH tries that serial port for the dock as well as the ports that call\n"
           "themselves Tapes (the setting dock_port= does the same; on macOS it is the only way).\n"
-          "--fake-dock plays the recorder dock on a pseudo-terminal (POSIX), so Record shows its\n"
-          "panel without hardware; with --screenshot, --dock-demo puts that panel in a state:\n"
-          "idle (some switches ticked), copy (Copy whole tape recording), rec (REC asked once).\n"
+          "--fake-dock plays the recorder dock on a pseudo-terminal (POSIX), so the Dock view works\n"
+          "without hardware; with --screenshot, --dock-demo puts the dock in a state: idle (some\n"
+          "switches ticked), copy (Copy whole tape recording), rec (REC asked once).\n"
           "--import copies an audio file (WAV, FLAC, MP3, Opus, M4A) in as a side for the\n"
           "chosen tape and opens Review.\n"
           "--model is the whisper model (ggml-*.bin) for this run; without it the one\n"
@@ -131,7 +131,7 @@ int main(int argc, char **argv)
         else if (!strcmp(k, "--dialog-scroll") && v) { dlg_scroll = (float)atof(v); i++; }
         else if (!strcmp(k, "--tab") && v) {
             tab = !strcmp(v, "library") ? TAB_LIBRARY : !strcmp(v, "record") ? TAB_RECORD
-                : !strcmp(v, "review") ? TAB_REVIEW : -2;
+                : !strcmp(v, "review") ? TAB_REVIEW : !strcmp(v, "dock") ? TAB_DOCK : -2;
             if (tab == -2) return usage();
             i++;
         }
@@ -207,7 +207,8 @@ int main(int argc, char **argv)
     app_draw(&a);                         /* lays out what a menu hangs from */
     if (menu) {
         int ok = a.cur == TAB_LIBRARY ? library_open_menu(&a, menu)
-               : a.cur == TAB_RECORD ? record_open_menu(&a, menu) : review_open_menu(&a, menu);
+               : a.cur == TAB_RECORD ? record_open_menu(&a, menu)
+               : a.cur == TAB_REVIEW ? review_open_menu(&a, menu) : 0;
         if (!ok) fprintf(stderr, "tapes: no menu \"%s\" on this view\n", menu);
     }
     a.dialog = help ? DLG_HELP : prefs ? DLG_PREFS : DLG_NONE;
