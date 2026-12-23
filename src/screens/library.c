@@ -53,6 +53,18 @@ static char *dupstr(const char *s)
     return p;
 }
 
+/* src into out, cut (never inside a character) when it does not fit. */
+static void copy_cut(char *out, size_t cap, const char *src)
+{
+    size_t n = strlen(src);
+    if (n >= cap) {
+        n = cap - 1;
+        while (n > 0 && ((unsigned char)src[n] & 0xC0) == 0x80) n--;     /* src[n] starts a character */
+    }
+    memcpy(out, src, n);
+    out[n] = 0;
+}
+
 static libscreen *self(app *a)
 {
     for (int i = 0; i < a->n_screens; i++)
@@ -1419,8 +1431,8 @@ static int64_t group_home(const libscreen *s)
 static void group_move(app *a, libscreen *s, int64_t tape_id)
 {
     const lib_tape *t = find_tape(s, tape_id);
-    char name[96];
-    snprintf(name, sizeof name, "%s", t ? t->name : "");
+    char name[256];                         /* a tape's name: up to 200 bytes */
+    copy_cut(name, sizeof name, t ? t->name : "");
     int moved = 0, rc = TC_OK;
     for (size_t k = 0; k < s->n_picks; k++) {
         int r = lib_note_move(a->lib, s->picks[k], tape_id);
@@ -1676,8 +1688,8 @@ static void move_note(app *a, libscreen *s, int64_t id, int64_t tape_id)
 {
     int at = s->cur;
     const lib_tape *t = find_tape(s, tape_id);
-    char name[96];
-    snprintf(name, sizeof name, "%s", t ? t->name : "");
+    char name[256];                         /* a tape's name: up to 200 bytes */
+    copy_cut(name, sizeof name, t ? t->name : "");
     int rc = lib_note_move(a->lib, id, tape_id);
     if (rc != TC_OK) {
         say(a, s, 5000, "not moved: %s", tc_strerror(rc));
@@ -2359,7 +2371,7 @@ static void draw_overview(app *a, libscreen *s, const lib_note *n, float x, floa
 {
     ui *u = &a->ui;
     const ui_theme *t = u->t;
-    char title[300], meta[160], len[16];
+    char title[420], meta[160], len[16];     /* a title is up to 400 bytes */
     double secs = note_seconds(n);
     snprintf(title, sizeof title, "Note" DOT "%s", *n->title ? n->title : "Untitled note");
     snprintf(len, sizeof len, "%02d:%04.1f", (int)(secs / 60), fmod(secs, 60));
@@ -2558,7 +2570,7 @@ static void draw_centre(app *a, libscreen *s, float x, float y, float w, float h
     float ty = cr[2].y;
     size_t ns;
     shown_segs(s, &ns);
-    char tmeta[300];
+    char tmeta[512];                        /* a title (up to 400 bytes) and more */
     if (ns) snprintf(tmeta, sizeof tmeta, "%s" DOT "%u line%s" DOT "click a line to hear from there",
                      *n->title ? n->title : "Untitled", (unsigned)ns, ns == 1 ? "" : "s");
     else snprintf(tmeta, sizeof tmeta, "%s", *n->title ? n->title : "Untitled");
@@ -2777,7 +2789,7 @@ static void draw_on_tape(app *a, libscreen *s, const lib_note *n, float cx, floa
     cass_pose_at(at, full, speed, mins, &p);
     ui_box(u, cx, cy, dw + 16, dh + 16, u->t->r_lane, UK(u, K_APP), UK(u, K_EDGE));
     ui_cassette(u, cx + 8, cy + 8, dw, dh, &p, 0);
-    char name[160];
+    char name[220];
     snprintf(name, sizeof name, "%s" DOT "%c", t ? t->name : "", n->side);
     ui_cassette_label(u, cx + 8, cy + 8, dw, dh, name);
     ui_hit(u, cx, cy, dw + 16, dh + 16, LH_INSPECT, 0);
@@ -3613,19 +3625,88 @@ static void open_dd(app *a, int id, const lib_rect *r, int up, int right)
     else menu_output(a, r->x, r->y, r->w, r->h, up, right);
 }
 
+static int on_click_item(app *a, libscreen *s, const SDL_MouseButtonEvent *bt, int id, int arg, const char *tag);
+
+/* What a click is on by what it is (a tape's or a note's id, a tag's name), not by where it was in
+ * the last frame's lists: saving an open edit first reloads them, and the same index may then be
+ * another item, or past the end. */
+typedef struct {
+    int64_t id;
+    char *tag;                          /* malloc'd; NULL: none */
+} click_ref;
+
+static click_ref click_take(const libscreen *s, int id, int arg)
+{
+    click_ref r = { 0, NULL };
+    char t[128];
+    switch (id) {
+    case LH_TAPE: if (arg >= 0 && arg < (int)s->n_tapes) r.id = s->tapes[arg].id; break;
+    case LH_TAG: if (arg >= 0 && arg < (int)s->n_tags) r.tag = dupstr(s->tags[arg].name); break;
+    case LH_ROW: if (arg >= 0 && arg < (int)s->n_notes) r.id = s->notes[arg].id; break;
+    case LH_CLIP: if (arg >= 0 && arg < (int)s->n_map) r.id = s->map[arg].id; break;
+    case LH_CHIP:
+        if (s->n_notes && tag_at(s->note_tags[s->cur], arg, t, sizeof t)) r.tag = dupstr(t);
+        break;
+    case LH_UNTAG: if (group(s) && group_tag_at(s, arg, t, sizeof t)) r.tag = dupstr(t); break;
+    default: break;
+    }
+    return r;
+}
+
+/* The index of what was clicked in the lists as they are now; -1: it is gone. */
+static int click_find(const libscreen *s, int id, const click_ref *r)
+{
+    switch (id) {
+    case LH_TAPE:
+        for (size_t i = 0; r->id && i < s->n_tapes; i++)
+            if (s->tapes[i].id == r->id) return (int)i;
+        return -1;
+    case LH_TAG:
+        for (size_t i = 0; r->tag && i < s->n_tags; i++)
+            if (!strcmp(s->tags[i].name, r->tag)) return (int)i;
+        return -1;
+    case LH_ROW: return r->id ? note_index(s, r->id) : -1;
+    case LH_CLIP:
+        for (size_t i = 0; r->id && i < s->n_map; i++)
+            if (s->map[i].id == r->id) return (int)i;
+        return -1;
+    default: return -1;
+    }
+}
+
 static int on_click(app *a, libscreen *s, const SDL_MouseButtonEvent *bt)
 {
     if (bt->button != SDL_BUTTON_LEFT) return 0;
     const ui_hitbox *h = ui_hit_at(&a->ui, bt->x, bt->y);
     int id = h ? h->id : 0, arg = h ? h->arg : 0;
+    click_ref ref = click_take(s, id, arg);
     if (s->edit == LE_LINE) {
         line_edit_end(a, s, 1);             /* a click elsewhere saves */
-        if (id == LH_LINE) return 1;
+        if (id == LH_LINE) {
+            free(ref.tag);
+            return 1;
+        }
     }
     if (s->edit == LE_DETAILS && id != LH_FIELD && id != LH_SUGGEST) edit_commit(a, s);
     if (s->edit == LE_GROUPTAG && !(id == LH_FIELD && arg == FD_COUNT) && id != LH_SUGGEST) grouptag_end(a, s, 1);
     if (s->edit == LE_NEWTAPE && id != LH_NEWTAPE) newtape_cancel(a, s);
     if (s->edit == LE_RENAME && id != LH_RENAME) rename_end(a, s, 1);
+    /* the lists may have been read again: the index of what was clicked, as they are now */
+    if (id == LH_TAPE || id == LH_TAG || id == LH_ROW || id == LH_CLIP) {
+        arg = click_find(s, id, &ref);
+        if (arg < 0) {
+            free(ref.tag);
+            return 1;                       /* it is gone */
+        }
+    }
+    int r = on_click_item(a, s, bt, id, arg, ref.tag);
+    free(ref.tag);
+    return r;
+}
+
+/* on_click with any open edit saved; tag: the name of the clicked tag (LH_CHIP, LH_UNTAG), or NULL. */
+static int on_click_item(app *a, libscreen *s, const SDL_MouseButtonEvent *bt, int id, int arg, const char *tag)
+{
     if (!(id == LH_GROUP && arg == GA_DELETE)) del_clear(s);
     if (id != LH_TX) s->confirm_id = 0;
     switch (id) {
@@ -3730,10 +3811,9 @@ static int on_click(app *a, libscreen *s, const SDL_MouseButtonEvent *bt)
         }
         break;
     case LH_CHIP: {
-        char t[128];
-        if (s->n_notes && tag_at(s->note_tags[s->cur], arg, t, sizeof t)) {
+        if (tag) {
             for (size_t i = 0; i < s->n_tags; i++)
-                if (!utf8_cmp_ci(s->tags[i].name, t)) {
+                if (!utf8_cmp_ci(s->tags[i].name, tag)) {
                     set_focus(a, s, LF_LEFT);
                     set_view(a, s, LV_TAG, 0, s->tags[i].name);
                     show_tab(a, LTAB_NOTES);
@@ -3752,11 +3832,9 @@ static int on_click(app *a, libscreen *s, const SDL_MouseButtonEvent *bt)
             s->field = FD_TAGS;
         }
         break;
-    case LH_UNTAG: {
-        char t[128];
-        if (group(s) && group_tag_at(s, arg, t, sizeof t)) group_tag(a, s, t, 0);
+    case LH_UNTAG:
+        if (group(s) && tag) group_tag(a, s, tag, 0);
         break;
-    }
     case LH_GROUP:
         if (!group(s)) break;
         switch (arg) {
@@ -3814,6 +3892,7 @@ static int on_context(app *a, libscreen *s, const SDL_MouseButtonEvent *bt)
 {
     const ui_hitbox *h = ui_hit_at(&a->ui, bt->x, bt->y);
     int id = h ? h->id : 0, arg = h ? h->arg : 0;
+    click_ref ref = click_take(s, id, arg);
     if (s->edit == LE_LINE) line_edit_end(a, s, 1);
     if (s->edit == LE_DETAILS) edit_commit(a, s);
     if (s->edit == LE_NEWTAPE) newtape_cancel(a, s);
@@ -3821,10 +3900,13 @@ static int on_context(app *a, libscreen *s, const SDL_MouseButtonEvent *bt)
     del_clear(s);
     s->confirm_id = 0;
     if (s->edit == LE_GROUPTAG) grouptag_end(a, s, 0);
+    free(ref.tag);
     if (id == LH_CLIP) {    /* a clip is its note's row; one that is not in this list has no menu */
-        arg = arg >= 0 && arg < (int)s->n_map ? note_index(s, s->map[arg].id) : -1;
+        id = LH_ROW;                                /* ref: the clip's note */
+    }
+    if (id == LH_ROW || id == LH_TAPE) {          /* as the lists are now (saving reads them again) */
+        arg = click_find(s, id, &ref);
         if (arg < 0) return 1;
-        id = LH_ROW;
     }
     if (id == LH_ROW && group(s) && arg >= 0 && arg < (int)s->n_notes && picked(s, s->notes[arg].id)) {
         set_focus(a, s, LF_CENTRE);

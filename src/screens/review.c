@@ -88,9 +88,11 @@ struct review {
     int edited;                         /* cut or joined by hand since the split */
     split_params sp, sp_ask;
     int split_gen, split_done_gen;      /* the newest split asked for / applied */
+    unsigned notes_gen, drawn_gen;      /* the notes changed / as the last frame drew them (its hits' indexes) */
     clean_settings cs;
 
     int confirm, renaming;
+    int64_t rename_a;                   /* the note being named: its start frame */
     Uint64 confirm_until;               /* Discard and Split again ask until then */
     textfield title;
     char msg[300];
@@ -261,6 +263,7 @@ static void free_notes(review *s)
 {
     for (int i = 0; i < s->n_notes; i++) free(s->notes[i].title);
     s->n_notes = 0;
+    s->notes_gen++;
 }
 
 static int insert_note(review *s, int at, int64_t a, int64_t b, char *title, int keep)
@@ -275,6 +278,7 @@ static int insert_note(review *s, int at, int64_t a, int64_t b, char *title, int
     memmove(&s->notes[at + 1], &s->notes[at], (size_t)(s->n_notes - at) * sizeof *s->notes);
     s->notes[at] = (rv_note){ .a = a, .b = b, .title = title, .keep = keep };
     s->n_notes++;
+    s->notes_gen++;
     return 0;
 }
 
@@ -283,6 +287,7 @@ static void remove_note(review *s, int at)
     free(s->notes[at].title);
     memmove(&s->notes[at], &s->notes[at + 1], (size_t)(s->n_notes - at - 1) * sizeof *s->notes);
     s->n_notes--;
+    s->notes_gen++;
 }
 
 /* ---- previews ---- */
@@ -988,14 +993,18 @@ static void free_measures(review *s)
     s->hold_db = -200;
 }
 
+static void rename_commit(app *a, review *s);
+
 static void install_split(app *a, review *s, const split_note *v, int64_t n)
 {
     stop_play(a, s);
+    rename_commit(a, s);                /* a title being typed goes to its note, and moves with it below */
     /* titles and keep switches stay with notes that still start where they did */
     rv_note *old = s->notes;
     int n_old = s->n_notes;
     s->notes = NULL;
     s->n_notes = s->cap_notes = 0;
+    s->notes_gen++;
     for (int64_t i = 0; i < n; i++) {
         char *title = NULL;
         int keep = 1;
@@ -1280,6 +1289,7 @@ static void rename_start(app *a, review *s)
     note_title(s, s->sel, t, sizeof t);
     tf_set(&s->title, s->notes[s->sel].title ? t : "");
     s->renaming = 1;
+    s->rename_a = s->notes[s->sel].a;
     app_text_input(a, 1);
 }
 
@@ -1288,12 +1298,16 @@ static void rename_commit(app *a, review *s)
     if (!s->renaming) return;
     s->renaming = 0;
     app_text_input(a, 0);
+    int i = -1;                                 /* the note it was started on: the notes may have changed since */
+    for (int k = 0; k < s->n_notes && i < 0; k++)
+        if (s->notes[k].a == s->rename_a) i = k;
+    if (i < 0) return;
     const char *t = s->title.s;
     while (*t == ' ') t++;
     char *nt = *t ? dupstr(s->title.s) : NULL;
     if (*t && !nt) return;
     if (nt) utf8_cut(nt, TITLE_MAX);           /* fits every buffer a title is copied to */
-    rv_note *n = &s->notes[s->sel];
+    rv_note *n = &s->notes[i];
     free(n->title);
     n->title = nt;
 }
@@ -2101,7 +2115,7 @@ static void draw_editor(app *a, review *s, float x, float y, float w, float h)
         uint32_t tb = on ? UK(u, K_ACCENT) : n->keep ? UK(u, K_CLIPHEAD) : ui_mix(UK(u, K_CLIPHEAD), UK(u, K_PANEL), 0.5f);
         ui_rect(u, cl, ly + 2, cw, LANE_H - 2, bg);
         ui_rect(u, cl, ly + 2, cw, 2, tb);
-        char t[300], lb[400], l2[16];
+        char t[TITLE_MAX + 1], lb[TITLE_MAX + 64], l2[16];
         note_title(s, i, t, sizeof t);
         fmt_mmss(l2, sizeof l2, secs(s, n->b - n->a));
         snprintf(lb, sizeof lb, "%d" DOT "%s" DOT "%s%s", i + 1, t, l2, on ? (n->keep ? DOT "kept" : DOT "left out") : "");
@@ -2776,10 +2790,35 @@ static void draw_spectrum(app *a, review *s, float x, float y, float w, float h,
         ui_str_r(u, f_hint(), x + w - 10, top + 10, what, UK(u, K_DIM));
         top += 18;
     }
-    /* the plot, its scales, the legend and the hum under it */
-    float px = x + 36, pw = w - 36 - 10, py = top + 8, legend_h = 16 + 18 + 18;
-    float ph = y + h - 1 - 8 - legend_h - py;
-    if (ph < 40) ph = 40;
+    /* the plot, its scales, the legend and the hum under it; a short panel makes the plot smaller,
+     * its margins thinner, then leaves out the hum's line, and the legend only when even then the
+     * plot would be too small */
+    ui_font lf = f_hint();
+    const char *nm[5] = { "original", "cleaned", "hiss floor", NULL, "speech band" };
+    char hum[32];
+    snprintf(hum, sizeof hum, "hum %d Hz " TIMES "5", s->hum ? s->hum : 50);
+    nm[3] = hum;
+    int rows = 1;
+    float rx = x + 10;
+    for (int k = 0; k < 5; k++) {               /* the legend's rows, as it is laid out below */
+        if (k == 3 && !s->hum) continue;
+        float wk = 12 + 4 + ui_str_w(u, lf, nm[k]);
+        if (rx + wk > x + w - 8) { rx = x + 10; rows++; }
+        rx += wk + 12;
+    }
+    const float ph_min = 24, below[3] = { 52 + 16.0f * (rows - 1), 32 + 16.0f * (rows - 1), 16 };
+    int show = 2;                               /* 0 legend and hum line, 1 legend, 2 the scale only */
+    float pad = 8;
+    for (int k = 0; k < 2 && show == 2; k++)
+        for (float m = 8; m >= 4; m -= 4)
+            if (y + h - 1 - top - 2 * m - below[k] >= ph_min) {
+                show = k;
+                pad = m;
+                break;
+            }
+    float px = x + 36, pw = w - 36 - 10, py = top + pad;
+    float ph = y + h - 1 - pad - below[show] - py;
+    if (ph < 20) ph = 20;
     ui_box(u, px, py, pw, ph, 0, UK(u, K_WELL), UK(u, K_EDGE));
     const double lo = -120, hi = -20, bin_hz = (double)s->sr / SPEC_N;
 #define SY(db) (py + ph * (1 - (float)(((db) - lo) / (hi - lo))))
@@ -2831,7 +2870,9 @@ static void draw_spectrum(app *a, review *s, float x, float y, float w, float h,
     ui_hit(u, px, py, pw, ph, VH_GRAPH, 3);
     ui_tip(u, "The sound at the blue line (4096 samples): grey the original, orange the cleaned copy of the note; "
               "dashed blue the hiss of the side, yellow its mains hum; shaded the band of speech");
-    for (int db = -100; db < hi; db += 20) {
+    int dstep = 20;                             /* a short plot: fewer dB labels, so they do not overlap */
+    while (ph * dstep / (hi - lo) < 11 && dstep < 80) dstep += 20;
+    for (int db = -100; db < hi; db += dstep) {
         char t[16];
         fmt_db(t, sizeof t, db, 0);
         ui_str_r(u, f_ax(), px - 4, SY(db), t, UK(u, K_FAINT));
@@ -2850,12 +2891,8 @@ static void draw_spectrum(app *a, review *s, float x, float y, float w, float h,
     }
     /* the legend, and what was found of the hum */
     float ly = py + ph + 16 + 9, lx = x + 10;
-    {
-        ui_font f = f_hint();
-        const char *nm[5] = { "original", "cleaned", "hiss floor", NULL, "speech band" };
-        char hum[32];
-        snprintf(hum, sizeof hum, "hum %d Hz " TIMES "5", s->hum ? s->hum : 50);
-        nm[3] = hum;
+    if (show < 2) {
+        ui_font f = lf;
         for (int k = 0; k < 5; k++) {
             if (k == 3 && !s->hum) continue;
             float wk = 12 + 4 + ui_str_w(u, f, nm[k]);
@@ -2870,7 +2907,7 @@ static void draw_spectrum(app *a, review *s, float x, float y, float w, float h,
         }
         ly += 18;
         char line[160];
-        if (s->hum) {
+        if (show == 0 && s->hum) {
             int harm = 0;
             float most = -200;
             for (int k = 0; k < 5; k++) {
@@ -2886,7 +2923,7 @@ static void draw_spectrum(app *a, review *s, float x, float y, float w, float h,
             ui_circle(u, x + 13, ly, 3, UK(u, K_YELLOW));
             float hw = ui_str(u, f, x + 20, ly, line, UK(u, K_YELLOW));
             ui_str_fit(u, f, x + 20 + hw, ly, x + w - 10 - (x + 20 + hw), cut + 1, UK(u, K_DIM));
-        } else {
+        } else if (show == 0) {
             ui_str_fit(u, f, x + 10, ly, w - 20, "No mains hum found on this side", UK(u, K_DIM));
         }
     }
@@ -3671,6 +3708,7 @@ static void rv_draw(app *a, void *st, float x, float y, float w, float h)
         draw_empty(a, s, x, y, w, h);
         return;
     }
+    s->drawn_gen = s->notes_gen;        /* the hits of this frame carry these notes' indexes */
     ui *u = &a->ui;
     lay_state *ls = &a->set.layout[LAY_REVIEW];
     /* narrow (or low): Clean joins the tabs of the lower row, and the meters are a line */
@@ -3906,6 +3944,12 @@ static int on_click(app *a, review *s, const SDL_MouseButtonEvent *b)
     if (b->button != SDL_BUTTON_LEFT) return 0;
     const ui_hitbox *h = ui_hit_at(&a->ui, b->x, b->y);
     int id = h ? h->id : 0, arg = h ? h->arg : 0;
+    /* a note's index from the last frame, and the notes changed since (a split came in, a cut
+     * earlier in the same batch of events): it may be another note now, so the click does nothing */
+    if ((id == VH_ROW || id == VH_TITLE || id == VH_KEEP || id == VH_MARK) && s->notes_gen != s->drawn_gen) {
+        id = VH_PANEL;
+        arg = 0;
+    }
     if (s->renaming && !(id == VH_TITLE && arg == s->sel)) rename_commit(a, s);
     if ((s->confirm == CF_DISCARD && id != VH_DISCARD) || (s->confirm == CF_AGAIN && id != VH_AGAIN)) s->confirm = 0;
     switch (id) {

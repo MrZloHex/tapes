@@ -834,6 +834,81 @@ int main(void)
     click_n(VH_KNOB, VK_PAUSE, 2);
     CHECK(wait_for(settled, 5000) && review_note_count(&A) == 3 && review_split_is_start(&A));
 
+    /* a title being typed when a knob splits the side again goes to the note it was begun on, and
+     * stays with it if a note still starts there; Enter then names nothing else */
+    {
+        int64_t a0 = review_note(&A, 0)->a;
+        review_select(&A, 0);
+        step();
+        key(SDLK_E, 0);
+        CHECK(A.text_input);
+        text("Grandma");
+        knob_wheel(VH_KNOB, VK_PAUSE, 11);
+        CHECK(wait_for(settled, 5000) && review_note_count(&A) == 1 && review_note(&A, 0)->a == a0);
+        CHECK(!A.text_input && review_note(&A, 0)->title && !strcmp(review_note(&A, 0)->title, "Grandma"));
+        click_n(VH_KNOB, VK_PAUSE, 2);
+        CHECK(wait_for(settled, 5000) && review_note_count(&A) == 3);
+        CHECK(review_note(&A, 0)->title && !strcmp(review_note(&A, 0)->title, "Grandma") && !review_note(&A, 1)->title);
+        /* begun on the second note, which the new split does not have: the first keeps its title */
+        review_select(&A, 1);
+        step();
+        key(SDLK_E, 0);
+        text("Letter");
+        knob_wheel(VH_KNOB, VK_PAUSE, 11);
+        CHECK(wait_for(settled, 5000) && review_note_count(&A) == 1 && !A.text_input);
+        key(SDLK_RETURN, 0);
+        CHECK(review_note(&A, 0)->title && !strcmp(review_note(&A, 0)->title, "Grandma"));
+        click_n(VH_KNOB, VK_PAUSE, 2);
+        CHECK(wait_for(settled, 5000) && review_note_count(&A) == 3 && !review_note(&A, 1)->title);
+
+        /* a click on a note's row, keep switch or label, when the notes changed since the frame it
+         * was drawn in (a join earlier in the same batch of events), does nothing: its index may be
+         * another note now */
+        review_select(&A, 0);
+        step();
+        static const int ids[3] = { VH_KEEP, VH_ROW, VH_MARK };
+        for (int k = 0; k < 3; k++) {
+            const ui_hitbox *h = NULL;
+            for (int i = 0; i < A.ui.n_hits && !h; i++)
+                if (A.ui.hits[i].id == ids[k] && A.ui.hits[i].arg == 1) h = &A.ui.hits[i];
+            CHECK(h != NULL);
+            if (!h) continue;
+            SDL_Event e;
+            SDL_zero(e);
+            e.type = SDL_EVENT_KEY_DOWN;
+            e.key.key = SDLK_J;
+            e.key.down = true;
+            SDL_PushEvent(&e);                                  /* join the first two */
+            SDL_zero(e);
+            e.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+            e.button.button = SDL_BUTTON_LEFT;
+            e.button.down = true;
+            e.button.clicks = 1;
+            e.button.x = win_px(h->x + h->w / 2);
+            e.button.y = win_px(h->y + h->h / 2);
+            SDL_PushEvent(&e);                                  /* on what was the second note */
+            e.type = SDL_EVENT_MOUSE_BUTTON_UP;
+            e.button.down = false;
+            SDL_PushEvent(&e);
+            step();
+            CHECK(review_note_count(&A) == 2 && review_selected(&A) == 0);
+            CHECK(review_note(&A, 0)->keep && review_note(&A, 1)->keep);
+            click(VH_UNDO, 0);
+            CHECK(wait_for(settled, 5000) && review_note_count(&A) == 3);
+            review_select(&A, 0);
+            step();
+        }
+        /* drawn again: the same click is on the second note */
+        click(VH_KEEP, 1);
+        CHECK(!review_note(&A, 1)->keep && review_note(&A, 0)->keep);
+        click(VH_KEEP, 1);
+        CHECK(review_note(&A, 1)->keep);
+        key(SDLK_E, 0);                                         /* untitled again for what follows */
+        keys(SDLK_BACKSPACE, 7);
+        key(SDLK_RETURN, 0);
+        CHECK(!review_note(&A, 0)->title);
+    }
+
     /* the deck: speed, loop, zoom, 5 s back and on, the jog wheel */
     {
         step();

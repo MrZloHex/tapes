@@ -4,7 +4,8 @@
  * drop-downs, search, tags, a new tape, scrolling and the Volume knob. The app
  * state and the database are checked afterwards. Then, on an empty library,
  * Record's cassette switch (30, 60, 90 min) and what follows it; last, the
- * right-click menus, renaming, moving and deleting. */
+ * right-click menus, renaming, moving and deleting; clicks that save an open
+ * edit first. */
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -766,6 +767,83 @@ static void test_list(void)
     rm_tree(ROOT);
 }
 
+/* A click that saves an open edit first: saving reads the lists again, and what was clicked is
+ * found there by what it is (the hit's index is from the frame before). */
+static void test_stale_clicks(void)
+{
+    cleanup();
+    rm_tree(ROOT);
+    int64_t ids[4] = { 0 };
+    make_library(ids);
+    app_options o;
+    memset(&o, 0, sizeof o);
+    o.library = ROOT;
+    o.settings_path = SETTINGS;
+    o.headless = 1;
+    o.width = 1440;
+    o.height = 900;
+    o.scale = 1;
+    if (app_init(&A, &o) != 0) {
+        puts("app_init failed");
+        g_failures++;
+        return;
+    }
+    libscreen *s = L();
+    step();
+    CHECK(s->view == LV_TAPE && s->n_notes == 3 && s->notes[s->cur].id == ids[0]);
+
+    /* the first note alone has "solo"; its tags are emptied in the field, then the "solo" row is
+     * clicked: saving takes the tag away, so the click finds nothing (it used to read past the list) */
+    CHECK(lib_note_set_tags(A.lib, ids[0], "solo") == TC_OK);
+    app_library_changed(&A);
+    step();
+    CHECK(s->n_tags == 2 && tag_index("solo") == 1);
+    click(LH_FIELD, FD_TAGS, 1);
+    CHECK(s->edit == LE_DETAILS && s->field == FD_TAGS);
+    key(SDLK_END, 0);
+    keys(SDLK_BACKSPACE, 10);
+    CHECK(s->fields[FD_TAGS].len == 0);
+    click(LH_TAG, 1, 1);
+    CHECK(s->edit == LE_NONE && s->n_tags == 1 && tag_index("solo") < 0);
+    CHECK(s->view == LV_TAPE && !s->view_tag);
+    char *csv = NULL;
+    CHECK(lib_note_get_tags(A.lib, ids[0], &csv) == TC_OK && (!csv || !*csv));
+    free(csv);
+
+    /* the same with a tag after it: its row moves up, the click still opens it */
+    CHECK(lib_note_set_tags(A.lib, ids[0], "solo") == TC_OK);
+    CHECK(lib_note_set_tags(A.lib, ids[3], "zeta") == TC_OK);
+    app_library_changed(&A);
+    step();
+    CHECK(s->n_tags == 3 && tag_index("zeta") == 2);
+    click(LH_FIELD, FD_TAGS, 1);
+    key(SDLK_END, 0);
+    keys(SDLK_BACKSPACE, 10);
+    click(LH_TAG, 2, 1);
+    CHECK(s->edit == LE_NONE && s->n_tags == 2);
+    CHECK(s->view == LV_TAG && s->view_tag && !strcmp(s->view_tag, "zeta"));
+    CHECK(s->n_notes == 1 && s->notes[0].id == ids[3]);
+
+    /* sorted by title, a renamed note moves down the list: the row clicked is the note that was
+     * there when it was clicked */
+    click(LH_TAPE, 0, 1);
+    CHECK(s->view == LV_TAPE && s->n_notes == 3);
+    click(LH_HEAD, SORT_TITLE, 1);
+    CHECK(!strcmp(s->notes[0].title, "First") && !strcmp(s->notes[1].title, "Second: draft"));
+    click(LH_ROW, 0, 1);
+    click(LH_FIELD, FD_TITLE, 1);
+    CHECK(s->edit == LE_DETAILS && s->field == FD_TITLE);
+    key(SDLK_END, 0);
+    keys(SDLK_BACKSPACE, 10);
+    text("Zulu");
+    click(LH_ROW, 1, 1);
+    CHECK(s->edit == LE_NONE && !strcmp(s->notes[2].title, "Zulu"));
+    CHECK(s->notes[s->cur].id == ids[1]);
+
+    app_shutdown(&A);
+    rm_tree(ROOT);
+}
+
 /* The Library's right-click menus: what they offer where, that they close, and
  * that every item does what its key does; moving, renaming and the two-step
  * delete, of a note that plays and of tapes, with their files. */
@@ -1422,5 +1500,6 @@ int main(void)
     test_cassette_tape();
     test_context();
     test_list();
+    test_stale_clicks();
     TEST_DONE();
 }
