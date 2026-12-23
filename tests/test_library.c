@@ -10,6 +10,7 @@
 
 #include "library.h"
 #include "sqlite3.h"
+#include "tcfile.h"
 #include "testutil.h"
 
 #define ROOT "test_lib_tmp"
@@ -204,6 +205,8 @@ static void cleanup_v1(void)
     remove(ROOT_V1 "/tapes.db.v2.bak");
     remove(ROOT_V1 "/tapes.db.v3.bak");
     remove(ROOT_V1 "/tapes.db.v4.bak");
+    remove(ROOT_V1 "/tapes.db.v4.bak.part/x");
+    remove(ROOT_V1 "/tapes.db.v4.bak.part");
     remove(ROOT_V1 "/audio");
     remove(ROOT_V1);
 }
@@ -493,6 +496,79 @@ static void test_migration_v4(void)
     lib_close(l);
     /* a new library has the same columns */
     CHECK(lib_count_words("  ab, cd\t-- 12 ") == 3 && lib_count_words("") == 0 && lib_count_words("\xD0\x94\xD0\xB0.") == 1);
+    cleanup_v1();
+}
+
+/* The version of the copy kept before a migration, -1 if it is not a library; has_marker: it has
+ * table marker (made by the test, not by the app). */
+static int64_t bak_version(const char *path, int *has_marker)
+{
+    sqlite3 *db = NULL;
+    sqlite3_stmt *st = NULL;
+    int64_t v = -1;
+    if (sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, NULL) == SQLITE_OK &&
+        sqlite3_prepare_v2(db, "SELECT max(version) FROM schema_version", -1, &st, NULL) == SQLITE_OK &&
+        sqlite3_step(st) == SQLITE_ROW)
+        v = sqlite3_column_int64(st, 0);
+    sqlite3_finalize(st);
+    st = NULL;
+    if (has_marker) {
+        *has_marker = sqlite3_prepare_v2(db, "SELECT 1 FROM sqlite_master WHERE name='marker'", -1, &st, NULL) ==
+                          SQLITE_OK && sqlite3_step(st) == SQLITE_ROW;
+        sqlite3_finalize(st);
+    }
+    sqlite3_close(db);
+    return v;
+}
+
+/* The copy before a migration: an empty file left where it goes is made again; one that cannot
+ * be made stops the migration (the library stays as it was, the error says so); a whole one
+ * already there is kept. */
+static void test_backup(void)
+{
+    const char *bak = ROOT_V1 "/tapes.db.v4.bak";
+    lib *l = NULL;
+    int marker = 0;
+
+    /* a stale empty file */
+    cleanup_v1();
+    CHECK(MKDIR(ROOT_V1) == 0);
+    CHECK(raw_sql(V4_REAL_SQL) && raw_version() == 4);
+    FILE *f = fopen(bak, "wb");
+    CHECK(f != NULL);
+    if (f) fclose(f);
+    CHECK(lib_open(ROOT_V1, &l) == TC_OK && l);
+    lib_close(l);
+    l = NULL;
+    CHECK(raw_version() == 5 && bak_version(bak, &marker) == 4 && !marker);
+    CHECK(tc_path_kind(ROOT_V1 "/tapes.db.v4.bak.part") == TC_PATH_NONE);
+
+    /* no copy possible: the place it is written to is taken by a folder */
+    cleanup_v1();
+    CHECK(MKDIR(ROOT_V1) == 0);
+    CHECK(raw_sql(V4_REAL_SQL) && raw_version() == 4);
+    CHECK(MKDIR(ROOT_V1 "/tapes.db.v4.bak.part") == 0);
+    f = fopen(ROOT_V1 "/tapes.db.v4.bak.part/x", "wb");
+    if (f) fclose(f);
+    CHECK(lib_open(ROOT_V1, &l) == TC_E_IO && l == NULL);
+    CHECK(raw_version() == 4 && tc_path_kind(bak) == TC_PATH_NONE);
+    /* and once it is free, it goes on */
+    remove(ROOT_V1 "/tapes.db.v4.bak.part/x");
+    remove(ROOT_V1 "/tapes.db.v4.bak.part");
+    CHECK(lib_open(ROOT_V1, &l) == TC_OK && l);
+    lib_close(l);
+    l = NULL;
+    CHECK(raw_version() == 5 && bak_version(bak, NULL) == 4);
+
+    /* a whole copy already there stays as it is */
+    cleanup_v1();
+    CHECK(MKDIR(ROOT_V1) == 0);
+    CHECK(raw_sql(V4_REAL_SQL) && raw_sql("CREATE TABLE marker(x); VACUUM INTO 'test_lib_v1_tmp/tapes.db.v4.bak';"
+                                          "DROP TABLE marker;"));
+    CHECK(bak_version(bak, &marker) == 4 && marker);
+    CHECK(lib_open(ROOT_V1, &l) == TC_OK && l);
+    lib_close(l);
+    CHECK(raw_version() == 5 && bak_version(bak, &marker) == 4 && marker);
     cleanup_v1();
 }
 
@@ -903,5 +979,6 @@ int main(void)
     test_migration();
     test_migration_v2();
     test_migration_v4();
+    test_backup();
     TEST_DONE();
 }

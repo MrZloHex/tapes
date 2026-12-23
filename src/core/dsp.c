@@ -557,6 +557,7 @@ int dsp_hiss_reduce(float *x, int64_t n, int sr, int strength)
 #define LEVEL_MAX_BOOST_DB 18.0
 #define LEVEL_MAX_CUT_DB 18.0
 #define LEVEL_PEAK_DB (-1.0)
+#define LEVEL_HISS_MAX_DB (LEVEL_TARGET_DB - LEVEL_MAX_BOOST_DB)   /* -38 dBFS RMS */
 
 int dsp_level_out(float *x, int64_t n, int sr) { return dsp_level_out_to(x, n, sr, LEVEL_TARGET_DB); }
 
@@ -596,9 +597,11 @@ static int limit_peaks(float *x, int64_t n, int sr, double ceiling)
 
 /* The slow gain riding of the volume tool: the gain of each 20 ms frame (linear) from the
  * frames' mean squares (pwd, or pwf when pwd is NULL), riding toward target_db and never
- * lifting what is under gate_db. */
+ * lifting what is under gate_db. *above: whether any frame is more than hiss: over the gate, or
+ * loud anyway (a steady tone has no quieter part to tell it from hiss by; no tape hiss is as
+ * loud as LEVEL_HISS_MAX_DB). */
 static int level_gains(const double *pwd, const float *pwf, int64_t nf, int64_t fl, int sr, double target_db,
-                       double gate_db, float *g)
+                       double gate_db, float *g, int *above)
 {
     double frame_s = (double)fl / sr;
     double a_att = exp(-frame_s / 0.050), a_rel = exp(-frame_s / 0.500);
@@ -612,9 +615,11 @@ static int level_gains(const double *pwd, const float *pwf, int64_t nf, int64_t 
     for (int64_t i = 0; i < nf; i++) cum[i + 1] = cum[i] + (pwd ? pwd[i] : (double)pwf[i]);
 
     double gain_db = 0;
+    *above = 0;
     for (int64_t k = 0; k < nf; k++) {
         int64_t a = k - half < 0 ? 0 : k - half, b = k + half > nf ? nf : k + half;
         double rms_db = pow_to_db((cum[b] - cum[a]) / (double)(b - a));
+        if (rms_db >= gate_db || rms_db >= LEVEL_HISS_MAX_DB) *above = 1;
         double want = target_db - rms_db;
         if (want > LEVEL_MAX_BOOST_DB) want = LEVEL_MAX_BOOST_DB;
         if (want < -LEVEL_MAX_CUT_DB) want = -LEVEL_MAX_CUT_DB;
@@ -627,6 +632,19 @@ static int level_gains(const double *pwd, const float *pwf, int64_t nf, int64_t 
     return TC_OK;
 }
 
+/* The peak step after the riding (linear): the loudest sample to -1 dBFS, moved by the target's
+ * shift from -20. It lifts at most LEVEL_MAX_BOOST_DB (as the rider), and a note of hiss alone
+ * (no frame more than hiss) not at all: else a near-silent note came out 60 dB and more louder,
+ * all hiss. */
+static double peak_step(double peak, double target_db, int above)
+{
+    if (!(peak > 0)) return 1;
+    double shift = target_db - LEVEL_TARGET_DB;      /* 0: exactly the old result */
+    double s = pow(10.0, LEVEL_PEAK_DB / 20.0) / peak * (shift != 0 ? pow(10.0, shift / 20.0) : 1.0);
+    double cap = above ? pow(10.0, LEVEL_MAX_BOOST_DB / 20.0) : 1.0;
+    return s > cap ? cap : s;
+}
+
 int dsp_level_out_to(float *x, int64_t n, int sr, double target_db)
 {
     if ((!x && n > 0) || n < 0 || sr <= 0 || !(target_db >= -60 && target_db <= 0)) return TC_E_ARG;
@@ -637,7 +655,8 @@ int dsp_level_out_to(float *x, int64_t n, int sr, double target_db)
     if (!pw) return TC_E_NOMEM;
     float *g = malloc((size_t)nf * sizeof(float));
     if (!g) { free(pw); return TC_E_NOMEM; }
-    int rc = level_gains(pw, NULL, nf, fl, sr, target_db, dsp_noise_floor_db(x, n, sr) + 6.0, g);
+    int above = 0;
+    int rc = level_gains(pw, NULL, nf, fl, sr, target_db, dsp_noise_floor_db(x, n, sr) + 6.0, g, &above);
     free(pw);
     if (rc != TC_OK) { free(g); return rc; }
 
@@ -655,10 +674,9 @@ int dsp_level_out_to(float *x, int64_t n, int sr, double target_db)
     }
     free(g);
     if (peak > 0) {
-        double shift = target_db - LEVEL_TARGET_DB;      /* 0: exactly the old result */
-        float s = (float)(pow(10.0, LEVEL_PEAK_DB / 20.0) / peak * (shift != 0 ? pow(10.0, shift / 20.0) : 1.0));
+        float s = (float)peak_step(peak, target_db, above);
         for (int64_t i = 0; i < n; i++) x[i] *= s;
-        if (shift > 0) return limit_peaks(x, n, sr, pow(10.0, LEVEL_PEAK_DB / 20.0) * 0.9999);
+        if (target_db > LEVEL_TARGET_DB) return limit_peaks(x, n, sr, pow(10.0, LEVEL_PEAK_DB / 20.0) * 0.9999);
     }
     return TC_OK;
 }
@@ -679,16 +697,17 @@ int dsp_level_gain_db(const float *ms, const float *pk, int64_t nf, int64_t fl, 
     for (int64_t i = 0; i < k; i++) q += tmp[i];
     free(tmp);
     double gate_db = pow_to_db(q / (double)k) + 6.0;
-    int rc = level_gains(NULL, ms, nf, fl, sr, target_db, gate_db, gain_db);
+    int above = 0;
+    int rc = level_gains(NULL, ms, nf, fl, sr, target_db, gate_db, gain_db, &above);
     if (rc != TC_OK) return rc;
-    /* the peak step: the loudest frame after the riding lands at -1 dBFS (+ the target's shift) */
+    /* the peak step: the loudest frame after the riding lands at -1 dBFS (+ the target's shift),
+     * within the same limits */
     double peak = 0;
     for (int64_t i = 0; i < nf; i++) {
         double v = (double)pk[i] * gain_db[i];
         if (v > peak) peak = v;
     }
-    double shift = target_db - LEVEL_TARGET_DB, step = 1;
-    if (peak > 0) step = pow(10.0, LEVEL_PEAK_DB / 20.0) / peak * pow(10.0, shift / 20.0);
+    double step = peak_step(peak, target_db, above);
     for (int64_t i = 0; i < nf; i++) gain_db[i] = (float)(20.0 * log10(gain_db[i] * step + 1e-12));
     return TC_OK;
 }

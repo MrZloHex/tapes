@@ -110,6 +110,7 @@ typedef struct {
 
 typedef struct {
     int64_t id;
+    unsigned serial;            /* which request made it (app_peaks): a job for a deleted note fills nothing */
     int ready;                  /* 0 computing, 1 ready, -1 failed */
     float mini[24];
     float full[PLAYER_PEAKS];
@@ -152,6 +153,7 @@ struct app {
     specgram *spec;             /* the spectrograms' tiles (Review, the Library's Note panel); NULL: none */
     app_peak_entry *peaks;
     size_t n_peaks, cap_peaks;
+    unsigned peaks_serial;
     int64_t disk_free;          /* bytes free in the library folder, -1 unknown */
     int64_t disk_total;         /* the size of its disk, -1 unknown */
     Uint64 disk_at;
@@ -201,6 +203,7 @@ struct app {
     int64_t meas_q[64];
     int meas_qn;
     int64_t meas_run;           /* the note being measured, 0 none */
+    int meas_run_forgotten;     /* it was deleted meanwhile: its result is not saved */
     int64_t *meas_tried;        /* asked for in this run already (each note once) */
     size_t meas_ntried, meas_cap;
 
@@ -294,6 +297,14 @@ const float *app_peaks(app *a, const lib_note *n, int full);
  * is told (library_note_measured). Each note at most once per run; a note already measured is not
  * asked for. */
 void app_measure(app *a, int64_t note_id);
+
+/* ---- notes deleted ----
+ * SQLite gives a deleted note's id to the next note made, so whatever the app keeps by note id
+ * (waveforms, notes measured or being measured, the play queue, the recent notes) must forget it.
+ * app_note_forgotten: after lib_note_delete succeeded; app_tape_forget: before lib_tape_delete
+ * (it looks up the tape's notes). */
+void app_note_forgotten(app *a, int64_t note_id);
+void app_tape_forget(app *a, int64_t tape_id);
 
 /* ---- library folder ---- */
 void app_choose_library(app *a);              /* folder dialog, then app_set_library (not headless) */

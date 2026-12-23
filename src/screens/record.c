@@ -477,6 +477,7 @@ static int make_tape(app *a, recscreen *s)
 /* Takes back a tape made for a copy that did not start. */
 static void unmake_tape(app *a, recscreen *s, int64_t id)
 {
+    app_tape_forget(a, id);
     lib_tape_delete(a->lib, id, NULL);
     if (s->tape_id == id) s->tape_id = 0;
     app_library_changed(a);
@@ -835,8 +836,12 @@ static void import_done(void *ctx, void *d)
     }
     if (!kept && j->made_tape) {
         remove_file(j->dst);                            /* its folder, if empty */
-        if (s) unmake_tape(a, s, j->tape);
-        else lib_tape_delete(a->lib, j->tape, NULL);
+        if (s) {
+            unmake_tape(a, s, j->tape);
+        } else {
+            app_tape_forget(a, j->tape);
+            lib_tape_delete(a->lib, j->tape, NULL);
+        }
     }
     free(j);
 }

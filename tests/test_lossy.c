@@ -529,6 +529,69 @@ static void test_damage(void)
     remove(CPATH);
 }
 
+/* The Ogg page checksum (CRC-32, polynomial 0x04C11DB7, not reflected, over the page with the
+ * checksum field zero). */
+static uint32_t ogg_crc(const unsigned char *p, int64_t n)
+{
+    uint32_t c = 0;
+    for (int64_t i = 0; i < n; i++) {
+        c ^= (uint32_t)p[i] << 24;
+        for (int k = 0; k < 8; k++) c = c & 0x80000000u ? c << 1 ^ 0x04C11DB7u : c << 1;
+    }
+    return c;
+}
+
+/* An Opus stream cut out of a longer one (RFC 7845 4.5): every audio page's granule position
+ * 10 minutes on. The same sound and length, and seeks land on the same samples: no 10 minutes
+ * of silence before it. */
+static void test_opus_start(void)
+{
+    int64_t len = 0, n = 0, ns = 0;
+    unsigned char *p = slurp("test_lossy_48.opus", &len);
+    float *a = NULL, *b = NULL;
+    CHECK(p && read_all("test_lossy_48.opus", &n, &a) && n == N);
+    int pages = 0, shifted = 0;
+    for (int64_t at = 0; p && at + 27 <= len && !memcmp(p + at, "OggS", 4); pages++) {
+        int segs = p[at + 26];
+        int64_t body = 0;
+        for (int i = 0; i < segs && at + 27 + i < len; i++) body += p[at + 27 + i];
+        int64_t size = 27 + segs + body;
+        if (at + size > len) break;
+        uint64_t g = 0;
+        for (int i = 0; i < 8; i++) g |= (uint64_t)p[at + 6 + i] << (8 * i);
+        if (pages >= 2 && g != UINT64_MAX) {       /* the audio pages; -1: no packet ends there */
+            g += 600ull * SR;
+            for (int i = 0; i < 8; i++) p[at + 6 + i] = (unsigned char)(g >> (8 * i));
+            memset(p + at + 22, 0, 4);
+            uint32_t c = ogg_crc(p + at, size);
+            for (int i = 0; i < 4; i++) p[at + 22 + i] = (unsigned char)(c >> (8 * i));
+            shifted++;
+        }
+        at += size;
+    }
+    CHECK(shifted >= 5);
+    spit(CPATH, p, len);
+    CHECK(read_all(CPATH, &ns, &b) && ns == N);
+    CHECK(a && b && ns == n && !memcmp(a, b, (size_t)n * sizeof *a));
+    wav_reader *r = NULL;
+    wav_info info;
+    float y[1000];
+    CHECK(wav_reader_open(CPATH, &r, &info) == TC_OK && info.frames == N);
+    static const int64_t at[] = { 3 * SR + 17, 1000, 5 * SR, 0 };
+    for (int k = 0; r && a && k < 4; k++) {
+        CHECK(wav_reader_seek(r, at[k]) == TC_OK && wav_reader_read(r, y, 1000) == 1000);
+        double worst = 0;
+        for (int i = 0; i < 1000; i++) worst = fmax(worst, fabs(y[i] - a[at[k] + i]));
+        CHECK(worst <= 0.02);                   /* as test_seek: the decoder settles after a seek */
+    }
+    wav_reader_close(r);
+    printf("opus starting 10 minutes on: %d pages moved, %lld frames read (%d expected)\n", shifted, (long long)ns, N);
+    free(a);
+    free(b);
+    free(p);
+    remove(CPATH);
+}
+
 /* ---- M4A: cut, damaged and made-up files ---- */
 
 static uint32_t be32(const unsigned char *p)
@@ -933,6 +996,7 @@ int main(void)
     test_refusals(stored);
     test_cuts();
     test_damage();
+    test_opus_start();
     test_m4a_absent();
     if (store_codec_of(AF_M4A)) {
         test_m4a_made_up();

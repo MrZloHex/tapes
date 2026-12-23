@@ -1,3 +1,9 @@
+/* realpath (same_device) is XSI: the build asks for plain POSIX only, and without
+ * this glibc hides it unless the optimizer's fortify headers happen to declare it */
+#if !defined(_WIN32) && !defined(_XOPEN_SOURCE)
+#define _XOPEN_SOURCE 700
+#endif
+
 #include "serial.h"
 
 #include <stdio.h>

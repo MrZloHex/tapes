@@ -421,6 +421,13 @@ int tr_cancel(transcriber *t, int64_t note_id)
         cancel_running(t);
         found = 1;
     }
+    /* finished but not collected: dropped too (the note is about to go, and its id may be the
+     * next note's) */
+    for (size_t k = 0; note_id && k < t->ndone; k++)
+        if (t->done[k].note_id == note_id && t->done[k].status != SPEECH_CANCELLED) {
+            tr_result_free(&t->done[k]);
+            t->done[k].status = SPEECH_CANCELLED;
+        }
     if (found) t->gen++;
     SDL_UnlockMutex(t->mu);
     return found;

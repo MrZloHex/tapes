@@ -373,6 +373,63 @@ static int migrate(lib *l, int version)
     return rc;
 }
 
+/* Whether path is a whole copy of a library at version: a file SQLite opens, reads that version
+ * from and finds sound. */
+static int backup_ok(const char *path, int version)
+{
+    if (tc_path_kind(path) != TC_PATH_FILE) return 0;
+    sqlite3 *db = NULL;
+    sqlite3_stmt *st = NULL;
+    int ok = sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, NULL) == SQLITE_OK &&
+             sqlite3_prepare_v2(db, "SELECT max(version) FROM schema_version", -1, &st, NULL) == SQLITE_OK &&
+             sqlite3_step(st) == SQLITE_ROW && sqlite3_column_int(st, 0) == version;
+    sqlite3_finalize(st);
+    st = NULL;
+    if (ok) {
+        const unsigned char *r;
+        ok = sqlite3_prepare_v2(db, "PRAGMA quick_check", -1, &st, NULL) == SQLITE_OK && sqlite3_step(st) == SQLITE_ROW &&
+             (r = sqlite3_column_text(st, 0)) && !strcmp((const char *)r, "ok");
+        sqlite3_finalize(st);
+    }
+    sqlite3_close(db);
+    return ok;
+}
+
+/* A copy of the library as it was before it is brought up to SCHEMA_VERSION, once per older
+ * version (db_path.v<version>.bak): a migration that went wrong in a way no check sees can be
+ * undone, and an older version of the app can still open the copy. A copy already there is kept
+ * if it is whole; anything else there (empty, cut short, of another version) is made again. The
+ * copy is written beside it (.part) and put in its place only when it is whole. Without it the
+ * library is not migrated: TC_E_IO. */
+static int backup_before_migrate(lib *l, const char *db_path, int version)
+{
+    size_t cap = strlen(db_path) + 32;
+    char *bak = malloc(cap), *part = malloc(cap);
+    int rc = bak && part ? TC_OK : TC_E_NOMEM;
+    if (rc == TC_OK) {
+        snprintf(bak, cap, "%s.v%d.bak", db_path, version);
+        snprintf(part, cap, "%s.part", bak);
+    }
+    if (rc == TC_OK && !backup_ok(bak, version)) {
+        if (tc_path_kind(part) != TC_PATH_DIR) tc_remove(part);    /* a stale one (or a dangling link) */
+        char *q = sqlite3_mprintf("VACUUM INTO %Q", part);
+        if (!q) rc = TC_E_NOMEM;
+        else if (sqlite3_exec(l->db, q, NULL, NULL, NULL) != SQLITE_OK) rc = TC_E_IO;
+        sqlite3_free(q);
+        if (rc == TC_OK) {                  /* on the disk before it takes the name */
+            FILE *f = tc_fopen(part, "r+b");
+            if (!f || tc_fsync(f) != 0) rc = TC_E_IO;
+            if (f && fclose(f) != 0) rc = TC_E_IO;
+        }
+        if (rc == TC_OK && !backup_ok(part, version)) rc = TC_E_IO;
+        if (rc == TC_OK && tc_rename(part, bak) != 0) rc = TC_E_IO;
+        if (rc != TC_OK && tc_path_kind(part) == TC_PATH_FILE) tc_remove(part);
+    }
+    free(bak);
+    free(part);
+    return rc;
+}
+
 int lib_open(const char *root, lib **out)
 {
     if (!root || !out) return TC_E_ARG;
@@ -418,19 +475,8 @@ int lib_open(const char *root, lib **out)
                 }
                 if (rc == TC_OK && (version < 1 || version > SCHEMA_VERSION)) rc = TC_E_DB;
                 if (rc == TC_OK && version < SCHEMA_VERSION) {
-                    /* a copy of the library as it was, once per older version: a
-                     * migration that went wrong in a way no check sees can be undone,
-                     * and an older version of the app can still open the copy */
-                    char bak[1200];
-                    snprintf(bak, sizeof bak, "%s.v%d.bak", sub, version);
-                    if (tc_path_kind(bak) == TC_PATH_NONE) {
-                        char *q = sqlite3_mprintf("VACUUM INTO %Q", bak);
-                        if (q) {
-                            sqlite3_exec(l->db, q, NULL, NULL, NULL);       /* best effort */
-                            sqlite3_free(q);
-                        }
-                    }
-                    rc = migrate(l, version);
+                    rc = backup_before_migrate(l, sub, version);
+                    if (rc == TC_OK) rc = migrate(l, version);
                 }
             }
         }

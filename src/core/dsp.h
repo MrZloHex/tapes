@@ -56,7 +56,8 @@ int dsp_hiss_reduce(float *x, int64_t n, int sample_rate, int strength);
 /* How far (dB, <= 0) the spectral gate sinks what is only hiss at that strength. */
 double dsp_hiss_floor_db(int strength);
 
-/* In place: slow gain riding toward -20 dBFS RMS (max +18 dB), then peak to -1 dBFS. */
+/* In place: slow gain riding toward -20 dBFS RMS (max +18 dB), then peak to -1 dBFS (that step
+ * lifts at most +18 dB too, and a note of nothing but hiss not at all). */
 int dsp_level_out(float *x, int64_t n, int sample_rate);
 
 /* The same with a target: the peak step lands target_db + 20 dB from -1 dBFS

@@ -79,6 +79,9 @@ void live_get_status(live *l, live_status *st);
 /* Copies the last up to max lines, oldest first; returns how many. */
 int live_get_lines(live *l, live_line *out, int max);
 const char *live_error(live *l);
+/* Model loads tried since live_create (a file that failed is not tried again until it or the
+ * choice changes; for the tests). */
+int live_load_count(live *l);
 
 /* ---- tidying the draft (public for the tests) ---- */
 

@@ -293,6 +293,26 @@ static void test_volume_curve(void)
     free(g);
     free(y);
     meas_free(&m);
+
+    /* hiss alone: the curve says what the tool does, nothing lifted */
+    memset(x, 0, (size_t)n * sizeof *x);
+    add_noise(x, 0, n, -70);
+    meas_begin(&m, sr);
+    meas_feed(&m, x, n);
+    meas_end(&m);
+    g = malloc((size_t)m.nf * sizeof *g);
+    CHECK(dsp_level_gain_db(m.ms, m.pk, m.nf, m.fl, sr, -20, g) == TC_OK);
+    float gmax = -200;
+    for (int64_t i = 0; i < m.nf; i++) gmax = g[i] > gmax ? g[i] : gmax;
+    y = malloc((size_t)n * sizeof *y);
+    memcpy(y, x, (size_t)n * sizeof *y);
+    dsp_level_out_to(y, n, sr, -20);
+    double h_in = rms_db_range(x, 0, n), h_out = rms_db_range(y, 0, n);
+    CHECK(gmax <= 0.1);
+    CHECK_NEAR(g[m.nf / 2], h_out - h_in, 0.5);
+    free(g);
+    free(y);
+    meas_free(&m);
     free(x);
 }
 
