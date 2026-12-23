@@ -12,6 +12,11 @@
  *   copying   waits for the auto-stop of the recording (30 s of silence)
  *   stop      STOP is pressed; the side waits in Review
  *
+ * Copying also ends when nothing was heard within hear_ms of the acknowledged PLAY (no cassette, a flat
+ * battery, a blank side, a loose cable: the auto-stop needs sound first, and would never come), and
+ * when the side's length and a margin went by without the auto-stop (max_ms, from the host: the side,
+ * plus 10 %, at least 2 min). Both press STOP and keep what was recorded.
+ *
  * Any command the dock does not acknowledge (ct_dock_failed) ends the copy
  * with STOP and a reason; a recording that never had a confirmed PLAY is
  * thrown away, not kept as if it were a side. Cancel at any time presses STOP. It never asks for REC: there is no such
@@ -46,6 +51,7 @@ typedef enum {
 #define CT_SETTLE_MS 800
 #define CT_REFRESH_MS 25000
 #define CT_QUEUE 8
+#define CT_HEAR_MS 30000            /* copying: nothing heard this long after PLAY ends the copy */
 
 typedef struct {
     ct_state state;
@@ -54,13 +60,20 @@ typedef struct {
     long long rewind_ms;
     ct_action q[CT_QUEUE];
     int qn;
-    char why[120];              /* for CT_FAILED / CT_CANCELLED */
+    char why[160];              /* for CT_FAILED / CT_CANCELLED */
+    long long hear_ms;          /* nothing heard this long after PLAY: stop (CT_HEAR_MS) */
+    long long max_ms;           /* copying longer than this: stop (0 no limit) */
+    int heard;                  /* sound came once PLAY went out (ct_heard) */
 } copy_tape;
 
 void ct_init(copy_tape *m);
 /* Starts the copy (rewind_ms 0: no rewind, the tape is where it should be).
  * 0 if started, -1 if one is running. */
 int ct_start(copy_tape *m, long long now_ms, long long rewind_ms);
+/* The limits of copying (after ct_start): hear_ms 0 = CT_HEAR_MS, max_ms 0 = none. */
+void ct_set_limits(copy_tape *m, long long hear_ms, long long max_ms);
+/* The input had sound (a block peak above REC_SOUND_DB) once PLAY went out: the tape plays. */
+void ct_heard(copy_tape *m);
 /* Time passes. */
 void ct_tick(copy_tape *m, long long now_ms);
 /* The audio says the tape reached its start (the hook; optional). */

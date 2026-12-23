@@ -92,6 +92,7 @@ typedef struct {
     long stop_ticket;                   /* the last STOP the program sent, for saying when it was not obeyed */
     int stop_told;
     long long ct_rewind_end;            /* when the rewind is meant to end (ms ticks), for its bar */
+    int ct_hear_ms, ct_max_ms;          /* record_dock_copy_limits (tests): 0 = the usual */
     dock_rec_guard recg;                /* REC asks twice */
     dock_status dst;                    /* the dock as of the last tick */
     int dock_up;                        /* it was connected at the last tick */
@@ -184,12 +185,38 @@ static void new_tape_name(const recscreen *s, char *out, size_t cap)
     snprintf(out, cap, "Tape %02u", (unsigned)(s->n_tapes + 1));
 }
 
-/* "Tape 01", or "Tape 04 (new)" while the tape is still to be made. */
+/* src into out[cap]; what does not fit is cut at a character (never inside one) and ends in an ellipsis. */
+static void fit_text(char *out, size_t cap, const char *src)
+{
+    size_t n = strlen(src);
+    if (n < cap) {
+        memcpy(out, src, n + 1);
+        return;
+    }
+    if (cap < 4) {
+        if (cap) out[0] = 0;
+        return;
+    }
+    memcpy(out, src, cap - 3);
+    out[cap - 3] = 0;
+    utf8_cut(out, (int)cap - 4);
+    strcat(out, "\xE2\x80\xA6");
+}
+
+/* One of Tapes' events in the dock log, its detail fitted to the log's line. */
+static void dock_event(app *a, const char *what, const char *detail)
+{
+    char t[sizeof ((dock_log_line *)0)->text];
+    fit_text(t, sizeof t, detail);
+    dock_log_event(a->dock, what, t);
+}
+
+/* "Tape 01", or "Tape 04 (new)" while the tape is still to be made; a long name ends in an ellipsis. */
 static void tape_label(const recscreen *s, char *out, size_t cap)
 {
     const lib_tape *t = chosen_tape(s);
     if (t) {
-        snprintf(out, cap, "%s", t->name);
+        fit_text(out, cap, t->name);
         return;
     }
     new_tape_name(s, out, cap);
@@ -546,7 +573,7 @@ int record_start(app *a)
         char nm[64], det[200];
         tape_label(s, nm, sizeof nm);
         snprintf(det, sizeof det, "%s" DOT "side %c" DOT "%s", nm, s->side, path_name(s->rel));
-        dock_log_event(a->dock, "recording started", det);
+        dock_event(a, "recording started", det);
     }
     return 0;
 }
@@ -1197,7 +1224,7 @@ static void draw_side_note(app *a, recscreen *s, float x, float y, float w, int 
     } else if (waiting(a, t ? t->id : 0, s->side)) {
         ui_str_fit(u, f, x, y + 7, w, "this side is waiting in Review", UK(u, K_ORANGE));
     } else if (have > 0) {
-        char nm[48], len[16], msg[200];
+        char nm[72], len[16], msg[240];                 /* 16 characters of up to 4 bytes, and the ellipsis */
         fmt_middle(nm, sizeof nm, t ? t->name : "", 16);
         fmt_len(len, sizeof len, have);
         snprintf(msg, sizeof msg, "Side %c of %s already has %s copied: a new copy is added after it", s->side, nm, len);
@@ -1251,12 +1278,13 @@ static void draw_tape_panel(app *a, recscreen *s, float x, float y, float w, flo
             ui_rect(u, rx, cy, rw, ROW, UK(u, K_KEY));
             ui_rect(u, rx, cy, 3, ROW, UK(u, K_ACCENT));
         }
-        char info[48], name[48];
+        char info[48], fresh[48];
+        const char *name = fresh;                       /* the whole name: ui_str_fit shortens it */
         if (r == 0) {
-            new_tape_name(s, name, sizeof name);
+            new_tape_name(s, fresh, sizeof fresh);
             snprintf(info, sizeof info, DASH);
         } else {
-            snprintf(name, sizeof name, "%s", s->tapes[r - 1].name);
+            name = s->tapes[r - 1].name ? s->tapes[r - 1].name : "";
             side_lengths(a, s, (size_t)r - 1, info, sizeof info);
         }
         float iw = ui_str_w(u, m, info);
@@ -2007,6 +2035,27 @@ static const char *copy_blocked(app *a, recscreen *s)
     return NULL;
 }
 
+/* The longest a copy records: the side (with auto reverse from A: both sides) and a margin for a tape
+ * longer than it says, 10 %, at least 2 minutes. Past it the auto-stop is not coming (hiss above its
+ * silence, a recorder that does not stop at the end). */
+static long long copy_max_ms(recscreen *s)
+{
+    int on[3];
+    chk_state(s, on);
+    double total = side_total(s) * (on[2] == 2 && s->side == 'A' ? 2 : 1);
+    if (total <= 0) return 0;
+    double margin = total * 0.10 < 120 ? 120 : total * 0.10;
+    return (long long)((total + margin) * 1000);
+}
+
+void record_dock_copy_limits(app *a, int hear_ms, int max_ms)
+{
+    recscreen *s = self(a);
+    if (!s) return;
+    s->ct_hear_ms = hear_ms > 0 ? hear_ms : 0;
+    s->ct_max_ms = max_ms > 0 ? max_ms : 0;
+}
+
 int record_dock_copy(app *a)
 {
     recscreen *s = self(a);
@@ -2029,12 +2078,13 @@ int record_dock_copy(app *a)
     int secs = rewind_s(a, s);
     s->ct_rewind_end = now + secs * 1000LL;
     ct_start(&s->ct, now, secs * 1000LL);
+    ct_set_limits(&s->ct, s->ct_hear_ms, s->ct_max_ms > 0 ? s->ct_max_ms : copy_max_ms(s));
     {
         char nm[64], rw[16], det[160];
         tape_label(s, nm, sizeof nm);
         fmt_mmss(rw, sizeof rw, secs);
         snprintf(det, sizeof det, "%s" DOT "side %c" DOT "rewind %s%s", nm, s->side, rw, a->set.dock_rewind_s ? "" : " (auto)");
-        dock_log_event(a->dock, "copy whole tape", det);
+        dock_event(a, "copy whole tape", det);
     }
     dock_drain(a, s);
     app_wake_in(a, 100);
@@ -2048,13 +2098,15 @@ static void copy_cancel(app *a, recscreen *s)
     dock_drain(a, s);
 }
 
-/* The REVIEW key goes up (or the window lost the mouse): let go, or leave a quick click running. */
-static void review_release(app *a, recscreen *s)
+/* The REVIEW key goes up at at_ms (SDL ticks; 0 now): let go, or leave a quick click running. Down
+ * and up are told by the events' own times, not by when a frame got round to them. */
+static void review_release(app *a, recscreen *s, Uint64 at_ms)
 {
     if (!s->review_held) return;
     s->review_held = 0;
     if (!a->dock) return;
-    if (SDL_GetTicks() - s->review_down < 300 && !ct_running(&s->ct)) {
+    if (!at_ms) at_ms = SDL_GetTicks();
+    if (at_ms - s->review_down < 300 && !ct_running(&s->ct)) {
         s->rev_until = SDL_GetTicks() + (Uint64)rewind_s(a, s) * 1000;      /* a click: the whole rewind */
         s->rev_refresh = SDL_GetTicks();
         app_wake_in(a, 100);
@@ -2063,12 +2115,12 @@ static void review_release(app *a, recscreen *s)
     }
 }
 
-static void review_press(app *a, recscreen *s)
+static void review_press(app *a, recscreen *s, Uint64 at_ms)
 {
     if (!a->dock || ct_running(&s->ct) || !dock_here(s)) return;
     s->review_held = 1;
     s->rev_until = 0;
-    s->review_down = SDL_GetTicks();
+    s->review_down = at_ms ? at_ms : SDL_GetTicks();
     dock_rec_disarm(&s->recg);
     dock_send(a->dock, DOCK_CMD_REVIEW_ON, 0);
     app_wake_in(a, 100);
@@ -2144,9 +2196,10 @@ static void dock_tick(app *a, recscreen *s)
         app_wake_in(a, 100);
     }
     /* a STOP the dock did not obey: the recorder may still be running */
-    if (s->stop_ticket > 0 && !s->stop_told && s->dst.done_seq >= s->stop_ticket && s->dst.failed_seq >= s->stop_ticket) {
+    if (s->stop_ticket > 0 && !s->stop_told && s->dst.done_seq >= s->stop_ticket &&
+        s->dst.stop_failed_seq == s->stop_ticket) {    /* that STOP itself, not a later command */
         s->stop_told = 1;
-        app_notice(a, K_RED, 30000, "the dock did not confirm STOP: press STOP on the recorder (%s)", s->dst.failed_text);
+        app_notice(a, K_RED, 30000, "the dock did not confirm STOP: press STOP on the recorder (%s)", s->dst.stop_failed_text);
     }
     if (s->rev_until) {
         if (SDL_GetTicks() >= s->rev_until) {
@@ -2162,7 +2215,7 @@ static void dock_tick(app *a, recscreen *s)
     }
     if (s->review_held) {
         /* a mouse-up that never came must not leave REVIEW held: the longest rewind is the limit */
-        if (SDL_GetTicks() - s->review_down > (Uint64)rewind_s(a, s) * 1000) review_release(a, s);
+        if (SDL_GetTicks() - s->review_down > (Uint64)rewind_s(a, s) * 1000) review_release(a, s, 0);
         else app_wake_in(a, 250);
     }
     dock_drain(a, s);
@@ -2202,12 +2255,12 @@ int record_dock_action(app *a, const char *name)
     }
     if (!dock_here(s)) return -1;
     if (!strcmp(name, "review")) {
-        review_press(a, s);
+        review_press(a, s, 0);
         s->review_down -= 400;                          /* a held press, not a click */
-        review_release(a, s);
+        review_release(a, s, 0);
     } else if (!strcmp(name, "review-click")) {
-        review_press(a, s);
-        review_release(a, s);
+        review_press(a, s, 0);
+        review_release(a, s, 0);
     } else if (!strcmp(name, "play")) dock_manual(a, s, DOCK_CMD_PLAY);
     else if (!strcmp(name, "stop")) dock_manual(a, s, DOCK_CMD_STOP);
     else if (!strcmp(name, "rec")) dock_rec_click(a, s);
@@ -2217,14 +2270,14 @@ int record_dock_action(app *a, const char *name)
     return 0;
 }
 
-void record_dock_review(app *a, int down)
+void record_dock_review(app *a, int down, Uint64 at_ms)
 {
     recscreen *s = self(a);
     if (!s) return;
     if (down > 0) {
-        review_press(a, s);
+        review_press(a, s, at_ms);
     } else if (down == 0) {
-        review_release(a, s);                           /* the key lets go wherever the mouse is */
+        review_release(a, s, at_ms);                    /* the key lets go wherever the mouse is */
     } else if (s->review_held) {                        /* the window lost the mouse: let go at once */
         s->review_held = 0;
         if (a->dock) dock_send(a->dock, DOCK_CMD_REVIEW_OFF, 0);
@@ -2469,7 +2522,6 @@ static void draw_deck(app *a, recscreen *s, float x, float y, float w, float h, 
     float top = ui_panel(u, x, y, w, h, title, meta[0] ? meta : NULL);
 
     /* the cassette */
-    const lib_tape *tp = chosen_tape(s);
     cass_pose p;
     cass_pose_at(secs, total, s->speed, lib_cassette_minutes(cassette(s)), &p);
     float ch = DECK_BODY_H - 20, cw = roundf(ch * 199 / 140);
@@ -2480,7 +2532,7 @@ static void draw_deck(app *a, recscreen *s, float x, float y, float w, float h, 
     float cx0 = x + 10, cy0 = top + 10;
     ui_cassette(u, cx0, cy0, cw, ch, &p, st->state == REC_RECORDING);
     char lab[96];
-    snprintf(lab, sizeof lab, "%s" DOT "%c", tp ? tp->name : nm, s->side);
+    snprintf(lab, sizeof lab, "%s" DOT "%c", nm, s->side);      /* nm: the name, fitted (never cut inside a character) */
     ui_cassette_label(u, cx0, cy0, cw, ch, lab);
 
     /* the state, the counter and what is left */
@@ -2998,6 +3050,9 @@ static void rec_tick(app *a, void *st_)
     recscreen *s = st_;
     rec_status rs;
     recorder_status(a->rec, &rs);
+    /* the copy: sound after PLAY says the tape plays (hold_db: also while paused) */
+    if ((s->ct.state == CT_PLAY || s->ct.state == CT_COPYING) && (rs.heard || rs.hold_db > REC_SOUND_DB))
+        ct_heard(&s->ct);
     dock_tick(a, s);
     /* heard or not follows the switch, the state and the volume knob */
     int hear = rs.state != REC_OFF && listening(a);
@@ -3087,9 +3142,9 @@ static void rec_info(app *a, void *st_, view_info *vi)
         snprintf(vi->chip, sizeof vi->chip, "Recording");
         vi->chip_k = K_RED;
         /* the tape and side, what is written, when the file's length was last saved in it */
-        char nm[64];
+        char nm[61];
         tape_label(s, nm, sizeof nm);
-        snprintf(vi->status, sizeof vi->status, "%.60s" DOT "side %c" DOT "%.1f MB written" DOT "file length saved %lld s ago",
+        snprintf(vi->status, sizeof vi->status, "%s" DOT "side %c" DOT "%.1f MB written" DOT "file length saved %lld s ago",
                  nm, s->side, (44.0 + (double)st.frames * (s->bits / 8)) / 1e6,
                  (long long)((st.frames - st.saved_frames) / REC_RATE));
         break;

@@ -975,7 +975,7 @@ static int on_click(app *a, const SDL_MouseButtonEvent *b)
     const ui_hitbox *h = ui_hit_at(&a->ui, b->x, b->y);
     int id = h ? h->id : 0, arg = h ? h->arg : 0;
     switch (id) {
-    case DH_REVIEW: record_dock_review(a, 1); break;
+    case DH_REVIEW: record_dock_review(a, 1, SDL_NS_TO_MS(b->timestamp)); break;
     case DH_PLAY: record_dock_action(a, "play"); break;
     case DH_STOP: record_dock_action(a, "stop"); break;
     case DH_REC: record_dock_action(a, "rec"); break;
@@ -1000,10 +1000,10 @@ static int dk_event(app *a, void *st, const SDL_Event *e)
     case SDL_EVENT_KEY_DOWN: return on_key(a, e);
     case SDL_EVENT_MOUSE_BUTTON_DOWN: return on_click(a, &e->button);
     case SDL_EVENT_MOUSE_BUTTON_UP:
-        record_dock_review(a, 0);                       /* the REVIEW key lets go wherever the mouse is */
+        record_dock_review(a, 0, SDL_NS_TO_MS(e->button.timestamp));   /* the REVIEW key lets go wherever the mouse is */
         return 0;
     case SDL_EVENT_WINDOW_FOCUS_LOST:
-        record_dock_review(a, -1);
+        record_dock_review(a, -1, 0);
         return 0;
     default: return 0;
     }
@@ -1044,7 +1044,7 @@ static void dk_shown(app *a, void *st, int on)
     dockscreen *s = st;
     s->visible = on;
     if (a->dock) dock_watch_level(a->dock, on);             /* LEVEL? only while the meter shows */
-    if (!on) record_dock_review(a, -1);                     /* a REVIEW held down lets go */
+    if (!on) record_dock_review(a, -1, 0);                     /* a REVIEW held down lets go */
 }
 
 static void *dk_create(app *a)

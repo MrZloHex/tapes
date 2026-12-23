@@ -249,24 +249,53 @@ static int reply_matches(const char *cmd, const dock_reply *r)
     return r->state == DOCK_POS_UNKNOWN && !r->is_dock;
 }
 
+/* The answers still to come for lines that went out and were not answered in time (an exchange cut
+ * short, or no reply within its wait). The dock answers every line once, in order: those answers come
+ * before the next line's own. An ERR carries no command name ("ERR unknown command", firmware
+ * cmd.c), so this is how a late ERR to a LEVEL? that was cut short is told from the command's. */
+typedef struct { int n; long long at; } owed_t;
+#define OWED_MAX 3
+#define OWED_MS 2000                    /* an answer this late is not looked for any more */
+
 /* Sends one command line and reads until its reply comes. What was received before (a late reply
- * to an earlier command) is thrown away first, and any other reply is skipped. quit (may be NULL)
- * ends the wait early. 0 got the reply, SERIAL_TIMEOUT or SERIAL_GONE otherwise. */
-static int exchange(serial *p, const char *cmd, int reply_ms, dock_reply *r, const volatile int *quit)
+ * to an earlier command) is thrown away first, and any other reply is skipped; while answers are
+ * owed (owed, may be NULL) nothing is thrown away, and the first replies that are not this command's
+ * OK (an ERR too) are taken as the owed ones. quit (may be NULL) ends the wait early, looked at every
+ * slice_ms; set before the line went out, the line is not sent. 0 got the reply, SERIAL_TIMEOUT or
+ * SERIAL_GONE otherwise. */
+static int exchange(serial *p, const char *cmd, int reply_ms, dock_reply *r, const volatile int *quit, owed_t *owed,
+                    int slice_ms)
 {
     char line[SERIAL_PATH + 8];
     snprintf(line, sizeof line, "%s\n", cmd);
-    serial_flush_input(p);
+    if (quit && *quit) return SERIAL_TIMEOUT;                   /* cut short before it went out: nothing owed */
+    if (owed && owed->n > 0 && mono_ms() - owed->at > OWED_MS) owed->n = 0;
+    if (!owed || owed->n == 0) serial_flush_input(p);
     if (serial_write(p, line, strlen(line), reply_ms) != 0) return SERIAL_GONE;
     long long end = mono_ms() + reply_ms;
     for (;;) {
         long long left = end - mono_ms();
-        if (left <= 0 || (quit && *quit)) return SERIAL_TIMEOUT;
+        if (left <= 0 || (quit && *quit)) {
+            if (owed) {                                         /* its answer may still come */
+                if (owed->n < OWED_MAX) owed->n++;
+                owed->at = mono_ms();
+            }
+            return SERIAL_TIMEOUT;
+        }
         char buf[256];
-        int n = serial_read_line(p, buf, sizeof buf, left > 50 ? 50 : (int)left);   /* short slices: quit is looked at */
+        int n = serial_read_line(p, buf, sizeof buf, left > slice_ms ? slice_ms : (int)left);   /* slices: quit is looked at */
         if (n == SERIAL_GONE) return n;
         if (n == SERIAL_TIMEOUT) continue;
-        if (dock_parse_reply(buf, r) == 0 && reply_matches(cmd, r)) return 0;
+        if (dock_parse_reply(buf, r) != 0) continue;
+        if (r->ok && reply_matches(cmd, r)) {
+            if (owed) owed->n = 0;                              /* in order: what was owed is not coming */
+            return 0;
+        }
+        if (owed && owed->n > 0) {                              /* the answer to an earlier line */
+            owed->n--;
+            continue;
+        }
+        if (reply_matches(cmd, r)) return 0;
     }
 }
 
@@ -282,7 +311,7 @@ int dock_find(const char *const *paths, size_t n, int reply_ms, char *version, s
         dock_reply r;
         /* the dock may have been talking to a terminal before: what is stale goes first */
         serial_flush_input(p);
-        int rc = exchange(p, "PING", reply_ms > 300 ? 300 : reply_ms, &r, quit);
+        int rc = exchange(p, "PING", reply_ms > 300 ? 300 : reply_ms, &r, quit, NULL, 50);
         serial_close(p);
         if (rc == 0 && r.ok && r.is_dock) {
             if (version && vcap) snprintf(version, vcap, "%s", r.version);
@@ -319,9 +348,11 @@ struct dock {
     dock_status st;
     long long review_until;             /* a timed REVIEW ends by itself then; 0 none */
     int watch_level;                    /* dock_watch_level: LEVEL? is asked */
-    volatile int level_cut;             /* a command was queued (or quitting): a LEVEL? waiting for its answer gives up */
+    volatile int level_cut;             /* a command was queued (or quitting): a LEVEL? or a keepalive waiting for its
+                                           answer gives up */
     /* the dock thread only */
     serial *port;
+    owed_t owed;                        /* answers still to come for lines not answered in time */
     int failures;
     int no_level;                       /* this dock refused LEVEL? */
     int level_misses;                   /* LEVEL? unanswered in a row */
@@ -339,7 +370,8 @@ static void changed(dock *d)
 static int talk(dock *d, const char *cmd, int reply_ms, dock_reply *r, const volatile int *quit, int fold)
 {
     long long t0 = mono_ms();
-    int rc = exchange(d->port, cmd, reply_ms, r, quit);
+    /* a wait a queued command cuts short looks at it often: polling must not hold a command back */
+    int rc = exchange(d->port, cmd, reply_ms, r, quit, &d->owed, quit == &d->level_cut ? DOCK_CUT_SLICE_MS : 50);
     long long t1 = mono_ms();
     int ms = (int)(t1 - t0);
     double wall = dock_wall_now();
@@ -399,6 +431,14 @@ static void set_error(dock *d, const char *fmt, const char *a)
     unlock(&d->sy);
 }
 
+/* Under the lock: a STOP ticket that failed (also when the dock went away before it was done). */
+static void stop_failed(dock *d, long seq, const char *why)
+{
+    if (seq <= 0) return;
+    d->st.stop_failed_seq = seq;
+    snprintf(d->st.stop_failed_text, sizeof d->st.stop_failed_text, "%s", why);
+}
+
 /* Under the lock: tickets up to seq are dealt with; failed ones are remembered. */
 static void finish_ticket(dock *d, long seq, int ok, const char *why)
 {
@@ -415,7 +455,10 @@ static void disconnect(dock *d, const char *why)
     if (d->port) serial_close(d->port);
     d->port = NULL;
     d->failures = 0;
+    d->owed.n = 0;
     lock(&d->sy);
+    for (int i = 0; i < d->qn; i++)
+        if (!strcmp(d->q[i].line, "STOP")) stop_failed(d, d->q[i].seq, why);
     d->st.connected = 0;
     d->st.port[0] = 0;
     d->st.version[0] = 0;
@@ -463,15 +506,18 @@ static void apply(dock *d, const dock_reply *r)
 }
 
 /* One command to the port and its reply, with what the ticket needs: 1 if the dock acknowledged it
- * with the right state. STOP is tried up to three times and then checked with STATE?. */
-static int run(dock *d, const char *cmd, long seq)
+ * with the right state. STOP is tried up to three times and then checked with STATE?. cut (NULL:
+ * only quitting) ends the wait early: a poll (no ticket) cut short that way returns -1, and is no
+ * failure of the dock. */
+static int run(dock *d, const char *cmd, long seq, const volatile int *cut)
 {
     dock_reply r;
     int is_stop = !strcmp(cmd, "STOP");
-    int rc = 0, ok = 0;
+    int rc = 0, ok = 0, cut_short = 0;
     char why[160] = "";
+    if (!cut) cut = &d->quit;
     for (int t = 0; t < (is_stop ? 3 : 1) && !ok; t++) {
-        rc = talk(d, cmd, d->reply_ms, &r, &d->quit, seq <= 0);
+        rc = talk(d, cmd, d->reply_ms, &r, cut, seq <= 0);
         if (rc == 0 && r.ok) {
             ok = 1;
             d->failures = 0;
@@ -483,7 +529,10 @@ static int run(dock *d, const char *cmd, long seq)
         } else if (rc == SERIAL_GONE) {
             break;
         } else {
-            if (d->quit) break;
+            if (*cut) {
+                cut_short = 1;
+                break;
+            }
             snprintf(why, sizeof why, "no reply from the dock to %s", cmd);
             if (++d->failures >= 3) break;
         }
@@ -496,17 +545,21 @@ static int run(dock *d, const char *cmd, long seq)
             else snprintf(why, sizeof why, "STOP was not obeyed: the dock holds %s", dock_pos_name(r.state));
         }
     }
-    if (rc == SERIAL_GONE) {
-        disconnect(d, "the dock was unplugged");
-        return 0;
-    }
-    if (d->failures >= 3) {
-        disconnect(d, "the dock does not answer");
+    if (cut_short && seq <= 0 && !d->quit) return -1;     /* a command waits: the poll comes again later */
+    if (rc == SERIAL_GONE || d->failures >= 3) {
+        const char *lost = rc == SERIAL_GONE ? "the dock was unplugged" : "the dock does not answer";
+        if (is_stop) {
+            lock(&d->sy);
+            stop_failed(d, seq, lost);
+            unlock(&d->sy);
+        }
+        disconnect(d, lost);
         return 0;
     }
     if (!ok) set_error(d, "%s", why);
     lock(&d->sy);
     if (seq > 0) finish_ticket(d, seq, ok, why);
+    if (!ok && is_stop) stop_failed(d, seq, why);
     unlock(&d->sy);
     notify(d);
     return ok;
@@ -552,6 +605,7 @@ static void search(dock *d)
     serial_flush_input(p);
     d->port = p;
     d->failures = 0;
+    d->owed.n = 0;
     lock(&d->sy);
     d->st.connected = 1;
     snprintf(d->st.port, sizeof d->st.port, "%s", list[k]);
@@ -575,7 +629,7 @@ static void search(dock *d)
     changed(d);
     unlock(&d->sy);
     notify(d);
-    run(d, "STATE?", 0);                /* what it holds now */
+    run(d, "STATE?", 0, NULL);          /* what it holds now */
 }
 
 /* One LEVEL? (not through run: it has no ticket, and an answer that does not come is no failure of
@@ -638,7 +692,7 @@ static void thread_run(void *arg)
             d->qn--;
             d->st.last_key_ms = mono_ms();
             unlock(&d->sy);
-            run(d, c.line, c.seq);
+            run(d, c.line, c.seq, NULL);
             next_poll = mono_ms() + (d->port && is_stopped(d) ? POLL_IDLE_MS : d->keepalive_ms);
             lock(&d->sy);
             continue;
@@ -655,10 +709,13 @@ static void thread_run(void *arg)
         }
         if (now >= next_poll && next_poll) {
             int stopped = d->st.pressed_known && d->st.pressed == DOCK_POS_STOP && !d->st.review;
+            d->level_cut = 0;                   /* a command queued from now on cuts the keepalive short */
             unlock(&d->sy);
-            /* while anything is pressed the dock's watchdog wants to hear from us */
-            if (!stopped) run(d, "PING", 0);
-            if (d->port) run(d, "STATE?", 0);
+            /* while anything is pressed the dock's watchdog wants to hear from us (any line does: a PING cut
+             * short went out all the same, and the command that cut it goes out next) */
+            int rc = 1;
+            if (!stopped) rc = run(d, "PING", 0, &d->level_cut);
+            if (d->port && rc >= 0) run(d, "STATE?", 0, &d->level_cut);
             next_poll = mono_ms() + (d->port && is_stopped(d) ? POLL_IDLE_MS : d->keepalive_ms);
             lock(&d->sy);
             continue;
@@ -688,7 +745,7 @@ static void thread_run(void *arg)
     if (d->port) {
         dock_reply r;
         for (int t = 0; t < 2; t++)
-            if (exchange(d->port, "STOP", FINAL_STOP_MS, &r, NULL) == 0 && r.ok) break;
+            if (exchange(d->port, "STOP", FINAL_STOP_MS, &r, NULL, &d->owed, 50) == 0 && r.ok) break;
         serial_close(d->port);
         d->port = NULL;
     }

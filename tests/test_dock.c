@@ -134,14 +134,87 @@ static void test_copy_happy(void)
     drain(&m, v, 16);
     ct_play_acked(&m, 11100);
     CHECK(m.state == CT_COPYING);
+    ct_tick(&m, 20000);
+    ct_heard(&m);                                               /* the tape plays */
     ct_tick(&m, 600000);
-    CHECK(drain(&m, v, 16) == 0 && m.state == CT_COPYING);      /* waits as long as it takes */
+    CHECK(drain(&m, v, 16) == 0 && m.state == CT_COPYING);      /* no limit given: waits as long as it takes */
     ct_recording_ended(&m, 601000, 1, NULL);                    /* the auto-stop */
     n = drain(&m, v, 16);
     CHECK(n == 1 && v[0] == CTA_STOP && m.state == CT_DONE && !ct_running(&m));
     CHECK(ct_start(&m, 700000, 0) == 0);                        /* and again: no rewind */
     n = drain(&m, v, 16);
     CHECK(n == 1 && v[0] == CTA_STOP && m.state == CT_SETTLE);
+}
+
+/* Copying ends by itself when nothing was heard after PLAY (no cassette, a flat battery, a loose
+ * cable), and when the side's length (and a margin) went by without the auto-stop; both STOP the
+ * dock and keep what was recorded. */
+static void test_copy_limits(void)
+{
+    copy_tape m;
+    ct_action v[16];
+    for (int heard_early = 0; heard_early < 2; heard_early++) {
+        ct_init(&m);
+        ct_start(&m, 0, 0);
+        ct_set_limits(&m, 0, 0);                                /* the usual: CT_HEAR_MS, no length limit */
+        CHECK(m.hear_ms == CT_HEAR_MS && m.max_ms == 0);
+        ct_heard(&m);                                           /* sound before recording counts for nothing */
+        CHECK(!m.heard);
+        drain(&m, v, 16);
+        ct_tick(&m, CT_SETTLE_MS);
+        drain(&m, v, 16);
+        ct_recording_started(&m, 1000, 1, NULL);
+        drain(&m, v, 16);
+        if (heard_early) ct_heard(&m);                          /* heard before the dock's answer came */
+        ct_play_acked(&m, 1100);
+        ct_tick(&m, 1100 + CT_HEAR_MS - 1);
+        CHECK(drain(&m, v, 16) == 0 && m.state == CT_COPYING);
+        ct_tick(&m, 1100 + CT_HEAR_MS);
+        int n = drain(&m, v, 16);
+        if (heard_early) {
+            CHECK(n == 0 && m.state == CT_COPYING);
+        } else {
+            CHECK(n == 2 && v[0] == CTA_STOP && v[1] == CTA_STOP_RECORDING && m.state == CT_FAILED);
+            CHECK(strstr(m.why, "nothing was heard for 30 s after PLAY") && strstr(m.why, "cassette") &&
+                  strstr(m.why, "battery") && strstr(m.why, "cable"));
+        }
+    }
+    /* heard late enough: in time is in time */
+    ct_init(&m);
+    ct_start(&m, 0, 0);
+    ct_set_limits(&m, 2000, 0);
+    CHECK(m.hear_ms == 2000);
+    drain(&m, v, 16);
+    ct_tick(&m, CT_SETTLE_MS);
+    ct_recording_started(&m, 1000, 1, NULL);
+    ct_play_acked(&m, 1100);
+    drain(&m, v, 16);
+    ct_tick(&m, 2500);
+    ct_heard(&m);
+    ct_tick(&m, 9000);
+    CHECK(drain(&m, v, 16) == 0 && m.state == CT_COPYING);
+    ct_recording_ended(&m, 9100, 1, NULL);
+    CHECK(m.state == CT_DONE);
+    /* the side's length and the margin */
+    ct_init(&m);
+    ct_start(&m, 0, 0);
+    ct_set_limits(&m, 0, 33LL * 60 * 1000);
+    drain(&m, v, 16);
+    ct_tick(&m, CT_SETTLE_MS);
+    ct_recording_started(&m, 1000, 1, NULL);
+    ct_play_acked(&m, 1100);
+    drain(&m, v, 16);
+    ct_heard(&m);
+    ct_tick(&m, 1100 + 33LL * 60 * 1000 - 1);
+    CHECK(drain(&m, v, 16) == 0 && m.state == CT_COPYING);
+    ct_tick(&m, 1100 + 33LL * 60 * 1000);
+    int n = drain(&m, v, 16);
+    CHECK(n == 2 && v[0] == CTA_STOP && v[1] == CTA_STOP_RECORDING && m.state == CT_FAILED);
+    CHECK(strstr(m.why, "33:00 went by") && strstr(m.why, "kept"));
+    ct_tick(&m, 99999999);                                      /* over: nothing more */
+    CHECK(drain(&m, v, 16) == 0);
+    /* a new copy starts with the usual limits and nothing heard */
+    CHECK(ct_start(&m, 0, 0) == 0 && m.hear_ms == CT_HEAR_MS && m.max_ms == 0 && !m.heard);
 }
 
 static void test_copy_long_rewind_and_hook(void)
@@ -287,6 +360,9 @@ static void test_copy_never_rec(void)
             else if (r == 4) ct_dock_lost(&m, t, "x");
             else if (r == 5) ct_rewind_done(&m, t);
             else if (r == 6) ct_play_acked(&m, t);
+            else if (r == 8 && ((seed >> 21) & 1)) ct_heard(&m);
+            else if (r == 9 && ((seed >> 21) & 7) == 0) ct_set_limits(&m, 1000 + (long long)((seed >> 4) & 7) * 1000,
+                                                                       (long long)((seed >> 7) & 3) * 20000);
             else if (r == 7 && ((seed >> 22) & 3) == 0) ct_dock_failed(&m, t, "x");
             else ct_tick(&m, t);
             for (ct_action a; (a = ct_next(&m)) != CTA_NONE;) {
@@ -589,12 +665,89 @@ static void test_level(void)
     fakedock_destroy(f);
 }
 
+/* A poll a command cuts short: the late answer to it is not the command's. An old firmware answers
+ * LEVEL? with "ERR unknown command" (and an ERR names no command): that must not fail the PLAY that
+ * cut the LEVEL? short. */
+static void test_cut_poll_late_err(void)
+{
+    for (int run = 0; run < 3; run++) {
+        fakedock_options fo = { .old_firmware = 1, .slow = "LEVEL?", .slow_ms = 120 };
+        fakedock *f = fakedock_create(&fo);
+        CHECK(f != NULL);
+        if (!f) return;
+        const char *ports[1] = { fakedock_path(f) };
+        dock_options o = { .ports = ports, .n_ports = 1, .rescan_ms = 100, .keepalive_ms = 5000 };
+        dock *d = dock_create(&o);
+        dock_status st;
+        WAIT_FOR(d, st, 3000, st.connected && st.pressed_known);
+        dock_watch_level(d, 1);
+        long long end = mono() + 2000;
+        while (fakedock_count(f, "LEVEL?") < 1 && mono() < end) {}      /* the LEVEL? is out, its ERR to come */
+        long t = dock_send(d, run == 1 ? DOCK_CMD_REVIEW_ON : DOCK_CMD_PLAY, 0);
+        WAIT_FOR(d, st, 2000, st.done_seq >= t);
+        CHECK(t > 0 && st.done_seq >= t && st.failed_seq < t && !st.error[0]);
+        CHECK(run == 1 ? st.review : st.pressed == DOCK_POS_PLAY);
+        WAIT_FOR(d, st, 2000, st.level_unsupported);                    /* asked again later, and refused */
+        CHECK(st.level_unsupported && st.connected && !st.error[0]);
+        /* a real ERR to a command is still the command's */
+        fakedock_set_fail(f, "STOP");
+        t = dock_send(d, DOCK_CMD_STOP, 0);
+        WAIT_FOR(d, st, 4000, st.done_seq >= t);
+        CHECK(st.failed_seq == t && st.stop_failed_seq == t && strstr(st.stop_failed_text, "STOP was not obeyed"));
+        fakedock_set_fail(f, NULL);
+        long t2 = dock_send(d, DOCK_CMD_PLAY, 0);                       /* a later failure is not STOP's */
+        fakedock_set_fail(f, "PLAY");
+        WAIT_FOR(d, st, 2000, st.done_seq >= t2);
+        CHECK(st.stop_failed_seq == t);
+        fakedock_set_fail(f, NULL);
+        dock_destroy(d);
+        fakedock_destroy(f);
+    }
+}
+
+/* The keepalive gives way to a command: a PING the dock does not answer does not hold a STOP back
+ * for its whole wait, and is no failure of the dock (the STATE? that follows it answers). */
+static void test_keepalive_cut(void)
+{
+    fakedock *f = fakedock_create(NULL);
+    CHECK(f != NULL);
+    if (!f) return;
+    const char *ports[1] = { fakedock_path(f) };
+    dock_options o = { .ports = ports, .n_ports = 1, .rescan_ms = 100, .keepalive_ms = 100 };
+    dock *d = dock_create(&o);
+    dock_status st;
+    WAIT_FOR(d, st, 3000, st.connected && st.pressed_known);
+    fakedock_set_mute(f, "PING");                                       /* found it; from now on PING says nothing */
+    long t = dock_send(d, DOCK_CMD_PLAY, 0);
+    WAIT_FOR(d, st, 2000, st.done_seq >= t);
+    CHECK(st.pressed == DOCK_POS_PLAY);
+    int fast = 0;
+    for (int k = 0; k < 4; k++) {
+        int pings = fakedock_count(f, "PING");
+        long long end = mono() + 3000;
+        while (fakedock_count(f, "PING") == pings && mono() < end) sleep_ms(1);   /* a PING waits for its answer */
+        sleep_ms(20);
+        long long t0 = mono();
+        t = dock_send(d, k % 2 ? DOCK_CMD_PLAY : DOCK_CMD_STOP, 0);
+        WAIT_FOR(d, st, 2000, st.done_seq >= t);
+        CHECK(st.done_seq >= t && st.failed_seq < t);
+        if (mono() - t0 < 300) fast++;                                  /* not after the PING's 500 ms */
+    }
+    CHECK(fast >= 3);
+    sleep_ms(1500);                                                     /* unanswered PINGs: still connected */
+    dock_get(d, &st);
+    CHECK(st.connected && st.pressed == DOCK_POS_PLAY);
+    dock_destroy(d);
+    fakedock_destroy(f);
+}
+
 int main(void)
 {
     test_parse();
     test_rec_guard();
     test_rewind_time();
     test_copy_happy();
+    test_copy_limits();
     test_copy_long_rewind_and_hook();
     test_copy_cancel_everywhere();
     test_copy_failures();
@@ -606,5 +759,7 @@ int main(void)
     test_tickets();
     test_firmware_watchdog_model();
     test_level();
+    test_cut_poll_late_err();
+    test_keepalive_cut();
     TEST_DONE();
 }

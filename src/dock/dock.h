@@ -23,6 +23,7 @@ typedef enum { DOCK_CMD_STOP, DOCK_CMD_PLAY, DOCK_CMD_REC, DOCK_CMD_REVIEW_ON, D
 #define DOCK_REPLY_MS 500           /* longest wait for one reply */
 #define DOCK_LEVEL_EVERY_MS 250     /* LEVEL? while the level is watched: four times a second */
 #define DOCK_LEVEL_REPLY_MS 150     /* and its wait for the answer (a command queued meanwhile cuts it short) */
+#define DOCK_CUT_SLICE_MS 5         /* a wait a command may cut short (LEVEL?, the keepalive) looks this often */
 
 /* ---- the protocol (pure) ---- */
 
@@ -74,6 +75,8 @@ typedef struct {
     long done_seq;                 /* every ticket up to this one has been dealt with: acknowledged, or failed */
     long failed_seq;                /* the last ticket that failed (0 none): ERR, no reply, wrong state, port lost */
     char failed_text[160];
+    long stop_failed_seq;           /* the last STOP ticket that failed (0 none), whatever failed after it */
+    char stop_failed_text[160];
     unsigned long gen;              /* changes whenever anything above does */
     /* the link, measured by the dock thread (times in ms of its own clock: compare with at_ms) */
     long long at_ms;                /* when this snapshot was taken (dock_get) */
@@ -123,7 +126,10 @@ void dock_rescan(dock *d);
 /* Asks the dock for its input level (LEVEL?) every DOCK_LEVEL_EVERY_MS while on, and only when nothing
  * else waits: commands, the keepalive and STATE? go first, and a command queued while LEVEL? waits for
  * its answer cuts that wait short. A LEVEL? that gets no answer is no failure of the dock (it does not
- * count towards losing it, and sets no error); three in a row pause the asking for 2 s. Off: has_level 0. */
+ * count towards losing it, and sets no error); three in a row pause the asking for 2 s. Off: has_level 0.
+ * The keepalive's PING and STATE? give way to a command the same way (and are asked again later).
+ * An answer to an exchange cut short that comes later is taken for that exchange's, not the
+ * command's: an old firmware's "ERR unknown command" to LEVEL? does not fail the next command. */
 void dock_watch_level(dock *d, int on);
 
 /* ---- REC asks every time ---- */
