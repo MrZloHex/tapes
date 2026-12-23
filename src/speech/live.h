@@ -80,8 +80,10 @@ void live_get_status(live *l, live_status *st);
 int live_get_lines(live *l, live_line *out, int max);
 const char *live_error(live *l);
 /* Model loads tried since live_create (a file that failed is not tried again until it or the
- * choice changes; for the tests). */
+ * choice changes, or a minute has gone; for the tests). */
 int live_load_count(live *l);
+/* How long a file that failed is left before it is tried again (ms, <= 0: the minute; for the tests). */
+void live_set_retry_ms(live *l, int ms);
 
 /* ---- tidying the draft (public for the tests) ---- */
 

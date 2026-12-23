@@ -301,10 +301,10 @@ void app_measure(app *a, int64_t note_id);
 /* ---- notes deleted ----
  * SQLite gives a deleted note's id to the next note made, so whatever the app keeps by note id
  * (waveforms, notes measured or being measured, the play queue, the recent notes) must forget it.
- * app_note_forgotten: after lib_note_delete succeeded; app_tape_forget: before lib_tape_delete
- * (it looks up the tape's notes). */
+ * app_note_forgotten: after lib_note_delete succeeded. app_tape_delete: lib_tape_delete (paths
+ * as there), the tape's notes forgotten only when it succeeded; its result. */
 void app_note_forgotten(app *a, int64_t note_id);
-void app_tape_forget(app *a, int64_t tape_id);
+int app_tape_delete(app *a, int64_t tape_id, lib_paths *paths);
 
 /* ---- library folder ---- */
 void app_choose_library(app *a);              /* folder dialog, then app_set_library (not headless) */

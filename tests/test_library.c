@@ -552,10 +552,16 @@ static void test_backup(void)
     if (f) fclose(f);
     CHECK(lib_open(ROOT_V1, &l) == TC_E_IO && l == NULL);
     CHECK(raw_version() == 4 && tc_path_kind(bak) == TC_PATH_NONE);
+    char why[256] = "x";                    /* and it says why */
+    CHECK(lib_open_why(ROOT_V1, &l, why, sizeof why) == TC_E_IO && l == NULL);
+    printf("refused upgrade: %s\n", why);
+    CHECK(strstr(why, "Cannot make the backup tapes.db.v4.bak before upgrading the library (needs about ") == why);
+    CHECK(strstr(why, " MB free)") != NULL);
+    CHECK(raw_version() == 4);
     /* and once it is free, it goes on */
     remove(ROOT_V1 "/tapes.db.v4.bak.part/x");
     remove(ROOT_V1 "/tapes.db.v4.bak.part");
-    CHECK(lib_open(ROOT_V1, &l) == TC_OK && l);
+    CHECK(lib_open_why(ROOT_V1, &l, why, sizeof why) == TC_OK && l && why[0] == 0);
     lib_close(l);
     l = NULL;
     CHECK(raw_version() == 5 && bak_version(bak, NULL) == 4);
