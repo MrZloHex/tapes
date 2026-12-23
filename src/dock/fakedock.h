@@ -37,5 +37,8 @@ int fakedock_watchdog_fired(fakedock *f);
 void fakedock_set_fail(fakedock *f, const char *cmd);
 /* From now on this command (upper case, NULL none) is never answered. */
 void fakedock_set_mute(fakedock *f, const char *cmd);
+/* From now on this key (STOP, PLAY or REC; NULL none) is not pressed, and answered with the state the
+ * dock holds as it is ("OK STATE STOP" to PLAY): an answer that is not the one asked for. */
+void fakedock_set_ignore(fakedock *f, const char *cmd);
 
 #endif

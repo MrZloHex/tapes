@@ -51,7 +51,7 @@ typedef enum {
 #define CT_SETTLE_MS 800
 #define CT_REFRESH_MS 25000
 #define CT_QUEUE 8
-#define CT_HEAR_MS 30000            /* copying: nothing heard this long after PLAY ends the copy */
+#define CT_HEAR_MS 120000           /* copying: nothing heard this long after PLAY ends the copy (blank leader too) */
 
 typedef struct {
     ct_state state;

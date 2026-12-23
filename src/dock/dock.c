@@ -260,7 +260,9 @@ typedef struct { int n; long long at; } owed_t;
 /* Sends one command line and reads until its reply comes. What was received before (a late reply
  * to an earlier command) is thrown away first, and any other reply is skipped; while answers are
  * owed (owed, may be NULL) nothing is thrown away, and the first replies that are not this command's
- * OK (an ERR too) are taken as the owed ones. quit (may be NULL) ends the wait early, looked at every
+ * OK (an ERR too) are taken as the owed ones. A wait that ends without the reply makes its answer
+ * owed only if no reply other than an owed one came in it: one that did was this line's (the dock
+ * answers once, in order), however it read. quit (may be NULL) ends the wait early, looked at every
  * slice_ms; set before the line went out, the line is not sent. 0 got the reply, SERIAL_TIMEOUT or
  * SERIAL_GONE otherwise. */
 static int exchange(serial *p, const char *cmd, int reply_ms, dock_reply *r, const volatile int *quit, owed_t *owed,
@@ -273,10 +275,11 @@ static int exchange(serial *p, const char *cmd, int reply_ms, dock_reply *r, con
     if (!owed || owed->n == 0) serial_flush_input(p);
     if (serial_write(p, line, strlen(line), reply_ms) != 0) return SERIAL_GONE;
     long long end = mono_ms() + reply_ms;
+    int answered = 0;                                           /* a reply came that was not an owed one */
     for (;;) {
         long long left = end - mono_ms();
         if (left <= 0 || (quit && *quit)) {
-            if (owed) {                                         /* its answer may still come */
+            if (owed && !answered) {                            /* its answer may still come */
                 if (owed->n < OWED_MAX) owed->n++;
                 owed->at = mono_ms();
             }
@@ -296,6 +299,7 @@ static int exchange(serial *p, const char *cmd, int reply_ms, dock_reply *r, con
             continue;
         }
         if (reply_matches(cmd, r)) return 0;
+        answered = 1;
     }
 }
 
@@ -353,6 +357,7 @@ struct dock {
     /* the dock thread only */
     serial *port;
     owed_t owed;                        /* answers still to come for lines not answered in time */
+    int talk_cut;                       /* the last talk was cut short (or never sent): no answer, and no miss */
     int failures;
     int no_level;                       /* this dock refused LEVEL? */
     int level_misses;                   /* LEVEL? unanswered in a row */
@@ -385,7 +390,11 @@ static int talk(dock *d, const char *cmd, int reply_ms, dock_reply *r, const vol
         d->st.last_reply_ms = t1;
     }
     int is_ping = !strcmp(cmd, "PING"), is_level = !strcmp(cmd, "LEVEL?"), is_state = !strcmp(cmd, "STATE?");
-    if (fold && is_ping) {
+    /* cut short by a queued command (or quitting), or never sent: neither answered nor not */
+    int cut = rc != 0 && quit && *quit;
+    d->talk_cut = cut;                  /* what the caller goes by too: the same answer to the same question */
+    if (cut) {
+    } else if (fold && is_ping) {
         dock_fold_add(&d->st.f_ping, wall, rc == 0, ms, text);
     } else if (fold && is_level) {
         dock_fold_add(&d->st.f_level, wall, rc == 0 && r->ok, ms, text);
@@ -393,8 +402,7 @@ static int talk(dock *d, const char *cmd, int reply_ms, dock_reply *r, const vol
         dock_fold_add(&d->st.f_state, wall, 1, ms, text);
     } else {
         if (is_state && rc == 0 && r->ok) dock_fold_add(&d->st.f_state, wall, 1, ms, text);
-        if (!(rc != 0 && quit && *quit))
-            dock_log_add(&d->st.log, wall, DL_CMD, rc == 0 && r->ok, rc == 0 ? ms : -1, cmd, text);
+        dock_log_add(&d->st.log, wall, DL_CMD, rc == 0 && r->ok, rc == 0 ? ms : -1, cmd, text);
     }
     changed(d);
     unlock(&d->sy);
@@ -529,7 +537,7 @@ static int run(dock *d, const char *cmd, long seq, const volatile int *cut)
         } else if (rc == SERIAL_GONE) {
             break;
         } else {
-            if (*cut) {
+            if (d->talk_cut) {
                 cut_short = 1;
                 break;
             }
@@ -649,7 +657,7 @@ static void poll_level(dock *d)
     float was = d->st.level_db;
     d->st.level_asked++;
     if (rc == 0 && r.ok) d->st.level_answered++;
-    else if (rc != 0 && !d->level_cut) d->st.level_missed++;
+    else if (rc != 0 && !d->talk_cut) d->st.level_missed++;
     if (rc == 0 && !r.ok) {                             /* a firmware without it: not asked again */
         d->no_level = 1;
         d->st.level_unsupported = 1;
@@ -659,7 +667,7 @@ static void poll_level(dock *d)
         d->st.has_level = d->watch_level;
         d->st.level_db = r.level_db < -120 ? -120 : r.level_db > 0 ? 0 : r.level_db;
         dock_tring_add(&d->st.lv, mono_ms(), d->st.level_db);
-    } else if (!d->level_cut && ++d->level_misses >= LEVEL_MISSES) {
+    } else if (!d->talk_cut && ++d->level_misses >= LEVEL_MISSES) {
         d->level_misses = 0;
         d->level_pause_until = mono_ms() + LEVEL_PAUSE_MS;
         d->st.has_level = 0;

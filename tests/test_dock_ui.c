@@ -715,6 +715,78 @@ int main(void)
     CHECK(!fakedock_saw_rec(A.fake_dock));
     drop_pending();
     record_dock_copy_limits(&A, 0, 0);
+
+    /* ---- the length limit: a cassette that was not said counts as an MC-90, auto reverse not said as on ---- */
+    key(SDLK_4);
+    record_select(&A, t1, 'A', 2.4);                         /* stored MC-60, never picked on the switch */
+    pump(100);
+    A.set.dock_rewind_s = 30;                                /* still rewinding when it is cancelled */
+    CHECK(record_dock_checks(&A) == (1 | 2));
+    click(DH_COPY, 0);
+    CHECK(rewinding());
+    CHECK(record_dock_copy_max_ms(&A) == (2 * 2700 + 540) * 1000LL);    /* A and B of 45 min, and 10 % */
+    copy_cancel_now();
+    record_dock_switch(&A, RSW_AUTOREV, 0);                  /* said to be off: one side */
+    CHECK(record_dock_checks(&A) == (1 | 2 | 4));
+    click(DH_COPY, 0);
+    CHECK(rewinding());
+    CHECK(record_dock_copy_max_ms(&A) == (2700 + 270) * 1000LL);
+    copy_cancel_now();
+    record_dock_switch(&A, RSW_CASSETTE, 1);                 /* MC-60 picked: its own length */
+    click(DH_COPY, 0);
+    CHECK(rewinding());
+    CHECK(record_dock_copy_max_ms(&A) == (1800 + 180) * 1000LL);
+    copy_cancel_now();
+    record_dock_switch(&A, RSW_AUTOREV, 0);                  /* off again: not said, both sides */
+    CHECK(record_dock_checks(&A) == (1 | 2));
+    click(DH_COPY, 0);
+    CHECK(rewinding());
+    CHECK(record_dock_copy_max_ms(&A) == (2 * 1800 + 360) * 1000LL);
+    copy_cancel_now();
+
+    /* ---- a noise before PLAY (the rewind, a key) is not the tape playing ---- */
+    record_dock_copy_limits(&A, 4000, 0);
+    A.set.dock_rewind_s = 3;
+    click(DH_COPY, 0);
+    CHECK(rewinding());
+    key(SDLK_2);                                             /* Record shows: the input is open while it rewinds */
+    CHECK(A.cur == TAB_RECORD && rewinding());
+    feed_noise_db(1, -20);                                   /* loud, while it rewinds */
+    feed_noise_db(0.5, -70);                                 /* then quiet: the peak hold still has the noise */
+    {
+        rec_status rst;
+        recorder_status(A.rec, &rst);
+        CHECK(rewinding() && rst.hold_db > REC_SOUND_DB && rst.level_db < REC_SOUND_DB);
+    }
+    CHECK(wait_for(copying, 20000));
+    feed_noise_db(2.5, -70);                                 /* nothing but hiss after PLAY */
+    CHECK(wait_for(copy_failed, 10000));
+    CHECK(strstr(record_dock_copy_why(&A), "nothing was heard for 4 s after PLAY") != NULL);
+    CHECK(wait_fake("STOP", 0));
+    pump(100);
+    if (A.has_pending) drop_pending();
+    record_dock_copy_limits(&A, 0, 0);
+    key(SDLK_4);
+
+    /* ---- a STOP clicked by hand that the dock does not obey is said, in red ---- */
+    click(DH_PLAY, 0);
+    CHECK(wait_fake("PLAY", -1));
+    fakedock_set_fail(A.fake_dock, "STOP");
+    dock_get(A.dock, &st);
+    long stop_t = st.issued_seq + 1;
+    click(DH_STOP, 0);
+    for (Uint64 end = SDL_GetTicks() + 6000; SDL_GetTicks() < end;) {
+        dock_get(A.dock, &st);
+        if (st.done_seq >= stop_t) break;
+        app_step(&A, 10);
+    }
+    pump(200);
+    dock_get(A.dock, &st);
+    CHECK(st.stop_failed_seq == stop_t);
+    CHECK(strstr(app_notice_text(&A) ? app_notice_text(&A) : "", "did not confirm STOP") != NULL);
+    fakedock_set_fail(A.fake_dock, NULL);
+    click(DH_STOP, 0);
+    CHECK(wait_fake("STOP", 0));
     app_shutdown(&A);
 
     /* ---- sizes: everything lays out at 1100 x 700, 800 x 940 and 640 x 480 ---- */

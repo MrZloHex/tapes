@@ -175,7 +175,7 @@ static void test_copy_limits(void)
             CHECK(n == 0 && m.state == CT_COPYING);
         } else {
             CHECK(n == 2 && v[0] == CTA_STOP && v[1] == CTA_STOP_RECORDING && m.state == CT_FAILED);
-            CHECK(strstr(m.why, "nothing was heard for 30 s after PLAY") && strstr(m.why, "cassette") &&
+            CHECK(strstr(m.why, "nothing was heard for 120 s after PLAY") && strstr(m.why, "cassette") &&
                   strstr(m.why, "battery") && strstr(m.why, "cable"));
         }
     }
@@ -195,6 +195,21 @@ static void test_copy_limits(void)
     CHECK(drain(&m, v, 16) == 0 && m.state == CT_COPYING);
     ct_recording_ended(&m, 9100, 1, NULL);
     CHECK(m.state == CT_DONE);
+    /* a minute of blank leader before the first sound is not a dead tape */
+    ct_init(&m);
+    ct_start(&m, 0, 0);
+    ct_set_limits(&m, 0, 0);
+    CHECK(CT_HEAR_MS >= 120000);
+    drain(&m, v, 16);
+    ct_tick(&m, CT_SETTLE_MS);
+    ct_recording_started(&m, 1000, 1, NULL);
+    ct_play_acked(&m, 1100);
+    drain(&m, v, 16);
+    for (long long t = 1100; t <= 1100 + 60000; t += 500) ct_tick(&m, t);
+    CHECK(drain(&m, v, 16) == 0 && m.state == CT_COPYING);
+    ct_heard(&m);
+    ct_tick(&m, 1100 + CT_HEAR_MS + 1000);
+    CHECK(drain(&m, v, 16) == 0 && m.state == CT_COPYING);
     /* the side's length and the margin */
     ct_init(&m);
     ct_start(&m, 0, 0);
@@ -737,6 +752,70 @@ static void test_keepalive_cut(void)
     sleep_ms(1500);                                                     /* unanswered PINGs: still connected */
     dock_get(d, &st);
     CHECK(st.connected && st.pressed == DOCK_POS_PLAY);
+    /* a PING that gave way is not one that went unanswered: the PING line counts only the others */
+    CHECK(st.f_ping.count - st.f_ping.answered + fast <= fakedock_count(f, "PING"));
+    dock_destroy(d);
+    fakedock_destroy(f);
+}
+
+/* A LEVEL? a command cut short is neither answered nor not: the Dock log's LEVEL? line counts only
+ * the ones that had their whole wait. */
+static void test_level_cut_not_missed(void)
+{
+    fakedock_options fo = { .mute = "LEVEL?" };
+    fakedock *f = fakedock_create(&fo);
+    CHECK(f != NULL);
+    if (!f) return;
+    const char *ports[1] = { fakedock_path(f) };
+    dock_options o = { .ports = ports, .n_ports = 1, .rescan_ms = 100, .keepalive_ms = 5000 };
+    dock *d = dock_create(&o);
+    dock_status st;
+    WAIT_FOR(d, st, 3000, st.connected && st.pressed_known);
+    dock_watch_level(d, 1);
+    for (int k = 0; k < 12; k++) {
+        int n = fakedock_count(f, "LEVEL?");
+        long long end = mono() + 3000;
+        while (fakedock_count(f, "LEVEL?") == n && mono() < end) sleep_ms(1);   /* a LEVEL? waits for its answer */
+        long t = dock_send(d, k % 2 ? DOCK_CMD_STOP : DOCK_CMD_PLAY, 0);
+        WAIT_FOR(d, st, 2000, st.done_seq >= t);
+        CHECK(st.done_seq >= t && st.failed_seq < t);
+    }
+    dock_watch_level(d, 0);
+    sleep_ms(300);
+    dock_get(d, &st);
+    CHECK(st.level_asked > st.f_level.count);                         /* some were cut short ... */
+    CHECK(st.f_level.count - st.f_level.answered == st.level_missed); /* ... and are not counted as missed */
+    for (int i = 0; i < dock_log_count(&st.log); i++)               /* nor logged */
+        CHECK(strcmp(dock_log_at(&st.log, i)->what, "LEVEL?") != 0);
+    dock_destroy(d);
+    fakedock_destroy(f);
+}
+
+/* A command whose own answer came but was not the one asked for owes nothing: the ERR to the next
+ * command is that command's, not taken for a late answer. */
+static void test_wrong_answer_owes_nothing(void)
+{
+    fakedock *f = fakedock_create(NULL);
+    CHECK(f != NULL);
+    if (!f) return;
+    const char *ports[1] = { fakedock_path(f) };
+    dock_options o = { .ports = ports, .n_ports = 1, .rescan_ms = 100, .keepalive_ms = 5000 };
+    dock *d = dock_create(&o);
+    dock_status st;
+    WAIT_FOR(d, st, 3000, st.connected && st.pressed_known);
+    fakedock_set_ignore(f, "PLAY");                                     /* "OK STATE STOP" to PLAY */
+    long t = dock_send(d, DOCK_CMD_PLAY, 0);
+    WAIT_FOR(d, st, 3000, st.done_seq >= t);
+    CHECK(st.failed_seq == t && strstr(st.failed_text, "no reply"));
+    fakedock_set_ignore(f, NULL);
+    fakedock_set_fail(f, "REVIEW ON");
+    long t2 = dock_send(d, DOCK_CMD_REVIEW_ON, 0);
+    WAIT_FOR(d, st, 3000, st.done_seq >= t2);
+    CHECK(st.failed_seq == t2 && strstr(st.failed_text, "relay fault"));    /* its own ERR, at once */
+    fakedock_set_fail(f, NULL);
+    long t3 = dock_send(d, DOCK_CMD_PLAY, 0);                           /* and all is as it should be */
+    WAIT_FOR(d, st, 2000, st.done_seq >= t3);
+    CHECK(st.failed_seq < t3 && st.pressed == DOCK_POS_PLAY);
     dock_destroy(d);
     fakedock_destroy(f);
 }
@@ -761,5 +840,7 @@ int main(void)
     test_level();
     test_cut_poll_late_err();
     test_keepalive_cut();
+    test_level_cut_not_missed();
+    test_wrong_answer_owes_nothing();
     TEST_DONE();
 }

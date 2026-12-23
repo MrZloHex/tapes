@@ -98,7 +98,9 @@ under it.
   cassette, − and + set it), the button, a bar and one line that says how far the
   copy is. The copy rewinds, presses STOP, starts the recording of the tape and
   side chosen on Record, presses PLAY and ends on 30 seconds of silence; the side
-  then waits in Review. It never presses REC. With auto reverse on, side B follows
+  then waits in Review. It also stops, keeping what was recorded, if nothing is
+  heard within 2 minutes of PLAY or the side's length and a margin go by. It
+  never presses REC. With auto reverse on, side B follows
   side A in the same recording. A command the dock does not confirm ends the copy
   with STOP and a reason. If Tapes quits or the cable comes out, the dock stops the
   recorder.

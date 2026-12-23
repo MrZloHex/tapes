@@ -16,6 +16,7 @@ void fakedock_state(fakedock *f, char *name, int cap, int *review) { (void)f; (v
 int fakedock_watchdog_fired(fakedock *f) { (void)f; return 0; }
 void fakedock_set_fail(fakedock *f, const char *cmd) { (void)f; (void)cmd; }
 void fakedock_set_mute(fakedock *f, const char *cmd) { (void)f; (void)cmd; }
+void fakedock_set_ignore(fakedock *f, const char *cmd) { (void)f; (void)cmd; }
 #else
 #include <ctype.h>
 #include <fcntl.h>
@@ -45,6 +46,7 @@ struct fakedock {
     int watchdog_fired;
     char fail[48];              /* the command answered with an error, "" none */
     char mute[48];              /* the command never answered, "" none */
+    char ignore[48];            /* the key not pressed, answered with the state as it is, "" none */
 };
 
 static long long now_ms(void)
@@ -103,6 +105,11 @@ static void handle(fakedock *f, char *line)
     }
     pthread_mutex_lock(&f->mu);
     int st = f->state, rv = f->review;
+    if (f->ignore[0] && !strcmp(line, f->ignore) && (!strcmp(line, "STOP") || !strcmp(line, "PLAY") || !strcmp(line, "REC"))) {
+        pthread_mutex_unlock(&f->mu);
+        reply(f, "OK STATE %s", NAMES[st]);
+        return;
+    }
     if (!strcmp(line, "PING")) {
         pthread_mutex_unlock(&f->mu);
         reply(f, "OK TAPES-DOCK %s", f->o.version ? f->o.version : "0.1.0");
@@ -278,6 +285,13 @@ void fakedock_set_mute(fakedock *f, const char *cmd)
 {
     pthread_mutex_lock(&f->mu);
     snprintf(f->mute, sizeof f->mute, "%s", cmd ? cmd : "");
+    pthread_mutex_unlock(&f->mu);
+}
+
+void fakedock_set_ignore(fakedock *f, const char *cmd)
+{
+    pthread_mutex_lock(&f->mu);
+    snprintf(f->ignore, sizeof f->ignore, "%s", cmd ? cmd : "");
     pthread_mutex_unlock(&f->mu);
 }
 

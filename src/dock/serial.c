@@ -3,6 +3,11 @@
 #if !defined(_WIN32) && !defined(_XOPEN_SOURCE)
 #define _XOPEN_SOURCE 700
 #endif
+/* CRTSCTS (hardware flow control, cleared below: left on, writes stall on some adapters) is not
+ * POSIX either: glibc shows it only with the default (BSD and SVID) names */
+#if !defined(_WIN32) && !defined(_DEFAULT_SOURCE)
+#define _DEFAULT_SOURCE
+#endif
 
 #include "serial.h"
 

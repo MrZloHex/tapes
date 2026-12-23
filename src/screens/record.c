@@ -63,6 +63,8 @@ typedef struct {
     double speed;
     int visible;
     int first_cass;                     /* the cassette chosen while the tape is new (CASS) */
+    int first_cass_set;                 /* and it was picked on the switch, not left as it starts */
+    int64_t cass_tape;                  /* a tape whose cassette was picked on the switch since Tapes started, 0 none */
     int importing;
     struct import_job *imp;             /* the import running (its progress), or NULL */
     char abs[1100], rel[600];           /* the file being recorded */
@@ -267,6 +269,15 @@ static void first_free_side(recscreen *s)
 static double side_total(const recscreen *s)
 {
     return cass_side_seconds(lib_cassette_minutes(cassette(s)), s->speed);
+}
+
+/* Was the cassette in the recorder said, or is it only what a tape starts with (MC-60, not a required
+ * check)? Any other type was picked by someone. */
+static int cass_said(const recscreen *s)
+{
+    const lib_tape *t = chosen_tape(s);
+    if (!t) return s->first_cass_set;
+    return strcmp(t->cassette, "MC-60") != 0 || t->id == s->cass_tape;
 }
 
 static rec_state rstate(app *a)
@@ -495,6 +506,7 @@ static int make_tape(app *a, recscreen *s)
         return -1;
     }
     s->tape_id = id;
+    if (s->first_cass_set) s->cass_tape = id;           /* its cassette was picked */
     app_library_changed(a);
     if (!chosen_tape(s)) reload_tapes(a, s);
     chk_made(a, s, id);
@@ -962,8 +974,10 @@ static void set_cassette(app *a, recscreen *s, int cell)
     const lib_tape *t = chosen_tape(s);
     if (!t) {
         s->first_cass = cell;           /* kept for the tape the first recording makes */
+        s->first_cass_set = 1;
         return;
     }
+    s->cass_tape = t->id;
     if (cass_cell(s) == cell) return;
     if (lib_tape_set_cassette(a->lib, t->id, CASS[cell]) != TC_OK)
         app_notice(a, K_RED, 6000, "cannot change the tape: %s", lib_errmsg(a->lib));
@@ -2035,14 +2049,16 @@ static const char *copy_blocked(app *a, recscreen *s)
     return NULL;
 }
 
-/* The longest a copy records: the side (with auto reverse from A: both sides) and a margin for a tape
- * longer than it says, 10 %, at least 2 minutes. Past it the auto-stop is not coming (hiss above its
+/* The longest a copy records: the side (with auto reverse from A, unless it was said to be off: both
+ * sides) and a margin for a tape longer than it says, 10 %, at least 2 minutes. A cassette that was
+ * not said counts as the longest there is. Past it the auto-stop is not coming (hiss above its
  * silence, a recorder that does not stop at the end). */
 static long long copy_max_ms(recscreen *s)
 {
     int on[3];
     chk_state(s, on);
-    double total = side_total(s) * (on[2] == 2 && s->side == 'A' ? 2 : 1);
+    double side = cass_said(s) ? side_total(s) : cass_side_seconds(lib_cassette_minutes(CASS[2]), s->speed);
+    double total = side * (on[2] != 1 && s->side == 'A' ? 2 : 1);
     if (total <= 0) return 0;
     double margin = total * 0.10 < 120 ? 120 : total * 0.10;
     return (long long)((total + margin) * 1000);
@@ -2054,6 +2070,12 @@ void record_dock_copy_limits(app *a, int hear_ms, int max_ms)
     if (!s) return;
     s->ct_hear_ms = hear_ms > 0 ? hear_ms : 0;
     s->ct_max_ms = max_ms > 0 ? max_ms : 0;
+}
+
+long long record_dock_copy_max_ms(app *a)
+{
+    recscreen *s = self(a);
+    return s ? s->ct.max_ms : 0;
 }
 
 int record_dock_copy(app *a)
@@ -2141,7 +2163,11 @@ static void dock_manual(app *a, recscreen *s, dock_cmd c)
     }
     dock_rec_disarm(&s->recg);
     if (c == DOCK_CMD_PLAY) dock_hold_off(s);
-    dock_send(a->dock, c, 0);
+    long t = dock_send(a->dock, c, 0);
+    if (c == DOCK_CMD_STOP && t > 0) {                  /* said when it is not obeyed, as the copy's */
+        s->stop_ticket = t;
+        s->stop_told = 0;
+    }
 }
 
 static void dock_rec_click(app *a, recscreen *s)
@@ -3050,9 +3076,16 @@ static void rec_tick(app *a, void *st_)
     recscreen *s = st_;
     rec_status rs;
     recorder_status(a->rec, &rs);
-    /* the copy: sound after PLAY says the tape plays (hold_db: also while paused) */
-    if ((s->ct.state == CT_PLAY || s->ct.state == CT_COPYING) && (rs.heard || rs.hold_db > REC_SOUND_DB))
-        ct_heard(&s->ct);
+    /* the copy: sound after PLAY says the tape plays. The block just measured and the recording's own
+     * flag; the peak hold (also while paused) only once copying ran as long as it reaches back: before,
+     * it still holds the rewind and the keys */
+    if (s->ct.state == CT_PLAY || s->ct.state == CT_COPYING) {
+        int h = rs.heard || rs.level_db > REC_SOUND_DB;
+        if (s->ct.state == CT_COPYING && ms_now() - s->ct.t_state >= (long long)REC_HOLD_BLOCKS * REC_BLOCK * 1000 / REC_RATE &&
+            rs.hold_db > REC_SOUND_DB)
+            h = 1;
+        if (h) ct_heard(&s->ct);
+    }
     dock_tick(a, s);
     /* heard or not follows the switch, the state and the volume knob */
     int hear = rs.state != REC_OFF && listening(a);
