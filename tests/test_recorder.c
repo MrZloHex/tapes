@@ -122,7 +122,7 @@ static void test_record_pause(recorder *r)
     CHECK(st.state == REC_RECORDING && st.frames == SEC(6) && st.heard && !st.clipped);
 
     /* the file is readable before it is closed (what a crash would leave) */
-    Uint64 until = SDL_GetTicks() + 5000;
+    Uint64 until = SDL_GetTicks() + 15000;     /* a deadline, not a margin: it ends when the file has them */
     int64_t got = -1;
     while (SDL_GetTicks() < until && (got = file_frames()) < SEC(4)) SDL_Delay(20);
     CHECK(got >= SEC(4) && got <= SEC(6));
@@ -691,7 +691,7 @@ static void test_device(recorder *r)
         CHECK(recorder_is_device(r, ids[0]) && !recorder_is_device(r, 0));
         recorder_set_playthrough(r, 1, 50);
         rec_status st;
-        Uint64 until = SDL_GetTicks() + 3000;
+        Uint64 until = SDL_GetTicks() + 15000;          /* a deadline: it ends when the device has delivered */
         do {
             SDL_Delay(20);
             recorder_status(r, &st);

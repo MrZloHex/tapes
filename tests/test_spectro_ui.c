@@ -12,6 +12,7 @@
 #include "library_screen.h"
 #include "review_screen.h"
 #include "specgram.h"
+#include "testdir.h"
 #include "testutil.h"
 #include "wav.h"
 
@@ -155,6 +156,7 @@ static int settings_say(const char *line)
 
 int main(void)
 {
+    if (testdir_enter("test_spectro_ui") != 0) return 1;
     rm_tree(ROOT);
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
@@ -266,5 +268,6 @@ int main(void)
     CHECK(A.set.view_review == SET_VIEW_SPECTRUM && A.set.view_library == SET_VIEW_SPECTRUM);
     app_shutdown(&A);
     rm_tree(ROOT);
+    testdir_leave();
     TEST_DONE();
 }

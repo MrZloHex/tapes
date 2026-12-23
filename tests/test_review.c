@@ -20,6 +20,7 @@
 #include "resample.h"
 #include "review_screen.h"
 #include "store.h"
+#include "testdir.h"
 #include "testutil.h"
 #include "wav.h"
 
@@ -659,6 +660,7 @@ static int64_t abs_frames_of_pending(void)
 
 int main(void)
 {
+    if (testdir_enter("test_review") != 0) return 1;
     rm_tree(ROOT);
     lib *l;
     int64_t tape;
@@ -1745,5 +1747,6 @@ int main(void)
 
     app_shutdown(&A);
     rm_tree(ROOT);
+    testdir_leave();
     TEST_DONE();
 }

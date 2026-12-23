@@ -23,6 +23,7 @@
 #include "split.h"
 #include "sqlite3.h"
 #include "store.h"
+#include "testdir.h"
 #include "testutil.h"
 #include "theme.h"
 #include "tcfile.h"
@@ -864,6 +865,7 @@ static void test_note_ids(void)
 
 int main(void)
 {
+    if (testdir_enter("test_settings") != 0) return 1;
     test_clean_more();
     test_not_numbers();
     test_layout_settings();
@@ -1375,5 +1377,6 @@ int main(void)
     test_note_ids();
 
     cleanup();
+    testdir_leave();
     TEST_DONE();
 }

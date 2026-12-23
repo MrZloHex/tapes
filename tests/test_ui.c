@@ -18,6 +18,7 @@
 #include "library_screen.h"
 #include "record_screen.h"
 #include "speech.h"
+#include "testdir.h"
 #include "testutil.h"
 #include "wav.h"
 
@@ -138,6 +139,7 @@ static int wait_for(int (*cond)(void), int ms)
 }
 
 static int is_playing(void) { return player_state(A.pl) == PL_PLAYING; }
+static int not_playing(void) { return player_state(A.pl) != PL_PLAYING; }
 static int export_done(void) { return !L()->exporting; }
 
 static int64_t wav_frames(const char *path)
@@ -874,6 +876,29 @@ static void test_stale_clicks(void)
         CHECK(!is_playing() && (!A.has_now || app_now_pos(&A) < 0.01));
     }
 
+    /* the chosen note plays and is the only one found: saving its new title empties the list, and
+     * a click on the player's bar still moves the note that plays (to the middle, where it is) */
+    app_stop(&A);
+    key(SDLK_SLASH, 0);
+    text("Second");
+    CHECK(s->view == LV_SEARCH && s->n_notes == 1 && s->notes[s->cur].id == ids[1]);
+    click(LH_ROW, 0, 1);                    /* the chosen row: it plays */
+    CHECK(wait_for(is_playing, WAIT_MS) && app_now_id(&A) == ids[1]);
+    app_play_pause(&A);                     /* held where it is: only the click moves it */
+    CHECK(wait_for(not_playing, WAIT_MS) && app_now_pos(&A) < 0.3 * app_now_len(&A));
+    click(LH_FIELD, FD_TITLE, 1);
+    CHECK(s->edit == LE_DETAILS && s->field == FD_TITLE);
+    key(SDLK_END, 0);
+    keys(SDLK_BACKSPACE, 20);
+    text("Zweite");
+    click(LH_SCRUB, 0, 1);
+    step();
+    printf("scrub after the list emptied: %zu notes, at %.2f of %.2f s\n", s->n_notes, app_now_pos(&A),
+           app_now_len(&A));
+    CHECK(s->edit == LE_NONE && s->view == LV_SEARCH && s->n_notes == 0 && A.has_now && app_now_id(&A) == ids[1]);
+    CHECK(app_now_pos(&A) > 0.4 * app_now_len(&A) && app_now_pos(&A) < 0.6 * app_now_len(&A));
+    app_stop(&A);
+
     app_shutdown(&A);
     rm_tree(ROOT);
 }
@@ -1099,6 +1124,7 @@ static void test_context(void)
 
 int main(void)
 {
+    if (testdir_enter("test_ui") != 0) return 1;
     cleanup();
     int64_t ids[4] = { 0 };
     make_library(ids);
@@ -1257,6 +1283,15 @@ int main(void)
     CHECK(txt == NULL);                                               /* none without text */
     SDL_free(txt);
     CHECK(!strcmp(s->status, "exported 3 notes to " ROOT "/export"));
+    /* one that cannot be queued: Export does not stay "exporting", it says why */
+    jobs *jq = A.jobs;
+    A.jobs = NULL;                          /* jobs_submit refuses: done(NULL, data) */
+    SDL_zero(fe);
+    fe.type = A.ev_folder;
+    fe.user.data1 = SDL_strdup(ROOT "/export");
+    push(&fe);
+    A.jobs = jq;
+    CHECK(!s->exporting && !strcmp(s->status, "cannot export: out of memory"));
 
     /* Esc cancels an edit */
     key(SDLK_E, 0);
@@ -1535,5 +1570,6 @@ int main(void)
     test_context();
     test_list();
     test_stale_clicks();
+    testdir_leave();
     TEST_DONE();
 }

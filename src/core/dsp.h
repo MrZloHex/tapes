@@ -57,7 +57,7 @@ int dsp_hiss_reduce(float *x, int64_t n, int sample_rate, int strength);
 double dsp_hiss_floor_db(int strength);
 
 /* In place: slow gain riding toward -20 dBFS RMS (max +18 dB), then peak to -1 dBFS (that step
- * lifts at most +40 dB, and a note of nothing but hiss, steady all along, not at all). */
+ * lifts at most +50 dB, and a note of nothing but hiss, steady all along, not at all). */
 int dsp_level_out(float *x, int64_t n, int sample_rate);
 
 /* The same with a target: the peak step lands target_db + 20 dB from -1 dBFS

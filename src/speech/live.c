@@ -47,8 +47,10 @@ struct live {
     /* shared, under mu */
     SDL_Mutex *mu;
     SDL_Condition *cv;
+    SDL_Condition *exit_cv;             /* signalled when the worker has returned */
     SDL_Thread *thread;
     int quit;
+    int exited;                         /* the worker has returned (live_destroy_wait) */
     int session;                        /* bumps on start and stop */
     int flush;
     char model_path[1100], vad[1100], lang[16];
@@ -624,6 +626,10 @@ static int SDLCALL worker(void *ud)
     }
     if (l->model) speech_free(l->model);
     l->model = NULL;
+    SDL_LockMutex(l->mu);
+    l->exited = 1;
+    SDL_BroadcastCondition(l->exit_cv);
+    SDL_UnlockMutex(l->mu);
     return 0;
 }
 
@@ -639,11 +645,12 @@ live *live_create(Uint32 wake_event)
     l->pcm = malloc((size_t)(LIVE_PIECE_S * LIVE_RATE / 3 + 4) * sizeof *l->pcm);
     l->mu = SDL_CreateMutex();
     l->cv = SDL_CreateCondition();
+    l->exit_cv = SDL_CreateCondition();
     snprintf(l->lang, sizeof l->lang, "auto");
     l->threads = 2;
     SDL_SetAtomicInt(&l->retry_ms, RETRY_MS);
     make_fir(l->fir);
-    if (!l->ring || !l->piece || !l->pcm || !l->mu || !l->cv) {
+    if (!l->ring || !l->piece || !l->pcm || !l->mu || !l->cv || !l->exit_cv) {
         live_destroy(l);
         return NULL;
     }
@@ -655,25 +662,45 @@ live *live_create(Uint32 wake_event)
     return l;
 }
 
-void live_destroy(live *l)
+int live_destroy_wait(live *l, int ms)
 {
-    if (!l) return;
+    if (!l) return 1;
     SDL_SetAtomicInt(&l->active, 0);
     if (l->thread) {
         SDL_LockMutex(l->mu);
         l->quit = 1;
         l->session++;
         SDL_SignalCondition(l->cv);
+        Uint64 end = ms >= 0 ? SDL_GetTicks() + (Uint64)ms : 0;
+        while (!l->exited) {
+            if (ms < 0) {
+                SDL_WaitCondition(l->exit_cv, l->mu);
+                continue;
+            }
+            Uint64 now = SDL_GetTicks();
+            if (now >= end) break;
+            SDL_WaitConditionTimeout(l->exit_cv, l->mu, (Sint32)(end - now));
+        }
+        int done = l->exited;
         SDL_UnlockMutex(l->mu);
+        if (!done) {
+            /* still loading a model or inside a whisper step: leave it be, the process is ending */
+            SDL_DetachThread(l->thread);
+            return 0;
+        }
         SDL_WaitThread(l->thread, NULL);
     }
+    if (l->exit_cv) SDL_DestroyCondition(l->exit_cv);
     if (l->cv) SDL_DestroyCondition(l->cv);
     if (l->mu) SDL_DestroyMutex(l->mu);
     free(l->ring);
     free(l->piece);
     free(l->pcm);
     free(l);
+    return 1;
 }
+
+void live_destroy(live *l) { live_destroy_wait(l, -1); }
 
 void live_set_model(live *l, const char *path)
 {

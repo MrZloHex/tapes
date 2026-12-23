@@ -125,7 +125,7 @@ static void add_syllables(float *x, int64_t n, double rms_db)
 
 /* A note of hiss alone is not lifted (it was: its peak to -1 dBFS, 60 dB and more), nor one of
  * hiss and a click; a faint voice over hiss, even one under the rider's gate, is, its loudest to
- * -1 dBFS as ever; the step lifts at most 40 dB (all a near-silent note's hiss gets). */
+ * -1 dBFS as ever; the step lifts at most 50 dB (all a near-silent note's hiss gets). */
 static void test_level_hiss_only(void)
 {
     int64_t n = SEC(8);
@@ -171,7 +171,7 @@ static void test_level_hiss_only(void)
         dsp_level(y, n, &pk, &rms);
         printf("level, voice at %.0f over hiss at -60: %.1f -> %.1f dBFS, peak %.1f\n", voice[v], rms_in, rms, pk);
         CHECK(rms - rms_in > 30);
-        if (v == 0) CHECK_NEAR(pk, -1.0, 0.2);
+        CHECK_NEAR(pk, -1.0, 0.2);                  /* the quieter one too: its 43 dB are under the cap */
     }
 
     /* a whisper of a tone over deep hiss */
@@ -183,9 +183,112 @@ static void test_level_hiss_only(void)
     double t_in = tone_db(x, SEC(3), SEC(5), 440, SR), t_out = tone_db(y, SEC(3), SEC(5), 440, SR);
     double h_in = rms_db_range(x, SEC(7), SEC(8)), h_out = rms_db_range(y, SEC(7), SEC(8));
     printf("level, near silence: tone %.1f -> %.1f dB, hiss %.1f -> %.1f dBFS\n", t_in, t_out, h_in, h_out);
-    CHECK(t_out - t_in <= 18 + 40 + 0.5 && t_out - t_in > 50);
-    CHECK(h_out - h_in <= 40.5);
+    CHECK(t_out - t_in <= 18 + 50 + 0.5 && t_out - t_in > 50);
+    CHECK(h_out - h_in <= 50.5);
     free(x); free(y);
+}
+
+/* One word of len s at t0 s: a voice of 180 Hz at amp_db and two overtones, two syllables to the
+ * 0.5 s (its rms 6 dB under amp_db) */
+static void add_word(float *x, double t0, double len, double amp_db)
+{
+    double amp = pow(10.0, amp_db / 20.0);
+    for (int64_t i = SEC(t0); i < SEC(t0 + len); i++) {
+        double t = (double)i / SR, e = 0.5 + 0.5 * sin(2 * TPI * 4 * (t - t0) - TPI / 2);
+        x[i] += (float)(amp * e * (sin(2 * TPI * 180 * t) + 0.5 * sin(2 * TPI * 540 * t) + 0.3 * sin(2 * TPI * 1260 * t)));
+    }
+}
+
+/* What the level step lifts x by (its peak's dB), and what the volume graph says it would
+ * (dsp_level_gain_db on x's 20 ms frames, its most); x is left alone. */
+static double level_lift(const float *x, int64_t n, double *graph_db)
+{
+    float *y = malloc((size_t)n * sizeof *y);
+    memcpy(y, x, (size_t)n * sizeof *y);
+    CHECK(dsp_level_out(y, n, SR) == TC_OK);
+    float pin, pout;
+    dsp_level(x, n, &pin, NULL);
+    dsp_level(y, n, &pout, NULL);
+    free(y);
+    int64_t fl = SR / 50, nf = (n + fl - 1) / fl;
+    float *ms = calloc((size_t)nf, sizeof *ms), *pk = calloc((size_t)nf, sizeof *pk), *g = calloc((size_t)nf, sizeof *g);
+    for (int64_t f = 0; f < nf; f++) {
+        int64_t a = f * fl, b = a + fl < n ? a + fl : n;
+        double s2 = 0;
+        for (int64_t i = a; i < b; i++) {
+            s2 += (double)x[i] * x[i];
+            if (fabsf(x[i]) > pk[f]) pk[f] = fabsf(x[i]);
+        }
+        ms[f] = (float)(s2 / (double)(b - a));
+    }
+    CHECK(dsp_level_gain_db(ms, pk, nf, fl, SR, -20, g) == TC_OK);
+    *graph_db = -1e9;
+    for (int64_t f = 0; f < nf; f++) if (g[f] > *graph_db) *graph_db = g[f];
+    free(ms); free(pk); free(g);
+    return pout - pin;
+}
+
+/* A single short word in a long note of hiss, as loud as the hiss: lifted as ever (its
+ * loudest to -1 dBFS), though most of the note's 100 ms blocks are hiss alone; and so is a
+ * note of a single word too short to tell its level's moves from hiss's (0.15 s, over hiss or
+ * digital silence). The volume graph says the same. */
+static void test_level_short_word(void)
+{
+    const double secs[3] = { 2, 8, 30 };
+    for (int k = 0; k < 3; k++) {
+        int64_t n = SEC(secs[k]);
+        float *x = zeros(n);
+        add_noise(x, 0, n, -60);
+        add_word(x, secs[k] / 3, 0.4, -54);          /* its rms about -60: as loud as the hiss */
+        double g, lift = level_lift(x, n, &g);
+        float pin;
+        dsp_level(x, n, &pin, NULL);
+        printf("level, a word in %.0f s of hiss: lift %.1f dB (to %.1f dBFS), graph %.1f dB\n", secs[k], lift,
+               pin + lift, g);
+        CHECK_NEAR(pin + lift, -1.0, 0.2);
+        CHECK_NEAR(g, lift, 0.5);
+        free(x);
+    }
+
+    struct { double len, hiss_db, amp_db; } sh[3] = { { 0.15, -60, -50 }, { 0.14, 0, -30 }, { 0.3, -60, -50 } };
+    for (int k = 0; k < 3; k++) {
+        int64_t n = SEC(sh[k].len);
+        float *x = zeros(n);
+        if (sh[k].hiss_db < 0) add_noise(x, 0, n, sh[k].hiss_db);
+        add_word(x, 0, sh[k].len, sh[k].amp_db);
+        double g, lift = level_lift(x, n, &g);
+        float pin;
+        dsp_level(x, n, &pin, NULL);
+        printf("level, a %.2f s word at %.0f over %s: lift %.1f dB (to %.1f dBFS), graph %.1f dB\n", sh[k].len,
+               sh[k].amp_db, sh[k].hiss_db < 0 ? "hiss" : "silence", lift, pin + lift, g);
+        CHECK_NEAR(pin + lift, -1.0, 0.2);
+        CHECK(g >= lift - 0.5 && g <= lift + 1.5);   /* the graph's frame gains peak a little over the whole's */
+        free(x);
+    }
+}
+
+/* The peak step lifts up to 50 dB: a voice 2 dB over hiss at -60 to -1 dBFS (it needs 47),
+ * tone bursts at -65 over hiss at -70 by all 50 dB (they need more). */
+static void test_level_step_cap(void)
+{
+    int64_t n = SEC(8);
+    float *x = zeros(n);
+    add_noise(x, 0, n, -60);
+    add_syllables(x, n, -58);
+    double g, lift = level_lift(x, n, &g);
+    float pin;
+    dsp_level(x, n, &pin, NULL);
+    printf("level, voice at -58 over hiss at -60: lift %.1f dB (to %.1f dBFS)\n", lift, pin + lift);
+    CHECK_NEAR(pin + lift, -1.0, 0.2);
+
+    memset(x, 0, (size_t)n * sizeof *x);
+    add_noise(x, 0, n, -70);
+    for (double t = 0; t + 0.12 <= 8; t += 0.25) add_sine(x, SEC(t), SEC(t + 0.12), 500, pow(10.0, -65 / 20.0) * sqrt(2.0), SR);
+    lift = level_lift(x, n, &g);
+    dsp_level(x, n, &pin, NULL);
+    printf("level, tone bursts at -65 over hiss at -70: lift %.1f dB (to %.1f dBFS)\n", lift, pin + lift);
+    CHECK_NEAR(lift, 50.0, 0.1);
+    free(x);
 }
 
 static int peak_freq(const float *x, int64_t a, int64_t b, int sr)
@@ -613,6 +716,8 @@ int main(void)
     test_hiss();
     test_level_out();
     test_level_hiss_only();
+    test_level_short_word();
+    test_level_step_cap();
     test_speed();
     test_clean_apply();
     test_presets();

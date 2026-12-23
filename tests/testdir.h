@@ -1,0 +1,57 @@
+/* A folder of the test's own: the UI tests make and remove their libraries in folders named
+ * relative to the current one, so two runs started from the same folder (ctest and one by hand,
+ * say) removed each other's files. testdir_enter makes name.<pid> and works in it;
+ * testdir_leave goes back and removes it. (POSIX: built with _POSIX_C_SOURCE.) */
+#ifndef TESTDIR_H
+#define TESTDIR_H
+
+#include <stdio.h>
+
+#include <SDL3/SDL.h>
+
+#ifdef _WIN32
+#include <direct.h>
+#include <process.h>
+#define testdir_pid() ((long)_getpid())
+#define testdir_cd(p) _chdir(p)
+#else
+#include <unistd.h>
+#define testdir_pid() ((long)getpid())
+#define testdir_cd(p) chdir(p)
+#endif
+
+static char g_testdir[128];
+
+/* Makes name.<pid> in the current folder and goes into it; 0 on success. */
+static inline int testdir_enter(const char *name)
+{
+    snprintf(g_testdir, sizeof g_testdir, "%s.%ld", name, testdir_pid());
+    if (!SDL_CreateDirectory(g_testdir) || testdir_cd(g_testdir) != 0) {
+        printf("cannot work in the folder %s\n", g_testdir);
+        g_testdir[0] = 0;
+        return -1;
+    }
+    return 0;
+}
+
+static inline SDL_EnumerationResult SDLCALL testdir_rm(void *ud, const char *dir, const char *name)
+{
+    (void)ud;
+    char p[1200];
+    snprintf(p, sizeof p, "%s%s", dir, name);
+    SDL_PathInfo info;
+    if (SDL_GetPathInfo(p, &info) && info.type == SDL_PATHTYPE_DIRECTORY) SDL_EnumerateDirectory(p, testdir_rm, NULL);
+    SDL_RemovePath(p);
+    return SDL_ENUM_CONTINUE;
+}
+
+/* Goes back to the folder the test started in and removes its own, with whatever is left there. */
+static inline void testdir_leave(void)
+{
+    if (!g_testdir[0] || testdir_cd("..") != 0) return;
+    SDL_EnumerateDirectory(g_testdir, testdir_rm, NULL);
+    SDL_RemovePath(g_testdir);
+    g_testdir[0] = 0;
+}
+
+#endif

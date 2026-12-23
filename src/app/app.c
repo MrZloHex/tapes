@@ -757,16 +757,41 @@ void app_note_forgotten(app *a, int64_t id)
     if (gone) save_settings(a);
 }
 
+/* Forgets every note the app keeps by id that is no longer in the library (when which notes were
+ * deleted is not known). */
+static void forget_gone(app *a)
+{
+    size_t n = a->queue_n + (size_t)a->set.n_recent + a->n_peaks + a->meas_ntried + (size_t)a->meas_qn + 2, k = 0;
+    int64_t *ids = malloc(n * sizeof *ids);
+    if (!ids) return;
+    for (size_t i = 0; i < a->queue_n; i++) ids[k++] = a->queue[i];
+    for (int i = 0; i < a->set.n_recent; i++) ids[k++] = a->set.recent_id[i];
+    for (size_t i = 0; i < a->n_peaks; i++) ids[k++] = a->peaks[i].id;
+    for (size_t i = 0; i < a->meas_ntried; i++) ids[k++] = a->meas_tried[i];
+    for (int i = 0; i < a->meas_qn; i++) ids[k++] = a->meas_q[i];
+    if (a->meas_run) ids[k++] = a->meas_run;
+    if (a->has_now) ids[k++] = a->now.id;
+    for (size_t i = 0; i < k; i++) {
+        lib_note note;
+        int rc = lib_note_get(a->lib, ids[i], &note);
+        if (rc == TC_OK) lib_note_clear(&note);
+        else if (rc == TC_E_NOTFOUND) app_note_forgotten(a, ids[i]);  /* twice is harmless */
+    }
+    free(ids);
+}
+
 int app_tape_delete(app *a, int64_t tape_id, lib_paths *paths)
 {
     lib_note *v = NULL;
     size_t n = 0;
     if (!a || !a->lib) return TC_E_ARG;
-    int rc = lib_notes_of_tape(a->lib, tape_id, &v, &n);    /* its notes, while they are there */
-    if (rc == TC_OK) rc = lib_tape_delete(a->lib, tape_id, paths);
-    if (rc == TC_OK)
+    int listed = lib_notes_of_tape(a->lib, tape_id, &v, &n) == TC_OK;   /* its notes, while they are there */
+    int rc = lib_tape_delete(a->lib, tape_id, paths);
+    if (rc == TC_OK && listed)
         for (size_t i = 0; i < n; i++) app_note_forgotten(a, v[i].id);
-    lib_notes_free(v, n);
+    else if (rc == TC_OK)
+        forget_gone(a);
+    if (listed) lib_notes_free(v, n);
     return rc;
 }
 
@@ -1514,7 +1539,7 @@ void app_shutdown(app *a)
     a->fake_dock = NULL;
     if (a->win) SDL_HideWindow(a->win);   /* gone at once, while whisper ends the step it is in */
     if (a->rec) recorder_set_tap(a->rec, NULL, NULL);
-    live_destroy(a->live);
+    if (a->live) live_stop(a->live);  /* its draft step gives way now; waited for below */
     recorder_destroy(a->rec);
     player_destroy(a->pl);
     jobs_destroy(a->jobs);           /* before the views: jobs may point into them */
@@ -1534,9 +1559,16 @@ void app_shutdown(app *a)
     if (a->ren) SDL_DestroyRenderer(a->ren);
     if (a->surface) SDL_DestroySurface(a->surface);
     if (a->win) SDL_DestroyWindow(a->win);
-    /* The library and the settings are closed. whisper checks for cancelling
-     * between its steps only, and one step of a big model on a slow computer
-     * takes long: wait for it at most 2 s, then end the process without it. */
+    /* The recording, the library and the settings are closed. whisper checks for
+     * cancelling between its steps only, one step of a big model on a slow computer
+     * takes long, and a model load cannot be cancelled at all: wait for the live text
+     * and the transcriber at most 2 s each, then end the process without them. */
+    if (a->live && !live_destroy_wait(a->live, 2000)) {
+        fprintf(stderr, "tapes: the live text did not end within 2 s; quitting without it\n");
+        fflush(NULL);
+        _Exit(0);
+    }
+    a->live = NULL;
     if (a->tr && !tr_destroy_wait(a->tr, 2000)) {
         fprintf(stderr, "tapes: the speech step did not end within 2 s; quitting without it\n");
         fflush(NULL);

@@ -14,6 +14,7 @@
 #include "common.h"
 #include "dock_screen.h"
 #include "record_screen.h"
+#include "testdir.h"
 #include "testutil.h"
 
 #define ROOT "test_dock_ui_tmp"
@@ -330,6 +331,7 @@ static void feed_noise(double secs) { feed_noise_db(secs, -40); }
 
 int main(void)
 {
+    if (testdir_enter("test_dock_ui") != 0) return 1;
     rm_tree(ROOT);
     lib *l;
     int64_t t1, t2;
@@ -856,5 +858,6 @@ int main(void)
     }
 
     rm_tree(ROOT);
+    testdir_leave();
     TEST_DONE();
 }

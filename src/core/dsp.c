@@ -558,10 +558,13 @@ int dsp_hiss_reduce(float *x, int64_t n, int sr, int strength)
 #define LEVEL_MAX_CUT_DB 18.0
 #define LEVEL_PEAK_DB (-1.0)
 #define LEVEL_HISS_MAX_DB (LEVEL_TARGET_DB - LEVEL_MAX_BOOST_DB)   /* -38 dBFS RMS */
-#define LEVEL_HISS_SPREAD_DB 3.0     /* hiss: its 100 ms blocks' 95th - 10th percentile under this */
+#define LEVEL_HISS_SPREAD_DB 3.0     /* hiss: its loud 100 ms blocks over its 10th percentile under this */
+#define LEVEL_HISS_TOP 2             /* a single short word: its 2nd loudest block (200 ms of it) */
+#define LEVEL_HISS_SWING 3.0         /* ... and that over the hiss's own 90th - 10th percentile swing this times */
 #define LEVEL_NOTHING_DB (-80.0)     /* nothing to hear under this */
 #define LEVEL_HISS_FRAMES 8          /* 20 ms frames: fewer well over the hiss, still hiss alone */
-#define LEVEL_MAX_STEP_DB 40.0       /* the most the peak step lifts any other note */
+#define LEVEL_HISS_BLOCK_MAX 64      /* frames in a block at most (a 100 ms block of 20 ms frames is 5) */
+#define LEVEL_MAX_STEP_DB 50.0       /* the most the peak step lifts any other note */
 
 int dsp_level_out(float *x, int64_t n, int sr) { return dsp_level_out_to(x, n, sr, LEVEL_TARGET_DB); }
 
@@ -604,18 +607,24 @@ static int limit_peaks(float *x, int64_t n, int sr, double ceiling)
  * more up, all hiss). It is when under LEVEL_HISS_FRAMES frames (160 ms: a word has more, a click
  * or a knock fewer) are 3 dB over the gate (9 dB over the hiss: hiss's own low end swings a 20 ms
  * frame up to about that) or as loud as LEVEL_HISS_MAX_DB (no tape hiss is; a steady tone has no
- * quieter part to tell it from hiss by), and the level hardly moves: the 95th and
- * 10th percentiles of 100 ms blocks within LEVEL_HISS_SPREAD_DB (hiss is steady; even a faint
- * voice, under the gate, comes and goes between syllables and words). Or when under
- * LEVEL_HISS_FRAMES frames are over LEVEL_NOTHING_DB: there is nothing on it to hear. The rider
- * does not lift such a note either (what the hiss step leaves of it flickers over its own gate).
+ * quieter part to tell it from hiss by), and the level hardly moves (hiss is steady; even a faint
+ * voice, under the gate, comes and goes between syllables and words). Moves, of 100 ms blocks (a
+ * block's level its middle frame's, so a click in it does not count) over their 10th percentile:
+ * the 95th percentile by LEVEL_HISS_SPREAD_DB (talk, much of the note), or the LEVEL_HISS_TOP-th
+ * loudest by that and by LEVEL_HISS_SWING times the 90th's (a single short word in a long note;
+ * hiss whose low end swings it, as pink hiss's does, swings its loudest few blocks as far).
+ * Or the note is hiss alone when under LEVEL_HISS_FRAMES frames are over LEVEL_NOTHING_DB: there
+ * is nothing on it to hear. A note shorter than 4 x LEVEL_HISS_FRAMES frames may be a word all
+ * through: the counts are a quarter of its frames instead, and one of two blocks or less (too
+ * few to tell steady from not) is hiss alone only when there is nothing on it. The rider does not
+ * lift such a note either (what the hiss step leaves of it flickers over its own gate).
  * 1 hiss alone, 0 not, TC_E_NOMEM. */
 static int level_hiss(const double *pwd, const float *pwf, int64_t nf, int64_t fl, int sr, double gate_db)
 {
     if (nf <= 0) return 1;
     int64_t need = (int64_t)(LEVEL_HISS_FRAMES * 0.02 * sr / (double)fl + 0.5), over = 0, loud = 0, some = 0;
+    if (need > nf / 4) need = nf / 4;
     if (need < 1) need = 1;
-    if (need > nf) need = nf;
     for (int64_t i = 0; i < nf; i++) {
         double d = pow_to_db(pwd ? pwd[i] : (double)pwf[i]);
         over += d >= gate_db + 3.0;
@@ -626,17 +635,24 @@ static int level_hiss(const double *pwd, const float *pwf, int64_t nf, int64_t f
     if (over >= need || loud >= need) return 0;
     int64_t bl = (int64_t)(0.1 * sr / (double)fl + 0.5);
     if (bl < 1) bl = 1;
+    if (bl > LEVEL_HISS_BLOCK_MAX) bl = LEVEL_HISS_BLOCK_MAX;
     int64_t nb = (nf + bl - 1) / bl;
+    if (nb <= 2) return 0;
     double *lv = malloc((size_t)nb * sizeof *lv);
     if (!lv) return TC_E_NOMEM;
     for (int64_t j = 0; j < nb; j++) {
         int64_t a = j * bl, b = a + bl < nf ? a + bl : nf;
-        double sum = 0;
-        for (int64_t i = a; i < b; i++) sum += pwd ? pwd[i] : (double)pwf[i];
-        lv[j] = pow_to_db(sum / (double)(b - a));
+        double f[LEVEL_HISS_BLOCK_MAX];
+        int64_t m = 0;
+        for (int64_t i = a; i < b && m < LEVEL_HISS_BLOCK_MAX; i++) f[m++] = pwd ? pwd[i] : (double)pwf[i];
+        qsort(f, (size_t)m, sizeof *f, cmp_double);
+        lv[j] = pow_to_db(f[m / 2]);
     }
     qsort(lv, (size_t)nb, sizeof *lv, cmp_double);
-    int hiss = lv[(nb - 1) * 95 / 100] - lv[(nb - 1) / 10] < LEVEL_HISS_SPREAD_DB;
+    int64_t top = (nb - 1) / 4 < LEVEL_HISS_TOP - 1 ? (nb - 1) / 4 : LEVEL_HISS_TOP - 1;   /* from the loudest */
+    double p10 = lv[(nb - 1) / 10], swing = lv[(nb - 1) * 9 / 10] - p10, up = lv[nb - 1 - top] - p10;
+    int hiss = lv[(nb - 1) * 95 / 100] - p10 < LEVEL_HISS_SPREAD_DB &&
+               (up < LEVEL_HISS_SPREAD_DB || up < LEVEL_HISS_SWING * swing);
     free(lv);
     return hiss;
 }

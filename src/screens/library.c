@@ -1138,7 +1138,10 @@ static void start_export(app *a, libscreen *s, const char *folder)
     j->n = o;
     s->exporting = 1;
     say(a, s, 0, "exporting %u notes" ELLIPSIS, (unsigned)j->n);
-    jobs_submit(a->jobs, export_run, export_done, j);
+    if (!jobs_submit(a->jobs, export_run, export_done, j)) {   /* j is freed: export_done(NULL, j) ran */
+        s->exporting = 0;
+        say(a, s, 5000, "cannot export: %s", tc_strerror(TC_E_NOMEM));
+    }
 }
 
 static void SDLCALL folder_chosen(void *ud, const char *const *list, int filter)
@@ -3702,8 +3705,10 @@ static int on_click(app *a, libscreen *s, const SDL_MouseButtonEvent *bt)
             return 1;                       /* it is gone */
         }
     }
-    /* these act on the chosen note: if saving took it out of the list, another one is chosen now */
-    if ((id == LH_LINE || id == LH_TX || id == LH_SCRUB || id == LH_VERSION || id == LH_FIELD)
+    /* these act on the chosen note: if saving took it out of the list, another one is chosen now;
+     * but the playing note's bar, the list now empty, still seeks it (scrub_to) */
+    int scrub_now = id == LH_SCRUB && a->has_now && !s->n_notes && cur_id && app_now_id(a) == cur_id;
+    if ((id == LH_LINE || id == LH_TX || id == LH_SCRUB || id == LH_VERSION || id == LH_FIELD) && !scrub_now
         && (s->n_notes ? s->notes[s->cur].id : 0) != cur_id) {
         free(ref.tag);
         return 1;

@@ -1,6 +1,7 @@
 #include "library.h"
 
 #include <ctype.h>
+#include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -395,12 +396,21 @@ static int backup_ok(const char *path, int version)
     return ok;
 }
 
+/* Why a file step failed, from errno (0: what), into why; whether the disk is full. */
+static int file_why(const char *what, char *why, size_t cap)
+{
+    int e = errno;
+    snprintf(why, cap, "%s", e ? strerror(e) : what);
+    return e == ENOSPC;
+}
+
 /* A copy of the library as it was before it is brought up to SCHEMA_VERSION, once per older
  * version (db_path.v<version>.bak): a migration that went wrong in a way no check sees can be
  * undone, and an older version of the app can still open the copy. A copy already there is kept
  * if it is whole; anything else there (empty, cut short, of another version) is made again. The
  * copy is written beside it (.part) and put in its place only when it is whole. Without it the
- * library is not migrated: TC_E_IO, and why says so (when not NULL). */
+ * library is not migrated: TC_E_IO, and why says so (when not NULL): the free space it needs when
+ * the disk is full, else the reason. */
 static int backup_before_migrate(lib *l, const char *db_path, int version, char *why, size_t cap_why)
 {
     size_t cap = strlen(db_path) + 32;
@@ -412,33 +422,57 @@ static int backup_before_migrate(lib *l, const char *db_path, int version, char 
     }
     if (rc == TC_OK && !backup_ok(bak, version)) {
         if (tc_path_kind(part) != TC_PATH_DIR) tc_remove(part);    /* a stale one (or a dangling link) */
-        char *q = sqlite3_mprintf("VACUUM INTO %Q", part);
+        char *q = sqlite3_mprintf("VACUUM INTO %Q", part), reason[256] = "";
+        int full = 0;
         if (!q) rc = TC_E_NOMEM;
-        else if (sqlite3_exec(l->db, q, NULL, NULL, NULL) != SQLITE_OK) rc = TC_E_IO;
+        else if (sqlite3_exec(l->db, q, NULL, NULL, NULL) != SQLITE_OK) {
+            rc = TC_E_IO;
+            full = (sqlite3_extended_errcode(l->db) & 0xff) == SQLITE_FULL;
+            snprintf(reason, sizeof reason, "%s", sqlite3_errmsg(l->db));
+        }
         sqlite3_free(q);
         if (rc == TC_OK) {                  /* on the disk before it takes the name */
+            errno = 0;
             FILE *f = tc_fopen(part, "r+b");
-            if (!f || tc_fsync(f) != 0) rc = TC_E_IO;
-            if (f && fclose(f) != 0) rc = TC_E_IO;
+            if (!f || tc_fsync(f) != 0) {
+                rc = TC_E_IO;
+                full = file_why("it could not be written to the disk", reason, sizeof reason);
+            }
+            errno = 0;
+            if (f && fclose(f) != 0 && rc == TC_OK) {
+                rc = TC_E_IO;
+                full = file_why("it could not be written to the disk", reason, sizeof reason);
+            }
         }
-        if (rc == TC_OK && !backup_ok(part, version)) rc = TC_E_IO;
-        if (rc == TC_OK && tc_rename(part, bak) != 0) rc = TC_E_IO;
+        if (rc == TC_OK && !backup_ok(part, version)) {
+            rc = TC_E_IO;
+            snprintf(reason, sizeof reason, "the copy did not read back whole");
+        }
+        errno = 0;
+        if (rc == TC_OK && tc_rename(part, bak) != 0) {
+            rc = TC_E_IO;
+            full = file_why("it could not be put in its place", reason, sizeof reason);
+        }
         if (rc != TC_OK && tc_path_kind(part) == TC_PATH_FILE) tc_remove(part);
         if (rc == TC_E_IO && why && cap_why) {
+            const char *name = bak;
+            for (const char *c = bak; *c; c++) if (*c == '/' || *c == '\\') name = c + 1;
             /* the copy is the library less its free pages: what it takes on the disk */
             int64_t bytes = 0;
             sqlite3_stmt *st = NULL;
-            if (sqlite3_prepare_v2(l->db, "SELECT (SELECT page_count FROM pragma_page_count)"
-                                   " - (SELECT freelist_count FROM pragma_freelist_count),"
-                                   " (SELECT page_size FROM pragma_page_size)", -1, &st, NULL) == SQLITE_OK &&
+            if (full && sqlite3_prepare_v2(l->db, "SELECT (SELECT page_count FROM pragma_page_count)"
+                                           " - (SELECT freelist_count FROM pragma_freelist_count),"
+                                           " (SELECT page_size FROM pragma_page_size)", -1, &st, NULL) == SQLITE_OK &&
                 sqlite3_step(st) == SQLITE_ROW)
                 bytes = sqlite3_column_int64(st, 0) * sqlite3_column_int64(st, 1);
             sqlite3_finalize(st);
             long long mb = (long long)((bytes + (1 << 20) - 1) >> 20);
-            const char *name = bak;
-            for (const char *c = bak; *c; c++) if (*c == '/' || *c == '\\') name = c + 1;
-            snprintf(why, cap_why, "Cannot make the backup %s before upgrading the library (needs about %lld MB free)",
-                     name, mb > 0 ? mb : 1);
+            if (full)
+                snprintf(why, cap_why, "Cannot make the backup %s before upgrading the library (needs about %lld MB free)",
+                         name, mb > 0 ? mb : 1);
+            else
+                snprintf(why, cap_why, "Cannot make the backup %s before upgrading the library: %s", name,
+                         reason[0] ? reason : "unknown error");
         }
     }
     free(bak);

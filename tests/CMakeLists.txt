@@ -25,6 +25,7 @@ add_test(NAME layout COMMAND test_layout)
 # Library driven headless through synthetic SDL events (dummy video and audio).
 add_executable(test_ui test_ui.c)
 target_link_libraries(test_ui PRIVATE tapesapp)
+target_compile_definitions(test_ui PRIVATE _POSIX_C_SOURCE=200809L)  # testdir.h: getpid, chdir
 project_warnings(test_ui)
 add_test(NAME ui COMMAND test_ui)
 set_tests_properties(ui PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 600)
@@ -40,6 +41,7 @@ set_tests_properties(recorder PROPERTIES ENVIRONMENT "SDL_AUDIODRIVER=dummy" TIM
 # controls (starting values, options, live text), kept over a restart.
 add_executable(test_settings test_settings.c)
 target_link_libraries(test_settings PRIVATE tapesapp)
+target_compile_definitions(test_settings PRIVATE _POSIX_C_SOURCE=200809L)  # testdir.h: getpid, chdir
 project_warnings(test_settings)
 add_test(NAME settings COMMAND test_settings)
 set_tests_properties(settings PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 120)
@@ -47,6 +49,7 @@ set_tests_properties(settings PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_
 # Dragging the borders between panels (Library, Review): saved, restored, reset.
 add_executable(test_layout_ui test_layout_ui.c)
 target_link_libraries(test_layout_ui PRIVATE tapesapp)
+target_compile_definitions(test_layout_ui PRIVATE _POSIX_C_SOURCE=200809L)  # testdir.h: getpid, chdir
 project_warnings(test_layout_ui)
 add_test(NAME layout_ui COMMAND test_layout_ui)
 set_tests_properties(layout_ui PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 120)
@@ -54,6 +57,7 @@ set_tests_properties(layout_ui PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL
 # Quitting while whisper is stuck in a step ends the process after at most 2 s.
 add_executable(test_quit test_quit.c)
 target_link_libraries(test_quit PRIVATE tapesapp)
+target_compile_definitions(test_quit PRIVATE _POSIX_C_SOURCE=200809L)  # testdir.h: getpid, chdir
 project_warnings(test_quit)
 add_test(NAME quit COMMAND test_quit)
 set_tests_properties(quit PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy"
@@ -63,6 +67,7 @@ set_tests_properties(quit PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDI
 # recording, restart with a waiting side, discard, import, split, edits, save.
 add_executable(test_review test_review.c)
 target_link_libraries(test_review PRIVATE tapesapp)
+target_compile_definitions(test_review PRIVATE _POSIX_C_SOURCE=200809L)  # testdir.h: getpid, chdir
 project_warnings(test_review)
 add_test(NAME review COMMAND test_review)
 set_tests_properties(review PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 600)
@@ -106,6 +111,7 @@ set_tests_properties(speech_model PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600 ENV
 add_executable(test_ui_model test_ui_model.c)
 target_link_libraries(test_ui_model PRIVATE tapesapp)
 target_compile_definitions(test_ui_model PRIVATE TAPES_TEST_JFK="${whisper_SOURCE_DIR}/samples/jfk.wav")
+target_compile_definitions(test_ui_model PRIVATE _POSIX_C_SOURCE=200809L)  # testdir.h: getpid, chdir
 project_warnings(test_ui_model)
 add_test(NAME ui_model COMMAND test_ui_model)
 set_tests_properties(ui_model PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600
@@ -127,7 +133,8 @@ if(NOT WIN32)
   # without a dock, the checklist per tape, REC asking twice, Copy whole tape.
   add_executable(test_dock_ui test_dock_ui.c)
   target_link_libraries(test_dock_ui PRIVATE tapesapp)
-  project_warnings(test_dock_ui)
+  target_compile_definitions(test_dock_ui PRIVATE _POSIX_C_SOURCE=200809L)  # testdir.h: getpid, chdir
+project_warnings(test_dock_ui)
   add_test(NAME dock_ui COMMAND test_dock_ui)
   set_tests_properties(dock_ui PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 180)
 endif()
@@ -136,6 +143,7 @@ endif()
 # WAVE / SPECTRUM / BOTH switch kept in the settings, zoom, the cleaned copy.
 add_executable(test_spectro_ui test_spectro_ui.c)
 target_link_libraries(test_spectro_ui PRIVATE tapesapp)
+target_compile_definitions(test_spectro_ui PRIVATE _POSIX_C_SOURCE=200809L)  # testdir.h: getpid, chdir
 project_warnings(test_spectro_ui)
 add_test(NAME spectro_ui COMMAND test_spectro_ui)
 set_tests_properties(spectro_ui PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 180)

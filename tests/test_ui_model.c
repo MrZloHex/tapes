@@ -14,6 +14,7 @@
 #include "record_screen.h"
 #include "resample.h"
 #include "review_screen.h"
+#include "testdir.h"
 #include "testutil.h"
 #include "wav.h"
 
@@ -247,6 +248,7 @@ int main(void)
                "(environment or CMake cache) to run this test\n");
         return SKIP;
     }
+    if (testdir_enter("test_ui_model") != 0) return 1;
     rm_tree(ROOT);
     remove(SETTINGS);
     int64_t tape_imports = 0;
@@ -438,5 +440,6 @@ int main(void)
     rm_tree(ROOT);
     remove(SETTINGS);
     remove(IMPORT_WAV);
+    testdir_leave();
     TEST_DONE();
 }

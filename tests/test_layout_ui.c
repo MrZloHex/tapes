@@ -13,6 +13,7 @@
 #include "library_screen.h"
 #include "record_screen.h"
 #include "review_screen.h"
+#include "testdir.h"
 #include "testutil.h"
 #include "wav.h"
 
@@ -754,6 +755,7 @@ static void test_narrow_dock(int w, int h)
 
 int main(void)
 {
+    if (testdir_enter("test_layout_ui") != 0) return 1;
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
     cleanup();
@@ -771,5 +773,6 @@ int main(void)
     test_narrow_dock(800, 940);
     test_narrow_dock(640, 480);
     cleanup();
+    testdir_leave();
     TEST_DONE();
 }

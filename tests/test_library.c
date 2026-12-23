@@ -555,8 +555,9 @@ static void test_backup(void)
     char why[256] = "x";                    /* and it says why */
     CHECK(lib_open_why(ROOT_V1, &l, why, sizeof why) == TC_E_IO && l == NULL);
     printf("refused upgrade: %s\n", why);
-    CHECK(strstr(why, "Cannot make the backup tapes.db.v4.bak before upgrading the library (needs about ") == why);
-    CHECK(strstr(why, " MB free)") != NULL);
+    CHECK(strstr(why, "Cannot make the backup tapes.db.v4.bak before upgrading the library: ") == why);
+    CHECK(strlen(why) > strlen("Cannot make the backup tapes.db.v4.bak before upgrading the library: "));
+    CHECK(strstr(why, "MB free") == NULL);  /* the disk is not full: it does not say it is */
     CHECK(raw_version() == 4);
     /* and once it is free, it goes on */
     remove(ROOT_V1 "/tapes.db.v4.bak.part/x");

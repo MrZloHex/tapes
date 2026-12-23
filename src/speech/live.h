@@ -58,6 +58,10 @@ typedef struct {
 /* wake_event: SDL event type pushed when new lines arrive (0 = none). */
 live *live_create(Uint32 wake_event);
 void live_destroy(live *l);
+/* The same, waiting at most ms (< 0: no limit) for the worker to end the model load or whisper
+ * step it is in. Returns 0 if it has not: the thread is left running and l is not freed (call
+ * this only when the process ends next). */
+int live_destroy_wait(live *l, int ms);
 /* The quick model file ("" or NULL: none), the VAD file and the language. */
 void live_set_model(live *l, const char *path);
 void live_set_vad(live *l, const char *path);
