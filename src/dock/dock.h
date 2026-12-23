@@ -13,6 +13,7 @@
 
 #include <stddef.h>
 
+#include "docklog.h"
 #include "serial.h"
 
 typedef enum { DOCK_POS_UNKNOWN, DOCK_POS_STOP, DOCK_POS_PLAY, DOCK_POS_REC } dock_pos;
@@ -74,7 +75,22 @@ typedef struct {
     long failed_seq;                /* the last ticket that failed (0 none): ERR, no reply, wrong state, port lost */
     char failed_text[160];
     unsigned long gen;              /* changes whenever anything above does */
+    /* the link, measured by the dock thread (times in ms of its own clock: compare with at_ms) */
+    long long at_ms;                /* when this snapshot was taken (dock_get) */
+    long long connected_ms;         /* since when it is connected (0: not) */
+    long long last_key_ms;          /* when the last command of dock_send went out (0: none yet) */
+    long long last_reply_ms;        /* when the last answer of any kind came (0: none yet) */
+    int reply_ms;                   /* the last answer's reply time, -1 none */
+    int keepalive_ms;               /* PING every this long while anything is pressed */
+    long level_asked, level_answered, level_missed;     /* LEVEL?: missed = no answer (not cut short) */
+    dock_tring rt;                  /* reply times: per second, 2 minutes */
+    dock_tring lv;                  /* the dock's level (LEVEL?): the highest per quarter second, 2 minutes */
+    dock_log log;                   /* commands and replies, and Tapes' events */
+    dock_fold f_ping, f_level, f_state;   /* the polls, folded: PING, LEVEL?, STATE? that said nothing new */
 } dock_status;
+#define DOCK_RT_SECS 120            /* rt: buckets of a second */
+#define DOCK_LV_BUCKET_MS 250       /* lv: buckets of a quarter second ... */
+#define DOCK_LV_N 480               /* ... 2 minutes of them */
 
 typedef struct {
     const char *const *ports;       /* these ports only (tests, --fake-dock); NULL: the ports that name themselves */
@@ -100,6 +116,8 @@ void dock_get(dock *d, dock_status *out);
  * done when the dock answered with the matching state (PLAY: "OK STATE PLAY" ...); STOP is tried
  * up to three times and then checked with STATE?. See done_seq / failed_seq in the status. */
 long dock_send(dock *d, dock_cmd c, int arg);
+/* Writes one of Tapes' own events into the dock log ("copy started", detail "Tape 01 · side A"). */
+void dock_log_event(dock *d, const char *what, const char *detail);
 /* Searches again now instead of at the next rescan (a no-op while connected). */
 void dock_rescan(dock *d);
 /* Asks the dock for its input level (LEVEL?) every DOCK_LEVEL_EVERY_MS while on, and only when nothing

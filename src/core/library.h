@@ -100,7 +100,20 @@ typedef struct {
     char transcript_lang[16];       /* its language code ("ru"), "" if unknown */
     int64_t transcript_at;          /* when it was made here; 0 = never (has_transcript may
                                        still be set, e.g. by the demo) */
+    int64_t words;                  /* words of its text; -1 not counted */
+    struct lib_meas {               /* measured (lib_note_set_meas); at 0: not yet */
+        int64_t at;                 /* when (Unix seconds) */
+        float peak_db, rms_db;      /* dBFS (-200: silence) */
+        float lufs;                 /* integrated loudness */
+        float floor_db, snr_db;     /* the hiss and how far the speech stands over it */
+        float speech_pct;           /* frames of speech (10 dB or more over the hiss), % */
+        int64_t clipped;            /* samples at full scale */
+        int hum, hum_orig;          /* mains hum found (50, 60, 0 none): as heard, in the original */
+        int64_t clicks, clicks_orig;    /* clicks found: as heard, in the original (-1 not looked) */
+        int cleaned;                /* "as heard" is the cleaned copy */
+    } meas;
 } lib_note;
+typedef struct lib_meas lib_meas;
 
 int lib_notes_of_tape(lib *l, int64_t tape_id, lib_note **out, size_t *n); /* by side, idx */
 int lib_notes_all(lib *l, lib_note **out, size_t *n);
@@ -114,6 +127,12 @@ void lib_note_clear(lib_note *note);
 int lib_note_update(lib *l, int64_t id, const char *title, const char *recorded_text,
                     const char *notes_text);
 int lib_note_set_cleaned(lib *l, int64_t id, const char *cleaned_path_or_null);
+/* Stores what was measured of a note (its at is set now when 0). A note that is not there: TC_E_NOTFOUND. */
+int lib_note_set_meas(lib *l, int64_t id, const lib_meas *m);
+/* The Clean settings its side was saved with. */
+int lib_side_clean(lib *l, int64_t side_id, clean_settings *out);
+/* Words in a text: runs between spaces with a letter or digit in them. */
+int64_t lib_count_words(const char *text);
 
 /* ---- tags ---- */
 int lib_note_set_tags(lib *l, int64_t id, const char *csv);   /* replaces all tags */
@@ -125,7 +144,9 @@ int lib_tags_list(lib *l, lib_tag_count **out, size_t *n, int64_t *untagged);
 void lib_tags_free(lib_tag_count *v, size_t n);
 
 /* ---- transcript ---- */
-typedef struct { int64_t t0_ms, t1_ms; const char *text; } lib_segment;
+/* unsure: the words whisper was unsure of, "start:len,..." byte ranges of text (speech_unsure); NULL or ""
+ * none. It goes when the text is edited. lib_transcript_get and lib_transcript_free own both strings. */
+typedef struct { int64_t t0_ms, t1_ms; const char *text; const char *unsure; } lib_segment;
 /* has_transcript = (n > 0). replace clears the model and language; save records
  * the result of a transcription made here (n may be 0: no speech in the note). */
 int lib_transcript_replace(lib *l, int64_t note_id, const lib_segment *segs, size_t n);

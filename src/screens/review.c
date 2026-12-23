@@ -1618,6 +1618,7 @@ static void save_done(void *ctx, void *d)
         int count = j->n, queued = 0;
         if (a->set.tr_after_save && app_has_model(a))
             for (int i = 0; i < count; i++) queued += app_transcribe(a, ids[i]) == 0;
+        for (int i = 0; i < count; i++) app_measure(a, ids[i]);     /* their levels, kept with them */
         reset(a, s);                        /* the remaining previews go too */
         app_pending_reload(a);
         s->pending_gen = a->pending_gen;
@@ -2877,7 +2878,11 @@ static void tool_graph(ui *u, review *s, int kind, float gx, float gy, float gw,
 {
     cap[0] = 0;
     ui_box(u, gx, gy, gw, gh, 0, UK(u, K_WELL), UK(u, K_EDGE));
-    float ix = gx + 1, iy = gy + 1, iw = gw - 2, ih = gh - 2;
+    /* the graphs that say something in words keep a band of their own at the top for it: the words
+     * never sit on the curve */
+    float band = kind == G_HISS || kind == G_HUM || kind == G_CLICKS || kind == G_GATE || kind == G_VOLUME ? 13 : 0;
+    float ix = gx + 1, iy = gy + 1 + band, iw = gw - 2, ih = gh - 2 - band;
+    if (band) ui_rect(u, ix, iy - 1, iw, 1, UK(u, K_ROWLINE));
     uint32_t col = on ? c_lit(u) : UK(u, K_DIM);
     enum { NP = 160 };
     float xs[NP], ys[NP];
@@ -2944,7 +2949,7 @@ static void tool_graph(ui *u, review *s, int kind, float gx, float gy, float gw,
     case G_GATE: {
         ui_unclip(u);
         double open = s->have_ms && s->all.floor_db > -199 ? s->all.floor_db + DSP_GATE_OPEN_DB : -999;
-        hist_draw(u, s->hist_ms, gx, gy, gw, gh, -999, on, 1);
+        hist_draw(u, s->hist_ms, gx, iy - 1, gw, ih + 2, -999, on, 1);
         ui_clip(u, ix, iy, iw, ih);
         if (open > -999) {
             ui_rect(u, roundf(hist_x(gx, gw, open)), iy, 1, ih, on ? c_lit(u) : UK(u, K_DIM));
@@ -2999,13 +3004,11 @@ static void tool_graph(ui *u, review *s, int kind, float gx, float gy, float gw,
     default: break;
     }
     ui_unclip(u);
-    if (cap[0]) {
-        ui_font f = ui_f(T_SANS, 11);
-        float cw = ui_str_w(u, f, cap);
-        if (cw + 10 < gw) {
-            ui_rect_a(u, gx + gw - cw - 8, gy + 2, cw + 6, 13, UK(u, K_WELL), 0.75f);
-            ui_str(u, f, gx + gw - cw - 5, gy + 8.5f, cap, kind == G_HUM && s->hum ? UK(u, K_YELLOW) : UK(u, K_DIM));
-        }
+    if (cap[0] && band) {
+        ui_font f = ui_f(T_SANS, 10.5f);
+        ui_clip(u, ix, gy + 1, iw, band - 1);
+        ui_str_r(u, f, gx + gw - 5, gy + 1 + band / 2.0f, cap, kind == G_HUM && s->hum ? UK(u, K_YELLOW) : UK(u, K_DIM));
+        ui_unclip(u);
     }
 }
 

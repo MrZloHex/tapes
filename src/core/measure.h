@@ -70,4 +70,19 @@ int meas_quiet_starts(const meas_side *m, int64_t len, int count, int64_t *start
  * out by 6 dB or more. */
 int meas_hum_lines(const float *pw, int nb, double bin_hz, int f0, float *over_db);
 
+/* A note as measured from its file, in one streaming pass (the note is never held whole):
+ * the levels of meas_range, the share of speech frames, the mains hum (dsp_hum_detect over up to
+ * 60 one-second pieces spread over it) and the clicks the Clean rack's tool would mend at
+ * click_strength (dsp_click_find, 10 s at a time). */
+typedef struct {
+    float peak_db, rms_db, lufs, floor_db, snr_db;
+    float speech_pct;                   /* frames 10 dB or more over the floor, % of all */
+    int64_t clipped;
+    int hum;                            /* 50, 60, 0 none */
+    int64_t clicks;
+} meas_note;
+
+/* Frames [a, b) of a sound file (b < 0: to its end). stop (may be NULL) ends it early (TC_E_IO). */
+int meas_file(const char *path, int64_t a, int64_t b, int click_strength, meas_note *out, const volatile int *stop);
+
 #endif

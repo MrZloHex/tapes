@@ -88,6 +88,7 @@ add_library(tapecore STATIC
   src/core/fft.c
   src/core/loudness.c
   src/core/measure.c
+  src/core/levelhist.c
   src/core/resample.c
   src/core/split.c
   src/core/peaks.c
@@ -105,6 +106,7 @@ project_warnings(tapecore)
 add_library(tapedock STATIC
   src/dock/serial.c
   src/dock/dock.c
+  src/dock/docklog.c
   src/dock/copy_tape.c
   src/dock/fakedock.c)
 target_include_directories(tapedock PUBLIC src/dock)
@@ -442,6 +444,7 @@ add_library(tapesapp STATIC
   src/audio/recorder.c
   src/screens/common.c
   src/screens/dock.c
+  src/screens/instr.c
   src/screens/library.c
   src/screens/record.c
   src/screens/review.c

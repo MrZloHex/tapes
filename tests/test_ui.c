@@ -183,7 +183,7 @@ static void make_library(int64_t *ids)
     };
     CHECK(lib_side_add(l, &s, an, 3, NULL, ids) == TC_OK);
     CHECK(lib_note_set_tags(l, ids[1], "errands") == TC_OK);
-    lib_segment segs[2] = { { 0, 3000, "one" }, { 4000, 8000, "two" } };
+    lib_segment segs[2] = { { 0, 3000, "one", NULL }, { 4000, 8000, "two", NULL } };
     CHECK(lib_transcript_replace(l, ids[1], segs, 2) == TC_OK);
 
     lib_side_new sb = { tb, 'B', 1.2, RATE, 8 * RATE, "audio/b.wav", 0, { 0 } };
@@ -420,7 +420,14 @@ static void test_record_steps(void)
     CHECK(drawn("Tape 03 (new)") && drawn("nothing copied from side") && !shows("already has"));
     CHECK(!shows("Check the level") && !shows("Rewind the tape") && !shows("Start the copy") && !shows("It stops by itself"));
     CHECK(!shows("Steps"));
-    CHECK(!shows("\nFile\n") && !shows("\nLog\n") && !shows("Import a file") && !shows("\nR\n"));
+    CHECK(!shows("\nLog\n") && !shows("Import a file") && !shows("\nR\n"));
+    /* the Recording file panel (its File row is the file being written, nothing to click) and the Input's
+     * instruments */
+    CHECK(drawn("Recording file"));
+    CHECK(drawn("Level \xC2\xB7 last 60 s") && drawn("Spectrum \xC2\xB7 now") && drawn("2048-point FFT"));
+    CHECK(drawn("LUFS-S") && drawn("Floor") && drawn("SNR") && drawn("Hum") && drawn("DC offset") && drawn("Silence"));
+    CHECK(drawn("Data rate") && drawn("144 kB/s") && drawn("Length saved") && drawn("Room for"));
+    CHECK(drawn("One side") && drawn("Tape length") && drawn("43.2 m") && drawn("Tape passed"));
     CHECK(tape_count() == 2);
 
     /* Library's choice is explicit; a side with audio says so, with the quick choices */
@@ -653,6 +660,31 @@ static void test_list(void)
     libscreen *s = L();
     step();
     CHECK(s->view == LV_TAPE && s->n_notes == 3 && s->text_centre);
+
+    /* the notes are measured in the background, once, and kept: Words, LUFS and Floor in the table, the
+     * Inspector's Measured grid, the tape's place; the browser's maps and what the library holds */
+    {
+        Uint64 until = SDL_GetTicks() + 20000;
+        while (SDL_GetTicks() < until && (app_busy(&A) || A.meas_run || A.meas_qn)) app_step(&A, 10);
+        step();
+        int measured = 0;
+        for (size_t i = 0; i < s->n_notes; i++) measured += s->notes[i].meas.at > 0;
+        CHECK(measured == 3);
+        lib_note got;
+        CHECK(lib_note_get(A.lib, s->notes[0].id, &got) == TC_OK && got.meas.at > 0 && got.meas.lufs > -199 &&
+              got.meas.lufs < 0 && got.meas.peak_db <= 0.01f);
+        lib_note_clear(&got);
+        A.ui.trace_on = 1;
+        CHECK(drawn("\nWords\n") && drawn("\nLUFS\n") && drawn("\nFloor\n"));
+        CHECK(drawn("Measured") && drawn("Loudness") && drawn(" LUFS") && drawn("On the tape") && drawn("Starts at"));
+        CHECK(drawn("In the library") && drawn("With text") && drawn("On disk"));
+        CHECK(drawn("Note \xC2\xB7 First"));                           /* the Note panel of the chosen note */
+        int asked = A.meas_ntried > 0;
+        app_library_changed(&A);                                      /* measured once: not asked again */
+        step();
+        CHECK(asked && !A.meas_run && !A.meas_qn);
+        A.ui.trace_on = 0;
+    }
 
     /* the title's head: A to Z, Z to A, then as on the tape */
     click(LH_HEAD, SORT_TITLE, 1);

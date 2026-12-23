@@ -130,7 +130,25 @@ typedef struct libscreen {
     char status[300];
     Uint64 status_until;
     int exporting;
+
+    /* the whole library at a glance (reload_all): every note, for the tapes' maps and the totals */
+    lib_note *every;
+    size_t n_every;
+    int64_t tot_text, tot_words, tot_cleaned, tot_bytes;
+    double tot_secs;
+    char tot_langs[64];
+    /* the selected note's extras: its side's Clean settings, its files' sizes */
+    clean_settings det_clean;
+    int det_clean_ok;
+    int64_t det_orig_bytes, det_clean_bytes;
+    /* the Note panel: the waveform of the selected note as heard, worked out in the background */
+    float *ov;                      /* OV_COLS peaks, 0..1 */
+    int64_t ov_id;
+    int ov_cleaned, ov_state;       /* the version; 0 none, 1 working, 2 ready, -1 failed */
 } libscreen;
+
+/* A note was measured (app_measure): its readings show at once. */
+void library_note_measured(app *a, int64_t id, const lib_meas *m);
 
 /* As if the user had chosen them (screenshot mode): tape is 1-based, 0 = All
  * notes, -1 = keep; note is 1-based in the list, 0 = keep; search may be NULL. */

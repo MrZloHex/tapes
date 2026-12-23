@@ -158,6 +158,30 @@ static void check_record(int dock)
     }
 }
 
+/* A window too short for the Dock view: its rows are tabs (Dock first), and every control is on one of
+ * them, inside the window. */
+static void check_dock_tabs(void)
+{
+    CHECK(A.cur == TAB_DOCK && lay_tabbed(&A.set.layout[LAY_DOCK], 0));
+    int keys = 0, copy = 0, rew = 0, sw = 0, log = 0;
+    for (int t = 0; t < 3; t++) {
+        lay_select(&A.lay, &A.set.layout[LAY_DOCK], 0, t);
+        step();
+        keys |= has_hit(DH_REVIEW, 0) && has_hit(DH_PLAY, 0) && has_hit(DH_STOP, 0) && has_hit(DH_REC, 0);
+        copy |= has_hit(DH_COPY, 0);
+        rew |= has_hit(DH_REW_DEC, 0) && has_hit(DH_REW_INC, 0) && has_hit(DH_REW_AUTO, 0);
+        sw |= has_hit(DH_CASSETTE, 2) && has_hit(DH_SPEED, 1) && has_hit(DH_AUTOREV, 1) && has_hit(DH_REMOTE, 1);
+        log |= t == 2;
+        for (int i = 0; i < A.ui.n_hits; i++) {
+            const ui_hitbox *h = &A.ui.hits[i];
+            CHECK(h->x >= -0.5f && h->y >= -0.5f && h->x + h->w <= A.lw + 0.5f && h->y + h->h <= A.lh + 0.5f);
+        }
+    }
+    CHECK(keys && copy && rew && sw && log);
+    lay_select(&A.lay, &A.set.layout[LAY_DOCK], 0, 0);
+    step();
+}
+
 /* The Dock view's controls: the keys and Copy whole tape only with a dock (greyed without), the rewind
  * time, the switches and Search always; nothing clickable outside the window. */
 static void check_dock(int dock)
@@ -334,6 +358,32 @@ int main(void)
     pump(300);
     fake_state(name, sizeof name, &rv);
     CHECK(!strcmp(name, "STOP"));
+    {   /* the link as measured, in the snapshot: reply times, the log with the keys and their replies, the
+         * polls folded; the level kept by time */
+        dock_get(A.dock, &st);
+        float mean = 0, mx = 0;
+        CHECK(dock_tring_stats(&st.rt, st.at_ms, DOCK_RT_SECS, &mean, &mx) > 0 && mx >= mean && st.reply_ms >= 0);
+        CHECK(st.connected_ms > 0 && st.last_key_ms > 0 && st.last_reply_ms > 0 && st.keepalive_ms > 0);
+        int found = 0, play = 0, stop = 0;
+        for (int i = 0; i < dock_log_count(&st.log); i++) {
+            const dock_log_line *e = dock_log_at(&st.log, i);
+            found |= e->kind == DL_EVENT && !strcmp(e->what, "found the dock");
+            play |= e->kind == DL_CMD && !strcmp(e->what, "PLAY") && e->ok && strstr(e->text, "OK STATE PLAY") && e->ms >= 0;
+            stop |= e->kind == DL_CMD && !strcmp(e->what, "STOP") && e->ok;
+            CHECK(strcmp(e->what, "LEVEL?") && strcmp(e->what, "PING"));          /* folded, never a line each */
+        }
+        CHECK(found && play && stop);
+        CHECK(st.f_level.count > 0 && st.f_level.answered > 0 && st.level_asked >= st.level_answered && st.level_answered > 0);
+        float lv[DOCK_LV_N];
+        CHECK(dock_tring_get(&st.lv, st.at_ms, 0, lv, DOCK_LV_N) > 0);
+        /* and on the screen */
+        A.ui.trace_on = 1;
+        step();
+        CHECK(A.ui.trace && strstr(A.ui.trace, "found the dock") && strstr(A.ui.trace, "Keepalive") &&
+              strstr(A.ui.trace, "measured by Tapes") && strstr(A.ui.trace, "LEVEL? \xC3\x97") &&
+              strstr(A.ui.trace, "last 2 min") && strstr(A.ui.trace, "recorded input (peak)"));
+        A.ui.trace_on = 0;
+    }
     click(DH_REVIEW, 0);                                     /* a quick click: REVIEW for the rewind time */
     pump(300);
     fake_state(name, sizeof name, &rv);
@@ -582,8 +632,12 @@ int main(void)
         key(SDLK_4);
         CHECK(wait_for(connected, 5000));
         pump(100);
-        check_dock(1);                                       /* with a dock all of it fits, 640 x 480 too */
-        CHECK(!lay_tabbed(&A.set.layout[LAY_DOCK], 0));
+        if (sizes[k][1] >= 700) {
+            check_dock(1);                                   /* with a dock all of it fits */
+            CHECK(!lay_tabbed(&A.set.layout[LAY_DOCK], 0));
+        } else {
+            check_dock_tabs();                               /* 640 x 480: tabs, every control on one of them */
+        }
         key(SDLK_2);
         step();
         if (sizes[k][0] >= 1100) check_record(1);

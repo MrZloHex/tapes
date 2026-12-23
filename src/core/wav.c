@@ -466,6 +466,12 @@ int64_t wav_writer_bytes(const wav_writer *w)
     return w ? 44 + w->frames * w->bytes : 0;
 }
 
+int64_t wav_writer_patched(const wav_writer *w)
+{
+    if (w && w->fl) return flac_writer_frames(w->fl);
+    return w ? w->patched : 0;
+}
+
 int wav_writer_truncate(wav_writer *w, int64_t frames)
 {
     if (!w || frames < 0) return TC_E_ARG;

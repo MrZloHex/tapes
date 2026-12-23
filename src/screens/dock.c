@@ -6,22 +6,32 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <time.h>
+
+#include "cassette.h"
 #include "common.h"
+#include "instr.h"
 #include "record_screen.h"
 
 #define HEAD_H 40                       /* the Dock panel's title strip: it holds the keys */
-#define COPY_W 1000                     /* the lower row's default widths: Copy whole tape | On the recorder */
+#define COPY_W 1000                     /* the middle row's default widths: Copy whole tape | On the recorder */
 #define COPY_MIN_W 280
 #define REC_W 420
 #define REC_MIN_W 290
 #define REC_MAX_W 560
+#define LOG_W 1000                      /* the lower row's: Dock log | Level · dock and recording */
+#define LOG_MIN_W 360
+#define CMP_W 520
+#define CMP_MIN_W 300
+#define LOW_MIN_H 170
 #define ROW_H 32                        /* a row of On the recorder */
-#define REC_H (UI_STRIP + 1 + 10 + 4 * ROW_H + 4 + 14 + 8)
 #define HOLD_MS 1500                    /* the level's held peak */
 
-/* the tabs of a small window: split 0 the Dock panel and the lower row, split 1 the lower row */
-enum { TAB_DOCKP, TAB_LOWER };
+/* the tabs of a small window: split 0 the Dock panel, the middle row and the lower row; split 1 the
+ * middle row, split 2 the lower row */
+enum { TAB_DOCKP, TAB_LOWER, TAB_LOGS };
 enum { TAB_COPY, TAB_RECORDER };
+enum { TAB_LOG, TAB_COMPARE };
 
 typedef struct {
     int visible;
@@ -38,6 +48,17 @@ typedef struct {
 #endif
 
 /* ---- drawing ---- */
+
+/* "11:26", "1:02:03": a time span of seconds. */
+static void fmt_ago(char *out, size_t cap, double secs)
+{
+    if (secs < 0) secs = 0;
+    long t = (long)secs;
+    if (t >= 3600) snprintf(out, cap, "%ld:%02ld:%02ld", t / 3600, t / 60 % 60, t % 60);
+    else snprintf(out, cap, "%02ld:%02ld", t / 60, t % 60);
+}
+
+
 
 static const float KEY_W[4] = { 34, 44, 34, 34 };      /* REVIEW, PLAY, STOP, REC: as the toolbar's */
 #define KEYS_W (34 + 44 + 34 + 34 + 3 * 4)
@@ -57,6 +78,16 @@ static void draw_head(app *a, const record_dock_view *v, float x, float y, float
         if (!conn) ui_tip(u, "Look for the dock again now (it is looked for every few seconds anyway)");
     }
     right -= 12;
+    if (conn && d->last_key_ms > 0 && w > 700) {
+        /* when a key last went to the recorder */
+        char ago[24], txt[48];
+        fmt_ago(ago, sizeof ago, (double)(d->at_ms - d->last_key_ms) / 1000);
+        snprintf(txt, sizeof txt, "last key sent %s ago", ago);
+        float tw = ui_str_w(u, in_cap(), txt);
+        ui_str(u, in_cap(), right - tw, cy, txt, UK(u, K_DIM));
+        right -= tw + 12;
+        app_wake_in(a, 1000);
+    }
     ui_font tf = { (uint8_t)(t->strip_semi ? T_SEMI : T_SANS), 1, t->strip_px, t->strip_ls };
     float kx = x + 10 + ui_str_w(u, tf, "Dock") + 18, ky = y + (HEAD_H - UI_TP_H) / 2;
 
@@ -143,30 +174,125 @@ static void draw_head(app *a, const record_dock_view *v, float x, float y, float
     }
 }
 
-/* Copy whole tape: the Rewind time and the button on one line when there is room, else the button
- * under the Rewind time. The height of what is in it, and of the panel, at width w. */
-#define COPY_KEY_W 150
+/* "14:02:11.200": the wall clock at w (seconds since 1970); ms 0: without the milliseconds. */
+static void fmt_wall(char *out, size_t cap, double w, int ms)
+{
+    time_t t = (time_t)w;
+    struct tm *tm = localtime(&t);
+    if (!tm) {
+        snprintf(out, cap, DASH);
+        return;
+    }
+    if (ms) snprintf(out, cap, "%02d:%02d:%02d.%03d", tm->tm_hour, tm->tm_min, tm->tm_sec, (int)((w - (double)t) * 1000));
+    else snprintf(out, cap, "%02d:%02d:%02d", tm->tm_hour, tm->tm_min, tm->tm_sec);
+}
+
+/* ---- Copy whole tape ---- */
+
+/* Copy whole tape: the cassette at the left when there is room; beside it the Rewind time and the
+ * key, the one bar and the one line about the copy, the side's lane as it grows, and the tiles. */
+#define COPY_KEY_W 190
+#define COPY_CASS_W 250                 /* the cassette's room */
 static float copy_ctrl_w(ui *u) { return ui_label_w(u, "Rewind") + 12 + 24 + 4 + 50 + 4 + 24 + 4 + 44; }
-static int copy_wide(ui *u, float w) { return 16 + copy_ctrl_w(u) + 16 + COPY_KEY_W + 16 <= w; }
-static float copy_block(ui *u, float w) { return (copy_wide(u, w) ? 34 : 22 + 12 + 34) + 18 + 10 + 18 + 8; }
-static float copy_h(ui *u, float w) { return UI_STRIP + 1 + 14 + copy_block(u, w) + 10; }
+static int copy_cass(float w) { return w >= 720; }
+#define COPY_TILES_ONE_ROW 440           /* the tiles in one row from this width, else 3 over 2 */
+static float copy_body_h(ui *u, float w)
+{
+    float rw = w - 32 - (copy_cass(w) ? COPY_CASS_W + 16 : 0);
+    int wide = copy_ctrl_w(u) + 16 + 150 <= rw;
+    return 16 + (wide ? 26 : 26 + 8 + 30) + 12 + 6 + 8 + 16 + 8 + 40 + 14 + 10 + IN_TILE_H +
+           (rw < COPY_TILES_ONE_ROW ? 6 + IN_TILE_H : 0);
+}
+static float copy_h(ui *u, float w) { return UI_STRIP + 1 + 10 + copy_body_h(u, w) + 12; }
+
+/* The side's lane: the peaks so far against full scale, the playhead, the ruler of the side. */
+static void copy_lane(ui *u, const record_dock_view *v, float x, float y, float w, float h)
+{
+    ui_rect(u, x, y, w, h, UK(u, K_ROOT));
+    double total = v->total > 0 ? v->total : 30 * 60;
+    float f = (float)(v->recorded ? v->secs / total : 0);
+    if (f > 1) f = 1;
+    float pxp = x + f * w;
+    ui_hatch(u, pxp, y, x + w - pxp, h);
+    if (v->track && v->n_track > 0 && pxp - x >= 1) {
+        enum { NB = 1024 };
+        static float lin[1 << 15], vv[NB], tops[NB], bots[NB];
+        static uint32_t cc[NB];
+        int nc = v->n_track > (int)(sizeof lin / sizeof *lin) ? (int)(sizeof lin / sizeof *lin) : v->n_track;
+        const float *tr = v->track + (v->n_track - nc);
+        for (int i = 0; i < nc; i++) {
+            float d = (tr[i] - REC_METER_MIN) / -REC_METER_MIN;
+            lin[i] = d < 0.02f ? 0.02f : d > 1 ? 1 : d;
+        }
+        int nb = (int)(pxp - x);
+        if (nb > NB) nb = NB;
+        if (nb > nc * 4) nb = nc * 4;
+        if (nb > 0) {
+            peaks_to(lin, nc, vv, nb);
+            float mid = y + h / 2;
+            for (int i = 0; i < nb; i++) {
+                float hh = (h - 6) * 0.5f * vv[i];
+                tops[i] = mid - hh;
+                bots[i] = mid + hh;
+                cc[i] = UK(u, K_WAVE);
+            }
+            ui_columns(u, x, (pxp - x) / nb, nb, tops, bots, cc, 0.9f);
+        }
+    }
+    if (v->recorded) ui_rect(u, pxp - 1, y, 2, h, UK(u, K_RED));
+    ui_font ax = in_ax();
+    int step = total > 40 * 60 ? 10 * 60 : 5 * 60;
+    while (step < total && w * step / total < 52) step *= 2;            /* room for each label */
+    for (int t = 0; t <= (int)total + 1; t += step) {
+        char lb[16];
+        fmt_mmss(lb, sizeof lb, t);
+        float fx = x + w * (float)(t / total);
+        ui_rect(u, floorf(fx), y + h, 1, 3, UK(u, K_LEDOFF));
+        if (t == 0) ui_str(u, ax, fx, y + h + 9, lb, UK(u, K_FAINT));
+        else if (t + step > total + 1) ui_str_r(u, ax, fx, y + h + 9, lb, UK(u, K_FAINT));
+        else ui_str_c(u, ax, fx, y + h + 9, lb, UK(u, K_FAINT));
+    }
+}
 
 static void draw_copy(app *a, const record_dock_view *v, float x, float y, float w, float h)
 {
     ui *u = &a->ui;
     float top = ui_panel(u, x, y, w, h, "Copy whole tape", v->target);
-    int wide = copy_wide(u, w);
-    float px = x + 16, pr = x + w - 16, cy = top + fmaxf(14, roundf((y + h - top - copy_block(u, w)) / 2));
     ui_clip(u, x + 1, top, w - 2, y + h - 1 - top);
-    /* the rewind time, left; the button, right (or under it) */
+    float px = x + 16, pr = x + w - 16;
+    if (copy_cass(w)) {
+        /* the cassette in the recorder, turning as the copy goes */
+        float bx = px, by = top + 10, bw = COPY_CASS_W, bh = fminf(y + h - 12 - by, copy_body_h(u, w));
+        ui_box(u, bx, by, bw, bh, 2, UK(u, K_WELL), UK(u, K_EDGE));
+        cass_pose p;
+        cass_pose_at(v->recorded ? v->secs : 0, v->total > 0 ? v->total : 1800, v->speed_cms > 0 ? v->speed_cms : 2.4,
+                     v->cass_minutes, &p);
+        float cw = bw - 20, ch = roundf(cw * 140 / 199);
+        if (ch > bh - 20) {
+            ch = bh - 20;
+            cw = roundf(ch * 199 / 140);
+        }
+        float cx = bx + (bw - cw) / 2, cy = by + (bh - ch) / 2;
+        ui_cassette(u, cx, cy, cw, ch, &p, v->running && v->copy == CT_COPYING);
+        const char *tg = v->target;
+        char lab[96];
+        snprintf(lab, sizeof lab, "%s", tg);
+        char *d = strstr(lab, DOT "side ");
+        if (d) snprintf(d, sizeof lab - (size_t)(d - lab), DOT "%c", d[strlen(DOT "side ")]);
+        ui_cassette_label(u, cx, cy, cw, ch, lab);
+        px += COPY_CASS_W + 16;
+    }
+    float cy = top + 10 + 16;
+    /* the rewind time, left; the key, right (or under it) */
+    int wide = copy_ctrl_w(u) + 16 + 150 <= pr - px;
     char rwt[16];
     fmt_mmss(rwt, sizeof rwt, v->rewind_s);
-    float ky = wide ? cy + 6 : cy;
-    float lw = ui_label(u, px, ky + 11, "Rewind", UK(u, K_DIM));
-    float bx = px + lw + 12;
+    ui_label(u, px, cy - 9, "Rewind", UK(u, K_DIM));
+    float ky = cy, bx = px;
     ui_key(u, bx, ky, 24, 22, MINUS, KEY_PLAIN, 0, DH_REW_DEC, 0);
     ui_tip(u, "10 s shorter");
     bx += 24 + 4;
+    ui_box(u, bx, ky, 50, 22, 2, UK(u, K_WELL), UK(u, K_EDGE));
     ui_str_c(u, ui_f(T_MONO, 13), bx + 25, ky + 11, rwt, UK(u, K_TEXT));
     ui_hit(u, bx, ky, 50, 22, DH_NONE_TIP, 0);
     ui_tip(u, "How long REVIEW is held before a copy starts, and for a quick click on REVIEW. Longer than needed does no harm: the tape just stops at its start");
@@ -178,31 +304,66 @@ static void draw_copy(app *a, const record_dock_view *v, float x, float y, float
     ui_tip(u, "Worked out from the cassette: its tape over the recorder's rewind speed, with some to spare");
     const char *bl = v->running ? "Cancel copy" : "Copy whole tape";
     float kw = fminf(fmaxf(ui_key_w(u, bl), COPY_KEY_W), pr - px);
-    float kx = wide ? pr - kw : px;
-    if (!wide) cy += 22 + 12;
+    float kx = wide ? pr - kw : px, kyy = wide ? cy - 4 : cy + 26 + 8;
     if (v->running) {
-        ui_key(u, kx, cy, kw, 34, bl, KEY_PLAIN, 0, DH_COPY, 0);
+        ui_key(u, kx, kyy, kw, 30, bl, KEY_PLAIN, 0, DH_COPY, 0);
         ui_tip(u, "Stops the recorder and ends the copy; what was copied is kept for Review");
     } else {
         int off = !v->st.connected;                     /* greyed; with a dock but not ready, it says why when clicked */
-        ui_key(u, kx, cy, kw, 34, bl, off ? KEY_PLAIN : KEY_GO, off || v->blocked != NULL, off ? 0 : DH_COPY, 0);
+        ui_key(u, kx, kyy, kw, 30, bl, off ? KEY_PLAIN : KEY_GO, off || v->blocked != NULL, off ? 0 : DH_COPY, 0);
         if (!off) ui_tip(u, "Rewinds, starts the recording, presses PLAY and waits for the end of the side. It never presses REC");
     }
-    cy += 34 + 18;
-    /* how far it is: the rewind, then the side */
-    float barh = 10;
-    ui_box(u, px, cy, pr - px, barh, 2, UK(u, K_WELL), UK(u, K_EDGE));
-    if (v->frac > 0) ui_rrect(u, px + 1, cy + 1, (pr - px - 2) * v->frac, barh - 2, 1, UK(u, v->frac_k));
-    cy += barh + 18;
-    /* and the one line about it */
-    ui_str_fit(u, ui_body(u), px, cy, pr - px, v->line, UK(u, v->line_k));
+    cy += (wide ? 26 : 26 + 8 + 30) + 12;
+    /* how far it is: the rewind, then the side; one bar */
+    in_bar(u, px, cy, pr - px, 6, v->frac, UK(u, v->frac_k));
+    cy += 6 + 8 + 8;
+    /* and the one line about it, with how far in per cent */
+    {
+        char pc[16] = "";
+        if (v->frac >= 0 && v->copy != CT_IDLE) snprintf(pc, sizeof pc, "%.0f %%", v->frac * 100);
+        ui_font mf = ui_f(T_MONO, 12), bf = ui_body(u);
+        float pw = pc[0] ? ui_str_w(u, mf, pc) + 12 : 0;
+        if (pc[0]) ui_str_r(u, mf, pr, cy, pc, UK(u, K_TEXT));
+        float lw = ui_str_fit(u, bf, px, cy, pr - px - pw, v->line, UK(u, v->line_k));
+        if (v->line_more[0] && lw < pr - px - pw - 20)
+            ui_str_fit(u, bf, px + lw, cy, pr - px - pw - lw, v->line_more, UK(u, K_DIM));
+    }
+    cy += 8 + 8;
+    copy_lane(u, v, px, cy, pr - px, 40);
+    ui_hit(u, px, cy, pr - px, 40, DH_NONE_TIP, 0);
+    ui_tip(u, "The side as it is copied: its peaks so far, the red line where the copy is");
+    cy += 40 + 14 + 10;
+    /* the tiles: copying, left, rewound, the silence count, written */
+    char val[5][32];
+    const char *lb[5] = { "Copying", "Left", "Rewound", "Silence", "Written" };
+    const char *un[5] = { NULL, NULL, NULL, "/ 30 s", "MB" };
+    if (v->recorded) fmt_mmss(val[0], sizeof val[0], v->secs);
+    else snprintf(val[0], sizeof val[0], DASH);
+    if (v->recorded && v->total > 0) {
+        char t[16];
+        fmt_mmss(t, sizeof t, v->total - v->secs > 0 ? v->total - v->secs : 0);
+        snprintf(val[1], sizeof val[1], "~%s", t);
+    } else snprintf(val[1], sizeof val[1], DASH);
+    if (v->rewound_s >= 0) fmt_mmss(val[2], sizeof val[2], v->rewound_s);
+    else snprintf(val[2], sizeof val[2], DASH);
+    if (v->silent_s >= 0) snprintf(val[3], sizeof val[3], "%.1f", v->silent_s);
+    else {
+        snprintf(val[3], sizeof val[3], DASH);
+        un[3] = NULL;
+    }
+    if (v->written_mb >= 0) snprintf(val[4], sizeof val[4], "%.1f", v->written_mb);
+    else snprintf(val[4], sizeof val[4], DASH);
+    int per = pr - px < COPY_TILES_ONE_ROW ? 3 : 5;
+    float tw = (pr - px - (per - 1) * 6) / per;
+    for (int k = 0; k < 5; k++)
+        in_tile(u, px + (k % per) * (tw + 6), cy + (k / per) * (IN_TILE_H + 6), tw, IN_TILE_H, lb[k], val[k], un[k], 0);
     ui_unclip(u);
 }
 
 /* A label and its value, one row of the Dock panel. */
 static void kv_row(ui *u, float px, float lw, float pw, float cy, const char *label, const char *value, uint32_t c)
 {
-    ui_label(u, px, cy, label, UK(u, K_DIM));
+    ui_str(u, ui_f(T_SANS, 11.5f), px, cy, label, UK(u, K_DIM));
     ui_str_fit(u, ui_f(T_MONO, 12), px + lw, cy, pw - lw, value, c);
 }
 
@@ -215,7 +376,7 @@ static const char *looked_in(const record_dock_view *v)
     return v->searching ? (v->st.searched[0] ? v->st.searched : "no port") : "nowhere";
 }
 
-static float label_col(ui *u) { return fmaxf(ui_label_w(u, "Firmware"), ui_label_w(u, "Last error")) + 14; }
+static float label_col(ui *u) { return fmaxf(ui_str_w(u, ui_f(T_SANS, 11.5f), "Last error"), ui_str_w(u, ui_f(T_SANS, 11.5f), "Looked in")) + 14; }
 
 /* Lines of text wrapped to w (at most max). */
 static int lines_of(ui *u, const char *text, float w, int max)
@@ -225,29 +386,35 @@ static int lines_of(ui *u, const char *text, float w, int max)
     return n < 1 ? 1 : n > max ? max : n;
 }
 
-/* The heights of the Dock panel's parts at width pw (inside): the state, the hint without a dock
- * (how to connect one), and the level. */
+/* The heights of the Dock panel's parts at width pw (inside): the state, the link, the hint without a
+ * dock (how to connect one), the level with its history. */
 static float status_h(ui *u, const record_dock_view *v, float pw)
 {
-    return 10 + 30 + 3 * 20 + lines_of(u, looked_in(v), pw - label_col(u), 2) * LINE_H + 6;
+    return 10 + 26 + 4 * 21 + (lines_of(u, looked_in(v), pw - label_col(u), 2) - 1) * LINE_H + 6;
 }
+#define LINK_H (10 + 18 + 46 + 3 * 21 + 6)
 static float hint_h(ui *u, const record_dock_view *v, float pw)
 {
     return v->st.connected ? 0 : 4 + lines_of(u, HINT, pw, 5) * LINE_H + 4;
 }
-#define LEVEL_H (12 + 20 + 16 + 3 + 12 + 10)
-/* side by side (the level beside the state) from this inside width */
-#define DOCK_TWO_COLS 560
+#define LEVEL_H (10 + 20 + 14 + 3 + 12 + 8 + 70 + 18)
+/* three columns from this inside width; below, the state and the link side by side over the level */
+#define DOCK_THREE_COLS 1060
 
 /* The Dock panel's height for width w. */
 static float dock_h(ui *u, const record_dock_view *v, float w)
 {
     float pw = w - 28;
-    if (pw >= DOCK_TWO_COLS) return HEAD_H + 1 + fmaxf(status_h(u, v, (pw - 28) / 2), 10 + LEVEL_H) + hint_h(u, v, pw) + 8;
-    return HEAD_H + 1 + status_h(u, v, pw) + hint_h(u, v, pw) + 6 + 1 + LEVEL_H + 4;
+    if (pw >= DOCK_THREE_COLS) {
+        float cw = (pw - 56) / 3.4f;
+        return HEAD_H + 1 + fmaxf(fmaxf(status_h(u, v, cw), LINK_H), LEVEL_H) + hint_h(u, v, pw) + 6;
+    }
+    float cw = (pw - 28) / 2;
+    return HEAD_H + 1 + fmaxf(status_h(u, v, cw), LINK_H) + hint_h(u, v, pw) + 1 + LEVEL_H + 6;
 }
 
-/* The input level the dock measures: a label and the held peak, the meter, its scale. */
+/* The input level the dock measures: a label and the held peak, the meter, its scale, and its last
+ * 2 minutes. */
 static void draw_level(app *a, dockscreen *s, const record_dock_view *v, float px, float cy, float pw)
 {
     ui *u = &a->ui;
@@ -259,7 +426,8 @@ static void draw_level(app *a, dockscreen *s, const record_dock_view *v, float p
         s->hold_at = now;
     }
     if (!live) s->hold_db = -200;
-    float tw = ui_label(u, px, cy + 7, "Input at the dock", UK(u, K_DIM));
+    ui_font lab = { T_SEMI, 0, 11.5f, 0.02f };
+    float tw = ui_str(u, lab, px, cy + 8, "Input at the dock", UK(u, K_TEXT));
     char val[48];
     uint32_t vc = UK(u, K_TEXT);
     if (live) {
@@ -269,68 +437,200 @@ static void draw_level(app *a, dockscreen *s, const record_dock_view *v, float p
         snprintf(val, sizeof val, "%s", conn && d->level_unsupported ? "not reported by this firmware" : DASH);
         vc = UK(u, K_DIM);
     }
-    ui_font vf = live ? ui_f(T_MONO, 13) : ui_f(T_SANS, 11);
+    ui_font vf = live ? ui_f(T_MONO, 18) : ui_f(T_SANS, 11);
     float vw = fminf(ui_str_w(u, vf, val), pw - tw - 12);
-    ui_str_fit(u, vf, px + pw - vw, cy + 7, vw, val, vc);
+    ui_str_fit(u, vf, px + pw - vw, cy + 8, vw, val, vc);
     cy += 20;
     float lv = live ? (d->level_db - REC_METER_MIN) / -REC_METER_MIN : 0;
     float hd = live ? (s->hold_db - REC_METER_MIN) / -REC_METER_MIN : -1;
-    ui_meter_h(u, px, cy, pw, 16, lv < 0 ? 0 : lv, -1, hd);
-    if (!live) ui_rect_a(u, px, cy, pw, 16, UK(u, K_PANEL), 0.45f);
-    ui_hit(u, px, cy, pw, 16, DH_NONE_TIP, 0);
+    ui_meter_h(u, px, cy, pw, 14, lv < 0 ? 0 : lv, -1, hd);
+    if (!live) ui_rect_a(u, px, cy, pw, 14, UK(u, K_PANEL), 0.45f);
+    ui_hit(u, px, cy, pw, 14, DH_NONE_TIP, 0);
     ui_tip(u, "The peak the dock measures at its input, four times a second, before the sound reaches this computer. Peaks between " MINUS "24 and " MINUS "4 dB are good for a tape");
-    ui_font tf = ui_f(T_MONO, 10);
+    ui_font tf = in_ax();
     const char *sc[5] = { MINUS "48", MINUS "36", MINUS "24", MINUS "12", "0 dB" };
     for (int k = 0; k < 5; k++) {
         float fx = px + pw * k / 4;
-        if (k == 0) ui_str(u, tf, fx, cy + 16 + 3 + 6, sc[k], UK(u, K_DIM));
-        else if (k == 4) ui_str_r(u, tf, fx, cy + 16 + 3 + 6, sc[k], UK(u, K_DIM));
-        else ui_str_c(u, tf, fx, cy + 16 + 3 + 6, sc[k], UK(u, K_DIM));
+        if (k == 0) ui_str(u, tf, fx, cy + 14 + 3 + 6, sc[k], UK(u, K_FAINT));
+        else if (k == 4) ui_str_r(u, tf, fx, cy + 14 + 3 + 6, sc[k], UK(u, K_FAINT));
+        else ui_str_c(u, tf, fx, cy + 14 + 3 + 6, sc[k], UK(u, K_FAINT));
     }
-    if (live) app_wake_in(a, HOLD_MS + 50);             /* the held peak lets go */
+    cy += 14 + 3 + 12 + 8;
+    /* the last 2 minutes of it */
+    static float lvq[DOCK_LV_N];
+    int have = conn ? dock_tring_get(&d->lv, d->at_ms, 0, lvq, DOCK_LV_N) : 0;
+    float pk = -200, fl = -200;
+    if (have) {
+        static float srt[DOCK_LV_N];
+        int n = 0;
+        for (int i = 0; i < DOCK_LV_N; i++) {
+            if (isnan(lvq[i])) lvq[i] = -200;
+            else srt[n++] = lvq[i];
+            if (lvq[i] > pk) pk = lvq[i];
+        }
+        for (int i = 1; i < n; i++)
+            for (int j = i; j > 0 && srt[j - 1] > srt[j]; j--) {
+                float t = srt[j];
+                srt[j] = srt[j - 1];
+                srt[j - 1] = t;
+            }
+        fl = srt[(int)(0.1 * (n - 1) + 0.5)];
+    }
+    in_hist g = { .pk = have ? lvq : NULL, .n = DOCK_LV_N, .lo = -60, .hi = 0, .limit_db = -200, .hiss_db = -200,
+                  .axis = 1 };
+    in_history(u, px - 4, cy, pw + 4, 70, &g);
+    ui_hit(u, px + IN_AX_W, cy, pw - IN_AX_W, 70, DH_NONE_TIP, 0);
+    ui_tip(u, "What the dock measured over the last 2 minutes, the highest of each quarter second (only while this view shows)");
+    cy += 70 + 10;
+    ui_font cf = in_cap();
+    ui_str(u, cf, px + IN_AX_W - 4, cy, "last 2 min", UK(u, K_DIM));
+    if (have) {
+        char p1[16], p2[16], t[64];
+        in_db(p1, sizeof p1, pk, 1);
+        in_db(p2, sizeof p2, fl, 1);
+        snprintf(t, sizeof t, "peak %s" DOT "floor %s dB", p1, p2);
+        ui_str_r(u, cf, px + pw, cy, t, UK(u, K_DIM));
+    }
+    if (live) app_wake_in(a, 250);              /* the meter and its history move */
 }
 
-/* Connected or not, the port, the firmware, the last error, where it looked (and without a dock how
- * to connect one). */
+/* Connected or not (and for how long), the port, the firmware, the last error, where it looked. */
 static void draw_status(app *a, const record_dock_view *v, float px, float cy, float pw)
 {
     ui *u = &a->ui;
     const dock_status *d = &v->st;
     int conn = d->connected;
     ui_led(u, px, cy + 10, conn, UK(u, K_GREEN), 1);
-    ui_str(u, ui_f(T_SEMI, 13), px + 16, cy + 10, conn ? "Connected" : "No dock", conn ? UK(u, K_TEXT) : UK(u, K_DIM));
-    cy += 30;
+    float nw = ui_str(u, ui_f(T_SEMI, 13), px + 14, cy + 10, conn ? "Connected" : "No dock", conn ? UK(u, K_TEXT) : UK(u, K_DIM));
+    if (conn && d->connected_ms > 0) {
+        char t[48], ago[24];
+        double secs = (double)(d->at_ms - d->connected_ms) / 1000;
+        if (secs < 60) snprintf(ago, sizeof ago, "%.0f s", secs);
+        else if (secs < 3600) snprintf(ago, sizeof ago, "%.0f min", floor(secs / 60));
+        else snprintf(ago, sizeof ago, "%.0f h %02.0f min", floor(secs / 3600), floor(fmod(secs, 3600) / 60));
+        snprintf(t, sizeof t, DOT "for %s", ago);
+        ui_str_fit(u, ui_f(T_SANS, 11.5f), px + 14 + nw, cy + 10, pw - 14 - nw, t, UK(u, K_DIM));
+    }
+    cy += 26 + 10;
     float lw = label_col(u);
-    kv_row(u, px, lw, pw, cy + 7, "Port", conn ? d->port : DASH, conn ? UK(u, K_TEXT) : UK(u, K_DIM));
+    kv_row(u, px, lw, pw, cy, "Port", conn ? d->port : DASH, conn ? UK(u, K_TEXT) : UK(u, K_DIM));
     if (conn) {
-        ui_hit(u, px, cy - 2, pw, 18, DH_NONE_TIP, 0);
+        ui_hit(u, px, cy - 9, pw, 18, DH_NONE_TIP, 0);
         ui_tip(u, d->port);
     }
-    cy += 20;
-    kv_row(u, px, lw, pw, cy + 7, "Firmware", conn && d->version[0] ? d->version : DASH,
-           conn ? UK(u, K_TEXT) : UK(u, K_DIM));
-    cy += 20;
+    cy += 21;
+    kv_row(u, px, lw, pw, cy, "Firmware", conn && d->version[0] ? d->version : DASH, conn ? UK(u, K_TEXT) : UK(u, K_DIM));
+    cy += 21;
     int now_err = d->error[0] && !strcmp(d->error, d->last_error);
-    kv_row(u, px, lw, pw, cy + 7, "Last error", d->last_error[0] ? d->last_error : DASH,
-           now_err ? UK(u, K_RED) : UK(u, K_DIM));
+    kv_row(u, px, lw, pw, cy, "Last error", d->last_error[0] ? d->last_error : DASH, now_err ? UK(u, K_RED) : UK(u, K_DIM));
     if (d->last_error[0]) {
-        ui_hit(u, px, cy - 2, pw, 18, DH_NONE_TIP, 0);
+        ui_hit(u, px, cy - 9, pw, 18, DH_NONE_TIP, 0);
         ui_tip(u, d->last_error);
     }
-    cy += 20;
-    ui_label(u, px, cy + 7, "Looked in", UK(u, K_DIM));
+    cy += 21;
+    ui_str(u, ui_f(T_SANS, 11.5f), px, cy, "Looked in", UK(u, K_DIM));
     ui_font f = ui_f(T_SANS, 11);
     const char *where = looked_in(v);
     ui_span sp[8];
     int all = ui_wrap(u, f, where, pw - lw, sp, 8), nl = all > 2 ? 2 : all;
     for (int l = 0; l < nl; l++) {
-        if (l == nl - 1 && all > nl) ui_str_fit(u, f, px + lw, cy + 7 + l * LINE_H, pw - lw, where + sp[l].start, UK(u, K_DIM));
-        else ui_strn(u, f, px + lw, cy + 7 + l * LINE_H, where + sp[l].start, sp[l].len, UK(u, K_DIM));
+        if (l == nl - 1 && all > nl) ui_str_fit(u, f, px + lw, cy + l * LINE_H, pw - lw, where + sp[l].start, UK(u, K_TEXT));
+        else ui_strn(u, f, px + lw, cy + l * LINE_H, where + sp[l].start, sp[l].len, UK(u, K_TEXT));
     }
     if (all > nl) {
-        ui_hit(u, px, cy - 2, pw, nl * LINE_H + 4, DH_NONE_TIP, 0);
+        ui_hit(u, px, cy - 9, pw, nl * LINE_H + 4, DH_NONE_TIP, 0);
         ui_tip(u, where);
     }
+}
+
+/* The link, as Tapes measures it: the reply time now with its last 2 minutes, the keepalive, the
+ * commands and what became of them, the level polls. */
+static void draw_link(app *a, const record_dock_view *v, float px, float cy, float pw)
+{
+    ui *u = &a->ui;
+    const dock_status *d = &v->st;
+    int conn = d->connected;
+    ui_font lab = { T_SEMI, 0, 11.5f, 0.02f };
+    ui_str(u, lab, px, cy + 8, "Link", UK(u, K_TEXT));
+    ui_str_r(u, in_cap(), px + pw, cy + 8, "measured by Tapes", UK(u, K_DIM));
+    cy += 18 + 6;
+    /* the reply time: now, big; its 2 minutes as a sparkline; the average and the highest */
+    static float rt[DOCK_RT_SECS];
+    float mean = 0, mx = 0;
+    int have = conn ? dock_tring_get(&d->rt, d->at_ms, 1, rt, DOCK_RT_SECS) : 0;
+    int cnt = conn ? dock_tring_stats(&d->rt, d->at_ms, DOCK_RT_SECS, &mean, &mx) : 0;
+    ui_str(u, ui_f(T_SANS, 9.5f), px, cy + 4, "REPLY TIME", UK(u, K_FAINT));
+    char now_t[16];
+    if (conn && d->reply_ms >= 0) snprintf(now_t, sizeof now_t, "%d", d->reply_ms);
+    else snprintf(now_t, sizeof now_t, DASH);
+    float nw = ui_str(u, ui_f(T_MONO, 20), px, cy + 22, now_t, UK(u, K_TEXT));
+    ui_str(u, ui_f(T_SANS, 10.5f), px + nw + 4, cy + 24, "ms", UK(u, K_DIM));
+    float sx = px + 72, sw = pw - 72;
+    if (have) {
+        float hi = fmaxf(10, mx * 1.2f);
+        in_spark(u, sx, cy, sw, 22, rt, DOCK_RT_SECS, 0, hi, in_cyan(u));
+    } else {
+        ui_rect_a(u, sx, cy + 21, sw, 1, 0xFFFFFF, 0.08f);
+    }
+    ui_hit(u, sx, cy, sw, 30, DH_NONE_TIP, 0);
+    ui_tip(u, "The time from a command to its answer, per second over the last 2 minutes (every exchange: keys, PING, STATE?, LEVEL?)");
+    ui_font cf = in_cap();
+    ui_str(u, cf, sx, cy + 34, "2 min ago", UK(u, K_FAINT));
+    char st[48];
+    if (cnt) snprintf(st, sizeof st, "avg %.0f" DOT "max %.0f ms", mean, mx);
+    else snprintf(st, sizeof st, "avg " DASH DOT "max " DASH);
+    ui_str_r(u, ui_f(T_MONO, 11), px + pw, cy + 34, st, UK(u, K_DIM));
+    cy += 46 + 8;
+    float lw = 90;
+    char t[96];
+    /* the keepalive */
+    if (conn) {
+        double since = d->last_reply_ms ? (double)(d->at_ms - d->last_reply_ms) / 1000 : -1;
+        if (since >= 0) snprintf(t, sizeof t, "PING every %.1f s" DOT "last answer %.1f s ago", d->keepalive_ms / 1000.0, since);
+        else snprintf(t, sizeof t, "PING every %.1f s", d->keepalive_ms / 1000.0);
+        if (ui_str_w(u, ui_f(T_MONO, 11.5f), t) > pw - 76 && since >= 0)
+            snprintf(t, sizeof t, "every %.1f s" DOT "%.1f s ago", d->keepalive_ms / 1000.0, since);
+    } else snprintf(t, sizeof t, DASH);
+    kv_row(u, px, lw, pw, cy, "Keepalive", "", 0);
+    ui_str_r(u, ui_f(T_MONO, 11.5f), px + pw, cy, t, conn ? UK(u, K_TEXT) : UK(u, K_DIM));
+    ui_hit(u, px, cy - 9, pw, 18, DH_NONE_TIP, 0);
+    ui_tip(u, "While a key is held on the recorder the dock wants to hear from Tapes: a PING every 1.5 s (when all is stopped, a STATE? every 3 s)");
+    cy += 21;
+    /* the commands */
+    long sent = d->issued_seq, done = d->done_seq;
+    ui_str(u, ui_f(T_SANS, 11.5f), px, cy, "Commands", UK(u, K_DIM));
+    {
+        ui_font mf = ui_f(T_MONO, 11.5f);
+        char a1[32], a2[32], a3[32];
+        snprintf(a1, sizeof a1, "%ld sent" DOT, sent);
+        snprintf(a2, sizeof a2, "%ld done" DOT, done);
+        /* the keys in the log that got no right answer */
+        long nf = 0;
+        for (int i = 0; i < dock_log_count(&d->log); i++) {
+            const dock_log_line *e = dock_log_at(&d->log, i);
+            if (e->kind == DL_CMD && !e->ok && strcmp(e->what, "PING") && strcmp(e->what, "STATE?") && strcmp(e->what, "LEVEL?"))
+                nf++;
+        }
+        snprintf(a3, sizeof a3, "%ld failed", nf);
+        float r = px + pw;
+        if (conn || sent) {
+            r -= ui_str_w(u, mf, a3);
+            ui_str(u, mf, r, cy, a3, nf ? UK(u, K_RED) : UK(u, K_GREEN));
+            r -= ui_str_w(u, mf, a2);
+            ui_str(u, mf, r, cy, a2, UK(u, K_TEXT));
+            r -= ui_str_w(u, mf, a1);
+            ui_str(u, mf, r, cy, a1, UK(u, K_TEXT));
+        } else ui_str_r(u, mf, r, cy, DASH, UK(u, K_DIM));
+        ui_hit(u, px, cy - 9, pw, 18, DH_NONE_TIP, 0);
+        ui_tip(u, "The keys sent to the dock since Tapes started, how many it has dealt with, and how many of those in the log got no right answer");
+    }
+    cy += 21;
+    /* the level polls */
+    if (conn && d->level_asked) snprintf(t, sizeof t, "4" "\xC3\x97" " a second" DOT "%ld unanswered", d->level_missed);
+    else if (conn && d->level_unsupported) snprintf(t, sizeof t, "not in this firmware");
+    else snprintf(t, sizeof t, conn ? "only while this view shows" : DASH);
+    ui_str(u, ui_f(T_SANS, 11.5f), px, cy, "Level asked", UK(u, K_DIM));
+    ui_str_r(u, ui_f(T_MONO, 11.5f), px + pw, cy, t, conn ? UK(u, K_TEXT) : UK(u, K_DIM));
 }
 
 /* Without a dock: how to connect one, from cy (hint_h high). */
@@ -349,21 +649,26 @@ static void draw_dock(app *a, dockscreen *s, const record_dock_view *v, float x,
     draw_head(a, v, x, y, w);
     float px = x + 14, pw = w - 28;
     ui_clip(u, x + 1, top, w - 2, y + h - 1 - top);
-    if (pw >= DOCK_TWO_COLS) {
-        /* the state on the left, the level on the right; without a dock, how to connect one under both */
-        float cw = (pw - 28) / 2, colh = fmaxf(status_h(u, v, cw), 10 + LEVEL_H);
-        draw_status(a, v, px, top + 10, cw);
-        ui_rect(u, px + cw + 14, top + 12, 1, colh - 18, UK(u, K_ROWLINE));
-        draw_level(a, s, v, px + cw + 28, top + 10 + 30 + 2, cw);
+    if (pw >= DOCK_THREE_COLS) {
+        /* the state, the link, the level; without a dock, how to connect one under them */
+        float c1 = (pw - 56) / 3.4f, c2 = c1 * 1.15f, c3 = pw - 56 - c1 - c2;
+        float colh = fmaxf(fmaxf(status_h(u, v, c1), LINK_H), LEVEL_H);
+        draw_status(a, v, px, top + 8, c1);
+        ui_rect(u, px + c1 + 14, top, 1, colh, UK(u, K_ROWLINE));
+        draw_link(a, v, px + c1 + 28, top + 8, c2);
+        ui_rect(u, px + c1 + c2 + 42, top, 1, colh, UK(u, K_ROWLINE));
+        draw_level(a, s, v, px + c1 + c2 + 56, top + 8, c3);
         if (!v->st.connected) draw_hint(u, px, top + colh, pw);
     } else {
-        float sh = status_h(u, v, pw);
-        draw_status(a, v, px, top + 10, pw);
-        float cy = top + sh;
+        float cw = (pw - 28) / 2, rowh = fmaxf(status_h(u, v, cw), LINK_H);
+        draw_status(a, v, px, top + 8, cw);
+        ui_rect(u, px + cw + 14, top, 1, rowh, UK(u, K_ROWLINE));
+        draw_link(a, v, px + cw + 28, top + 8, cw);
+        float cy = top + rowh;
         if (!v->st.connected) draw_hint(u, px, cy, pw);
-        cy += hint_h(u, v, pw) + 6;
+        cy += hint_h(u, v, pw);
         ui_rect(u, x + 1, cy, w - 2, 1, UK(u, K_ROWLINE));
-        draw_level(a, s, v, px, cy + 12, pw);
+        draw_level(a, s, v, px, cy + 8, pw);
     }
     ui_unclip(u);
 }
@@ -402,44 +707,212 @@ static void draw_recorder(app *a, const record_dock_view *v, float x, float y, f
            "The recorder's MAN / HOLD" DOT "REMOTE switch must be on REMOTE for the dock's keys to work. The dock cannot move it.");
     cy += ROW_H;
     ui_str_fit(u, ui_f(T_SANS, 11), px, cy + 3 + 7, pw, "Set these on the L400 itself; the dock cannot.", UK(u, K_DIM));
+    cy += 14 + 10;
+    ui_rect(u, x + 1, cy, w - 2, 1, UK(u, K_ROWLINE));
+    cy += 6 + 9;
+    /* what follows from them: a side, the full rewind, whether side B follows */
+    char t[96], m[16];
+    double side = v->cass_minutes * 60.0 * (v->speed ? 2 : 1);
+    fmt_mmss(m, sizeof m, side);
+    snprintf(t, sizeof t, "%s at %s cm/s", m, v->speed ? "1.2" : "2.4");
+    in_row(u, px, cy, pw, "One side", t, 0);
+    cy += 19;
+    fmt_mmss(m, sizeof m, v->auto_rewind_s);
+    snprintf(t, sizeof t, "about %s for this cassette", m);
+    in_row(u, px, cy, pw, "Full rewind", t, 0);
+    cy += 19;
+    snprintf(t, sizeof t, "%s", v->autorev == 2 ? "yes (auto reverse on)" : v->autorev == 1 ? "no (auto reverse off)" : DASH " (auto reverse not said)");
+    in_row(u, px, cy, pw, "Side B after A", t, 0);
+}
+#define REC_PANEL_H (UI_STRIP + 1 + 10 + 4 * ROW_H + 14 + 10 + 6 + 3 * 19 + 10)
+
+/* ---- the dock log ---- */
+
+static void draw_log(app *a, const record_dock_view *v, float x, float y, float w, float h)
+{
+    ui *u = &a->ui;
+    const dock_status *d = &v->st;
+    float top = ui_panel(u, x, y, w, h, "Dock log", NULL);
+    {
+        const ui_theme *t = u->t;
+        ui_font tf = { (uint8_t)(t->strip_semi ? T_SEMI : T_SANS), 1, t->strip_px, t->strip_ls };
+        float ax = x + 10 + ui_str_w(u, tf, "Dock log") + 10, cy = y + UI_STRIP / 2.0f + 0.5f;
+        float rw = ui_str_w(u, in_cap(), "LEVEL? and PING folded");
+        int room = ax + ui_str_w(u, in_cap(), "what Tapes sent and what the dock answered") + 16 + rw < x + w - 10;
+        if (room) ui_str(u, in_cap(), ax, cy, "what Tapes sent and what the dock answered", UK(u, K_DIM));
+        if (ax + rw + 10 < x + w - 10) ui_str_r(u, in_cap(), x + w - 10, cy, "LEVEL? and PING folded", UK(u, K_DIM));
+    }
+    ui_clip(u, x + 1, top, w - 2, y + h - 1 - top);
+    ui_font mf = ui_f(T_MONO, 12), sf = ui_f(T_MONO, 11.5f);
+    float px = x + 10, pw = w - 20, rh = 19;
+    int short_t = pw < 640;                     /* narrow: the times without their milliseconds */
+    float c_time = ui_str_w(u, sf, short_t ? "00:00:00" : "00:00:00.000") + 10, c_mark = 18, c_what = fminf(170, pw * 0.22f),
+          c_ms = 50;
+    if (!short_t) c_time = fmaxf(c_time, ui_str_w(u, sf, "00:00:00 " MINUS " now") + 10);
+    float x_mark = px + c_time, x_what = x_mark + c_mark, x_text = x_what + c_what + 8, x_ms = px + pw;
+    float text_w = x_ms - c_ms - x_text;
+    /* the lines: the log, then the polls folded into one line each */
+    enum { MAXR = DOCK_LOG_N + 3 };
+    int n = dock_log_count(&d->log);
+    int nf = (d->f_ping.count > 0) + (d->f_level.count > 0) + (d->f_state.count > 0);
+    int fit = (int)((y + h - 8 - (top + 6)) / rh);
+    if (fit < 1) fit = 1;
+    int total = n + nf, first = total > fit ? total - fit : 0;
+    float cy = top + 6 + rh / 2;
+    if (!total) ui_str(u, in_cap(), px, cy, v->st.connected ? "nothing yet" : "no dock connected", UK(u, K_DIM));
+    for (int r = first; r < total && r < MAXR + first; r++) {
+        char t1[32], ms[16] = "";
+        if (r < n) {
+            const dock_log_line *e = dock_log_at(&d->log, r);
+            fmt_wall(t1, sizeof t1, e->wall, !short_t);
+            ui_str(u, sf, px, cy, t1, UK(u, K_FAINT));
+            int ev = e->kind == DL_EVENT;
+            if (ev) ui_str_c(u, mf, x_mark + 6, cy, DOT + 1, UK(u, K_DIM));
+            else ui_str_c(u, mf, x_mark + 6, cy, "\xE2\x86\x92", in_cyan(u));
+            ui_str_fit(u, mf, x_what, cy, c_what, e->what, ev ? UK(u, K_DIM) : UK(u, K_TEXT));
+            int bad = !ev && !e->ok, warn = ev && !strncmp(e->text, "not sent", 8);
+            uint32_t tc = bad || warn ? UK(u, K_RED) : ev ? UK(u, K_DIM) : UK(u, K_TEXT);
+            ui_str_fit(u, mf, x_text, cy, text_w, e->text, tc);
+            if (e->ms >= 0) snprintf(ms, sizeof ms, "%d ms", e->ms);
+        } else {
+            /* a poll folded: from its first time to now, how often, what it says */
+            int k = r - n, which = -1;
+            for (int q = 0, seen = 0; q < 3; q++) {
+                long c = q == 0 ? d->f_ping.count : q == 1 ? d->f_level.count : d->f_state.count;
+                if (c > 0 && seen++ == k) { which = q; break; }
+            }
+            const dock_fold *f = which == 0 ? &d->f_ping : which == 1 ? &d->f_level : &d->f_state;
+            const char *nm = which == 0 ? "PING" : which == 1 ? "LEVEL?" : "STATE?";
+            char t2[24], wb[48], tx[128];
+            fmt_wall(t2, sizeof t2, f->first, 0);
+            if (short_t) snprintf(t1, sizeof t1, "%s", t2);
+            else snprintf(t1, sizeof t1, "%s " MINUS " now", t2);
+            ui_str(u, sf, px, cy, t1, UK(u, K_FAINT));
+            ui_str_c(u, mf, x_mark + 6, cy, "\xE2\x8B\xAF", in_cyan(u));
+            snprintf(wb, sizeof wb, "%s " "\xC3\x97" "%ld", nm, f->count);
+            ui_str_fit(u, mf, x_what, cy, c_what, wb, UK(u, K_TEXT));
+            if (which == 0) {
+                if (f->answered == f->count) snprintf(tx, sizeof tx, "all answered" DOT "%d" "\xE2\x80\x93" "%d ms", f->min_ms, f->max_ms);
+                else snprintf(tx, sizeof tx, "%ld not answered" DOT "%d" "\xE2\x80\x93" "%d ms", f->count - f->answered, f->min_ms, f->max_ms);
+            } else {
+                snprintf(tx, sizeof tx, "last %s", f->answered ? f->last_text : DASH);
+            }
+            ui_str_fit(u, mf, x_text, cy, text_w, tx, f->answered < f->count && which == 0 ? UK(u, K_ORANGE) : UK(u, K_TEXT));
+            if (f->answered && which != 0) snprintf(ms, sizeof ms, "%d ms", f->last_ms);
+        }
+        if (ms[0]) ui_str_r(u, mf, x_ms, cy, ms, UK(u, K_DIM));
+        cy += rh;
+    }
+    ui_unclip(u);
+}
+
+/* ---- the level at the dock against the recording ---- */
+
+static void draw_compare(app *a, const record_dock_view *v, float x, float y, float w, float h)
+{
+    ui *u = &a->ui;
+    const dock_status *d = &v->st;
+    float top = ui_panel(u, x, y, w, h, "Level" DOT "dock and recording", "last 2 min");
+    /* both as the highest of each quarter second: the dock's LEVEL?, the recorded input's peaks */
+    static float dk[DOCK_LV_N], rc[DOCK_LV_N], cols[1200];
+    int hd = d->connected ? dock_tring_get(&d->lv, d->at_ms, 0, dk, DOCK_LV_N) : 0;
+    for (int i = 0; i < DOCK_LV_N; i++)
+        if (!hd || isnan(dk[i])) dk[i] = -200;
+    int hr = record_input_levels(a, 1200, cols, NULL);
+    for (int i = 0; i < DOCK_LV_N; i++) {
+        int c0 = i * 1200 / DOCK_LV_N, c1 = (i + 1) * 1200 / DOCK_LV_N;
+        float m = -200;
+        for (int c = c0; c < c1; c++)
+            if (cols[c] > m) m = cols[c];
+        rc[i] = hr ? m : -200;
+    }
+    float px = x + 10, pw = w - 20, gy = top + 8, gh = y + h - 1 - 8 - 22 - gy;
+    if (gh < 40) gh = 40;
+    in_hist g = { .pk = hr ? rc : NULL, .n = DOCK_LV_N, .lo = -66, .hi = 0, .limit_db = -200, .hiss_db = -200,
+                  .span_s = 120, .axis = 1, .pk_line = 1, .pk_rgb = UK(u, K_ACCENT), .pk2 = hd ? dk : NULL,
+                  .pk2_rgb = in_cyan(u) };
+    in_history(u, px, gy, pw, gh, &g);
+    ui_hit(u, px + IN_AX_W, gy, pw - IN_AX_W, gh - IN_AX_H, DH_NONE_TIP, 0);
+    ui_tip(u, "Orange: the peaks of the input Tapes records; blue: what the dock measures at its input (only while this "
+              "view shows). A steady gap between them is the cable and the sound card");
+    if (!hr && !hd) ui_str_c(u, in_cap(), px + IN_AX_W + (pw - IN_AX_W) / 2, gy + (gh - IN_AX_H) / 2,
+                             "the dock's level and the recorded input show here", UK(u, K_DIM));
+    else if (!hr) ui_str_c(u, in_cap(), px + IN_AX_W + (pw - IN_AX_W) / 2, gy + 16,
+                           "the recorded input shows while Record watches the input or a copy runs", UK(u, K_DIM));
+    /* the legend, and how far apart they read: the mean difference where both have sound */
+    float ly = y + h - 1 - 8 - 7, lx = px;
+    ui_font cf = in_cap();
+    ui_rect(u, lx, ly, 12, 2, UK(u, K_ACCENT));
+    lx += 16 + ui_str(u, cf, lx + 16, ly, "recorded input (peak)", UK(u, K_TEXT)) + 14;
+    ui_rect(u, lx, ly, 12, 2, in_cyan(u));
+    lx += 16 + ui_str(u, cf, lx + 16, ly, "at the dock (LEVEL?)", UK(u, K_TEXT)) + 14;
+    double sum = 0;
+    int nb = 0;
+    for (int i = 0; i < DOCK_LV_N; i++)
+        if (dk[i] > -40 && rc[i] > -40) {
+            sum += dk[i] - rc[i];
+            nb++;
+        }
+    char t[64];
+    if (nb >= 8) {
+        double off = sum / nb;
+        snprintf(t, sizeof t, "dock reads %.1f dB %s", fabs(off), off < 0 ? "lower" : "higher");
+    } else snprintf(t, sizeof t, "dock vs recording: " DASH);
+    if (x + w - 10 - ui_str_w(u, cf, t) > lx) ui_str_r(u, cf, x + w - 10, ly, t, UK(u, K_DIM));
 }
 
 static void dk_draw(app *a, void *st_, float x, float y, float w, float h)
 {
     dockscreen *s = st_;
     ui *u = &a->ui;
-    record_dock_view v;
+    static record_dock_view v;
     record_dock_view_get(a, &v);
     lay_state *ls = &a->set.layout[LAY_DOCK];
-    /* the lower row: Copy whole tape | On the recorder (tabs when they do not fit side by side) */
+    /* the middle row: Copy whole tape | On the recorder (tabs when they do not fit side by side) */
     lay_spec row = { LAY_ROW, APP_GAP, 2, {
         { .weight = COPY_W, .min = COPY_MIN_W },
         { .weight = REC_W, .min = REC_MIN_W, .max = REC_MAX_W },
     }, .tabs = 1, .tab_def = TAB_COPY, .label = { "Copy whole tape", "On the recorder" } };
-    /* each panel as high as what is in it: the Dock panel at this width, the row as its taller
-     * panel at the width it gets; what is left stays empty under them */
+    /* the lower row: Dock log | Level · dock and recording */
+    lay_spec low = { LAY_ROW, APP_GAP, 2, {
+        { .weight = LOG_W, .min = LOG_MIN_W },
+        { .weight = CMP_W, .min = CMP_MIN_W },
+    }, .tabs = 1, .tab_def = TAB_LOG, .label = { "Dock log", "Level" DOT "dock and recording" } };
+    /* the Dock panel and the middle row as high as what is in them, the lower row takes the rest */
     float size[LAY_SLOTS];
-    float low;
+    float mid;
     if (COPY_MIN_W + 8 + REC_MIN_W <= w) {
         lay_solve(&row, ls->w[1], w, size);
-        low = fmaxf(copy_h(u, size[0]), REC_H);
+        mid = fmaxf(copy_h(u, size[0]), REC_PANEL_H);
     } else {
-        low = fmaxf(copy_h(u, w), REC_H) + LAY_TAB_H + LAY_TAB_GAP;
+        mid = fmaxf(copy_h(u, w), REC_PANEL_H) + LAY_TAB_H + LAY_TAB_GAP;
     }
     float dh = dock_h(u, &v, w);
-    /* the two as tabs when the window is too short for both */
-    lay_spec root = { LAY_COL, APP_GAP, 2, {
+    float lmin = LOW_MIN_H + (LOG_MIN_W + 8 + CMP_MIN_W <= w ? 0 : LAY_TAB_H + LAY_TAB_GAP);
+    /* the lower row has readings only: where the window has room for the two rows with the controls
+     * but not for it too, it gives way (rather than everything turning into tabs); in tabs it has its own */
+    float ctl = dh + APP_GAP + mid;
+    int no_low = h < ctl + APP_GAP + lmin && h >= ctl + LAY_HYST;
+    /* the three as tabs when the window is too short for them */
+    lay_spec root = { LAY_COL, APP_GAP, 3, {
         { .fixed = dh },
-        { .fixed = low },
-    }, .tabs = 1, .tab_def = TAB_DOCKP, .label = { "Dock", "Copy whole tape" DOT "On the recorder" } };
-    lay_rect r[2];
+        { .fixed = mid },
+        { .weight = 1, .min = lmin, .hidden = no_low },
+    }, .tabs = 1, .tab_def = TAB_DOCKP, .label = { "Dock", "Copy whole tape" DOT "On the recorder", "Log" DOT "Level" } };
+    lay_rect r[3];
     lay_resolve(&a->lay, ls, 0, &root, x, y, w, h, r);
     if (r[0].w > 0) draw_dock(a, s, &v, r[0].x, r[0].y, r[0].w, fminf(r[0].h, dh));
     if (r[1].w > 0) {
         lay_rect c[2];
-        lay_resolve(&a->lay, ls, 1, &row, r[1].x, r[1].y, r[1].w, fminf(r[1].h, low), c);
+        lay_resolve(&a->lay, ls, 1, &row, r[1].x, r[1].y, r[1].w, fminf(r[1].h, mid), c);
         if (c[0].w > 0) draw_copy(a, &v, c[0].x, c[0].y, c[0].w, c[0].h);
         if (c[1].w > 0) draw_recorder(a, &v, c[1].x, c[1].y, c[1].w, c[1].h);
+    }
+    if (r[2].w > 0) {
+        lay_rect c[2];
+        lay_resolve(&a->lay, ls, 2, &low, r[2].x, r[2].y, r[2].w, r[2].h, c);
+        if (c[0].w > 0) draw_log(a, &v, c[0].x, c[0].y, c[0].w, c[0].h);
+        if (c[1].w > 0) draw_compare(a, &v, c[1].x, c[1].y, c[1].w, c[1].h);
     }
 }
 

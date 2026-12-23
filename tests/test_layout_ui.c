@@ -682,15 +682,17 @@ static void click_hit(int id, int arg)
 }
 
 /* Dock: the Dock panel (its title strip holds the keys) over Copy whole tape | On the recorder, each as
- * high as what is in it. 800 x 940 has room for all of it; 640 x 480 without a dock is too short:
- * Dock | Copy whole tape · On the recorder as tabs, Dock first. No dock here: the keys are greyed (no
- * hit boxes of their own), the rest works. */
+ * high as what is in it, and under them Dock log | Level · dock and recording in the rest. 800 x 940 has
+ * room for all of it; 640 x 480 without a dock is too short: Dock | Copy whole tape · On the recorder |
+ * Log · Level as tabs, Dock first. No dock here: the keys are greyed (no hit boxes of their own), the
+ * rest works. */
 static void test_narrow_dock(int w, int h)
 {
     cleanup();
     SDL_CreateDirectory(ROOT);
-    /* what an earlier version saved (three splits, the Keys panel's among them) is not taken */
-    write_settings("layout_dock=0.3,0.7;0.5,0.5;0.6,0.4\ntabs_dock=1,1,0\n");
+    /* what earlier versions saved (three splits with the Keys panel's among them; then two of two) is
+     * not taken */
+    write_settings("layout_dock=0.3,0.7;0.5,0.5;0.6,0.4\ntabs_dock=1,1\n");
     start_app(w, h);
     key(SDLK_4, 0);
     step();
@@ -733,9 +735,12 @@ static void test_narrow_dock(int w, int h)
         CHECK(find_hit(DH_REW_DEC, 0) && find_hit(DH_CASSETTE, 0) && find_hit(DH_REMOTE, 1));
         /* the Dock panel on top, the row under it, both no higher than their content: room is left below */
         const lay_split *root = split_of(LAY_DOCK, 0);
-        CHECK(root && root->rect[0].h > 150 && root->rect[0].h < 320);
-        CHECK(root && root->rect[1].y > root->rect[0].y + root->rect[0].h && root->rect[1].h < 260);
-        CHECK(root && root->rect[1].y + root->rect[1].h < (float)h / 2);
+        CHECK(root && root->rect[0].h > 150 && root->rect[0].h < 380);
+        CHECK(root && root->rect[1].y > root->rect[0].y + root->rect[0].h && root->rect[1].h < 300);
+        CHECK(root && root->rect[1].y + root->rect[1].h < (float)h * 0.75f);
+        /* the lower row takes the rest: the log and the level side by side */
+        CHECK(root && root->rect[2].y > root->rect[1].y + root->rect[1].h && root->rect[2].h >= 170);
+        CHECK(root && root->rect[2].y + root->rect[2].h <= root->y + root->h + 0.5f);
         /* the border between Copy whole tape and On the recorder drags, and is kept */
         float before = panel_w(LAY_DOCK, 1, 1);
         drag_border(LAY_DOCK, 1, 0, -60, 0);

@@ -203,6 +203,7 @@ static void cleanup_v1(void)
     remove(ROOT_V1 "/tapes.db.v1.bak");
     remove(ROOT_V1 "/tapes.db.v2.bak");
     remove(ROOT_V1 "/tapes.db.v3.bak");
+    remove(ROOT_V1 "/tapes.db.v4.bak");
     remove(ROOT_V1 "/audio");
     remove(ROOT_V1);
 }
@@ -215,13 +216,13 @@ static void test_migration(void)
     lib *l = NULL;
     CHECK(lib_open(ROOT_V1, &l) == TC_OK);
     if (!l) return;
-    CHECK(raw_version() == 4);                                  /* through 2 and 3, in one go */
+    CHECK(raw_version() == 5);                                  /* through 2, 3 and 4, in one go */
     {   /* a copy of the library as it was, before the migration */
         FILE *bf = fopen(ROOT_V1 "/tapes.db.v1.bak", "rb");
         CHECK(bf != NULL);
         if (bf) fclose(bf);
     }
-    CHECK(raw_int("SELECT count(*) FROM schema_version") == 4);
+    CHECK(raw_int("SELECT count(*) FROM schema_version") == 5);
     /* the side that was there has the new cleaning knobs: steps off, values at their defaults */
     CHECK(raw_int("SELECT count(*) FROM side WHERE clean_level_db=-20 AND clean_hum_strength=100 AND clean_lowcut_on=0"
                   " AND clean_lowcut_hz=80 AND clean_highcut_on=0 AND clean_highcut_hz=7000 AND clean_clarity_on=0"
@@ -245,7 +246,7 @@ static void test_migration(void)
     CHECK(lib_notes_of_tape(l, 1, &notes, &nn) == TC_OK && nn == 2);
     lib_notes_free(notes, nn);
     /* the new columns work, and line edits too */
-    lib_segment seg = { 100, 1800, "\xD0\xBF\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82" };   /* привет */
+    lib_segment seg = { 100, 1800, "\xD0\xBF\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82", NULL };   /* привет */
     CHECK(lib_transcript_save(l, 2, &seg, 1, "ggml-small-q5_1.bin", "ru") == TC_OK);
     CHECK(lib_transcript_set_text(l, 1, 0, "dear grandfather") == TC_OK);
     CHECK(search_count(l, "grandmother", NULL) == 0 && search_count(l, "grandfather", NULL) == 1);
@@ -256,7 +257,7 @@ static void test_migration(void)
     /* opening again does not migrate twice */
     CHECK(lib_open(ROOT_V1, &l) == TC_OK);
     if (!l) return;
-    CHECK(raw_version() == 4 && raw_int("SELECT count(*) FROM schema_version") == 4);
+    CHECK(raw_version() == 5 && raw_int("SELECT count(*) FROM schema_version") == 5);
     CHECK(lib_note_get(l, 2, &n) == TC_OK && n.has_transcript && !strcmp(n.transcript_model, "ggml-small-q5_1.bin") &&
           !strcmp(n.transcript_lang, "ru") && n.transcript_at > 0);
     lib_note_clear(&n);
@@ -265,10 +266,10 @@ static void test_migration(void)
     lib_close(l);
 
     /* a library from a newer program is refused, not damaged */
-    CHECK(raw_sql("INSERT INTO schema_version VALUES(5);"));
+    CHECK(raw_sql("INSERT INTO schema_version VALUES(6);"));
     l = NULL;
     CHECK(lib_open(ROOT_V1, &l) == TC_E_DB && l == NULL);
-    CHECK(raw_version() == 5);
+    CHECK(raw_version() == 6);
     cleanup_v1();
 }
 
@@ -293,7 +294,7 @@ static void test_migration_v2(void)
     lib *l = NULL;
     CHECK(lib_open(ROOT_V1, &l) == TC_OK);
     if (!l) { free(before); return; }
-    CHECK(raw_version() == 4);
+    CHECK(raw_version() == 5);
     CHECK(raw_int("SELECT count(*) FROM pragma_foreign_key_check") == 0);
     CHECK(raw_int("SELECT count(*) FROM sqlite_master WHERE name='tape_v3'") == 0);
     /* the same rows with the same ids: the snapshots differ only in tape's
@@ -301,8 +302,8 @@ static void test_migration_v2(void)
     char *after = raw_snapshot();
     CHECK(before && after && strstr(before, "'MC-60','MC-90'") && strstr(after, "'MC-30','MC-60','MC-90'"));
     {
-        const char *db = before ? strstr(before, "\n1,2\n") : NULL, *da = after ? strstr(after, "\n1,2,3,4\n") : NULL;
-        CHECK(db && da && !strcmp(db + 5, da + 9));
+        const char *db = before ? strstr(before, "\n1,2\n") : NULL, *da = after ? strstr(after, "\n1,2,3,4,5\n") : NULL;
+        CHECK(db && da && !strcmp(db + 5, da + 11));
         CHECK(after && strstr(after, "\n3:Kitchen:MC-60:1700000000,7:Holiday:MC-90:1700000100\n"));
     }
     CHECK(raw_int("SELECT count(*) FROM tape") == 2 && raw_int("SELECT count(*) FROM side") == 3 &&
@@ -364,7 +365,7 @@ static void test_migration_v2(void)
     after = raw_snapshot();
     CHECK(before && after && !strcmp(before, after));
     CHECK(counter >= 0 && file_counter() == counter);
-    CHECK(raw_version() == 4 && raw_int("SELECT count(*) FROM schema_version") == 4);
+    CHECK(raw_version() == 5 && raw_int("SELECT count(*) FROM schema_version") == 5);
     free(before);
     free(after);
 
@@ -380,6 +381,118 @@ static void test_migration_v2(void)
     CHECK(before && after && !strcmp(before, after) && raw_version() == 2);
     free(before);
     free(after);
+    cleanup_v1();
+}
+
+/* Version 4 to 5 on the schema of a real version 4 library (tapes.db as Tapes 1.0 wrote it, Russian
+ * text and all): every row kept, the word counts filled in from the text, the measurements empty
+ * until made, the unsure words empty; then both work, an edit of a line forgets its unsure words,
+ * and a new cleaned copy forgets the measurements. */
+static const char *V4_REAL_SQL =
+    "CREATE TABLE schema_version(version INTEGER NOT NULL);"
+    "CREATE TABLE side( id INTEGER PRIMARY KEY, tape_id INTEGER NOT NULL REFERENCES tape(id) ON DELETE CASCADE, side TEXT NOT NULL CHECK(side IN ('A','B')), speed_cms REAL NOT NULL, sample_rate INTEGER NOT NULL, frames INTEGER NOT NULL, original_path TEXT NOT NULL, digitized_at INTEGER NOT NULL, clean_hiss_on INTEGER NOT NULL, clean_hiss_strength INTEGER NOT NULL, clean_hum_on INTEGER NOT NULL, clean_hum_f0 INTEGER NOT NULL, clean_level_on INTEGER NOT NULL, clean_speed_on INTEGER NOT NULL, clean_speed_coarse REAL NOT NULL, clean_speed_fine_pct REAL NOT NULL, clean_trim_on INTEGER NOT NULL, clean_level_db REAL NOT NULL DEFAULT -20, clean_hum_strength INTEGER NOT NULL DEFAULT 100, clean_lowcut_on INTEGER NOT NULL DEFAULT 0, clean_lowcut_hz INTEGER NOT NULL DEFAULT 80, clean_highcut_on INTEGER NOT NULL DEFAULT 0, clean_highcut_hz INTEGER NOT NULL DEFAULT 7000, clean_clarity_on INTEGER NOT NULL DEFAULT 0, clean_clarity_db REAL NOT NULL DEFAULT 3, clean_click_on INTEGER NOT NULL DEFAULT 0, clean_click_strength INTEGER NOT NULL DEFAULT 50, clean_gate_on INTEGER NOT NULL DEFAULT 0, clean_gate_db REAL NOT NULL DEFAULT 12);"
+    "CREATE INDEX side_tape ON side(tape_id);"
+    "CREATE TABLE note( id INTEGER PRIMARY KEY, side_id INTEGER NOT NULL REFERENCES side(id) ON DELETE CASCADE, idx INTEGER NOT NULL, title TEXT NOT NULL DEFAULT '', start_frame INTEGER NOT NULL, end_frame INTEGER NOT NULL, cleaned_path TEXT, recorded_text TEXT NOT NULL DEFAULT '', notes_text TEXT NOT NULL DEFAULT '', has_transcript INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, transcript_model TEXT NOT NULL DEFAULT '', transcript_lang TEXT NOT NULL DEFAULT '', transcript_at INTEGER NOT NULL DEFAULT 0);"
+    "CREATE INDEX note_side ON note(side_id, idx);"
+    "CREATE TABLE tag(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE);"
+    "CREATE TABLE note_tag( note_id INTEGER NOT NULL REFERENCES note(id) ON DELETE CASCADE, tag_id INTEGER NOT NULL REFERENCES tag(id) ON DELETE CASCADE, PRIMARY KEY(note_id, tag_id));"
+    "CREATE INDEX note_tag_tag ON note_tag(tag_id);"
+    "CREATE TABLE transcript_segment( note_id INTEGER NOT NULL REFERENCES note(id) ON DELETE CASCADE, t0_ms INTEGER NOT NULL, t1_ms INTEGER NOT NULL, text TEXT NOT NULL);"
+    "CREATE INDEX transcript_note ON transcript_segment(note_id, t0_ms);"
+    "CREATE VIRTUAL TABLE note_fts USING fts5( title, notes_text, tags, transcript, tokenize='unicode61 remove_diacritics 2');"
+    "CREATE TABLE pending( id INTEGER PRIMARY KEY CHECK(id=1), tape_id INTEGER NOT NULL REFERENCES tape(id) ON DELETE CASCADE, side TEXT NOT NULL CHECK(side IN ('A','B')), speed_cms REAL NOT NULL, path TEXT NOT NULL, sample_rate INTEGER NOT NULL, created_at INTEGER NOT NULL);"
+    "CREATE TABLE \"tape\"(id INTEGER PRIMARY KEY, name TEXT NOT NULL, cassette TEXT NOT NULL CHECK(cassette IN ('MC-30','MC-60','MC-90')), created_at INTEGER NOT NULL);"
+    "INSERT INTO schema_version VALUES(2);INSERT INTO schema_version VALUES(3);INSERT INTO schema_version VALUES(4);"
+    "INSERT INTO tape VALUES(1, 'Tape 01', 'MC-30', 1797700000);"
+    "INSERT INTO tape VALUES(2, 'Tape 02', 'MC-30', 1797800000);"
+    "INSERT INTO side VALUES(1, 1, 'A', 2.4, 48000, 3904672, 'audio/tape-1/side-A-20261218-020640-original.wav', 1797700000,"
+    " 1, 30, 0, 50, 1, 0, 1.0, 0.0, 1, -20, 100, 0, 80, 0, 7000, 0, 3, 0, 50, 0, 12);"
+    "INSERT INTO side VALUES(2, 1, 'A', 2.4, 48000, 4350976, 'audio/tape-1/side-A-20261221-024859-original.flac', 1797800000,"
+    " 1, 30, 1, 50, 1, 0, 1.0, 0.0, 1, -20, 100, 0, 80, 0, 7000, 0, 3, 0, 50, 0, 12);"
+    "INSERT INTO note VALUES(1, 1, 1, 'Untitled note 1', 0, 3904672, 'audio/tape-1/side-A-20261218-020640-note-01.wav', '', '', 1, 1797700000, 'ggml-large-v3-turbo-q5_0.bin', 'ru', 1797700100);"
+    "INSERT INTO note VALUES(2, 2, 1, 'Untitled note 1', 0, 4260000, NULL, '', '', 0, 1797800000, '', '', 0);"
+    "INSERT INTO transcript_segment VALUES(1, 994, 30505, '\xD0\x91\xD0\xB5\xD1\x80\xD0\xB5\xD0\xB3\xD0\xB8, \xD0\xBB\xD1\x8E\xD0\xB1\xD0\xB8, \xD0\xBB\xD1\x8E\xD0\xB1\xD0\xB8.');"
+    "INSERT INTO transcript_segment VALUES(1, 30505, 34486, '\xD0\x9D\xD1\x83, 20.');"
+    "INSERT INTO transcript_segment VALUES(1, 34486, 35486, '...');"
+    "INSERT INTO note_fts(rowid, title, notes_text, tags, transcript) VALUES(1, 'Untitled note 1', '', '', 'x');"
+    "INSERT INTO note_fts(rowid, title, notes_text, tags, transcript) VALUES(2, 'Untitled note 1', '', '', '');"
+    "INSERT INTO pending VALUES(1, 2, 'A', 2.4, 'audio/tape-2/side-A-20261221-151724-original.wav', 48000, 1797855444);";
+
+static void test_migration_v4(void)
+{
+    cleanup_v1();
+    CHECK(MKDIR(ROOT_V1) == 0);
+    CHECK(raw_sql(V4_REAL_SQL) && raw_version() == 4);
+    char *before = raw_snapshot();
+    lib *l = NULL;
+    CHECK(lib_open(ROOT_V1, &l) == TC_OK);
+    if (!l) { free(before); return; }
+    CHECK(raw_version() == 5 && raw_int("SELECT count(*) FROM schema_version") == 4);
+    {
+        FILE *bf = fopen(ROOT_V1 "/tapes.db.v4.bak", "rb");
+        CHECK(bf != NULL);
+        if (bf) fclose(bf);
+    }
+    CHECK(raw_int("SELECT count(*) FROM pragma_foreign_key_check") == 0);
+    /* every row as it was: the snapshots differ in the schema lines and the version line only */
+    char *after = raw_snapshot();
+    {
+        const char *db = before ? strstr(before, "\n2,3,4\n") : NULL, *da = after ? strstr(after, "\n2,3,4,5\n") : NULL;
+        CHECK(db && da && !strcmp(db + 7, da + 9));
+    }
+    free(before);
+    free(after);
+    /* the word counts from the text: 3 + 2 words, none in "..."; a note without text has none */
+    lib_note n;
+    CHECK(lib_note_get(l, 1, &n) == TC_OK && n.words == 5 && n.meas.at == 0 && n.meas.lufs == -200 && n.meas.clicks == -1);
+    lib_note_clear(&n);
+    CHECK(lib_note_get(l, 2, &n) == TC_OK && n.words == 0 && n.meas.at == 0);
+    lib_note_clear(&n);
+    lib_segment *got;
+    size_t ng;
+    CHECK(lib_transcript_get(l, 1, &got, &ng) == TC_OK && ng == 3);
+    for (size_t i = 0; i < ng; i++) CHECK(got[i].unsure == NULL);
+    lib_transcript_free(got, ng);
+    lib_pending pg;
+    CHECK(lib_pending_get(l, &pg) == TC_OK && pg.tape_id == 2);
+    lib_pending_free(&pg);
+    clean_settings cs;
+    CHECK(lib_side_clean(l, 2, &cs) == TC_OK && cs.hiss_on && cs.hiss_strength == 30 && cs.hum_on && cs.level_on &&
+          !cs.gate_on);
+    CHECK(lib_side_clean(l, 99, &cs) == TC_E_NOTFOUND);
+
+    /* measurements kept and read back; a new cleaned copy needs them again */
+    lib_meas m = { 0, -3.1f, -24.0f, -22.8f, -63.5f, 36, 38, 0, 50, 50, 3, 3, 1 };
+    CHECK(lib_note_set_meas(l, 1, &m) == TC_OK && lib_note_set_meas(l, 77, &m) == TC_E_NOTFOUND);
+    CHECK(lib_note_get(l, 1, &n) == TC_OK && n.meas.at > 0 && fabs(n.meas.lufs - -22.8) < 1e-4 && n.meas.hum == 50 &&
+          n.meas.clicks == 3 && n.meas.cleaned == 1 && fabs(n.meas.speech_pct - 38) < 1e-4);
+    lib_note_clear(&n);
+    CHECK(lib_note_set_cleaned(l, 1, "audio/tape-1/other.wav") == TC_OK);
+    CHECK(lib_note_get(l, 1, &n) == TC_OK && n.meas.at == 0);
+    lib_note_clear(&n);
+
+    /* the unsure words go in with a new text and out with an edit; the count follows the text */
+    lib_segment seg[2] = { { 0, 1000, "one two three", "4:3" }, { 1000, 2000, "four", NULL } };
+    CHECK(lib_transcript_save(l, 2, seg, 2, "ggml-base.bin", "en") == TC_OK);
+    CHECK(lib_transcript_get(l, 2, &got, &ng) == TC_OK && ng == 2);
+    if (ng == 2) CHECK(got[0].unsure && !strcmp(got[0].unsure, "4:3") && got[1].unsure == NULL);
+    lib_transcript_free(got, ng);
+    CHECK(lib_note_get(l, 2, &n) == TC_OK && n.words == 4);
+    lib_note_clear(&n);
+    CHECK(lib_transcript_set_text(l, 2, 0, "one 2 three and more") == TC_OK);
+    CHECK(lib_transcript_get(l, 2, &got, &ng) == TC_OK && ng == 2);
+    if (ng == 2) CHECK(got[0].unsure == NULL);
+    lib_transcript_free(got, ng);
+    CHECK(lib_note_get(l, 2, &n) == TC_OK && n.words == 6);
+    lib_note_clear(&n);
+    lib_close(l);
+
+    /* opening again changes nothing */
+    CHECK(lib_open(ROOT_V1, &l) == TC_OK);
+    CHECK(raw_version() == 5 && raw_int("SELECT count(*) FROM schema_version") == 4);
+    lib_close(l);
+    /* a new library has the same columns */
+    CHECK(lib_count_words("  ab, cd\t-- 12 ") == 3 && lib_count_words("") == 0 && lib_count_words("\xD0\x94\xD0\xB0.") == 1);
     cleanup_v1();
 }
 
@@ -527,7 +640,7 @@ int main(void)
     CHECK(lib_note_set_tags(l, 99999, "x") == TC_E_NOTFOUND);
 
     /* transcript */
-    lib_segment segs[2] = { { 0, 2500, "first take the flour" }, { 2500, 5000, "then sugar and cinnamon" } };
+    lib_segment segs[2] = { { 0, 2500, "first take the flour", NULL }, { 2500, 5000, "then sugar and cinnamon", NULL } };
     CHECK(lib_transcript_replace(l, ids[0], segs, 2) == TC_OK);
     CHECK(lib_note_get(l, ids[0], &n) == TC_OK && n.has_transcript == 1);
     lib_note_clear(&n);
@@ -540,7 +653,7 @@ int main(void)
     }
     lib_transcript_free(got, ngot);
     /* out of order input comes back sorted; UTF-8 survives */
-    lib_segment ru[2] = { { 4000, 6000, "\xD0\xBF\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82" }, { 0, 4000, "first" } };
+    lib_segment ru[2] = { { 4000, 6000, "\xD0\xBF\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82", NULL }, { 0, 4000, "first", NULL } };
     CHECK(lib_transcript_replace(l, ids[2], ru, 2) == TC_OK);
     CHECK(lib_transcript_get(l, ids[2], &got, &ngot) == TC_OK && ngot == 2);
     if (ngot == 2) CHECK(got[0].t0_ms == 0 && !strcmp(got[1].text, ru[0].text));
@@ -550,7 +663,7 @@ int main(void)
     CHECK(lib_transcript_get(l, 99999, &got, &ngot) == TC_OK && ngot == 0);   /* unknown note: empty */
 
     /* a transcript made here: model and language kept with it */
-    lib_segment made[2] = { { 500, 2000, "the garden in may" }, { 2500, 4000, "roses again" } };
+    lib_segment made[2] = { { 500, 2000, "the garden in may", NULL }, { 2500, 4000, "roses again", NULL } };
     CHECK(lib_transcript_save(l, ids[2], made, 2, "ggml-base.bin", "en") == TC_OK);
     CHECK(lib_note_get(l, ids[2], &n) == TC_OK && n.has_transcript && !strcmp(n.transcript_model, "ggml-base.bin") &&
           !strcmp(n.transcript_lang, "en") && n.transcript_at > 1700000000);
@@ -659,7 +772,7 @@ int main(void)
         };
         CHECK(lib_side_add(l, &side, mn, 3, &sa, ms) == TC_OK);
         CHECK(lib_note_set_tags(l, ms[0], "mover") == TC_OK);
-        lib_segment seg = { 0, 900, "moving words" };
+        lib_segment seg = { 0, 900, "moving words", NULL };
         CHECK(lib_transcript_replace(l, ms[0], &seg, 1) == TC_OK);
         char q[160];
 
@@ -789,5 +902,6 @@ int main(void)
     cleanup();
     test_migration();
     test_migration_v2();
+    test_migration_v4();
     TEST_DONE();
 }

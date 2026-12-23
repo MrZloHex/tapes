@@ -80,6 +80,7 @@ static int append_live(transcriber *t, int64_t t0, int64_t t1, const char *text)
     t->live[t->nlive].t0_ms = t0;
     t->live[t->nlive].t1_ms = t1;
     t->live[t->nlive].text = s;
+    t->live[t->nlive].unsure = NULL;                /* the draft lines as they come: the words are judged when saved */
     t->nlive++;
     return 0;
 }
@@ -177,6 +178,7 @@ static void run_one(transcriber *t, const tr_item *it, const char *model, const 
             r->segs[i].t0_ms = segs[i].t0_ms;
             r->segs[i].t1_ms = segs[i].t1_ms;
             r->segs[i].text = segs[i].text;              /* ownership moves */
+            r->segs[i].unsure = segs[i].unsure;
         }
         r->n = ns;
         free(segs);
@@ -491,6 +493,7 @@ int tr_live(transcriber *t, int64_t note_id, lib_segment **out, size_t *n)
         size_t k = 0;
         for (; v && k < t->nlive; k++) {
             v[k] = t->live[k];
+            v[k].unsure = NULL;
             v[k].text = dupstr(t->live[k].text);
             if (!v[k].text) break;
         }

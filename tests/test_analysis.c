@@ -11,6 +11,7 @@
 #include "loudness.h"
 #include "measure.h"
 #include "testutil.h"
+#include "wav.h"
 
 static void test_fft(void)
 {
@@ -295,9 +296,43 @@ static void test_volume_curve(void)
     free(x);
 }
 
+/* A note measured from its file, streamed: a range of it and the whole; the level of a sine, its
+ * loudness, the share of speech, the hum of quiet hiss, clicks put in on purpose; and a file that is
+ * not there. */
+static void test_meas_file(void)
+{
+    const int sr = 48000;
+    int64_t n = 20 * (int64_t)sr;
+    float *x = calloc((size_t)n, sizeof *x);
+    if (!x) return;
+    add_noise(x, 0, n, -70);
+    /* 10 s of a 1 kHz sine at -20 dBFS from 5 s; mains hum at -60 dB all along; 4 clicks in the quiet */
+    for (int64_t i = 5 * (int64_t)sr; i < 15 * (int64_t)sr; i++) x[i] += 0.1f * (float)sin(2 * TPI * 1000 * (double)i / sr);
+    for (int64_t i = 0; i < n; i++) x[i] += 0.001f * (float)sin(2 * TPI * 50 * (double)i / sr);
+    for (int k = 0; k < 4; k++) x[(int64_t)sr * (16 + k / 2) + 7000 * k] += 0.6f;
+    const char *path = "test_meas_file.wav";
+    CHECK(wav_write(path, x, n, sr) == TC_OK);
+    meas_note m;
+    CHECK(meas_file(path, 5 * (int64_t)sr, 15 * (int64_t)sr, CLEAN_CLICK_DEF, &m, NULL) == TC_OK);
+    CHECK_NEAR(m.peak_db, -20, 0.2);
+    CHECK_NEAR(m.lufs, -23.0, 0.5);
+    CHECK(m.speech_pct < 5 && m.clipped == 0 && m.clicks == 0);   /* a steady tone: nothing 10 dB over its own floor */
+    CHECK(meas_file(path, 0, -1, CLEAN_CLICK_DEF, &m, NULL) == TC_OK);
+    CHECK(m.speech_pct > 40 && m.speech_pct < 60);                 /* the sine is half of it */
+    CHECK(m.floor_db < -50 && m.snr_db > 20);
+    CHECK(m.hum == 50);
+    CHECK(m.clicks >= 3 && m.clicks <= 6);
+    volatile int stop = 1;
+    CHECK(meas_file(path, 0, -1, CLEAN_CLICK_DEF, &m, &stop) != TC_OK);
+    CHECK(meas_file("no such file.wav", 0, -1, CLEAN_CLICK_DEF, &m, NULL) != TC_OK && m.lufs == MEAS_NONE);
+    remove(path);
+    free(x);
+}
+
 int main(void)
 {
     test_fft();
+    test_meas_file();
     test_loudness();
     test_measure();
     test_curves();

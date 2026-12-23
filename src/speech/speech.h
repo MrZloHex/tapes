@@ -21,6 +21,8 @@ typedef struct speech_model speech_model;
 typedef struct {
     int64_t t0_ms, t1_ms;            /* within the audio given, t0 <= t1, in order */
     char *text;                      /* UTF-8, trimmed */
+    char *unsure;                    /* the words whisper was unsure of: byte ranges of text, "start:len,..."
+                                        (malloc'd; NULL none) */
 } speech_seg;
 
 /* All optional; they are called on the thread that runs speech_run. */
@@ -61,6 +63,12 @@ void speech_segs_free(speech_seg *v, size_t n);
 /* A segment's text, trimmed; NULL when nothing but non-speech is left: text in
  * [brackets], (parentheses) or *asterisks*, music signs and punctuation. */
 char *speech_clean_text(const char *text);
+/* The words of text whose tokens had a probability under SPEECH_UNSURE_P (the lowest of each
+ * word's tokens): "start:len,..." byte ranges of text, or NULL when none (or the tokens do not
+ * spell raw). raw is the text as whisper gave it, text the trimmed copy of it at byte lead; the
+ * n tokens with their texts and probabilities spell raw from its start. Public for the tests. */
+#define SPEECH_UNSURE_P 0.5f
+char *speech_unsure(const char *raw, const char *text, size_t lead, const char *const *tok, const float *p, int n);
 /* Whether a codepoint counts as part of a word (a letter or digit of any script). */
 int speech_word_char(uint32_t c);
 

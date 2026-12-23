@@ -151,6 +151,7 @@ struct app {
     app_peak_entry *peaks;
     size_t n_peaks, cap_peaks;
     int64_t disk_free;          /* bytes free in the library folder, -1 unknown */
+    int64_t disk_total;         /* the size of its disk, -1 unknown */
     Uint64 disk_at;
 
     /* playback: note ids snapshotted from a list when playback starts */
@@ -193,6 +194,13 @@ struct app {
     char model_path[1100];
     char model_dirs[2][1100];   /* where models are looked for: <library>/models, the program's */
     char vad_path[1100];
+
+    /* notes measured in the background (app_measure), one at a time */
+    int64_t meas_q[64];
+    int meas_qn;
+    int64_t meas_run;           /* the note being measured, 0 none */
+    int64_t *meas_tried;        /* asked for in this run already (each note once) */
+    size_t meas_ntried, meas_cap;
 
     /* one-line message in the status bar */
     float wheel_x, wheel_y;     /* touchpad scrolling not yet worth a notch */
@@ -254,6 +262,7 @@ void app_library_changed(app *a);             /* reload whatever shows library d
 void app_path(const app *a, const char *rel, char *out, size_t cap);   /* root/rel */
 /* Free bytes in the library folder (cached for a few seconds), -1 if unknown. */
 int64_t app_disk_free(app *a);
+int64_t app_disk_total(app *a);               /* the size of that disk (the same cache), -1 if unknown */
 
 /* ---- playback ---- */
 void app_play(app *a, const int64_t *ids, size_t n, size_t index, double start_s);
@@ -276,6 +285,13 @@ double app_now_len(app *a);
 /* Waveform of a note's original audio (24 or PLAYER_PEAKS columns); NULL until the
  * background job has computed it. */
 const float *app_peaks(app *a, const lib_note *n, int full);
+
+/* ---- measuring notes ---- */
+/* Measures a note in the background as it is heard (its cleaned copy if it has one; and then its
+ * original for the hum and clicks it had) and stores it with the note (lib_note_set_meas); the Library
+ * is told (library_note_measured). Each note at most once per run; a note already measured is not
+ * asked for. */
+void app_measure(app *a, int64_t note_id);
 
 /* ---- library folder ---- */
 void app_choose_library(app *a);              /* folder dialog, then app_set_library (not headless) */

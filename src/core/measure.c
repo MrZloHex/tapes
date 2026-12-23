@@ -1,5 +1,8 @@
 #include "measure.h"
 
+#include "dsp.h"
+#include "wav.h"
+
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -236,4 +239,77 @@ int meas_hum_lines(const float *pw, int nb, double bin_hz, int f0, float *over_d
         if (over_db[h - 1] >= 6) found++;
     }
     return found;
+}
+
+/* ---- a note from its file ---- */
+
+int meas_file(const char *path, int64_t a, int64_t b, int click_strength, meas_note *out, const volatile int *stop)
+{
+    wav_reader *r = NULL;
+    wav_info info;
+    memset(out, 0, sizeof *out);
+    out->peak_db = out->rms_db = out->lufs = out->floor_db = out->snr_db = MEAS_NONE;
+    out->speech_pct = -1;
+    int rc = wav_reader_open(path, &r, &info);
+    if (rc != TC_OK) return rc;
+    int sr = info.sample_rate;
+    if (b < 0 && info.frames > 0) b = info.frames;
+    if (a < 0) a = 0;
+    if (sr <= 0 || (a > 0 && wav_reader_seek(r, a) != TC_OK)) {
+        wav_reader_close(r);
+        return TC_E_FORMAT;
+    }
+    meas_side m;
+    if (meas_begin(&m, sr) != TC_OK) {
+        wav_reader_close(r);
+        return TC_E_NOMEM;
+    }
+    int64_t chunk = (int64_t)sr * 10, total = b > a ? b - a : -1;
+    /* the hum: the first second of every step-th chunk, up to 60 of them */
+    int64_t nchunks = total > 0 ? (total + chunk - 1) / chunk : 60, step = nchunks > 60 ? (nchunks + 59) / 60 : 1;
+    float *x = malloc((size_t)chunk * sizeof *x), *hum = malloc((size_t)sr * 60 * sizeof *hum);
+    int64_t nhum = 0, clicks = 0, done = 0, k = 0;
+    rc = x && hum ? TC_OK : TC_E_NOMEM;
+    while (rc == TC_OK) {
+        if (stop && *stop) { rc = TC_E_IO; break; }
+        int64_t want = total > 0 && total - done < chunk ? total - done : chunk;
+        if (want <= 0) break;
+        int64_t got = wav_reader_read(r, x, want);
+        if (got < 0) { rc = (int)got; break; }
+        if (got == 0) break;
+        meas_feed(&m, x, got);
+        int64_t c = 0;
+        if (dsp_click_find(x, got, sr, click_strength, NULL, 0, &c) == TC_OK) clicks += c;
+        if (k % step == 0 && nhum + sr <= (int64_t)sr * 60 && got >= sr) {
+            memcpy(hum + nhum, x, (size_t)sr * sizeof *hum);
+            nhum += sr;
+        }
+        done += got;
+        k++;
+    }
+    wav_reader_close(r);
+    if (rc == TC_OK) {
+        meas_end(&m);
+        meas_range g;
+        meas_all(&m, &g);
+        out->peak_db = g.peak_db;
+        out->rms_db = g.rms_db;
+        out->lufs = g.lufs;
+        out->floor_db = g.floor_db;
+        out->snr_db = g.snr_db;
+        out->clipped = g.clipped;
+        if (m.nf > 0 && g.floor_db > MEAS_NONE) {
+            double thr = pow(10.0, (g.floor_db + 10) / 10.0);
+            int64_t sp = 0;
+            for (int64_t f = 0; f < m.nf; f++)
+                if (m.ms[f] >= thr) sp++;
+            out->speech_pct = (float)(100.0 * (double)sp / (double)m.nf);
+        }
+        out->hum = nhum >= sr ? dsp_hum_detect(hum, nhum, sr) : 0;
+        out->clicks = clicks;
+    }
+    meas_free(&m);
+    free(x);
+    free(hum);
+    return rc;
 }

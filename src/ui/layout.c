@@ -387,13 +387,17 @@ static const struct {
     int n;
     int slots[LAY_SPLITS];
 } SHAPE[LAY_VIEWS] = {
-    [LAY_LIBRARY] = { "layout_library", 2, { 3, 3 } },      /* browser | middle | inspector; the middle: head, notes, text */
+    [LAY_LIBRARY] = { "layout_library", 2, { 3, 4 } },      /* browser | middle | inspector; the middle: head, Note, notes, text */
     /* the view, then the top's row, the left column and the lower row of it, the right column:
      * top | out strip | bar; left | right; editor | lower row; Notes, Split, Clean, Spectrum
      * (Clean is in the lower row only when the window is narrow); Clean | Meters */
     [LAY_REVIEW] = { "layout_review", 5, { 3, 2, 2, 4, 2 } },
-    [LAY_RECORD] = { "layout_record", 3, { 3, 3, 3 } },     /* left | centre | right; the centre: Deck, Side so far, Input; the left: Tape, On the recorder, Options */
-    [LAY_DOCK] = { "layout_dock", 2, { 2, 2 } },            /* the Dock panel over the lower row; the lower row: Copy whole tape, On the recorder */
+    /* left | centre | right; the centre: Deck, Side so far, Input; the left: Tape, On the recorder, Options,
+     * Recording file */
+    [LAY_RECORD] = { "layout_record", 3, { 3, 3, 4 } },
+    /* the Dock panel, the middle row and the lower row; the middle row: Copy whole tape, On the recorder;
+     * the lower row: Dock log, Level · dock and recording */
+    [LAY_DOCK] = { "layout_dock", 3, { 3, 2, 2 } },
 };
 
 const char *lay_view_key(int view) { return view >= 0 && view < LAY_VIEWS ? SHAPE[view].key : NULL; }

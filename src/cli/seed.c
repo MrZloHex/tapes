@@ -35,35 +35,35 @@ typedef struct {
 } demo_side;
 
 static const lib_segment SEG_CAR[] = {
-    { 2000, 9000, "Remind me to call the garage about the brakes on Monday." },
-    { 31000, 52000, "And the insurance runs out at the end of the month, the papers are in the blue folder." },
+    { 2000, 9000, "Remind me to call the garage about the brakes on Monday.", NULL },
+    { 31000, 52000, "And the insurance runs out at the end of the month, the papers are in the blue folder.", NULL },
 };
 static const lib_segment SEG_LETTER1[] = {
-    { 4000, 30000, "Hello everyone. I am recording this on the balcony, so there may be some wind." },
-    { 31000, 70000, "We arrived on Tuesday. The train was late, but the weather has been lovely all week." },
-    { 72000, 120000, "Tomorrow we are going to the market to buy the things on your list." },
-    { 125000, 200000, "I will send the second part of this letter as soon as the tape comes back." },
+    { 4000, 30000, "Hello everyone. I am recording this on the balcony, so there may be some wind.", NULL },
+    { 31000, 70000, "We arrived on Tuesday. The train was late, but the weather has been lovely all week.", NULL },
+    { 72000, 120000, "Tomorrow we are going to the market to buy the things on your list.", NULL },
+    { 125000, 200000, "I will send the second part of this letter as soon as the tape comes back.", NULL },
 };
 static const lib_segment SEG_LETTER2[] = {
-    { 3000, 60000, "This is the second part. The children send their love and a drawing." },
-    { 64000, 180000, "We visited the old house. The garden is still there, smaller than I remembered." },
-    { 190000, 300000, "Write back soon, and tell us when you can come in the summer." },
+    { 3000, 60000, "This is the second part. The children send their love and a drawing.", NULL },
+    { 64000, 180000, "We visited the old house. The garden is still there, smaller than I remembered.", NULL },
+    { 190000, 300000, "Write back soon, and tell us when you can come in the summer.", NULL },
 };
 static const lib_segment SEG_BABUSHKA[] = {
     { 2000, 20000, "\xD0\x97\xD0\xB4\xD1\x80\xD0\xB0\xD0\xB2\xD1\x81\xD1\x82\xD0\xB2\xD1\x83\xD0\xB9, "
                    "\xD0\xB1\xD0\xB0\xD0\xB1\xD1\x83\xD1\x88\xD0\xBA\xD0\xB0! \xD0\x9F\xD0\xB8\xD1\x88\xD1\x83 "
                    "\xD1\x82\xD0\xB5\xD0\xB1\xD0\xB5 \xD0\xBD\xD0\xB0 \xD0\xBA\xD0\xB0\xD1\x81\xD1\x81\xD0\xB5"
                    "\xD1\x82\xD1\x83, \xD1\x82\xD0\xB0\xD0\xBA \xD0\xB1\xD1\x8B\xD1\x81\xD1\x82\xD1\x80\xD0\xB5"
-                   "\xD0\xB5." },
+                   "\xD0\xB5.", NULL },
     { 21000, 44000, "\xD0\xA3 \xD0\xBD\xD0\xB0\xD1\x81 \xD0\xB2\xD1\x81\xD1\x91 \xD1\x85\xD0\xBE\xD1\x80\xD0"
                     "\xBE\xD1\x88\xD0\xBE, \xD0\x9C\xD0\xB0\xD1\x88\xD0\xB0 \xD0\xBF\xD0\xBE\xD1\x88\xD0\xBB"
                     "\xD0\xB0 \xD0\xB2 \xD1\x88\xD0\xBA\xD0\xBE\xD0\xBB\xD1\x83 \xD0\xB8 \xD1\x83\xD0\xB6\xD0"
                     "\xB5 \xD1\x87\xD0\xB8\xD1\x82\xD0\xB0\xD0\xB5\xD1\x82 \xD0\xBF\xD0\xBE \xD1\x81\xD0\xBB"
-                    "\xD0\xBE\xD0\xB3\xD0\xB0\xD0\xBC." },
+                    "\xD0\xBE\xD0\xB3\xD0\xB0\xD0\xBC.", NULL },
     { 45000, 70000, "\xD0\x9F\xD1\x80\xD0\xB8\xD0\xB5\xD0\xB4\xD0\xB5\xD0\xBC \xD0\xBB\xD0\xB5\xD1\x82\xD0"
                     "\xBE\xD0\xBC, \xD0\xBF\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD0\xB7\xD1\x91\xD0\xBC "
                     "\xD0\xB2\xD0\xB0\xD1\x80\xD0\xB5\xD0\xBD\xD1\x8C\xD0\xB5 \xD0\xB8 \xD1\x84\xD0\xBE\xD1"
-                    "\x82\xD0\xBE\xD0\xB3\xD1\x80\xD0\xB0\xD1\x84\xD0\xB8\xD0\xB8." },
+                    "\x82\xD0\xBE\xD0\xB3\xD1\x80\xD0\xB0\xD1\x84\xD0\xB8\xD0\xB8.", NULL },
 };
 #define SEGS(a) a, sizeof a / sizeof *a
 

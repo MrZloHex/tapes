@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "loudness.h"
 #include "wav.h"
 
 #define RING (1u << 21)             /* writer ring: ~43 s at 48 kHz */
@@ -51,6 +52,15 @@ struct recorder {
     /* the last HIST samples, for the pre-roll */
     float hist[HIST];
     int hist_pos, hist_fill;
+    /* the newest REC_RECENT samples (the analysers), and the blocks as measured */
+    float recent[REC_RECENT];
+    int recent_pos, recent_fill;
+    lufs_kw kw;
+    double blk_k, blk_sum;          /* the block in progress: K-weighted sum of squares, sum */
+    rec_block blocks[REC_BLOCKS_KEPT];
+    int64_t n_blocks;
+    int drops;
+    int device_frames;
 
     /* stereo input: collected a meter block at a time, then reduced to mono */
     int in_ch;                      /* channels the capture stream delivers, 0 = no device */
@@ -70,6 +80,7 @@ struct recorder {
     float *ring;
     SDL_AtomicU32 wpos, rpos;
     SDL_AtomicInt quit, failed;
+    SDL_AtomicInt saved;            /* frames the header says (the writer's) */
     SDL_Semaphore *sem;
     SDL_Thread *thread;
     wav_writer *w;
@@ -94,6 +105,7 @@ static int SDLCALL writer_main(void *ud)
         Uint32 off = rd & (RING - 1), k = avail < RING - off ? avail : RING - off;
         if (!SDL_GetAtomicInt(&r->failed) && wav_writer_append(r->w, r->ring + off, k) != TC_OK)
             SDL_SetAtomicInt(&r->failed, 1);
+        SDL_SetAtomicInt(&r->saved, (int)wav_writer_patched(r->w));
         SDL_SetAtomicU32(&r->rpos, rd + k);
     }
     return 0;
@@ -105,6 +117,7 @@ static void push(recorder *r, const float *x, int64_t n)
     Uint32 w = SDL_GetAtomicU32(&r->wpos), space = RING - (w - SDL_GetAtomicU32(&r->rpos));
     if (n > (int64_t)space) {
         r->dropped += n - space;
+        r->drops++;
         n = space;
     }
     for (int64_t done = 0; done < n;) {
@@ -126,6 +139,10 @@ static void reset_meter(recorder *r)
     r->blk_n = 0;
     r->blk_peak = 0;
     r->blk_sq = 0;
+    r->blk_k = r->blk_sum = 0;
+    lufs_kw_init(&r->kw, REC_RATE);
+    r->recent_pos = r->recent_fill = 0;
+    r->n_blocks = 0;
     r->level_db = r->hold_db = r->rms_db = SILENT_DB;
     r->hold_age = 0;
     for (int i = 0; i < REC_TREND; i++) r->trend[i] = SILENT_DB;
@@ -148,10 +165,22 @@ static void end_block(recorder *r, int settled)
     if (!settled) {
         r->blk_n = 0;
         r->blk_clip = 0;
+        r->blk_k = r->blk_sum = 0;
         return;
     }
     float pk = to_db(r->blk_peak);
-    float rms = (float)(10.0 * log10(r->blk_sq / REC_BLOCK + 1e-20));
+    float rms = r->blk_sq > 0 ? (float)(10.0 * log10(r->blk_sq / REC_BLOCK)) : SILENT_DB;
+    {
+        rec_block *b = &r->blocks[r->n_blocks % REC_BLOCKS_KEPT];
+        b->peak_db = pk;
+        b->rms_db = rms;
+        b->kms = (float)(r->blk_k / REC_BLOCK);
+        b->mean = (float)(r->blk_sum / REC_BLOCK);
+        b->recorded = r->state == REC_RECORDING && !r->frozen;
+        b->frame = r->frames;           /* an armed start pushes the pre-roll below: fixed up there */
+        r->n_blocks++;
+        r->blk_k = r->blk_sum = 0;
+    }
     r->level_db = pk;
     r->rms_db = rms;
     if (pk > r->peak_db) r->peak_db = pk;
@@ -179,6 +208,8 @@ static void end_block(recorder *r, int settled)
         r->state = REC_RECORDING;
         r->heard = 1;
         r->silent = 0;
+        r->blocks[(r->n_blocks - 1) % REC_BLOCKS_KEPT].frame = r->frames;
+        r->blocks[(r->n_blocks - 1) % REC_BLOCKS_KEPT].recorded = 1;
     } else if (r->state == REC_RECORDING && !r->frozen) {
         if (pk > REC_SOUND_DB) r->heard = 1;
         r->silent = rms < REC_SILENCE_DB ? r->silent + REC_BLOCK : 0;
@@ -215,11 +246,17 @@ static void feed_locked(recorder *r, const float *x, int64_t n)
             if (settled) {
                 if (a > r->blk_peak) r->blk_peak = a;
                 r->blk_sq += (double)v * v;
+                float kv = lufs_kw_run(&r->kw, v);
+                r->blk_k += (double)kv * kv;
+                r->blk_sum += v;
                 if (a >= CLIP) r->clipped = r->blk_clip = 1;
             }
             r->hist[r->hist_pos] = v;
             r->hist_pos = (r->hist_pos + 1) % HIST;
             if (r->hist_fill < HIST) r->hist_fill++;
+            r->recent[r->recent_pos] = v;
+            r->recent_pos = (r->recent_pos + 1) % REC_RECENT;
+            if (r->recent_fill < REC_RECENT) r->recent_fill++;
         }
         if (r->state == REC_RECORDING && !r->frozen) push(r, p, k);
         r->blk_n += (int)k;
@@ -436,18 +473,20 @@ int recorder_open(recorder *r, SDL_AudioDeviceID dev)
     r->state = REC_MONITORING;
     r->last_ms = now_ms(r);
     r->in_ch = 0;
+    r->device_frames = 0;
     SDL_UnlockMutex(r->mu);
     if (!dev) return 0;
 
     /* the device's own channels (stereo if it does not say): SDL would mix more
      * than two down, and the first two are wanted as they are */
     SDL_AudioSpec ds;
-    int ch = 2;
-    if (SDL_GetAudioDeviceFormat(dev, &ds, NULL) && ds.channels >= 1)
+    int ch = 2, dev_frames = 0;
+    if (SDL_GetAudioDeviceFormat(dev, &ds, &dev_frames) && ds.channels >= 1)
         ch = ds.channels > MAX_IN_CH ? MAX_IN_CH : ds.channels;
     SDL_LockMutex(r->mu);
     memset(r->dc, 0, sizeof r->dc);
     r->in_ch = ch;                          /* before any callback */
+    r->device_frames = dev_frames > 0 ? dev_frames : 0;
     SDL_UnlockMutex(r->mu);
     SDL_AudioSpec spec = { SDL_AUDIO_F32, ch, REC_RATE };
     SDL_AudioStream *in = SDL_OpenAudioDeviceStream(dev, &spec, capture_cb, r);
@@ -563,6 +602,7 @@ int recorder_start(recorder *r, const char *path, int wait_for_sound)
     SDL_SetAtomicU32(&r->rpos, 0);
     SDL_SetAtomicInt(&r->quit, 0);
     SDL_SetAtomicInt(&r->failed, 0);
+    SDL_SetAtomicInt(&r->saved, 0);
     r->sem = SDL_CreateSemaphore(0);
     r->thread = r->sem ? SDL_CreateThread(writer_main, "recwriter", r) : NULL;
     if (!r->thread) {
@@ -575,6 +615,7 @@ int recorder_start(recorder *r, const char *path, int wait_for_sound)
     SDL_LockMutex(r->mu);
     st_flush(r);                            /* what came before is not recorded */
     r->frames = r->dropped = r->silent = 0;
+    r->drops = 0;
     r->keep = -1;
     r->frozen = r->autostopped = r->heard = r->clipped = r->clips = 0;
     r->peak_db = SILENT_DB;
@@ -656,8 +697,42 @@ void recorder_status(recorder *r, rec_status *st)
     st->channel = r->ch_use;
     st->channel_fixed = r->ch_fixed;
     st->channel_at = r->ch_at;
+    st->drops = r->drops;
+    st->device_frames = r->in ? r->device_frames : 0;
+    st->blocks = r->n_blocks;
     SDL_UnlockMutex(r->mu);
     st->failed = SDL_GetAtomicInt(&r->failed);
+    st->saved_frames = st->state == REC_OFF || st->state == REC_MONITORING ? 0 : SDL_GetAtomicInt(&r->saved);
+    st->backlog = recorder_backlog(r);
+}
+
+int recorder_blocks(recorder *r, int64_t from, rec_block *out, int max, int64_t *next)
+{
+    SDL_LockMutex(r->mu);
+    int64_t end = r->n_blocks, first = end - REC_BLOCKS_KEPT;
+    if (first < 0) first = 0;
+    if (from > first) first = from;
+    if (end - first > max) first = end - max;
+    int n = 0;
+    for (int64_t b = first; b < end; b++) out[n++] = r->blocks[b % REC_BLOCKS_KEPT];
+    SDL_UnlockMutex(r->mu);
+    if (next) *next = end;
+    return n;
+}
+
+int recorder_recent(recorder *r, float *out, int n)
+{
+    if (n <= 0 || n > REC_RECENT) return 0;
+    SDL_LockMutex(r->mu);
+    int ok = r->recent_fill >= n;
+    if (ok) {
+        int start = (r->recent_pos - n + REC_RECENT) % REC_RECENT, first = REC_RECENT - start;
+        if (first > n) first = n;
+        memcpy(out, r->recent + start, (size_t)first * sizeof *out);
+        memcpy(out + first, r->recent, (size_t)(n - first) * sizeof *out);
+    }
+    SDL_UnlockMutex(r->mu);
+    return ok ? n : 0;
 }
 
 void recorder_set_clock(recorder *r, Uint64 (*now)(void *ud), void *ud)

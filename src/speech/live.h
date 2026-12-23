@@ -50,6 +50,9 @@ typedef struct {
     double pieces_s;                /* audio turned into text so far */
     char lang[16];                  /* language kept for the pieces (Auto only), "" if none yet */
     unsigned gen;                   /* bumps when anything here changes */
+    /* live_get_status fills these in */
+    char model[96];                 /* the model file set ("ggml-base.bin"), "" none */
+    double behind_s;                /* audio taken in and not turned into text yet */
 } live_status;
 
 /* wake_event: SDL event type pushed when new lines arrive (0 = none). */

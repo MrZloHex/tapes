@@ -333,6 +333,49 @@ static void changed(dock *d)
     d->st.gen++;
 }
 
+/* One exchange with the dock, timed, and what it says written down (under the lock): the reply time,
+ * the log line, or the count of its poll. fold: a poll (PING, LEVEL?, a STATE? of the keepalive),
+ * folded into one counted line; a STATE? whose answer changed is logged all the same. */
+static int talk(dock *d, const char *cmd, int reply_ms, dock_reply *r, const volatile int *quit, int fold)
+{
+    long long t0 = mono_ms();
+    int rc = exchange(d->port, cmd, reply_ms, r, quit);
+    long long t1 = mono_ms();
+    int ms = (int)(t1 - t0);
+    double wall = dock_wall_now();
+    char text[96];
+    if (rc == 0) snprintf(text, sizeof text, "%s %.80s", r->ok ? "OK" : "ERR", r->text);
+    else snprintf(text, sizeof text, "%s", rc == SERIAL_GONE ? "the port is gone" : quit && *quit ? "cut short" : "no reply");
+    lock(&d->sy);
+    if (rc == 0) {
+        dock_tring_add(&d->st.rt, t1, (float)ms);
+        d->st.reply_ms = ms;
+        d->st.last_reply_ms = t1;
+    }
+    int is_ping = !strcmp(cmd, "PING"), is_level = !strcmp(cmd, "LEVEL?"), is_state = !strcmp(cmd, "STATE?");
+    if (fold && is_ping) {
+        dock_fold_add(&d->st.f_ping, wall, rc == 0, ms, text);
+    } else if (fold && is_level) {
+        dock_fold_add(&d->st.f_level, wall, rc == 0 && r->ok, ms, text);
+    } else if (fold && is_state && rc == 0 && r->ok && !strcmp(text, d->st.f_state.last_text)) {
+        dock_fold_add(&d->st.f_state, wall, 1, ms, text);
+    } else {
+        if (is_state && rc == 0 && r->ok) dock_fold_add(&d->st.f_state, wall, 1, ms, text);
+        if (!(rc != 0 && quit && *quit))
+            dock_log_add(&d->st.log, wall, DL_CMD, rc == 0 && r->ok, rc == 0 ? ms : -1, cmd, text);
+    }
+    changed(d);
+    unlock(&d->sy);
+    return rc;
+}
+
+/* Under the lock: one of Tapes' events in the log. */
+static void log_event(dock *d, const char *what, const char *detail)
+{
+    dock_log_add(&d->st.log, dock_wall_now(), DL_EVENT, 1, -1, what, detail);
+    changed(d);
+}
+
 /* Calls the change hook, without the lock. */
 static void notify(dock *d)
 {
@@ -384,7 +427,9 @@ static void disconnect(dock *d, const char *why)
     d->qn = 0;
     d->st.has_level = 0;
     d->st.level_unsupported = 0;
+    d->st.connected_ms = 0;
     put_error(d, why);
+    log_event(d, "lost the dock", why);
     changed(d);
     unlock(&d->sy);
     notify(d);
@@ -426,7 +471,7 @@ static int run(dock *d, const char *cmd, long seq)
     int rc = 0, ok = 0;
     char why[160] = "";
     for (int t = 0; t < (is_stop ? 3 : 1) && !ok; t++) {
-        rc = exchange(d->port, cmd, d->reply_ms, &r, &d->quit);
+        rc = talk(d, cmd, d->reply_ms, &r, &d->quit, seq <= 0);
         if (rc == 0 && r.ok) {
             ok = 1;
             d->failures = 0;
@@ -445,7 +490,7 @@ static int run(dock *d, const char *cmd, long seq)
     }
     if (!ok && is_stop && rc != SERIAL_GONE && d->failures < 3 && !d->quit) {
         /* no good answer to STOP: ask what it holds */
-        if (exchange(d->port, "STATE?", d->reply_ms, &r, &d->quit) == 0 && r.ok) {
+        if (talk(d, "STATE?", d->reply_ms, &r, &d->quit, 0) == 0 && r.ok) {
             apply(d, &r);
             if (r.state == DOCK_POS_STOP && !r.review) ok = 1;
             else snprintf(why, sizeof why, "STOP was not obeyed: the dock holds %s", dock_pos_name(r.state));
@@ -520,6 +565,13 @@ static void search(dock *d)
     d->no_level = 0;
     d->level_misses = 0;
     d->level_pause_until = 0;
+    d->st.connected_ms = mono_ms();
+    d->st.f_state.last_text[0] = 0;     /* the first answer is logged */
+    {
+        char det[160];
+        snprintf(det, sizeof det, "%.100s" "\xC2\xB7" " firmware %.30s", list[k], version[0] ? version : "?");
+        log_event(d, "found the dock", det);
+    }
     changed(d);
     unlock(&d->sy);
     notify(d);
@@ -533,7 +585,7 @@ static void poll_level(dock *d)
 {
     dock_reply r;
     int ms = d->reply_ms < DOCK_LEVEL_REPLY_MS ? d->reply_ms : DOCK_LEVEL_REPLY_MS;
-    int rc = exchange(d->port, "LEVEL?", ms, &r, &d->level_cut);
+    int rc = talk(d, "LEVEL?", ms, &r, &d->level_cut, 1);
     if (rc == SERIAL_GONE) {
         disconnect(d, "the dock was unplugged");
         return;
@@ -541,6 +593,9 @@ static void poll_level(dock *d)
     lock(&d->sy);
     int had = d->st.has_level;
     float was = d->st.level_db;
+    d->st.level_asked++;
+    if (rc == 0 && r.ok) d->st.level_answered++;
+    else if (rc != 0 && !d->level_cut) d->st.level_missed++;
     if (rc == 0 && !r.ok) {                             /* a firmware without it: not asked again */
         d->no_level = 1;
         d->st.level_unsupported = 1;
@@ -549,6 +604,7 @@ static void poll_level(dock *d)
         d->level_misses = 0;
         d->st.has_level = d->watch_level;
         d->st.level_db = r.level_db < -120 ? -120 : r.level_db > 0 ? 0 : r.level_db;
+        dock_tring_add(&d->st.lv, mono_ms(), d->st.level_db);
     } else if (!d->level_cut && ++d->level_misses >= LEVEL_MISSES) {
         d->level_misses = 0;
         d->level_pause_until = mono_ms() + LEVEL_PAUSE_MS;
@@ -580,6 +636,7 @@ static void thread_run(void *arg)
             queued c = d->q[0];
             memmove(d->q, d->q + 1, (size_t)(d->qn - 1) * sizeof *d->q);
             d->qn--;
+            d->st.last_key_ms = mono_ms();
             unlock(&d->sy);
             run(d, c.line, c.seq);
             next_poll = mono_ms() + (d->port && is_stopped(d) ? POLL_IDLE_MS : d->keepalive_ms);
@@ -660,6 +717,10 @@ dock *dock_create(const dock_options *o)
         size_t n = strlen(d->st.searched);
         snprintf(d->st.searched + n, sizeof d->st.searched - n, ", %.60s", d->extra);
     }
+    dock_tring_init(&d->st.rt, DOCK_RT_SECS, 1000);
+    dock_tring_init(&d->st.lv, DOCK_LV_N, DOCK_LV_BUCKET_MS);
+    d->st.reply_ms = -1;
+    d->st.keepalive_ms = d->keepalive_ms;
     sync_init(&d->sy);
     if (thread_start(&d->sy, thread_run, d) != 0) {
         sync_free(&d->sy);
@@ -690,6 +751,15 @@ void dock_get(dock *d, dock_status *out)
 {
     lock(&d->sy);
     *out = d->st;
+    unlock(&d->sy);
+    out->at_ms = mono_ms();
+}
+
+void dock_log_event(dock *d, const char *what, const char *detail)
+{
+    if (!d) return;
+    lock(&d->sy);
+    log_event(d, what, detail);
     unlock(&d->sy);
 }
 

@@ -82,7 +82,25 @@ typedef struct {
     int channel;                /* stereo: what is recorded, REC_CH_LEFT, _RIGHT or _BOTH */
     int channel_fixed;          /* Auto has chosen for this recording: it holds until the end */
     int64_t channel_at;         /* file frame where it chose */
+    int64_t saved_frames;       /* the file's header says this many frames (it is brought up to date
+                                   every 30 s while recording) */
+    int drops;                  /* times the disk fell behind and frames were lost (dropped says how many) */
+    int64_t backlog;            /* frames on their way to the file (taken in, not written yet) */
+    int device_frames;          /* the device's buffer, frames (0: none, or not known) */
+    int64_t blocks;             /* meter blocks measured since the open (recorder_blocks) */
 } rec_status;
+
+/* One meter block (REC_BLOCK frames) as measured: what the level history, the loudness
+ * meter and the pause marks are made of. */
+typedef struct {
+    float peak_db, rms_db;      /* SILENT_DB-like -200 for digital silence */
+    float kms;                  /* K-weighted mean square (BS.1770, loudness.h) */
+    float mean;                 /* mean of the samples (DC offset) */
+    int64_t frame;              /* file frames when the block ended */
+    int recorded;               /* it went into the file */
+} rec_block;
+#define REC_BLOCKS_KEPT 2400    /* blocks kept for recorder_blocks: 2 minutes */
+#define REC_RECENT 16384        /* newest samples kept for recorder_recent */
 
 typedef struct recorder recorder;
 
@@ -130,6 +148,14 @@ void recorder_pause(recorder *r, int paused);
 int recorder_stop(recorder *r, int64_t *frames);
 
 void recorder_status(recorder *r, rec_status *st);
+/* The meter blocks from block number `from` on (counted from the open; rec_status.blocks is the
+ * count so far), oldest first, at most max of them (the newest when there are more). Blocks older
+ * than REC_BLOCKS_KEPT are gone. Returns how many were copied; *next is the number to ask from
+ * next time. */
+int recorder_blocks(recorder *r, int64_t from, rec_block *out, int max, int64_t *next);
+/* The newest n samples taken in (n <= REC_RECENT), oldest first, for the analysers. Returns n, or 0
+ * when fewer have come since the open. */
+int recorder_recent(recorder *r, float *out, int n);
 /* Replaces the clock of the stall watchdog (milliseconds; NULL = SDL_GetTicks).
  * For tests. */
 void recorder_set_clock(recorder *r, Uint64 (*now)(void *ud), void *ud);

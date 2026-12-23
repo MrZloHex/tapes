@@ -11,7 +11,7 @@
 #include "store.h"
 #include "tcfile.h"
 
-#define SCHEMA_VERSION 4
+#define SCHEMA_VERSION 5
 
 struct lib {
     sqlite3 *db;
@@ -34,6 +34,17 @@ struct lib {
     "clean_level_db, clean_hum_strength, clean_lowcut_on, clean_lowcut_hz, clean_highcut_on," \
     " clean_highcut_hz, clean_clarity_on, clean_clarity_db, clean_click_on, clean_click_strength," \
     " clean_gate_on, clean_gate_db"
+
+/* Version 5's columns of note: its word count (-1: not counted) and what was measured of it
+ * (meas_at 0: not yet; the levels -200 until then). */
+#define NOTE_V5_COLUMNS \
+    " words INTEGER NOT NULL DEFAULT -1, meas_at INTEGER NOT NULL DEFAULT 0," \
+    " meas_peak REAL NOT NULL DEFAULT -200, meas_rms REAL NOT NULL DEFAULT -200," \
+    " meas_lufs REAL NOT NULL DEFAULT -200, meas_floor REAL NOT NULL DEFAULT -200," \
+    " meas_snr REAL NOT NULL DEFAULT -200, meas_speech REAL NOT NULL DEFAULT -1," \
+    " meas_clipped INTEGER NOT NULL DEFAULT 0, meas_hum INTEGER NOT NULL DEFAULT 0," \
+    " meas_hum_orig INTEGER NOT NULL DEFAULT 0, meas_clicks INTEGER NOT NULL DEFAULT -1," \
+    " meas_clicks_orig INTEGER NOT NULL DEFAULT -1, meas_cleaned INTEGER NOT NULL DEFAULT 0"
 
 /* The columns of table tape, for a new library and for the version 3 migration. */
 #define TAPE_COLUMNS \
@@ -76,7 +87,8 @@ static const char *SCHEMA_SQL =
     " created_at INTEGER NOT NULL,"
     " transcript_model TEXT NOT NULL DEFAULT '',"
     " transcript_lang TEXT NOT NULL DEFAULT '',"
-    " transcript_at INTEGER NOT NULL DEFAULT 0);"
+    " transcript_at INTEGER NOT NULL DEFAULT 0,"
+    NOTE_V5_COLUMNS ");"
     "CREATE INDEX note_side ON note(side_id, idx);"
     "CREATE TABLE tag(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE);"
     "CREATE TABLE note_tag("
@@ -86,7 +98,8 @@ static const char *SCHEMA_SQL =
     "CREATE INDEX note_tag_tag ON note_tag(tag_id);"
     "CREATE TABLE transcript_segment("
     " note_id INTEGER NOT NULL REFERENCES note(id) ON DELETE CASCADE,"
-    " t0_ms INTEGER NOT NULL, t1_ms INTEGER NOT NULL, text TEXT NOT NULL);"
+    " t0_ms INTEGER NOT NULL, t1_ms INTEGER NOT NULL, text TEXT NOT NULL,"
+    " unsure TEXT NOT NULL DEFAULT '');"
     "CREATE INDEX transcript_note ON transcript_segment(note_id, t0_ms);"
     "CREATE VIRTUAL TABLE note_fts USING fts5("
     " title, notes_text, tags, transcript, tokenize='unicode61 remove_diacritics 2');";
@@ -130,6 +143,29 @@ static const char *MIGRATE_4_SQL =
     ADD_COLUMN(" clean_gate_on INTEGER NOT NULL DEFAULT 0")
     ADD_COLUMN(" clean_gate_db REAL NOT NULL DEFAULT 12")
     "INSERT INTO schema_version VALUES(4);";
+
+/* Version 4 -> 5: per note its word count and its measurements, per transcript line the words
+ * whisper was unsure of. Columns with defaults only: every row stays, and an older program that
+ * opens the copy kept beside it (tapes.db.v4.bak) never sees them. The word counts are filled in
+ * after (count_all_words), in the same transaction. */
+#define NOTE_COLUMN(def) "ALTER TABLE note ADD COLUMN" def ";"
+static const char *MIGRATE_5_SQL =
+    NOTE_COLUMN(" words INTEGER NOT NULL DEFAULT -1")
+    NOTE_COLUMN(" meas_at INTEGER NOT NULL DEFAULT 0")
+    NOTE_COLUMN(" meas_peak REAL NOT NULL DEFAULT -200")
+    NOTE_COLUMN(" meas_rms REAL NOT NULL DEFAULT -200")
+    NOTE_COLUMN(" meas_lufs REAL NOT NULL DEFAULT -200")
+    NOTE_COLUMN(" meas_floor REAL NOT NULL DEFAULT -200")
+    NOTE_COLUMN(" meas_snr REAL NOT NULL DEFAULT -200")
+    NOTE_COLUMN(" meas_speech REAL NOT NULL DEFAULT -1")
+    NOTE_COLUMN(" meas_clipped INTEGER NOT NULL DEFAULT 0")
+    NOTE_COLUMN(" meas_hum INTEGER NOT NULL DEFAULT 0")
+    NOTE_COLUMN(" meas_hum_orig INTEGER NOT NULL DEFAULT 0")
+    NOTE_COLUMN(" meas_clicks INTEGER NOT NULL DEFAULT -1")
+    NOTE_COLUMN(" meas_clicks_orig INTEGER NOT NULL DEFAULT -1")
+    NOTE_COLUMN(" meas_cleaned INTEGER NOT NULL DEFAULT 0")
+    "ALTER TABLE transcript_segment ADD COLUMN unsure TEXT NOT NULL DEFAULT '';"
+    "INSERT INTO schema_version VALUES(5);";
 
 /* Added after version 1; older programs simply ignore it. */
 static const char *PENDING_SQL =
@@ -255,6 +291,62 @@ static int check_database(lib *l)
     return ok ? TC_OK : TC_E_DB;
 }
 
+int64_t lib_count_words(const char *text)
+{
+    int64_t n = 0;
+    if (!text) return 0;
+    for (const unsigned char *p = (const unsigned char *)text; *p;) {
+        while (*p && *p <= ' ') p++;
+        int word = 0;
+        while (*p > ' ') {
+            unsigned char c = *p++;
+            if (c >= 0x80 || (c >= '0' && c <= '9') || ((c | 0x20) >= 'a' && (c | 0x20) <= 'z')) word = 1;
+        }
+        n += word;
+    }
+    return n;
+}
+
+/* A note's word count from its transcript lines, stored (inside a transaction). */
+static int count_words(lib *l, int64_t note_id)
+{
+    sqlite3_stmt *st;
+    int rc = prepare(l, &st, "SELECT text FROM transcript_segment WHERE note_id=?1", "i", note_id);
+    if (rc != TC_OK) return rc;
+    int64_t n = 0;
+    int s;
+    while ((s = sqlite3_step(st)) == SQLITE_ROW) n += lib_count_words((const char *)sqlite3_column_text(st, 0));
+    sqlite3_finalize(st);
+    if (s != SQLITE_DONE) return TC_E_DB;
+    return execf(l, "UPDATE note SET words=?2 WHERE id=?1", "ii", note_id, n);
+}
+
+/* Every note's word count (the version 5 migration). */
+static int count_all_words(lib *l)
+{
+    sqlite3_stmt *st;
+    int rc = prepare(l, &st, "SELECT id FROM note", "");
+    if (rc != TC_OK) return rc;
+    int64_t *ids = NULL;
+    size_t n = 0, cap = 0;
+    int s;
+    while ((s = sqlite3_step(st)) == SQLITE_ROW) {
+        if (n == cap) {
+            size_t nc = cap ? cap * 2 : 64;
+            int64_t *nv = realloc(ids, nc * sizeof *nv);
+            if (!nv) { rc = TC_E_NOMEM; break; }
+            ids = nv;
+            cap = nc;
+        }
+        ids[n++] = sqlite3_column_int64(st, 0);
+    }
+    sqlite3_finalize(st);
+    if (rc == TC_OK && s != SQLITE_DONE) rc = TC_E_DB;
+    for (size_t i = 0; rc == TC_OK && i < n; i++) rc = count_words(l, ids[i]);
+    free(ids);
+    return rc;
+}
+
 /* Brings a library of an older version up to SCHEMA_VERSION in one
  * transaction: all of it or, on any failure, nothing (the file stays as it
  * was). The foreign keys are off meanwhile (SQLite ignores that pragma inside
@@ -270,7 +362,9 @@ static int migrate(lib *l, int version)
         if (rc == TC_OK) {
             if (version < 2) rc = run(l, MIGRATE_2_SQL);
             if (rc == TC_OK && version < 3) rc = run(l, MIGRATE_3_SQL);
-            if (rc == TC_OK) rc = run(l, MIGRATE_4_SQL);
+            if (rc == TC_OK && version < 4) rc = run(l, MIGRATE_4_SQL);
+            if (rc == TC_OK) rc = run(l, MIGRATE_5_SQL);
+            if (rc == TC_OK) rc = count_all_words(l);
             if (rc == TC_OK) rc = check_database(l);
             rc = tx_end(l, rc);
         }
@@ -573,7 +667,9 @@ void lib_pending_free(lib_pending *p)
     "SELECT n.id, n.side_id, s.tape_id, s.side, n.idx, n.title, n.start_frame, n.end_frame," \
     " s.sample_rate, s.original_path, n.cleaned_path, n.recorded_text, n.notes_text," \
     " n.has_transcript, n.created_at, s.speed_cms, s.digitized_at," \
-    " n.transcript_model, n.transcript_lang, n.transcript_at" \
+    " n.transcript_model, n.transcript_lang, n.transcript_at," \
+    " n.words, n.meas_at, n.meas_peak, n.meas_rms, n.meas_lufs, n.meas_floor, n.meas_snr, n.meas_speech," \
+    " n.meas_clipped, n.meas_hum, n.meas_hum_orig, n.meas_clicks, n.meas_clicks_orig, n.meas_cleaned" \
     " FROM note n JOIN side s ON s.id=n.side_id "
 
 static char *col_dup(sqlite3_stmt *st, int i)
@@ -606,6 +702,21 @@ static int note_from_row(sqlite3_stmt *st, lib_note *n)
     snprintf(n->transcript_model, sizeof n->transcript_model, "%s", nz((const char *)sqlite3_column_text(st, 17)));
     snprintf(n->transcript_lang, sizeof n->transcript_lang, "%s", nz((const char *)sqlite3_column_text(st, 18)));
     n->transcript_at = sqlite3_column_int64(st, 19);
+    n->words = sqlite3_column_int64(st, 20);
+    lib_meas *m = &n->meas;
+    m->at = sqlite3_column_int64(st, 21);
+    m->peak_db = (float)sqlite3_column_double(st, 22);
+    m->rms_db = (float)sqlite3_column_double(st, 23);
+    m->lufs = (float)sqlite3_column_double(st, 24);
+    m->floor_db = (float)sqlite3_column_double(st, 25);
+    m->snr_db = (float)sqlite3_column_double(st, 26);
+    m->speech_pct = (float)sqlite3_column_double(st, 27);
+    m->clipped = sqlite3_column_int64(st, 28);
+    m->hum = sqlite3_column_int(st, 29);
+    m->hum_orig = sqlite3_column_int(st, 30);
+    m->clicks = sqlite3_column_int64(st, 31);
+    m->clicks_orig = sqlite3_column_int64(st, 32);
+    m->cleaned = sqlite3_column_int(st, 33);
     int ok = n->title && n->original_path && n->recorded_text && n->notes_text &&
              (n->cleaned_path || sqlite3_column_type(st, 10) == SQLITE_NULL);
     if (!ok) { lib_note_clear(n); return TC_E_NOMEM; }
@@ -711,9 +822,62 @@ int lib_note_update(lib *l, int64_t id, const char *title, const char *recorded_
 int lib_note_set_cleaned(lib *l, int64_t id, const char *path)
 {
     if (!l) return TC_E_ARG;
-    int rc = execf(l, "UPDATE note SET cleaned_path=?2 WHERE id=?1", "it", id, path);
+    /* what is heard changed: it is measured again */
+    int rc = execf(l, "UPDATE note SET cleaned_path=?2, meas_at=0 WHERE id=?1", "it", id, path);
     if (rc == TC_OK && sqlite3_changes(l->db) == 0) rc = TC_E_NOTFOUND;
     return rc;
+}
+
+int lib_note_set_meas(lib *l, int64_t id, const lib_meas *m)
+{
+    if (!l || !m) return TC_E_ARG;
+    int rc = execf(l,
+        "UPDATE note SET meas_at=?2, meas_peak=?3, meas_rms=?4, meas_lufs=?5, meas_floor=?6, meas_snr=?7,"
+        " meas_speech=?8, meas_clipped=?9, meas_hum=?10, meas_hum_orig=?11, meas_clicks=?12, meas_clicks_orig=?13,"
+        " meas_cleaned=?14 WHERE id=?1",
+        "iiddddddiiiiii", id, m->at ? m->at : (int64_t)time(NULL), (double)m->peak_db,
+        (double)m->rms_db, (double)m->lufs, (double)m->floor_db, (double)m->snr_db, (double)m->speech_pct, m->clipped,
+        (int64_t)m->hum, (int64_t)m->hum_orig, m->clicks, m->clicks_orig, (int64_t)m->cleaned);
+    if (rc == TC_OK && sqlite3_changes(l->db) == 0) rc = TC_E_NOTFOUND;
+    return rc;
+}
+
+int lib_side_clean(lib *l, int64_t side_id, clean_settings *c)
+{
+    sqlite3_stmt *st;
+    if (!l || !c) return TC_E_ARG;
+    int rc = prepare(l, &st,
+        "SELECT clean_hiss_on, clean_hiss_strength, clean_hum_on, clean_hum_f0, clean_level_on,"
+        " clean_speed_on, clean_speed_coarse, clean_speed_fine_pct, clean_trim_on, " CLEAN_V4_NAMES
+        " FROM side WHERE id=?1", "i", side_id);
+    if (rc != TC_OK) return rc;
+    int s = sqlite3_step(st);
+    if (s == SQLITE_ROW) {
+        clean_defaults(c);
+        c->hiss_on = sqlite3_column_int(st, 0);
+        c->hiss_strength = sqlite3_column_int(st, 1);
+        c->hum_on = sqlite3_column_int(st, 2);
+        c->hum_f0 = sqlite3_column_int(st, 3);
+        c->level_on = sqlite3_column_int(st, 4);
+        c->speed_on = sqlite3_column_int(st, 5);
+        c->speed_coarse = sqlite3_column_double(st, 6);
+        c->speed_fine_pct = sqlite3_column_double(st, 7);
+        c->trim_on = sqlite3_column_int(st, 8);
+        c->level_db = sqlite3_column_double(st, 9);
+        c->hum_strength = sqlite3_column_int(st, 10);
+        c->lowcut_on = sqlite3_column_int(st, 11);
+        c->lowcut_hz = sqlite3_column_int(st, 12);
+        c->highcut_on = sqlite3_column_int(st, 13);
+        c->highcut_hz = sqlite3_column_int(st, 14);
+        c->clarity_on = sqlite3_column_int(st, 15);
+        c->clarity_db = sqlite3_column_double(st, 16);
+        c->click_on = sqlite3_column_int(st, 17);
+        c->click_strength = sqlite3_column_int(st, 18);
+        c->gate_on = sqlite3_column_int(st, 19);
+        c->gate_db = sqlite3_column_double(st, 20);
+    }
+    sqlite3_finalize(st);
+    return s == SQLITE_ROW ? TC_OK : s == SQLITE_DONE ? TC_E_NOTFOUND : TC_E_DB;
 }
 
 /* ---- tags ---- */
@@ -825,12 +989,13 @@ static int transcript_store(lib *l, int64_t note_id, const lib_segment *segs, si
     rc = note_exists(l, note_id);
     if (rc == TC_OK) rc = execf(l, "DELETE FROM transcript_segment WHERE note_id=?1", "i", note_id);
     for (size_t i = 0; rc == TC_OK && i < n; i++)
-        rc = execf(l, "INSERT INTO transcript_segment(note_id, t0_ms, t1_ms, text) VALUES(?1,?2,?3,?4)",
-                   "iiit", note_id, segs[i].t0_ms, segs[i].t1_ms, nz(segs[i].text));
+        rc = execf(l, "INSERT INTO transcript_segment(note_id, t0_ms, t1_ms, text, unsure) VALUES(?1,?2,?3,?4,?5)",
+                   "iiitt", note_id, segs[i].t0_ms, segs[i].t1_ms, nz(segs[i].text), nz(segs[i].unsure));
     if (rc == TC_OK)
         rc = execf(l, "UPDATE note SET has_transcript=?2, transcript_model=?3, transcript_lang=?4,"
                       " transcript_at=?5 WHERE id=?1", "iitti",
                    note_id, (int64_t)(n > 0), nz(model), nz(lang), at);
+    if (rc == TC_OK) rc = count_words(l, note_id);
     if (rc == TC_OK) rc = reindex_note(l, note_id);
     return tx_end(l, rc);
 }
@@ -851,10 +1016,11 @@ int lib_transcript_set_text(lib *l, int64_t note_id, size_t idx, const char *tex
     if (!l || !text) return TC_E_ARG;
     int rc = tx_begin(l);
     if (rc != TC_OK) return rc;
-    rc = execf(l, "UPDATE transcript_segment SET text=?3 WHERE rowid=(SELECT rowid FROM transcript_segment"
+    rc = execf(l, "UPDATE transcript_segment SET text=?3, unsure='' WHERE rowid=(SELECT rowid FROM transcript_segment"
                   " WHERE note_id=?1 ORDER BY t0_ms, rowid LIMIT 1 OFFSET ?2)",
                "iit", note_id, (int64_t)idx, text);
     if (rc == TC_OK && sqlite3_changes(l->db) == 0) rc = TC_E_NOTFOUND;
+    if (rc == TC_OK) rc = count_words(l, note_id);
     if (rc == TC_OK) rc = reindex_note(l, note_id);
     return tx_end(l, rc);
 }
@@ -865,7 +1031,7 @@ int lib_transcript_get(lib *l, int64_t note_id, lib_segment **out, size_t *n)
     if (!l || !out || !n) return TC_E_ARG;
     *out = NULL;
     *n = 0;
-    int rc = prepare(l, &st, "SELECT t0_ms, t1_ms, text FROM transcript_segment WHERE note_id=?1"
+    int rc = prepare(l, &st, "SELECT t0_ms, t1_ms, text, unsure FROM transcript_segment WHERE note_id=?1"
                              " ORDER BY t0_ms, rowid", "i", note_id);
     if (rc != TC_OK) return rc;
     lib_segment *v = NULL;
@@ -881,7 +1047,9 @@ int lib_transcript_get(lib *l, int64_t note_id, lib_segment **out, size_t *n)
         v[cnt].t0_ms = sqlite3_column_int64(st, 0);
         v[cnt].t1_ms = sqlite3_column_int64(st, 1);
         v[cnt].text = dup_str(nz((const char *)sqlite3_column_text(st, 2)));
-        if (!v[cnt].text) { rc = TC_E_NOMEM; break; }
+        const char *un = (const char *)sqlite3_column_text(st, 3);
+        v[cnt].unsure = un && *un ? dup_str(un) : NULL;
+        if (!v[cnt].text) { free((char *)v[cnt].unsure); rc = TC_E_NOMEM; break; }
         cnt++;
     }
     if (rc == TC_OK && step != SQLITE_DONE) rc = TC_E_DB;
@@ -894,7 +1062,10 @@ int lib_transcript_get(lib *l, int64_t note_id, lib_segment **out, size_t *n)
 
 void lib_transcript_free(lib_segment *v, size_t n)
 {
-    for (size_t i = 0; i < n; i++) free((char *)v[i].text);
+    for (size_t i = 0; i < n; i++) {
+        free((char *)v[i].text);
+        free((char *)v[i].unsure);
+    }
     free(v);
 }
 

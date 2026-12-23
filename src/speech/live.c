@@ -720,7 +720,14 @@ void live_get_status(live *l, live_status *st)
     SDL_LockMutex(l->mu);
     *st = l->st;
     st->flushing = l->flush;
+    const char *m = l->model_path, *sl = strrchr(m, '/'), *bs = strrchr(m, '\\');
+    if (bs && (!sl || bs > sl)) sl = bs;
+    snprintf(st->model, sizeof st->model, "%.95s", sl ? sl + 1 : m);
     SDL_UnlockMutex(l->mu);
+    SDL_LockSpinlock(&l->lock);
+    uint32_t behind = l->wpos - l->rpos;
+    SDL_UnlockSpinlock(&l->lock);
+    st->behind_s = SDL_GetAtomicInt(&l->active) ? (double)behind / LIVE_RATE : 0;
 }
 
 int live_get_lines(live *l, live_line *out, int max)

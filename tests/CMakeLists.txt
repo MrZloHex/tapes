@@ -7,6 +7,12 @@ foreach(name wav flac lossy dsp split peaks library analysis)
 endforeach()
 target_link_libraries(test_lossy PRIVATE mp3lame)   # it makes a stereo MP3 with LAME itself
 
+# The readings kept as they go: level history, pauses, the dock's log and its readings by time.
+add_executable(test_meters test_meters.c)
+target_link_libraries(test_meters PRIVATE tapecore tapedock)
+project_warnings(test_meters)
+add_test(NAME meters COMMAND test_meters)
+
 # The shared panel layout (no SDL): weights, minimums, dragging, saving as text.
 add_executable(test_layout test_layout.c ${CMAKE_SOURCE_DIR}/src/ui/layout.c)
 target_include_directories(test_layout PRIVATE ${CMAKE_SOURCE_DIR}/src/ui)

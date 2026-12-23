@@ -220,7 +220,7 @@ static int make_library(int64_t *tape_imports)
         { "Last", at[REPEAT + 2], at[REPEAT + 2] + n, NULL, "", "" },
     };
     ok = ok && lib_side_add(l, &s, nn, 4, NULL, g_ids) == TC_OK;
-    lib_segment old = { 0, 2000, "old words here" };
+    lib_segment old = { 0, 2000, "old words here", NULL };
     ok = ok && lib_transcript_replace(l, g_ids[0], &old, 1) == TC_OK;
     if (l) lib_close(l);
 
@@ -403,6 +403,32 @@ int main(void)
     for (size_t i = 0; i < nn; i++) {
         CHECK(note_has_transcript(notes[i].id) && transcript_has(notes[i].id, "your country"));
         if (notes[i].cleaned_path) printf("saved note %d was transcribed from %s\n", (int)i + 1, notes[i].cleaned_path);
+        /* the words whisper was unsure of are kept with each line: whole words inside its text; the word
+         * count follows the text */
+        lib_segment *sg;
+        size_t ns;
+        int64_t words = 0;
+        int unsure = 0;
+        CHECK(lib_transcript_get(A.lib, notes[i].id, &sg, &ns) == TC_OK);
+        for (size_t k = 0; k < ns; k++) {
+            words += lib_count_words(sg[k].text);
+            int tl = (int)strlen(sg[k].text);
+            for (const char *p = sg[k].unsure; p && *p;) {
+                char *e;
+                long a0 = strtol(p, &e, 10), len = *e == ':' ? strtol(e + 1, &e, 10) : -1;
+                CHECK(a0 >= 0 && len > 0 && a0 + len <= tl);
+                CHECK(a0 + len > tl || a0 + len == tl || (unsigned char)sg[k].text[a0 + len] <= ' ');
+                CHECK(a0 == 0 || (unsigned char)sg[k].text[a0 - 1] <= ' ');
+                unsure++;
+                if (*e != ',') break;
+                p = e + 1;
+            }
+        }
+        lib_transcript_free(sg, ns);
+        lib_note got;
+        CHECK(lib_note_get(A.lib, notes[i].id, &got) == TC_OK && got.words == words && words > 0);
+        lib_note_clear(&got);
+        printf("saved note %d: %lld words, %d unsure\n", (int)i + 1, (long long)words, unsure);
     }
     lib_notes_free(notes, nn);
 

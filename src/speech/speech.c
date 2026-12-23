@@ -553,12 +553,95 @@ static int64_t to_original(const run_state *rs, int64_t x)
 
 /* ---- transcription ---- */
 
+char *speech_unsure(const char *raw, const char *text, size_t lead, const char *const *tok, const float *p, int n)
+{
+    if (!raw || !text || n <= 0) return NULL;
+    size_t rl = strlen(raw), tl = strlen(text), pos = 0;
+    if (lead + tl > rl || memcmp(raw + lead, text, tl)) return NULL;
+    /* the lowest probability of the tokens over each byte of text */
+    float *low = malloc((tl + 1) * sizeof *low);
+    if (!low) return NULL;
+    for (size_t k = 0; k < tl; k++) low[k] = 1;
+    for (int j = 0; j < n; j++) {
+        size_t len = strlen(tok[j]);
+        if (pos + len > rl || memcmp(raw + pos, tok[j], len)) {
+            free(low);
+            return NULL;                        /* they do not spell the text: nothing is said */
+        }
+        for (size_t b = pos; b < pos + len; b++)
+            if (b >= lead && b - lead < tl && p[j] < low[b - lead]) low[b - lead] = p[j];
+        pos += len;
+    }
+    /* the words (runs between spaces), each as unsure as its least sure byte */
+    char *out = NULL;
+    size_t on = 0, cap = 0;
+    for (size_t a = 0; a < tl;) {
+        while (a < tl && (unsigned char)text[a] <= ' ') a++;
+        size_t b = a;
+        float m = 1;
+        int word = 0;
+        while (b < tl && (unsigned char)text[b] > ' ') {
+            unsigned char c = (unsigned char)text[b];
+            if (c >= 0x80 || (c >= '0' && c <= '9') || ((c | 0x20) >= 'a' && (c | 0x20) <= 'z')) {
+                word = 1;
+                if (low[b] < m) m = low[b];
+            }
+            b++;
+        }
+        if (b > a && word && m < SPEECH_UNSURE_P) {
+            char part[48];
+            int k = snprintf(part, sizeof part, "%s%zu:%zu", on ? "," : "", a, b - a);
+            if (on + (size_t)k + 1 > cap) {
+                size_t nc = cap ? cap * 2 : 64;
+                while (nc < on + (size_t)k + 1) nc *= 2;
+                char *nv = realloc(out, nc);
+                if (!nv) break;
+                out = nv;
+                cap = nc;
+            }
+            memcpy(out + on, part, (size_t)k + 1);
+            on += (size_t)k;
+        }
+        a = b;
+    }
+    free(low);
+    return out;
+}
+
+/* The unsure words of segment i (speech_unsure) from its tokens. */
+static char *unsure_of(struct whisper_context *ctx, struct whisper_state *st, int i, const char *raw, const char *text)
+{
+    int nt = st ? whisper_full_n_tokens_from_state(st, i) : whisper_full_n_tokens(ctx, i);
+    if (nt <= 0) return NULL;
+    const char **tok = malloc((size_t)nt * sizeof *tok);
+    float *p = malloc((size_t)nt * sizeof *p);
+    char *out = NULL;
+    if (tok && p) {
+        whisper_token eot = whisper_token_eot(ctx);
+        int n = 0;
+        for (int j = 0; j < nt; j++) {
+            whisper_token id = st ? whisper_full_get_token_id_from_state(st, i, j) : whisper_full_get_token_id(ctx, i, j);
+            if (id >= eot) continue;                    /* timestamps and the like are not in the text */
+            tok[n] = st ? whisper_full_get_token_text_from_state(ctx, st, i, j) : whisper_full_get_token_text(ctx, i, j);
+            p[n] = st ? whisper_full_get_token_p_from_state(st, i, j) : whisper_full_get_token_p(ctx, i, j);
+            if (!tok[n]) break;
+            n++;
+        }
+        const char *a = raw;
+        while (*a && (unsigned char)*a <= ' ') a++;
+        out = speech_unsure(raw, text, (size_t)(a - raw), tok, p, n);
+    }
+    free(tok);
+    free(p);
+    return out;
+}
+
 /* Segment i of the run: from the state the callbacks see, or (st NULL) from the
  * context's own state, which is the one whisper_full uses. */
 static void take(run_state *rs, struct whisper_context *ctx, struct whisper_state *st, int i)
 {
-    char *text = speech_clean_text(st ? whisper_full_get_segment_text_from_state(st, i)
-                                      : whisper_full_get_segment_text(ctx, i));
+    const char *raw = st ? whisper_full_get_segment_text_from_state(st, i) : whisper_full_get_segment_text(ctx, i);
+    char *text = speech_clean_text(raw);
     if (!text) return;
     /* centiseconds of the speech-only audio -> ms of the note, in order, inside it */
     int64_t c0 = st ? whisper_full_get_segment_t0_from_state(st, i) : whisper_full_get_segment_t0(ctx, i);
@@ -584,6 +667,7 @@ static void take(run_state *rs, struct whisper_context *ctx, struct whisper_stat
     s->t0_ms = t0;
     s->t1_ms = t1;
     s->text = text;
+    s->unsure = unsure_of(ctx, st, i, raw, text);
     rs->last_t0 = t0;
     if (rs->cb && rs->cb->segment) rs->cb->segment(rs->cb->ud, s);
 }
@@ -614,7 +698,10 @@ static bool on_abort(void *ud) { return want_abort(ud); }
 
 void speech_segs_free(speech_seg *v, size_t n)
 {
-    for (size_t i = 0; i < n; i++) free(v[i].text);
+    for (size_t i = 0; i < n; i++) {
+        free(v[i].text);
+        free(v[i].unsure);
+    }
     free(v);
 }
 

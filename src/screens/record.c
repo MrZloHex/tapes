@@ -12,6 +12,12 @@
 #include "common.h"
 #include "copy_tape.h"
 #include "dock.h"
+#include "fft.h"
+#include "instr.h"
+#include "levelhist.h"
+#include "loudness.h"
+#include "measure.h"
+#include "split.h"
 #include "utf8.h"
 #include "speech.h"
 #include "store.h"
@@ -24,14 +30,18 @@
 #define RIGHT_MIN 210
 #define CENTRE_MIN 600
 #define NOTE_H 60                       /* the line under Side: room for the "already has audio" warning and its keys */
-#define DECK_BODY_H 164                 /* the Deck: cassette and counter, then a row of keys */
-#define KEYS_H 84
-#define DECK_H (UI_STRIP + 1 + DECK_BODY_H + KEYS_H)
-#define SIDE_H 116                      /* Side so far */
-#define LEVEL_H 76                      /* the level row at the bottom of Input */
-#define INPUT_MIN (UI_STRIP + 1 + 8 + 42 + 18 + LEVEL_H)
+#define DECK_BODY_H 180                 /* the Deck: the cassette; beside it the state, the counter and the keys */
+#define DECK_H (UI_STRIP + 1 + DECK_BODY_H)
+#define SIDE_H 104                      /* Side so far */
+#define INPUT_MIN (UI_STRIP + 1 + 6 + 22 + 40 + 14 + 182)    /* the graphs at their least, the lower part with two rows of tiles */
 #define TRACK_COL (REC_RATE / 2)        /* track lane: one peak per 0.5 s, as the trend */
 #define CHK_MAX 256
+#define IN_COL_BLOCKS 2                 /* the level history: 0.1 s columns ... */
+#define IN_COLS 1200                    /* ... 2 minutes of them */
+#define IN_SHOW 600                     /* Input shows the last 60 s */
+#define IN_BLOCKS 1200                  /* blocks kept for the loudness and the DC offset (60 s) */
+#define IN_FFT 2048                     /* the live spectrum */
+#define HUM_FFT 16384                   /* the hum: a finer spectrum of the quiet input */
 
 enum { V_NONE, V_NOSOUND, V_QUIET, V_GOOD, V_LOUD, V_CLIP };
 
@@ -91,6 +101,19 @@ typedef struct {
     dock_chk chk[CHK_MAX];
     int n_chk;
     dock_chk chk_new;                   /* for the new tape */
+    /* the input as measured, block by block (in_follow): the level history, the loudness, the
+     * DC offset, the pauses of the recording, the analysers */
+    lvh lh;                             /* IN_COL columns of 0.1 s: 2 minutes */
+    int64_t blk_next;                   /* recorder_blocks: the next block to ask for */
+    int64_t blk_seen;                   /* blocks taken in since the input opened */
+    float bkms[IN_BLOCKS], bmean[IN_BLOCKS];    /* per block: K-weighted mean square, mean */
+    float last_rms;                     /* of the newest block */
+    pause_track pauses;                 /* pauses of this recording */
+    float *spec, *spec_floor;           /* IN_FFT / 2 + 1 bins: now (smoothed), and the hiss floor */
+    int spec_have, floor_n;
+    int64_t spec_fed, hum_fed;          /* rec_status.fed at the last update */
+    float *hum_pw;                      /* HUM_FFT / 2 + 1 bins: the quiet input, averaged */
+    int hum_n, hum_hz;                  /* snapshots taken; the mains hum found (0 none) */
     /* layout of the last frame */
     float r_input[4], r_channel[4], r_lang[4];
 } recscreen;
@@ -515,8 +538,15 @@ int record_start(app *a)
     s->ended = 0;
     s->n_track = 0;
     s->track_frames = 0;
+    pause_reset(&s->pauses);
     track_reset(s);
     live_begin(a, 0);
+    if (a->dock && dock_here(s)) {
+        char nm[64], det[200];
+        tape_label(s, nm, sizeof nm);
+        snprintf(det, sizeof det, "%s" DOT "side %c" DOT "%s", nm, s->side, path_name(s->rel));
+        dock_log_event(a->dock, "recording started", det);
+    }
     return 0;
 }
 
@@ -617,7 +647,7 @@ static void rec_tick(app *a, void *st_);
 static void feed(app *a, const float *x, int64_t n, int live)
 {
     recscreen *s = self(a);
-    const int64_t step = 5 * REC_RATE;
+    const int64_t step = REC_RATE;                      /* as often as the views follow a real one, near enough */
     for (int64_t at = 0; at < n; at += step) {
         int64_t k = n - at < step ? n - at : step;
         for (int64_t i = 0; i < k; i += REC_BLOCK)
@@ -935,6 +965,148 @@ static void toggle_live(app *a)
     }
 }
 
+/* ---- the input as measured ---- */
+
+static fft_plan in_plan, hum_plan;
+static int in_plan_ok, hum_plan_ok;
+
+/* Forgets what was measured of the input (it was opened again). */
+static void in_reset(recscreen *s)
+{
+    lvh_reset(&s->lh);
+    s->blk_next = s->blk_seen = 0;
+    s->last_rms = LVH_NONE;
+    s->spec_have = s->floor_n = 0;
+    s->spec_fed = s->hum_fed = 0;
+    s->hum_n = s->hum_hz = 0;
+}
+
+/* The hiss floor and the speech level of the last n columns (the low and high percentile of
+ * their RMS, as split_measure takes them). */
+static float in_floor(const recscreen *s, int n) { return lvh_rms_pct(&s->lh, n, 0.10); }
+static float in_speech(const recscreen *s, int n) { return lvh_rms_pct(&s->lh, n, 0.95); }
+
+/* Loudness of the last 3 s (60 blocks), LUFS; MEAS_NONE without them. */
+static float in_lufs_s(const recscreen *s)
+{
+    int64_t n = s->blk_seen < 60 ? s->blk_seen : 60;
+    if (n < 20) return MEAS_NONE;                       /* a second at least */
+    double sum = 0;
+    for (int64_t k = 1; k <= n; k++) sum += s->bkms[(s->blk_seen - k) % IN_BLOCKS];
+    double l = lufs_of_power(sum / (double)n);
+    return l > LUFS_NONE ? (float)l : MEAS_NONE;
+}
+
+/* The DC offset: the mean of the samples of the last minute, as a fraction of full scale. */
+static int in_dc(const recscreen *s, double *dc)
+{
+    int64_t n = s->blk_seen < IN_BLOCKS ? s->blk_seen : IN_BLOCKS;
+    if (n < 20) return 0;
+    double sum = 0;
+    for (int64_t k = 1; k <= n; k++) sum += s->bmean[(s->blk_seen - k) % IN_BLOCKS];
+    *dc = sum / (double)n;
+    return 1;
+}
+
+/* Where the peaks of the speech sit over the last 10 s: the 80th percentile of the 0.1 s
+ * columns with sound; MEAS_NONE without any. */
+static float in_speech_peak(const recscreen *s)
+{
+    float pk[100], v[100];
+    lvh_get(&s->lh, 100, pk, NULL);
+    int n = 0;
+    for (int i = 0; i < 100; i++)
+        if (pk[i] > REC_SOUND_DB) v[n++] = pk[i];
+    if (n < 3) return MEAS_NONE;
+    for (int i = 1; i < n; i++)                         /* insertion sort: at most 100 */
+        for (int j = i; j > 0 && v[j - 1] > v[j]; j--) {
+            float t = v[j];
+            v[j] = v[j - 1];
+            v[j - 1] = t;
+        }
+    return v[(int)(0.8 * (n - 1) + 0.5)];
+}
+
+/* Takes in the blocks the recorder measured since the last call, and now and then a spectrum:
+ * the level history, the pauses of the recording, the live spectrum with its hiss floor, and the
+ * mains hum of the quiet input. Timed by the audio taken in, so fed audio gives the same. */
+static void in_follow(app *a, recscreen *s, const rec_status *rs)
+{
+    if (rs->state == REC_OFF) return;
+    if (rs->blocks < s->blk_next) in_reset(s);          /* the input was opened again */
+    enum { MAXB = 512 };
+    rec_block b[MAXB];
+    for (int guard = 0; guard < 8; guard++) {
+        int64_t next;
+        int n = recorder_blocks(a->rec, s->blk_next, b, MAXB, &next);
+        /* the thresholds of a pause: where quiet starts between this side's hiss and speech */
+        float fl = in_floor(s, IN_SHOW), sp = in_speech(s, IN_SHOW);
+        double thr = fl > LVH_NONE && sp > LVH_NONE ? split_threshold_db(fl, sp, -a->set.split.quiet_db > 0 ? -a->set.split.quiet_db : 30)
+                                                    : REC_SILENCE_DB;
+        s->pauses.min_blocks = (int64_t)(a->set.split.pause_s * REC_RATE / REC_BLOCK + 0.5);
+        if (s->pauses.min_blocks < 1) s->pauses.min_blocks = 1;
+        for (int i = 0; i < n; i++) {
+            lvh_add(&s->lh, b[i].peak_db, b[i].rms_db);
+            s->bkms[s->blk_seen % IN_BLOCKS] = b[i].kms;
+            s->bmean[s->blk_seen % IN_BLOCKS] = b[i].mean;
+            s->blk_seen++;
+            s->last_rms = b[i].rms_db;
+            if (b[i].recorded) pause_feed(&s->pauses, b[i].rms_db < thr, b[i].frame, REC_BLOCK);
+        }
+        s->blk_next = next;
+        if (n < MAXB) break;
+    }
+    /* the spectrum, 15 times a second of input; the hiss floor from the quiet moments */
+    if (!in_plan_ok) in_plan_ok = fft_plan_init(&in_plan, IN_FFT) == TC_OK ? 1 : -1;
+    if (in_plan_ok > 0 && s->spec && rs->fed - s->spec_fed >= REC_RATE / 15) {
+        static float x[IN_FFT], re[IN_FFT], im[IN_FFT], pw[IN_FFT / 2 + 1];
+        s->spec_fed = rs->fed;
+        if (recorder_recent(a->rec, x, IN_FFT)) {
+            fft_power(&in_plan, x, re, im, pw);
+            for (int k = 0; k <= IN_FFT / 2; k++) s->spec[k] = s->spec_have ? 0.5f * (s->spec[k] + pw[k]) : pw[k];
+            s->spec_have = 1;
+            float fl = in_floor(s, IN_SHOW);
+            if (fl > LVH_NONE && s->last_rms <= fl + 3) {
+                float k0 = s->floor_n ? 0.15f : 1;
+                for (int k = 0; k <= IN_FFT / 2; k++) s->spec_floor[k] += k0 * (pw[k] - s->spec_floor[k]);
+                s->floor_n++;
+            }
+        }
+    }
+    /* the hum: once a second, a fine spectrum of the input when it is quiet */
+    if (!hum_plan_ok) hum_plan_ok = fft_plan_init(&hum_plan, HUM_FFT) == TC_OK ? 1 : -1;
+    if (hum_plan_ok > 0 && s->hum_pw && rs->fed - s->hum_fed >= REC_RATE) {
+        static float x[HUM_FFT], re[HUM_FFT], im[HUM_FFT], pw[HUM_FFT / 2 + 1];
+        s->hum_fed = rs->fed;
+        if (recorder_recent(a->rec, x, HUM_FFT)) {
+            double sq = 0;
+            for (int i = 0; i < HUM_FFT; i++) sq += (double)x[i] * x[i];
+            /* only the quiet input (no more than 3 dB over the hiss): a voice's harmonics are no hum */
+            float db = meas_db(sq / HUM_FFT), fl = in_floor(s, IN_SHOW);
+            if (db > MEAS_NONE && fl > LVH_NONE && db <= fl + 3) {
+                fft_power(&hum_plan, x, re, im, pw);
+                float k0 = s->hum_n ? 0.2f : 1;
+                for (int k = 0; k <= HUM_FFT / 2; k++) s->hum_pw[k] += k0 * (pw[k] - s->hum_pw[k]);
+                s->hum_n++;
+                if (s->hum_n >= 5) {
+                    float o50[5], o60[5];
+                    double bin = (double)REC_RATE / HUM_FFT;
+                    int f50 = meas_hum_lines(s->hum_pw, HUM_FFT / 2 + 1, bin, 50, o50);
+                    int f60 = meas_hum_lines(s->hum_pw, HUM_FFT / 2 + 1, bin, 60, o60);
+                    s->hum_hz = f50 >= 2 && f50 >= f60 ? 50 : f60 >= 2 ? 60 : 0;
+                }
+            }
+        }
+    }
+}
+
+int record_input_levels(app *a, int m, float *pk, float *rms)
+{
+    recscreen *s = self(a);
+    if (!s || !s->lh.cap || m <= 0) return 0;
+    return lvh_get(&s->lh, m, pk, rms);
+}
+
 /* ---- the level verdict ---- */
 
 /* Loudest of the last `cols` trend columns (0.5 s each). */
@@ -961,11 +1133,6 @@ static int verdict_of(app *a, const rec_status *st)
 
 /* ---- drawing ---- */
 
-static void fmt_db(char *out, size_t cap, float db)
-{
-    if (db <= -99) snprintf(out, cap, DASH);
-    else snprintf(out, cap, "%s%.1f", db < -0.05f ? MINUS : "", fabsf(db));
-}
 
 /* Lines of msg wrapped to w and drawn right-aligned, the first at centre cy; what does not
  * fit in `lines` lines is cut with an ellipsis. */
@@ -1050,8 +1217,10 @@ static float tape_h(const recscreen *s)
     size_t rows = s->n_tapes + 1;
     return UI_STRIP + 1 + 4 + (float)(rows > 7 ? 7 : rows) * ROW + 4 + (24 + 6) + NOTE_H + 6;
 }
-static float recorder_h(void) { return UI_STRIP + 1 + 10 + 3 * 32 + 4 + 14 + 8; }
-static float options_min_h(void) { return UI_STRIP + 1 + 8 + 2 * 24 + 4 + 14 + 5 + 24 + 10; }
+#define KV_H 18                         /* a row of readings */
+static float recorder_h(void) { return UI_STRIP + 1 + 10 + 3 * 32 + 4 + 14 + 8 + 1 + 6 + 3 * KV_H + 4; }
+static float options_min_h(void) { return UI_STRIP + 1 + 8 + 2 * 24 + 18 + 4 + 14 + 5 + 24 + 10; }
+static float file_min_h(void) { return UI_STRIP + 1 + 8 + 8 * KV_H + 8 + 4 + 8; }
 
 static void draw_tape_panel(app *a, recscreen *s, float x, float y, float w, float h, int locked)
 {
@@ -1137,10 +1306,29 @@ static void draw_recorder_panel(app *a, recscreen *s, float x, float y, float w,
             "The recorder's auto reverse, as you set it on the recorder. On: when side A ends the recorder turns over and side B follows, all in one recording that ends after 30 s of silence.");
     cy += 32;
     ui_str_fit(u, ui_f(T_SANS, 11), px, cy + 3 + 7, pw, "Set these on the L400 itself.", UK(u, K_DIM));
+    cy += 14 + 8;
+    /* the side and the tape it runs on: a side's length, its tape (seconds times the speed) and what
+     * of it has gone by */
+    ui_rect(u, x + 1, cy, w - 2, 1, UK(u, K_ROWLINE));
+    cy += 6 + KV_H / 2;
+    rec_status st;
+    recorder_status(a->rec, &st);
+    double total = side_total(s), secs = (double)(s->ended ? s->ended_frames : st.frames) / REC_RATE;
+    if (!busy(st.state) && !s->ended) secs = 0;
+    char v[48], len[16];
+    fmt_mmss(len, sizeof len, total);
+    in_row(u, px, cy, pw, "One side", len, 0);
+    cy += KV_H;
+    snprintf(v, sizeof v, "%.1f m", total * s->speed / 100);
+    in_row(u, px, cy, pw, "Tape length", v, 0);
+    cy += KV_H;
+    snprintf(v, sizeof v, "%.1f m" DOT "%.0f %%", secs * s->speed / 100, total > 0 ? fmin(100, 100 * secs / total) : 0);
+    in_row(u, px, cy, pw, "Tape passed", v, 0);
 }
 
-static void draw_options(app *a, float x, float y, float w, float h, int locked)
+static void draw_options(app *a, recscreen *s, float x, float y, float w, float h, int locked)
 {
+    (void)s;
     ui *u = &a->ui;
     float top = ui_panel(u, x, y, w, h, "Options", NULL);
     static const char *const title[RO_COUNT] = { "Stop at the end", "", "Start with the sound" };
@@ -1156,6 +1344,23 @@ static void draw_options(app *a, float x, float y, float w, float h, int locked)
         ui_unclip(u);
         if (!locked) ui_tip(u, tip[o]);
         cy += 24;
+        if (o == RO_AUTOSTOP) {
+            /* the silence that counts towards it, while recording */
+            rec_status st;
+            recorder_status(a->rec, &st);
+            int counting = st.state == REC_RECORDING && a->set.rec_autostop;
+            double sil = counting ? (double)st.silent / REC_RATE : 0;
+            char t[32];
+            if (counting) snprintf(t, sizeof t, "%.1f / %d s", sil, REC_AUTOSTOP_S);
+            else snprintf(t, sizeof t, DASH " / %d s", REC_AUTOSTOP_S);
+            ui_font mf = ui_f(T_MONO, 12);
+            float tw = ui_str_w(u, mf, t), bx = x + 32, bw = w - 10 - tw - 12 - bx;
+            ui_str(u, mf, x + w - 10 - tw, cy - 5, t, counting ? UK(u, K_TEXT) : UK(u, K_DIM));
+            if (bw > 20) in_bar(u, bx, cy - 6, bw, 2, counting ? (float)(sil / REC_AUTOSTOP_S) : 0, UK(u, K_ACCENT));
+            ui_hit(u, x + 10, cy - 12, w - 20, 14, RH_NONE_TIP, 0);
+            ui_tip(u, "The silence so far (quieter than " MINUS "50 dB); at 30 s the side ends by itself");
+            cy += 18;
+        }
     }
     /* hearing the input can change while recording; the others are set before */
     cy += -11 + 4;
@@ -1197,7 +1402,7 @@ static void headline(app *a, recscreen *s, const rec_status *st, const char **he
         if (!a->set.rec_autostop) snprintf(sub, cap, "auto-stop off");
         else if (st->heard && st->silent >= 5 * REC_RATE)
             snprintf(sub, cap, "silence" DOT "stops in %lld s", (long long)(REC_AUTOSTOP_S - st->silent / REC_RATE));
-        else snprintf(sub, cap, "stops after 30 s of silence");
+        else snprintf(sub, cap, "%s", format_text(s->bits));
         return;
     case REC_ARMED:
         *head = "WAITING";
@@ -1233,7 +1438,8 @@ static void headline(app *a, recscreen *s, const rec_status *st, const char **he
     }
 }
 
-/* Side so far: the track of the recording (waveform so far, the playhead, the ruler). */
+/* Side so far: the track of the recording (waveform so far, the pauses over the split's pause
+ * length, the playhead, the ruler). */
 static void draw_side(app *a, recscreen *s, float x, float y, float w, float h, const rec_status *st)
 {
     ui *u = &a->ui;
@@ -1243,13 +1449,38 @@ static void draw_side(app *a, recscreen *s, float x, float y, float w, float h, 
     fmt_mmss(a1, sizeof a1, secs);
     fmt_mmss(a2, sizeof a2, total);
     snprintf(title, sizeof title, "Side %c so far", s->side);
-    snprintf(meta, sizeof meta, "%s of about %s" DOT "%s" DOT "%.0f MB", a1, a2, format_text(bits), file_mb(secs, bits));
-    float top = ui_panel(u, x, y, w, h, title, meta);
+    snprintf(meta, sizeof meta, "%s of about %s" DOT "%s" DOT "%.1f MB", a1, a2, format_text(bits), file_mb(secs, bits));
+    float top = ui_panel(u, x, y, w, h, title, NULL);
+    /* the counter after the title, the pauses at the right */
+    {
+        const ui_theme *t = u->t;
+        ui_font tf = { (uint8_t)(t->strip_semi ? T_SEMI : T_SANS), 1, t->strip_px, t->strip_ls };
+        float ax = x + 10 + ui_str_w(u, tf, title) + 10, cy = y + UI_STRIP / 2.0f + 0.5f;
+        char pz[64] = "";
+        int recorded = busy(st->state) || s->ended;
+        if (recorded) {
+            int np = s->pauses.n;
+            char ps[16];
+            snprintf(ps, sizeof ps, "%.0f", a->set.split.pause_s);
+            snprintf(pz, sizeof pz, "%d pause%s over %s s so far", np, np == 1 ? "" : "s", ps);
+        }
+        float pw_ = pz[0] ? ui_str_w(u, in_cap(), pz) + 14 : 0, room = x + w - 10 - pw_ - ax;
+        ui_str_fit(u, in_cap(), ax, cy, room, meta, UK(u, K_DIM));
+        if (pz[0] && room > 80) {
+            float px_ = x + w - 10 - pw_ + 14;
+            ui_str(u, in_cap(), px_, cy, pz, UK(u, K_DIM));
+            float tx = px_ - 8, ty = cy;
+            float xs[3] = { tx - 4, tx, tx + 4 }, ys[3] = { ty - 3, ty + 3, ty - 3 };
+            ui_area(u, xs, ys, 3, ty - 3, UK(u, K_ACCENT), 1);
+            ui_hit(u, px_ - 14, y + 4, pw_, UI_STRIP - 8, RH_NONE_TIP, 0);
+            ui_tip(u, "Pauses as long as Review's PAUSE so far (marked on the lane): where Review is likely to cut the side into notes");
+        }
+    }
 
-    float lx = x + 10, lw = w - 20, ly = top + 8, lh = h - 1 - (ly - y) - 22;
+    float lx = x + 10, lw = w - 20, ly = top + 9, lh = h - 1 - (ly - y) - 24;
     if (lh < 20) lh = 20;
-    ui_rrect(u, lx, ly, lw, lh, 3, UK(u, K_WELL));
-    ui_font tf = ui_f(T_MONO, 10);
+    ui_rect(u, lx, ly, lw, lh, UK(u, K_ROOT));
+    ui_font tf = in_ax();
     /* minutes between labels: the smallest step that leaves room for them */
     static const int steps[] = { 5, 10, 15, 30 };
     int step = 30;
@@ -1258,52 +1489,57 @@ static void draw_side(app *a, recscreen *s, float x, float y, float w, float h, 
             step = steps[k];
             break;
         }
-    float lbw = ui_str_w(u, tf, "00:00"), ty = ly + lh + 11;
+    float lbw = ui_str_w(u, tf, "00:00"), ty = ly + lh + 12;
     for (int m = 0; m * 60 <= total + 1; m += step) {
         float fx = lx + (float)(m * 60 / total) * lw;
         char lb[16];
-        snprintf(lb, sizeof lb, "%d:00", m);
+        snprintf(lb, sizeof lb, "%02d:00", m);
         int last = m * 60 >= total - 1, end_label = (int)lround(total) % (step * 60) < 2;
-        if (m == 0) ui_str(u, tf, fx, ty, lb, UK(u, K_DIM));
-        else if (last) ui_str_r(u, tf, fx, ty, lb, UK(u, K_DIM));
+        if (m == 0) ui_str(u, tf, fx, ty, lb, UK(u, K_FAINT));
+        else if (last) ui_str_r(u, tf, fx, ty, lb, UK(u, K_FAINT));
         else if (!end_label || fx + lbw / 2 < lx + lw - 8 - lbw - 8)       /* clear of the end's label */
-            ui_str_c(u, tf, fx, ty, lb, UK(u, K_DIM));
+            ui_str_c(u, tf, fx, ty, lb, UK(u, K_FAINT));
         ui_rect(u, floorf(fx), ly + lh, 1, 3, UK(u, K_LEDOFF));
     }
     float f = total > 0 ? (float)(secs / total) : 0;
     if (f > 1) f = 1;
     float pxp = lx + f * lw;
     ui_hatch(u, pxp, ly, lx + lw - pxp, lh);
-    if (pxp - lx >= 1) {
-        float ry = ly + 4, rh = lh - 8;
-        ui_rrect(u, lx, ry, pxp - lx, rh, 2, UK(u, K_ACCENTDIM));
-        int cols = s->n_track;
-        if (cols > 0) {
-            int nb = (int)((pxp - lx) / 2);
-            if (nb > cols) nb = cols;
-            if (nb > 0) {
-                float *v = malloc((size_t)nb * sizeof *v);
-                if (v) {
-                    float *lin = malloc((size_t)cols * sizeof *lin);
-                    if (lin) {
-                        for (int i = 0; i < cols; i++) {
-                            float d = (s->track[i] - REC_METER_MIN) / -REC_METER_MIN;
-                            lin[i] = d < 0.03f ? 0.03f : d > 1 ? 1 : d;
-                        }
-                        peaks_to(lin, cols, v, nb);
-                        /* heights against full scale, not the loudest so far */
-                        float bw_ = (pxp - lx - (nb - 1)) / nb;
-                        for (int i = 0; i < nb; i++) {
-                            float hh = rh * 0.92f * v[i];
-                            ui_rect(u, lx + i * (bw_ + 1), ry + (rh - hh) / 2, bw_, hh, UK(u, K_ACCENT));
-                        }
-                        free(lin);
-                    }
-                    free(v);
-                }
+    int cols = s->n_track;
+    if (pxp - lx >= 1 && cols > 0) {
+        /* the peaks against full scale, mirrored about the middle */
+        int nb = (int)(pxp - lx);
+        if (nb > cols * 4) nb = cols * 4;
+        if (nb > 2048) nb = 2048;
+        if (nb > 0) {
+            static float lin[1 << 16], v[2048], tops[2048], bots[2048];
+            static uint32_t cc[2048];
+            int nc = cols > (int)(sizeof lin / sizeof *lin) ? (int)(sizeof lin / sizeof *lin) : cols;
+            const float *tr = s->track + (cols - nc);
+            for (int i = 0; i < nc; i++) {
+                float d = (tr[i] - REC_METER_MIN) / -REC_METER_MIN;
+                lin[i] = d < 0.02f ? 0.02f : d > 1 ? 1 : d;
             }
+            peaks_to(lin, nc, v, nb);
+            float cwid = (pxp - lx) / nb, mid = ly + lh / 2;
+            for (int i = 0; i < nb; i++) {
+                float hh = (lh - 6) * 0.5f * v[i];
+                tops[i] = mid - hh;
+                bots[i] = mid + hh;
+                cc[i] = UK(u, K_WAVE);
+            }
+            ui_columns(u, lx, cwid, nb, tops, bots, cc, 0.9f);
         }
     }
+    /* the pauses: a mark at the top and a dashed line where each began */
+    if ((busy(st->state) || s->ended) && total > 0)
+        for (int i = 0; i < s->pauses.n; i++) {
+            float mx = roundf(lx + lw * (float)((double)s->pauses.at[i] / REC_RATE / total)) + 0.5f;
+            if (mx > pxp) continue;
+            ui_dashed(u, mx, ly + 6, mx, ly + lh, 1, 2, 2, UK(u, K_ACCENT), 0.6f);
+            float xs[3] = { mx - 4, mx, mx + 4 }, ys[3] = { ly, ly + 6, ly };
+            ui_area(u, xs, ys, 3, ly, UK(u, K_ACCENT), 1);
+        }
     if (st->state != REC_OFF || s->ended || secs > 0) ui_rect(u, pxp - 1, ly, 2, lh, UK(u, K_RED));
 }
 
@@ -1328,8 +1564,26 @@ static float dd_w(ui *u, const char *label, const char *value, float max)
     return w > max ? max : w;
 }
 
-/* Input: the sound's source and channel in the header, the scope of the last minute, and
- * the verdict with the meter and the readings. */
+/* Input's lower part: the verdict line, the PEAK / RMS bars with their scale, the tiles (one row
+ * of 9 when there is room, else two of 5 with Lost buffers). */
+static int in_tile_rows(float pw) { return pw >= 9 * 88 + 8 * 6 ? 1 : 2; }
+static float in_lower_h(int rows) { return 8 + 24 + 4 + 13 + 3 + 9 + 15 + 6 + rows * IN_TILE_H + (rows - 1) * 6 + 10; }
+#define IN_LABEL_H 22                   /* "Level · last 60 s" over the graphs */
+#define IN_GRAPH_MIN (40 + IN_AX_H)
+
+/* A small key of a graph's legend: a dashed line sample and its word, drawn leftwards from right;
+ * returns the new right edge. */
+static float legend_dash(ui *u, float right, float cy, const char *word, uint32_t rgb)
+{
+    ui_font f = in_cap();
+    float tw = ui_str_w(u, f, word);
+    ui_str(u, f, right - tw, cy, word, UK(u, K_DIM));
+    ui_dashed(u, right - tw - 16, cy + 0.5f, right - tw - 4, cy + 0.5f, 1.2f, 3, 2, rgb, 1);
+    return right - tw - 16 - 8;
+}
+
+/* Input: the sound's source and channel in the header; the level history of the last minute
+ * beside the live spectrum; the verdict with the PEAK and RMS bars; the readings. */
 static void draw_input(app *a, recscreen *s, float x, float y, float w, float h, const rec_status *st)
 {
     ui *u = &a->ui;
@@ -1362,49 +1616,56 @@ static void draw_input(app *a, recscreen *s, float x, float y, float w, float h,
         ui_tip(u, rec_on ? "Locked while recording" : "This input has one channel: there is nothing to choose");
     } else ui_tip(u, "The side of a stereo input that is recorded; Auto finds the one with the sound");
 
-    /* the scope: the last 60 s */
-    float bx = x + 10, bw = w - 20, sy = top + 8;
-    float sbot = y + h - 1 - LEVEL_H;                          /* the level row below */
-    float sh = sbot - sy - 18;
-    if (sh < 24) sh = 24;
-    ui_rrect(u, bx, sy, bw, sh, 3, UK(u, K_WELL));
-    for (int k = 1; k < 4; k++) ui_rect(u, floorf(bx + bw * k / 4), sy, 1, sh, UK(u, K_GRID));
-    ui_rect(u, bx, sy + floorf(sh * 0.04f), bw, 1, UK(u, K_LIMIT));
-    ui_rect(u, bx, sy + sh - floorf(sh * 0.04f) - 1, bw, 1, UK(u, K_LIMIT));
-    ui_rect(u, bx, sy + floorf(sh / 2), bw, 1, UK(u, K_STRIP));
     int live = st->state != REC_OFF;
-    float ix = bx + 6, iw = bw - 12, gap = 1, cw = (iw - (REC_TREND - 1) * gap) / REC_TREND;
-    for (int i = 0; i < REC_TREND; i++) {
-        float v = live ? (st->trend[i] - REC_METER_MIN) / -REC_METER_MIN : 0;
-        if (v < 0.02f) v = 0.02f;
-        if (v > 1) v = 1;
-        float hh = fmaxf(2, v * sh);
-        uint32_t c = v >= 0.96f ? UK(u, K_RED) : (i >= REC_TREND - 6 && st->state == REC_RECORDING) ? UK(u, K_ACCENT)
-                   : UK(u, K_SCOPE);
-        ui_rect(u, ix + i * (cw + gap), sy + (sh - hh) / 2, cw, hh, c);
+    float px = x + 10, pw = w - 20;
+    int rows = in_tile_rows(pw);
+    float lower = in_lower_h(rows);
+    float gy = top + 6, gh = y + h - 1 - lower - gy - IN_LABEL_H;
+    if (gh < IN_GRAPH_MIN) gh = IN_GRAPH_MIN;
+    float sw = fmaxf(170, fminf(pw * 0.36f, 420)), lw = pw - sw - 16;
+    float fl = live ? in_floor(s, IN_SHOW) : LVH_NONE, sp = live ? in_speech(s, IN_SHOW) : LVH_NONE;
+    ui_font lab = { T_SEMI, 0, 11.5f, 0.02f };
+
+    /* the level of the last 60 s */
+    {
+        float cy = gy + IN_LABEL_H / 2;
+        ui_str(u, lab, px, cy, "Level" DOT "last 60 s", UK(u, K_TEXT));
+        float r = px + lw;
+        if (lw > 300) {
+            r = legend_dash(u, r, cy, "hiss", ui_mix(UK(u, K_TEXT), UK(u, K_ACCENT), 0.3f));
+            r = legend_dash(u, r, cy, "limit", UK(u, K_RED));
+            ui_str_r(u, in_cap(), r, cy, "peak and RMS", UK(u, K_DIM));
+        }
+        static float pk[IN_SHOW], rm[IN_SHOW];
+        if (live) lvh_get(&s->lh, IN_SHOW, pk, rm);
+        in_hist g = { .pk = live ? pk : NULL, .rms = live ? rm : NULL, .n = IN_SHOW, .lo = -66, .hi = 0, .limit_db = REC_LIMIT_DB,
+                      .hiss_db = fl, .span_s = 60, .axis = 1 };
+        in_history(u, px, gy + IN_LABEL_H, lw, gh, &g);
+        ui_hit(u, px + IN_AX_W, gy + IN_LABEL_H, lw - IN_AX_W, gh - IN_AX_H, RH_NONE_TIP, 0);
+        ui_tip(u, "The input of the last 60 s: the peaks (light) and the loudness (RMS, dark) every 0.1 s; dashed red the "
+                  "limit, dashed light the hiss of the input (its quietest tenth)");
     }
-    ui_str(u, ui_f(T_MONO, 10), bx + 8, sy + 12, "limit", UK(u, K_RED));
-    ui_hit(u, bx, sy, bw, sh, RH_NONE_TIP, 0);
-    ui_tip(u, "The input of the last 60 s, " MINUS "48 " ELLIPSIS " 0 dB; red is the limit");
-    float fy = sy + sh + 4;
-    ui_font tf = ui_f(T_MONO, 10);
-    const char *ticks[5] = { MINUS "60 s", MINUS "45 s", MINUS "30 s", MINUS "15 s", "now" };
-    for (int k = 0; k < 5; k++) {
-        float fx = bx + 8 + (bw - 16) * k / 4;
-        if (k == 0) ui_str(u, tf, fx, fy + 6.5f, ticks[k], UK(u, K_DIM));
-        else if (k == 4) ui_str_r(u, tf, fx, fy + 6.5f, ticks[k], UK(u, K_DIM));
-        else ui_str_c(u, tf, fx, fy + 6.5f, ticks[k], UK(u, K_DIM));
+    /* the spectrum now */
+    {
+        float sx = px + lw + 16, cy = gy + IN_LABEL_H / 2;
+        ui_str(u, lab, sx, cy, "Spectrum" DOT "now", UK(u, K_TEXT));
+        if (sw > 200) ui_str_r(u, in_cap(), sx + sw, cy, "2048-point FFT", UK(u, K_DIM));
+        in_spec g = { .pw = live && s->spec_have ? s->spec : NULL, .nb = IN_FFT / 2 + 1, .bin_hz = (double)REC_RATE / IN_FFT,
+                      .floor_pw = live && s->floor_n ? s->spec_floor : NULL, .hum = live ? s->hum_hz : 0, .lo = -110,
+                      .hi = -30, .top_hz = 20000, .axis = 1 };
+        in_spectrum(u, sx, gy + IN_LABEL_H, sw, gh, &g);
+        ui_hit(u, sx + IN_AX_W, gy + IN_LABEL_H, sw - IN_AX_W, gh - IN_AX_H, RH_NONE_TIP, 0);
+        ui_tip(u, "The input now (2048 samples, 15 times a second): dashed blue its hiss in the quiet moments, yellow the "
+                  "mains hum and its harmonics when found, shaded the band of speech");
     }
 
-    /* the level: the verdict, the meter and the readings */
-    float px = x + 10, pw = w - 20, cy = sbot + 6;
-    float rb = pw > 520 ? 90 : 72, rc = pw > 520 ? 64 : 52, rtot = 2 * rb + rc + 16;
-    float mw = pw - rtot - 14, rx = px + pw - rtot;
+    /* the verdict */
+    float cy = gy + IN_LABEL_H + gh + 8;
     int v = verdict_of(a, st);
-    static const char *const head[] = { "NO READING", "NO SOUND", "TOO QUIET", "GOOD", "TOO LOUD", "TOO LOUD" };
+    static const char *const head[] = { "NO READING", "NO SOUND", "TOO QUIET", "GOOD LEVEL", "TOO LOUD", "TOO LOUD" };
     static const int col[] = { K_DIM, K_RED, K_ORANGE, K_GREEN, K_RED, K_RED };
-    char fix[128], pk[16];
-    fmt_db(pk, sizeof pk, recent_peak(st, 20));
+    char fix[160], pk[16];
+    in_db(pk, sizeof pk, recent_peak(st, 20), 1);
     switch (v) {
     case V_NOSOUND:
         /* exact digital zero for 10 s of a recording: no tape hiss at all, so the
@@ -1420,7 +1681,14 @@ static void draw_input(app *a, recscreen *s, float x, float y, float w, float h,
         else snprintf(fix, sizeof fix, "nothing is arriving on the input");
         break;
     case V_QUIET: snprintf(fix, sizeof fix, "peak %s dB" DOT "raise the volume on the recorder", pk); break;
-    case V_GOOD: snprintf(fix, sizeof fix, "peak %s dB", pk); break;
+    case V_GOOD: {
+        float spk = in_speech_peak(s);
+        char t[16];
+        in_db(t, sizeof t, spk, 0);
+        if (spk > MEAS_NONE) snprintf(fix, sizeof fix, "speech peaks around %s dB, %s the limit", t, spk < REC_LIMIT_DB - 4 ? "well under" : "under");
+        else snprintf(fix, sizeof fix, "peak %s dB", pk);
+        break;
+    }
     case V_LOUD: snprintf(fix, sizeof fix, "peak %s dB" DOT "lower the volume on the recorder", pk); break;
     case V_CLIP: snprintf(fix, sizeof fix, "clipping" DOT "lower the volume on the recorder"); break;
     default:
@@ -1431,40 +1699,97 @@ static void draw_input(app *a, recscreen *s, float x, float y, float w, float h,
         }
         snprintf(fix, sizeof fix, "%s", s->ended ? "side ended" : a->has_pending ? "a side is waiting in Review" : "the input is closed"); break;
     }
+    /* at the right: the hum and the DC offset */
+    double dc = 0;
+    int have_dc = live && in_dc(s, &dc);
+    char dct[32] = "";
+    if (have_dc) snprintf(dct, sizeof dct, "DC %.2f %%", fabs(dc) * 100);
+    ui_font cf = in_cap();
+    float right = px + pw;
+    if (have_dc) {
+        right -= ui_str_w(u, cf, dct);
+        ui_str(u, cf, right, cy + 11, dct, UK(u, K_DIM));
+    }
+    if (live && s->hum_n >= 5) {
+        char hz[16];
+        const char *tail = s->hum_hz ? " found" DOT : "no mains hum" DOT;
+        snprintf(hz, sizeof hz, "%d Hz", s->hum_hz);
+        float tw = ui_str_w(u, cf, tail);
+        right -= tw;
+        ui_str(u, cf, right, cy + 11, tail, UK(u, K_DIM));
+        if (s->hum_hz) {
+            right -= ui_str_w(u, cf, hz);
+            ui_str(u, cf, right, cy + 11, hz, UK(u, K_YELLOW));
+            right -= ui_str_w(u, cf, "hum ");
+            ui_str(u, cf, right, cy + 11, "hum ", UK(u, K_DIM));
+        }
+    }
     ui_font hf = { T_SEMI, 0, 15, 0.06f };
     float hw = ui_str(u, hf, px, cy + 11, head[v], UK(u, col[v]));
-    ui_str_fit(u, ui_body(u), px + hw + 12, cy + 11, mw - hw - 12, fix, UK(u, K_TEXT));
-    ui_hit(u, px, cy, mw, 22, RH_NONE_TIP, 0);
+    ui_str_fit(u, ui_body(u), px + hw + 12, cy + 11, right - 16 - (px + hw + 12), fix, UK(u, K_TEXT));
+    ui_hit(u, px, cy, pw, 22, RH_NONE_TIP, 0);
     ui_tip(u, "Peaks between " MINUS "24 and " MINUS "4 dB are good for a tape");
-    cy += 22 + 4;
+    cy += 24 + 4;
 
-    /* the meter with its scale */
+    /* the PEAK and RMS bars with their scale */
+    ui_font tf = in_ax();
+    float mlw = 30, mx = px + mlw, mw = pw - mlw;
     float lv = live ? (st->level_db - REC_METER_MIN) / -REC_METER_MIN : 0;      /* fractions of the 48 dB scale */
-    float rm = live && st->rms_db > REC_METER_MIN ? (st->rms_db - REC_METER_MIN) / -REC_METER_MIN : 0;
+    float rmf = live && st->rms_db > REC_METER_MIN ? (st->rms_db - REC_METER_MIN) / -REC_METER_MIN : 0;
     float hd = live ? (st->hold_db - REC_METER_MIN) / -REC_METER_MIN : -1;
-    ui_meter_h(u, px, cy, mw, 18, lv, rm, hd);
-    const char *sc[5] = { MINUS "48", MINUS "36", MINUS "24", MINUS "12", "0 dB" };
-    for (int k = 0; k < 5; k++) {
-        float fx = px + mw * k / 4;
-        if (k == 0) ui_str(u, tf, fx, cy + 18 + 3 + 6, sc[k], UK(u, K_DIM));
-        else if (k == 4) ui_str_r(u, tf, fx, cy + 18 + 3 + 6, sc[k], UK(u, K_DIM));
-        else ui_str_c(u, tf, fx, cy + 18 + 3 + 6, sc[k], UK(u, K_DIM));
+    ui_str(u, tf, px, cy + 6.5f, "PEAK", UK(u, K_DIM));
+    ui_meter_h(u, mx, cy, mw, 13, lv < 0 ? 0 : lv, -1, hd);
+    cy += 13 + 3;
+    ui_str(u, tf, px, cy + 4.5f, "RMS", UK(u, K_DIM));
+    ui_meter_h(u, mx, cy, mw, 9, rmf, -1, -1);
+    cy += 9;
+    int step = mw > 520 ? 6 : 12;
+    for (int db = -48; db <= 0; db += step) {
+        char t[16];
+        if (db == 0) snprintf(t, sizeof t, "0 dB");
+        else in_db(t, sizeof t, db, 0);
+        float fx = mx + mw * (db + 48) / 48.0f;
+        if (db == -48) ui_str(u, tf, fx, cy + 9, t, UK(u, K_FAINT));
+        else if (db == 0) ui_str_r(u, tf, fx, cy + 9, t, UK(u, K_FAINT));
+        else ui_str_c(u, tf, fx, cy + 9, t, UK(u, K_FAINT));
     }
+    cy += 15 + 6;
 
-    /* peak, average, clips: level with the verdict and the meter */
-    const char *lb[3] = { "Peak", "Average", "Clip" };
-    char val[3][16];
-    fmt_db(val[0], sizeof val[0], live ? st->peak_db : -200);
-    fmt_db(val[1], sizeof val[1], live ? st->avg_db : -200);
+    /* the readings */
+    float lufs = live ? in_lufs_s(s) : MEAS_NONE;
+    char val[10][24];
+    const char *unit[10] = { "dB", "dB", NULL, NULL, "dB", "dB", "Hz", "%", "s", NULL };
+    uint32_t vc[10] = { 0 };
+    static const char *const lb[10] = { "Peak", "Average", "Clip", "LUFS-S", "Floor", "SNR", "Hum", "DC offset", "Silence",
+                                        "Lost buffers" };
+    in_db(val[0], sizeof val[0], live ? st->peak_db : -200, 1);
+    in_db(val[1], sizeof val[1], live ? st->avg_db : -200, 1);
     snprintf(val[2], sizeof val[2], "%d", live ? st->clips : 0);
-    float bxk = rx, by = sbot + 6 + 4;
-    for (int k = 0; k < 3; k++) {
-        float cwk = k == 2 ? rc : rb;
-        ui_box(u, bxk, by, cwk, 48, u->t->r_field, UK(u, K_WELL), UK(u, K_EDGE));
-        ui_label(u, bxk + 8, by + 6 + 7, lb[k], UK(u, K_DIM));
-        uint32_t c = k == 2 && live && st->clips > 0 ? UK(u, K_RED) : UK(u, K_TEXT);
-        ui_str_fit(u, ui_f(T_MONO, 16), bxk + 8, by + 6 + 14 + 10, cwk - 12, val[k], c);
-        bxk += cwk + 8;
+    if (live && st->clips > 0) vc[2] = UK(u, K_RED);
+    in_db(val[3], sizeof val[3], lufs, 1);
+    in_db(val[4], sizeof val[4], fl, 1);
+    if (fl > LVH_NONE && sp > LVH_NONE) snprintf(val[5], sizeof val[5], "%.0f", sp - fl);
+    else snprintf(val[5], sizeof val[5], DASH);
+    if (live && s->hum_hz) {
+        snprintf(val[6], sizeof val[6], "%d", s->hum_hz);
+        vc[6] = UK(u, K_YELLOW);
+    } else if (live && s->hum_n >= 5) {
+        snprintf(val[6], sizeof val[6], "none");
+        unit[6] = NULL;
+    } else snprintf(val[6], sizeof val[6], DASH);
+    if (have_dc) snprintf(val[7], sizeof val[7], "%.2f", fabs(dc) * 100);
+    else snprintf(val[7], sizeof val[7], DASH);
+    if (st->state == REC_RECORDING) snprintf(val[8], sizeof val[8], "%.1f", (double)st->silent / REC_RATE);
+    else snprintf(val[8], sizeof val[8], DASH);
+    if (busy(st->state)) {
+        snprintf(val[9], sizeof val[9], "%d", st->drops);
+        vc[9] = st->drops ? UK(u, K_RED) : UK(u, K_GREEN);
+    } else snprintf(val[9], sizeof val[9], DASH);
+    int nt = rows == 1 ? 9 : 10, per = rows == 1 ? 9 : 5;
+    float tw = (pw - (per - 1) * 6) / per;
+    for (int k = 0; k < nt; k++) {
+        float tx = px + (k % per) * (tw + 6), ty = cy + (k / per) * (IN_TILE_H + 6);
+        in_tile(u, tx, ty, tw, IN_TILE_H, lb[k], val[k], unit[k], vc[k]);
     }
 }
 
@@ -1499,6 +1824,53 @@ static void draw_live(app *a, recscreen *s, float x, float y, float w, float h, 
     s->r_lang[3] = 26;
     ui_dd(u, px, cy, pw, 26, "Language", lang, RH_DD_LANG, 0);
     cy += 26 + 10;
+    if (on) {
+        /* the model, how fast it goes, how far behind the tape it is, the words so far */
+        char model[96], speed[32], behind[32], words[32];
+        snprintf(model, sizeof model, "%s", ls.model[0] ? ls.model : DASH);
+        char *dot = strrchr(model, '.');
+        if (dot && !strcmp(dot, ".bin")) *dot = 0;
+        if (!strncmp(model, "ggml-", 5)) memmove(model, model + 5, strlen(model + 5) + 1);
+        if (ls.rtf > 0) snprintf(speed, sizeof speed, "%.1f" "\xC3\x97" " real time", 1 / ls.rtf);
+        else snprintf(speed, sizeof speed, DASH);
+        if (ls.state == LIVE_LISTENING || ls.state == LIVE_WORKING) snprintf(behind, sizeof behind, "%.1f s", ls.behind_s);
+        else snprintf(behind, sizeof behind, DASH);
+        int nw = -1;
+        if (ls.lines > 0 && a->live) {
+            live_line *ll = malloc(LIVE_LINES * sizeof *ll);
+            if (ll) {
+                int k = live_get_lines(a->live, ll, LIVE_LINES);
+                nw = 0;
+                for (int i = 0; i < k; i++) {
+                    int inw = 0;
+                    for (const unsigned char *q = (const unsigned char *)ll[i].text; *q; q++) {
+                        int sp = *q <= ' ';
+                        if (!sp && !inw) nw++;
+                        inw = !sp;
+                    }
+                }
+                free(ll);
+            }
+        }
+        if (nw >= 0) snprintf(words, sizeof words, "%d", nw);
+        else snprintf(words, sizeof words, DASH);
+        float half = (pw - 12) / 2;
+        ui_font lf = ui_f(T_SANS, 11), vf = ui_f(T_MONO, 12);
+        ui_str(u, lf, px, cy + 6, "Model", UK(u, K_DIM));
+        ui_str_fit(u, vf, px + 40, cy + 6, half - 40, model, UK(u, K_TEXT));
+        in_row(u, px + half + 12, cy + 6, half, "Behind", behind, 0);
+        cy += 18;
+        ui_str(u, lf, px, cy + 6, "Speed", UK(u, K_DIM));
+        if (ls.rtf > 0 && ui_str_w(u, vf, speed) > half - 40)
+            snprintf(speed, sizeof speed, "%.1f" "\xC3\x97", 1 / ls.rtf);       /* "8.4×": real time goes */
+        ui_str_fit(u, vf, px + 40, cy + 6, half - 40, speed, UK(u, K_TEXT));
+        ui_hit(u, px, cy + 6 - 8, half, 16, RH_NONE_TIP, 0);
+        ui_tip(u, "How fast the draft model goes: seconds of sound per second of work");
+        in_row(u, px + half + 12, cy + 6, half, "Words", words, 0);
+        cy += 18 + 8;
+        ui_rect(u, x + 1, cy - 4, w - 2, 1, UK(u, K_ROWLINE));
+        cy += 4;
+    }
 
     const char *state;
     char buf[96];
@@ -1652,6 +2024,13 @@ int record_dock_copy(app *a)
     int secs = rewind_s(a, s);
     s->ct_rewind_end = now + secs * 1000LL;
     ct_start(&s->ct, now, secs * 1000LL);
+    {
+        char nm[64], rw[16], det[160];
+        tape_label(s, nm, sizeof nm);
+        fmt_mmss(rw, sizeof rw, secs);
+        snprintf(det, sizeof det, "%s" DOT "side %c" DOT "rewind %s%s", nm, s->side, rw, a->set.dock_rewind_s ? "" : " (auto)");
+        dock_log_event(a->dock, "copy whole tape", det);
+    }
     dock_drain(a, s);
     app_wake_in(a, 100);
     return 0;
@@ -1716,6 +2095,7 @@ static void dock_rec_click(app *a, recscreen *s)
         dock_send(a->dock, DOCK_CMD_REC, 0);
         app_notice(a, K_RED, 8000, "REC sent: the recorder records over the tape");
     } else {
+        dock_log_event(a->dock, "REC", "not sent: press it again within 5 s");
         app_wake_in(a, DOCK_REC_CONFIRM_MS + 50);
     }
 }
@@ -1912,6 +2292,26 @@ void record_dock_view_get(app *a, record_dock_view *v)
     v->autorev = on[2];
     v->remote = on[0];
     v->locked = busy(st.state);
+    v->secs = secs;
+    v->total = total;
+    v->recorded = busy(st.state) || s->ended;
+    v->track = v->recorded ? s->track : NULL;
+    v->n_track = v->recorded ? s->n_track : 0;
+    v->silent_s = st.state == REC_RECORDING && a->set.rec_autostop ? (double)st.silent / REC_RATE : -1;
+    v->written_mb = v->recorded ? (44.0 + (double)(s->ended ? s->ended_frames : st.frames) * (s->bits / 8)) / 1e6 : -1;
+    v->rewound_s = -1;
+    if (s->ct.state == CT_REWIND) {
+        long long left = s->ct_rewind_end - now;
+        v->rewound_s = (double)(s->ct.rewind_ms - (left > 0 ? left : 0)) / 1000;
+    } else if (s->ct.state != CT_IDLE) v->rewound_s = (double)s->ct.rewind_ms / 1000;
+    v->cass_minutes = lib_cassette_minutes(cassette(s));
+    v->speed_cms = s->speed;
+    v->auto_rewind_s = dock_auto_rewind_s(v->cass_minutes);
+    if (s->ct.state == CT_COPYING) {
+        char t[16];
+        fmt_mmss(t, sizeof t, total);
+        snprintf(v->line_more, sizeof v->line_more, " of about %s%s", t, a->set.rec_autostop ? DOT "ends after 30 s of silence" : "");
+    }
 }
 
 unsigned record_dock_checks(app *a)
@@ -2038,79 +2438,115 @@ static float icon_key(ui *u, float x, float y, float w, float h, int icon, uint3
     return w;
 }
 
+/* "14:02": the wall clock at t. */
+static void fmt_clock(char *out, size_t cap, time_t t)
+{
+    struct tm *tm = localtime(&t);
+    if (!tm || !strftime(out, cap, "%H:%M", tm)) snprintf(out, cap, DASH);
+}
+
 static void draw_deck(app *a, recscreen *s, float x, float y, float w, float h, const rec_status *st)
 {
     ui *u = &a->ui;
     const ui_theme *t = u->t;
-    char title[128], nm[64];
+    char title[128], nm[64], meta[64] = "";
     tape_label(s, nm, sizeof nm);
     snprintf(title, sizeof title, "Deck" DOT "%s" DOT "side %c", nm, s->side);
-    float top = ui_panel(u, x, y, w, h, title, NULL);
     double total = side_total(s), secs = (double)(s->ended ? s->ended_frames : st->frames) / REC_RATE;
+    if (busy(st->state) && st->state != REC_ARMED) {
+        /* when it began (the counter back from now) and when the side ends at this pace */
+        char c0[16], c1[16];
+        time_t now = time(NULL), t0 = now - (time_t)secs;
+        fmt_clock(c0, sizeof c0, t0);
+        fmt_clock(c1, sizeof c1, t0 + (time_t)total);
+        snprintf(meta, sizeof meta, "started %s" DOT "ends about %s", c0, c1);
+    }
+    float top = ui_panel(u, x, y, w, h, title, meta[0] ? meta : NULL);
 
     /* the cassette */
     const lib_tape *tp = chosen_tape(s);
     cass_pose p;
     cass_pose_at(secs, total, s->speed, lib_cassette_minutes(cassette(s)), &p);
-    float cx0 = x + 16, cy0 = top + 12, ch = 140, cw = 199;
+    float ch = DECK_BODY_H - 20, cw = roundf(ch * 199 / 140);
+    if (w < 600) {
+        cw = 170;
+        ch = roundf(cw * 140 / 199);
+    }
+    float cx0 = x + 10, cy0 = top + 10;
     ui_cassette(u, cx0, cy0, cw, ch, &p, st->state == REC_RECORDING);
     char lab[96];
     snprintf(lab, sizeof lab, "%s" DOT "%c", tp ? tp->name : nm, s->side);
     ui_cassette_label(u, cx0, cy0, cw, ch, lab);
 
     /* the state, the counter and what is left */
-    float rx = cx0 + cw + 18, rw = x + w - 16 - rx, bot = cy0 + ch;
+    float rx = cx0 + cw + 16, rw = x + w - 12 - rx;
     const char *head;
     int k, open;
     char sub[128], buf[64];
     headline(a, s, st, &head, &k, sub, sizeof sub, &open);
     ui_font hf = { T_SEMI, 0, 15, 0.06f };
-    float hw = ui_str(u, hf, rx, cy0 + 13, head, UK(u, k));
+    float hx = rx, hcy = cy0 + 9;
+    if (k == K_RED) {
+        ui_led(u, hx, hcy, 1, UK(u, K_RED), 1);
+        hx += 16;
+    }
+    float hw = ui_str(u, hf, hx, hcy, head, UK(u, k));
     float right = rx + rw;
     if (open) {
         float bw = ui_key_w(u, "Open in Review");
         right -= bw;
-        ui_key(u, right, cy0, bw, 26, "Open in Review", KEY_GO, 0, RH_OPEN_REVIEW, 0);
+        ui_key(u, right, cy0 - 3, bw, 24, "Open in Review", KEY_GO, 0, RH_OPEN_REVIEW, 0);
         right -= 12;
+    } else if (st->state != REC_OFF) {
+        /* how long the sound takes from the input to the file: the device's buffer and what waits for the disk */
+        char lat[48];
+        double ms = (double)(st->device_frames + st->backlog) * 1000.0 / REC_RATE;
+        snprintf(lat, sizeof lat, "input \xE2\x86\x92 disk %.0f ms", ms);
+        ui_font mf = ui_f(T_MONO, 12);
+        float lw = ui_str_w(u, mf, lat);
+        if (right - lw > hx + hw + 120) {
+            ui_str(u, mf, right - lw, hcy, lat, UK(u, K_DIM));
+            ui_hit(u, right - lw, hcy - 8, lw, 16, RH_NONE_TIP, 0);
+            ui_tip(u, "How long the sound takes from the input to the file: the sound device's buffer and what waits for the disk");
+            right -= lw + 16;
+        }
     }
-    ui_str_fit(u, ui_body(u), rx + hw + 12, cy0 + 13, right - rx - hw - 12, sub, UK(u, K_DIM));
+    ui_str_fit(u, ui_body(u), hx + hw + 12, hcy, right - hx - hw - 12, sub, UK(u, K_DIM));
 
-    float barh = 8, by = bot - barh;
+    float lcd_y = cy0 + 22, lcd_h = w < 600 ? 58 : 72;
+    float barh = 5, by = lcd_y + lcd_h + 6;
     double f = total > 0 ? secs / total : 0;
     if (f > 1) f = 1;
-    ui_box(u, rx, by, rw, barh, 2, UK(u, K_WELL), UK(u, K_EDGE));
-    if (f > 0) ui_rrect(u, rx + 1, by + 1, (float)((rw - 2) * f), barh - 2, 1, UK(u, K_ACCENT));
+    ui_rect(u, rx, by, rw, barh, UK(u, K_WELL));
+    if (f > 0) ui_rect(u, rx, by, (float)(rw * f), barh, busy(st->state) ? UK(u, K_RED) : UK(u, K_ACCENT));
 
-    ui_font lf = ui_label_font(u), mf = ui_f(T_MONO, 28);
+    ui_font lf = ui_label_font(u), mf = ui_f(T_MONO, 24);
     char left_t[16];
     fmt_mmss(left_t, sizeof left_t, total - secs > 0 ? total - secs : 0);
     float inset = t->lcd ? 12 : 0, inw = rw - 2 * inset;
-    /* the digits take what the "left" block leaves, at most 76 px tall */
+    /* the digits take what the "left" block leaves */
     const char *left_l = "Left on this side";
     float blk = fmaxf(ui_str_w(u, lf, left_l), ui_str_w(u, mf, left_t));
     ui_font c56 = { T_LCD, 0, 56, -0.02f };
     fmt_mmss(buf, sizeof buf, secs);
-    float w56 = ui_str_w(u, c56, buf);
-    if (w56 * 76 / 56 + 14 + blk > inw) {
+    float w56 = ui_str_w(u, c56, buf), fs = lcd_h - (t->lcd ? 14 : 4);
+    if (w56 * fs / 56 + 14 + blk > inw) {
         left_l = "Left";
         blk = fmaxf(ui_str_w(u, lf, left_l), ui_str_w(u, mf, left_t));
     }
-    float fs = 76;
-    if (w56 * fs / 56 + 14 + blk > inw) fs = fmaxf(36, 56 * (inw - 14 - blk) / w56);
-    float lcd_h = fs + (t->lcd ? 10 : 0), ly = by - 8 - lcd_h;
+    if (w56 * fs / 56 + 14 + blk > inw) fs = fmaxf(30, 56 * (inw - 14 - blk) / w56);
     uint32_t tc = s->ended ? UK(u, K_LCDEND) : UK(u, K_ACCENT);
-    if (t->lcd) tc = ui_lcd(u, rx, ly, rw, lcd_h, tc);
-    float base_y = ly + lcd_h - (t->lcd ? 4 : 0);
+    if (t->lcd) tc = ui_lcd(u, rx, lcd_y, rw, lcd_h, tc);
+    float base_y = lcd_y + lcd_h - (t->lcd ? 5 : 0);
     ui_font cf = { T_LCD, 0, fs, -0.02f };
     float ca = ui_ascent(u, cf);
-    ui_str(u, cf, rx + inset, base_y - ca * 0.42f, buf, tc);
-    ui_str_r(u, lf, rx + inset + inw, base_y - 14 - 20, left_l, t->lcd ? tc : UK(u, K_DIM));
-    ui_str_r(u, mf, rx + inset + inw, base_y - 14, left_t, t->lcd ? tc : UK(u, K_TEXT));
+    ui_str(u, cf, rx + inset, base_y - ca * 0.45f, buf, tc);
+    ui_str_r(u, lf, rx + inset + inw, base_y - 13 - 22, left_l, t->lcd ? tc : UK(u, K_DIM));
+    ui_str_r(u, mf, rx + inset + inw, base_y - 15, left_t, t->lcd ? tc : UK(u, K_TEXT));
 
-    /* the keys */
-    float sy = top + DECK_BODY_H;
-    ui_rect(u, x + 1, sy, w - 2, 1, UK(u, K_EDGE));
-    float ky = sy + 1 + 10, kx = x + 16, kend = x + w - 16;
+    /* the keys row, along the bottom of the cassette: the dock or how to do without one, what goes
+     * on, and Record / Stop */
+    float kh = 32, ky = cy0 + ch - kh, kend = rx + rw;
     char line[200];
     int running = ct_running(&s->ct);
     {
@@ -2118,28 +2554,13 @@ static void draw_deck(app *a, recscreen *s, float x, float y, float w, float h, 
          * Stop also ends a copy of the dock (the rewind before it too) */
         int recording = busy(st->state);
         int can_rec = st->state == REC_MONITORING && !a->has_pending && a->n_inputs && !s->importing && !running;
-        float bw = fmaxf(150, icon_key(u, 0, -100, 0, 34, ICON_STOP, 0, "Stop (S)", KEY_PLAIN, 0, 0));
-        float tx_w = fmaxf(120, kend - bw - 16 - kx);
-        ui_font f1 = ui_f(T_SANS, 12), f2 = ui_f(T_SANS, 11);
-        if (dock_here(s)) {
-            const char *m1 = "Dock connected" DOT "control it in Dock (4)";
-            float lw = ui_str_fit(u, f2, kx, ky + 12, tx_w, m1, UK(u, K_DIM));
-            ui_hit(u, kx, ky + 2, fmaxf(lw, 1), 20, RH_GO_DOCK, 0);
-            ui_tip(u, "The dock's keys, Copy whole tape and MAN " DOT " REMOTE are on the Dock view");
-        } else {
-            ui_span sp[3];
-            const char *m2 = "Rewind with REVIEW, start here (R), then press PLAY on the recorder.";
-            ui_str_fit(u, f1, kx, ky + 12, tx_w, "No dock: use the recorder's own keys.", UK(u, K_TEXT));
-            int nl = ui_wrap(u, f2, m2, tx_w, sp, 3);
-            if (nl > 3) nl = 3;
-            for (int l = 0; l < nl; l++) ui_strn(u, f2, kx, ky + 32 + l * 14, m2 + sp[l].start, sp[l].len, UK(u, K_DIM));
-        }
+        float bw = fmaxf(150, icon_key(u, 0, -100, 0, kh, ICON_STOP, 0, "Stop (S)", KEY_PLAIN, 0, 0));
         if (recording || running) {
-            icon_key(u, kend - bw, ky + 2, bw, 34, ICON_STOP, UK(u, K_TEXT), "Stop (S)", KEY_PLAIN, 0, RH_REC_STOP);
+            icon_key(u, kend - bw, ky, bw, kh, ICON_STOP, UK(u, K_TEXT), "Stop (S)", KEY_PLAIN, 0, RH_REC_STOP);
             ui_tip(u, running ? "Stops the recorder and ends the copy; what was copied is kept for Review"
                               : "Stops the recording and opens it in Review");
         } else {
-            icon_key(u, kend - bw, ky + 2, bw, 34, ICON_RECORD, UK(u, K_RED), "Record (R)", KEY_PLAIN, !can_rec,
+            icon_key(u, kend - bw, ky, bw, kh, ICON_RECORD, UK(u, K_RED), "Record (R)", KEY_PLAIN, !can_rec,
                      can_rec ? RH_REC_START : 0);
             if (can_rec) ui_tip(u, "Starts recording here; then press PLAY on the recorder");
         }
@@ -2157,7 +2578,43 @@ static void draw_deck(app *a, recscreen *s, float x, float y, float w, float h, 
             else if (!a->n_inputs) { snprintf(line, sizeof line, "No sound input"); sk = K_RED; }
             else snprintf(line, sizeof line, "Ready");
         }
-        str_r_wrap(u, ui_body(u), kend, ky + 48, bw + 40, 15, 2, line, UK(u, sk));
+        /* the line about it, left of the key (two lines at most) */
+        ui_font bf = ui_body(u);
+        float lr = kend - bw - 12, lwid;
+        if (rw - bw < 330) {
+            /* a narrow deck: the line under the key, the room beside it for the words about the dock */
+            lwid = 0;
+            float lw_ = fminf(ui_str_w(u, bf, line), rw);
+            ui_str_fit(u, bf, kend - lw_, ky + kh + 12, lw_, line, UK(u, sk));
+        } else {
+            lwid = fminf(ui_str_w(u, bf, line), fmaxf(110, (rw - bw) * 0.45f));
+            int nl = ui_wrap(u, bf, line, lwid, NULL, 0);
+            if (nl > 2) nl = 2;
+            str_r_wrap(u, bf, lr, ky + kh / 2 - (nl - 1) * 7.5f, lwid, 15, 2, line, UK(u, sk));
+        }
+        float tx_w = lr - lwid - (lwid > 0 ? 16 : 0) - rx;
+        ui_font f1 = ui_f(T_SANS, 12), f2 = ui_f(T_SANS, 11);
+        if (tx_w < 60) {
+            /* no room for the words about the dock */
+        } else if (dock_here(s)) {
+            ui_led(u, rx, ky + kh / 2, 1, UK(u, K_GREEN), 1);
+            const char *m1 = "Dock connected" DOT "control it in Dock (4)";
+            float lw = ui_str_fit(u, f2, rx + 14, ky + kh / 2, tx_w - 14, m1, UK(u, K_TEXT));
+            ui_hit(u, rx, ky + 4, fmaxf(lw + 14, 1), kh - 8, RH_GO_DOCK, 0);
+            ui_tip(u, "The dock's keys, Copy whole tape and MAN " DOT " REMOTE are on the Dock view");
+        } else {
+            ui_span sp[3];
+            const char *m2 = "Rewind with REVIEW, start here (R), then press PLAY on the recorder.";
+            int n2 = ui_wrap(u, f2, m2, tx_w, sp, 3), max2 = tx_w < 260 ? 3 : 2;
+            if (n2 > max2) n2 = max2;
+            float ty = ky + kh / 2 - (n2 * 14) / 2.0f;
+            ui_str_fit(u, f1, rx, ty, tx_w, "No dock: use the recorder's own keys.", UK(u, K_TEXT));
+            for (int l = 0; l < n2; l++) {
+                if (l == n2 - 1 && n2 < ui_wrap(u, f2, m2, tx_w, NULL, 0))
+                    ui_str_fit(u, f2, rx, ty + 14 + l * 14, tx_w, m2 + sp[l].start, UK(u, K_DIM));
+                else ui_strn(u, f2, rx, ty + 14 + l * 14, m2 + sp[l].start, sp[l].len, UK(u, K_DIM));
+            }
+        }
     }
 }
 
@@ -2167,30 +2624,111 @@ static void draw_deck(app *a, recscreen *s, float x, float y, float w, float h, 
  * a column is too short for its panels, the panels of the left and the centre column. */
 enum { RT_RECORDER, RT_DECK, RT_LIVE };         /* split 0 */
 enum { CT_TAB_DECK, CT_TAB_SIDE, CT_TAB_INPUT };    /* split 1 */
-enum { LT_TAPE, LT_RECORDER, LT_OPTIONS };      /* split 2 */
+enum { LT_TAPE, LT_RECORDER, LT_OPTIONS, LT_FILE };  /* split 2 */
+
+/* Recording file: the file being written and the disk it goes to. */
+static void draw_file(app *a, recscreen *s, float x, float y, float w, float h)
+{
+    ui *u = &a->ui;
+    rec_status st;
+    recorder_status(a->rec, &st);
+    int rec = busy(st.state), have = rec || s->ended;
+    float top = ui_panel(u, x, y, w, h, "Recording file", NULL);
+    if (rec) ui_led(u, x + w - 14, y + UI_STRIP / 2.0f, 1, UK(u, K_RED), 1);
+    float px = x + 10, pw = w - 20, cy = top + 8 + KV_H / 2;
+    int bits = have ? s->bits : a->set.rec_bits, bytes = bits / 8;
+    char v[64];
+    {
+        char fn[96];
+        int cols = (int)((pw - 40) / 7.3f);
+        fmt_middle(fn, sizeof fn, have && s->rel[0] ? path_name(s->rel) : DASH, cols < 8 ? 8 : cols);
+        in_row(u, px, cy, pw, "File", fn, 0);
+    }
+    if (have && s->rel[0]) {
+        ui_hit(u, px, cy - KV_H / 2, pw, KV_H, RH_NONE_TIP, 0);
+        ui_tip(u, s->abs);
+    }
+    cy += KV_H;
+    snprintf(v, sizeof v, "WAV" DOT "48 kHz" DOT "%d bit", bits);
+    in_row(u, px, cy, pw, "Format", v, 0);
+    cy += KV_H;
+    int64_t frames = s->ended ? s->ended_frames : st.frames;
+    if (have) snprintf(v, sizeof v, "%.1f MB", (44.0 + (double)frames * bytes) / 1e6);
+    else snprintf(v, sizeof v, DASH);
+    in_row(u, px, cy, pw, "Written", v, 0);
+    cy += KV_H;
+    snprintf(v, sizeof v, "%.0f kB/s", REC_RATE * bytes / 1000.0);
+    in_row(u, px, cy, pw, "Data rate", v, 0);
+    cy += KV_H;
+    /* the header gets the length every 30 s: a crash loses no more than the rest */
+    if (st.state == REC_RECORDING || st.state == REC_PAUSED) {
+        double ago = (double)(st.frames - st.saved_frames) / REC_RATE;
+        snprintf(v, sizeof v, "%.0f s ago", ago < 0 ? 0 : ago);
+    } else snprintf(v, sizeof v, s->ended ? "at the end" : DASH);
+    in_row(u, px, cy, pw, "Length saved", v, 0);
+    ui_hit(u, px, cy - KV_H / 2, pw, KV_H, RH_NONE_TIP, 0);
+    ui_tip(u, "The WAV header gets the length so far every 30 s, so even a file cut short by a crash opens anywhere");
+    cy += KV_H;
+    uint32_t lc = 0;
+    if (have) {
+        if (st.drops || st.dropped) snprintf(v, sizeof v, "%d" DOT "%.1f s", st.drops, (double)st.dropped / REC_RATE);
+        else snprintf(v, sizeof v, "0");
+        lc = st.drops ? UK(u, K_RED) : UK(u, K_GREEN);
+    } else snprintf(v, sizeof v, DASH);
+    in_row(u, px, cy, pw, "Lost buffers", v, lc);
+    ui_hit(u, px, cy - KV_H / 2, pw, KV_H, RH_NONE_TIP, 0);
+    ui_tip(u, "Times the disk fell behind and sound was lost (never while the disk keeps up)");
+    cy += KV_H;
+    int64_t fb = app_disk_free(a), tb = app_disk_total(a);
+    if (fb >= 0) {
+        char sz[32];
+        fmt_size(sz, sizeof sz, fb);
+        snprintf(v, sizeof v, "%s free", sz);
+    } else snprintf(v, sizeof v, DASH);
+    in_row(u, px, cy, pw, "Disk", v, 0);
+    cy += KV_H;
+    if (fb >= 0) {
+        double hours = (double)fb / ((double)REC_RATE * bytes * 3600);
+        if (hours >= 10) snprintf(v, sizeof v, "about %.0f h", hours);
+        else snprintf(v, sizeof v, "about %.1f h", hours);
+    } else snprintf(v, sizeof v, DASH);
+    in_row(u, px, cy, pw, "Room for", v, fb >= 0 && fb < (int64_t)REC_RATE * bytes * 600 ? UK(u, K_ORANGE) : 0);
+    cy += KV_H / 2 + 6;
+    if (fb >= 0 && tb > 0) {
+        in_bar(u, px, cy, pw, 3, (float)(1.0 - (double)fb / (double)tb), UK(u, K_DIM));
+        ui_hit(u, px, cy - 4, pw, 11, RH_NONE_TIP, 0);
+        ui_tip(u, "How full the disk of the library folder is");
+    }
+}
 
 static void draw_left(app *a, recscreen *s, float x, float y, float w, float h, int locked)
 {
-    float th = tape_h(s), rh = recorder_h();
-    lay_spec col = { LAY_COL, APP_GAP, 3, {
+    float th = tape_h(s), rh = recorder_h(), oh = options_min_h();
+    /* Recording file has readings only: where the column has room for the panels with the controls but
+     * not for it too, it gives way (rather than all of them turning into tabs); in tabs it has its own */
+    float ctl = tape_min_h() + rh + oh + 2 * APP_GAP;
+    int no_file = h < ctl + APP_GAP + file_min_h() && h >= ctl + LAY_HYST;
+    lay_spec col = { LAY_COL, APP_GAP, 4, {
         { .weight = th, .min = tape_min_h() },
         { .weight = rh, .min = rh },
-        { .weight = fmaxf(options_min_h(), h - 16 - th - rh), .min = options_min_h() },
-    }, .tabs = 1, .tab_def = LT_TAPE, .label = { "Tape", "Recorder", "Options" } };
-    lay_rect r[3];
+        { .weight = oh, .min = oh, .max = no_file ? 0 : oh + 40 },
+        { .weight = fmaxf(file_min_h(), h - 24 - th - rh - oh), .min = file_min_h(), .hidden = no_file },
+    }, .tabs = 1, .tab_def = LT_TAPE, .label = { "Tape", "Recorder", "Options", "Recording file" } };
+    lay_rect r[4];
     lay_resolve(&a->lay, &a->set.layout[LAY_RECORD], 2, &col, x, y, w, h, r);
     if (r[0].w > 0) {
         draw_tape_panel(a, s, r[0].x, r[0].y, r[0].w, r[0].h, locked);
         if (locked) ui_rrect_a(&a->ui, r[0].x, r[0].y, r[0].w, r[0].h, a->ui.t->r_panel, UK(&a->ui, K_APP), 0.45f);
     }
     if (r[1].w > 0) draw_recorder_panel(a, s, r[1].x, r[1].y, r[1].w, r[1].h, locked);
-    if (r[2].w > 0) draw_options(a, r[2].x, r[2].y, r[2].w, r[2].h, locked);
+    if (r[2].w > 0) draw_options(a, s, r[2].x, r[2].y, r[2].w, r[2].h, locked);
+    if (r[3].w > 0) draw_file(a, s, r[3].x, r[3].y, r[3].w, r[3].h);
 }
 
 static void draw_centre(app *a, recscreen *s, float x, float y, float w, float h, const rec_status *st)
 {
     lay_spec col = { LAY_COL, APP_GAP, 3, {
-        { .weight = DECK_H, .min = DECK_H, .max = DECK_H + 60 },
+        { .weight = DECK_H, .min = DECK_H, .max = DECK_H + 30 },
         { .weight = SIDE_H, .min = SIDE_H, .max = SIDE_H + 40 },
         { .weight = fmaxf(INPUT_MIN, h - 16 - DECK_H - SIDE_H), .min = INPUT_MIN },
     }, .tabs = 1, .tab_def = CT_TAB_DECK, .label = { "Deck", "Side so far", "Input" } };
@@ -2426,6 +2964,7 @@ static void track_follow(recscreen *s, const rec_status *st)
 static void follow(app *a, recscreen *s, const rec_status *rs)
 {
     track_follow(s, rs);
+    in_follow(a, s, rs);
     if (rs->state == REC_RECORDING) {
         /* clipping that held for a second is said once, with where it was */
         int v = verdict_of(a, rs);
@@ -2539,11 +3078,17 @@ static void rec_info(app *a, void *st_, view_info *vi)
     fmt_mmss(l, sizeof l, total - secs > 0 ? total - secs : 0);
     snprintf(vi->tc_sub, sizeof vi->tc_sub, "left %s", l);
     switch (st.state) {
-    case REC_RECORDING:
+    case REC_RECORDING: {
         snprintf(vi->chip, sizeof vi->chip, "Recording");
         vi->chip_k = K_RED;
-        snprintf(vi->status, sizeof vi->status, "%s", format_text(s->bits));
+        /* the tape and side, what is written, when the file's length was last saved in it */
+        char nm[64];
+        tape_label(s, nm, sizeof nm);
+        snprintf(vi->status, sizeof vi->status, "%.60s" DOT "side %c" DOT "%.1f MB written" DOT "file length saved %lld s ago",
+                 nm, s->side, (44.0 + (double)st.frames * (s->bits / 8)) / 1e6,
+                 (long long)((st.frames - st.saved_frames) / REC_RATE));
         break;
+    }
     case REC_ARMED:
         snprintf(vi->chip, sizeof vi->chip, "Waiting");
         vi->chip_k = K_ORANGE;
@@ -2612,6 +3157,15 @@ static void *rec_create(app *a)
     s->speed = a->set.rec_slow ? 1.2 : 2.4;   /* as last time */
     s->first_cass = 1;                  /* 60 min */
     s->clip_at = -1;
+    if (lvh_init(&s->lh, IN_COLS, IN_COL_BLOCKS) != 0) {
+        free(s);
+        return NULL;
+    }
+    pause_init(&s->pauses, 80);
+    s->spec = calloc(IN_FFT / 2 + 1, sizeof *s->spec);
+    s->spec_floor = calloc(IN_FFT / 2 + 1, sizeof *s->spec_floor);
+    s->hum_pw = calloc(HUM_FFT / 2 + 1, sizeof *s->hum_pw);
+    in_reset(s);
     reload_tapes(a, s);
     return s;
 }
@@ -2622,6 +3176,11 @@ static void rec_destroy(app *a, void *st)
     (void)a;
     lib_tapes_free(s->tapes, s->n_tapes);
     free(s->track);
+    lvh_free(&s->lh);
+    pause_free(&s->pauses);
+    free(s->spec);
+    free(s->spec_floor);
+    free(s->hum_pw);
     free(s);
 }
 

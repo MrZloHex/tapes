@@ -56,6 +56,9 @@ int wav_writer_append(wav_writer *w, const float *x, int64_t n);
 int64_t wav_writer_frames(const wav_writer *w);
 /* Bytes handed to the file so far (WAV: before close adds a pad byte). */
 int64_t wav_writer_bytes(const wav_writer *w);
+/* WAV: the frames the header says so far (it gets the length every 30 s, so a file cut
+ * short by a crash still opens); FLAC: the frames written (its blocks say their length). */
+int64_t wav_writer_patched(const wav_writer *w);
 /* Drops everything after the first `frames` frames (no-op if not shorter).
  * FLAC keeps whole blocks: the length is rounded up to FLAC_BLOCK frames,
  * and after a cut the file can only be closed. */

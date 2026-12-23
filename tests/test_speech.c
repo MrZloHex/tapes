@@ -429,9 +429,34 @@ static void test_bounded_quit(void)
 }
 #endif
 
+/* The words whisper was unsure of, from its tokens: the least sure token of a word decides, a token
+ * may span two words, punctuation is no word, and tokens that do not spell the text say nothing. */
+static void test_unsure(void)
+{
+    const char *raw = " Hello wor ld, again.";
+    const char *text = "Hello wor ld, again.";
+    const char *tok[] = { " Hel", "lo", " wor", " ld", ",", " again", "." };
+    float p[] = { 0.9f, 0.2f, 0.95f, 0.3f, 0.1f, 0.99f, 0.05f };
+    char *u = speech_unsure(raw, text, 1, tok, p, 7);
+    CHECK(u && !strcmp(u, "0:5,10:3"));                         /* "Hello" (0.2) and "ld," (0.3); "." alone is no word */
+    free(u);
+    float sure[] = { 0.9f, 0.9f, 0.9f, 0.9f, 0.9f, 0.9f, 0.9f };
+    CHECK(speech_unsure(raw, text, 1, tok, sure, 7) == NULL);
+    const char *wrong[] = { " Hel", "p" };
+    CHECK(speech_unsure(raw, text, 1, wrong, p, 2) == NULL);
+    /* UTF-8 split across tokens */
+    const char *ru = " \xD0\x94\xD0\xB0 \xD0\xBD\xD0\xB5\xD1\x82";       /* " Да нет" */
+    const char *rtok[] = { " \xD0\x94\xD0", "\xB0", " \xD0\xBD\xD0\xB5\xD1\x82" };
+    float rp[] = { 0.4f, 0.9f, 0.8f };
+    u = speech_unsure(ru, ru + 1, 1, rtok, rp, 3);
+    CHECK(u && !strcmp(u, "0:4"));
+    free(u);
+}
+
 int main(void)
 {
     test_resample();
+    test_unsure();
     test_text();
     if (!SDL_Init(0)) {
         printf("SDL_Init: %s\n", SDL_GetError());

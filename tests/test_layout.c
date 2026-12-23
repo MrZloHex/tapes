@@ -307,18 +307,30 @@ static void test_text(void)
     CHECK(lay_state_format(&st, LAY_LIBRARY, t, sizeof t) == 0 && !t[0]);   /* nothing changed: nothing written */
     CHECK(!strcmp(lay_view_key(LAY_LIBRARY), "layout_library") && !strcmp(lay_view_key(LAY_REVIEW), "layout_review") &&
           !strcmp(lay_view_key(LAY_RECORD), "layout_record"));
-    {   /* Record: three splits of three */
+    {   /* Record: three splits of three, three and four (the left column has Recording file too); the
+         * earlier text with three in the left column is refused whole */
         lay_state rs;
+        memset(&rs, 0, sizeof rs);
         CHECK(lay_state_parse(&rs, LAY_RECORD, "1,2,3;1,1,2;0") && !lay_state_parse(&rs, LAY_RECORD, "1,2,3;1,1,2"));
+        CHECK(lay_state_parse(&rs, LAY_RECORD, "1,2,3;1,1,2;1,1,1,2") && rs.w[2][3] == 2);
+        CHECK(!lay_state_parse(&rs, LAY_RECORD, "1,2,3;1,1,2;4,4,4") && rs.w[2][3] == 2);
+        CHECK(lay_tabs_parse(&rs, LAY_RECORD, "0,-1,3") && rs.tab[2] == 4 && !lay_tabs_parse(&rs, LAY_RECORD, "0,-1,4"));
     }
-    {   /* Dock: two splits of two (the earlier three splits, keys and all, are refused whole); every
-         * view has its key */
+    {   /* Dock: three splits: the Dock panel, the middle and the lower row; the middle and the lower row of
+         * two. The earlier texts (two splits of two; three with the keys among them) are refused whole;
+         * every view has its key */
         lay_state ds;
         memset(&ds, 0, sizeof ds);
         CHECK(!strcmp(lay_view_key(LAY_DOCK), "layout_dock"));
-        CHECK(lay_state_parse(&ds, LAY_DOCK, "0;3,1") && ds.w[1][0] == 3 && ds.w[1][1] == 1);
-        CHECK(!lay_state_parse(&ds, LAY_DOCK, "1,2;0;3,1") && !lay_state_parse(&ds, LAY_DOCK, "1,2,3;0"));
+        CHECK(lay_state_parse(&ds, LAY_DOCK, "0;3,1;0") && ds.w[1][0] == 3 && ds.w[1][1] == 1);
+        CHECK(lay_state_parse(&ds, LAY_DOCK, "0;3,1;2,1") && ds.w[2][0] == 2);
+        CHECK(!lay_state_parse(&ds, LAY_DOCK, "0;5,1") && !lay_state_parse(&ds, LAY_DOCK, "1,2;0;3,1") &&
+              !lay_state_parse(&ds, LAY_DOCK, "1,2,3;0") && !lay_state_parse(&ds, LAY_DOCK, "0.3,0.7;0.5,0.5;0.6,0.4"));
         CHECK(ds.w[1][0] == 3 && ds.w[0][0] == 0);                  /* a refused text leaves it as it was */
+        /* Library: its middle has the Note panel too: four */
+        lay_state lls;
+        memset(&lls, 0, sizeof lls);
+        CHECK(!lay_state_parse(&lls, LAY_LIBRARY, "1,2,1;1,1,1") && lay_state_parse(&lls, LAY_LIBRARY, "1,2,1;1,1,1,1"));
         for (int v = 0; v < LAY_VIEWS; v++) CHECK(lay_view_key(v) && lay_tabs_key(v));
     }
 
@@ -536,8 +548,9 @@ static void test_tab_text(void)
     char t[64];
     CHECK(!strcmp(lay_tabs_key(LAY_LIBRARY), "tabs_library") && !strcmp(lay_tabs_key(LAY_REVIEW), "tabs_review"));
     CHECK(!strcmp(lay_tabs_key(LAY_RECORD), "tabs_record") && !strcmp(lay_tabs_key(LAY_DOCK), "tabs_dock"));
-    CHECK(lay_tabs_parse(&back, LAY_DOCK, "1,-1") && back.tab[0] == 2 && back.tab[1] == 0 && !lay_tabs_parse(&back, LAY_DOCK, "2,0"));
-    CHECK(!lay_tabs_parse(&back, LAY_DOCK, "1,-1,0") && back.tab[0] == 2);      /* the earlier three splits: refused */
+    CHECK(lay_tabs_parse(&back, LAY_DOCK, "1,-1,-1") && back.tab[0] == 2 && back.tab[1] == 0 && !lay_tabs_parse(&back, LAY_DOCK, "2,0"));
+    CHECK(!lay_tabs_parse(&back, LAY_DOCK, "1,-1") && back.tab[0] == 2);        /* the earlier two splits: refused */
+    CHECK(lay_tabs_parse(&back, LAY_DOCK, "2,-1,1") && back.tab[0] == 3 && back.tab[2] == 2 && !lay_tabs_parse(&back, LAY_DOCK, "3,0,0"));
     memset(&back, 0, sizeof back);
     CHECK(lay_tabs_format(&st, LAY_LIBRARY, t, sizeof t) == 0 && !t[0]);           /* none chosen: nothing written */
     st.tab[0] = 3;                                                                    /* the third tab of split 0 */
@@ -556,7 +569,7 @@ static void test_tab_text(void)
     rt.tab[3] = 3;
     CHECK(lay_tabs_format(&rt, LAY_REVIEW, t, sizeof t) > 0 && !strcmp(t, "-1,-1,-1,2,-1"));
     /* garbage and mismatches are refused whole */
-    static const char *const bad[] = { "", "x", "1", "1,2,3", "1,", ",1", "1;2", "3,0", "0,3", "-2,0", "1,0 junk", "1e1,0" };
+    static const char *const bad[] = { "", "x", "1", "1,2,3", "1,", ",1", "1;2", "3,0", "0,4", "-2,0", "1,0 junk", "1e1,0" };
     for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
         lay_state keep = back;
         CHECK(!lay_tabs_parse(&back, LAY_LIBRARY, bad[i]));

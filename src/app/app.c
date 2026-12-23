@@ -17,6 +17,7 @@
 #include "dock_screen.h"
 #include "help.h"
 #include "library_screen.h"
+#include "measure.h"
 #include "peaks.h"
 #include "record_screen.h"
 #include "review_screen.h"
@@ -140,17 +141,30 @@ int64_t app_disk_free(app *a)
     if (a->disk_at && now - a->disk_at < 10000) return a->disk_free;
     a->disk_at = now;
     a->disk_free = -1;
+    a->disk_total = -1;
 #ifdef _WIN32
     wchar_t w[1100];
     if (MultiByteToWideChar(CP_UTF8, 0, a->root, -1, w, 1100) > 0) {
-        ULARGE_INTEGER avail;
-        if (GetDiskFreeSpaceExW(w, &avail, NULL, NULL)) a->disk_free = (int64_t)avail.QuadPart;
+        ULARGE_INTEGER avail, total;
+        if (GetDiskFreeSpaceExW(w, &avail, &total, NULL)) {
+            a->disk_free = (int64_t)avail.QuadPart;
+            a->disk_total = (int64_t)total.QuadPart;
+        }
     }
 #else
     struct statvfs v;
-    if (statvfs(a->root, &v) == 0) a->disk_free = (int64_t)v.f_bavail * (int64_t)v.f_frsize;
+    if (statvfs(a->root, &v) == 0) {
+        a->disk_free = (int64_t)v.f_bavail * (int64_t)v.f_frsize;
+        a->disk_total = (int64_t)v.f_blocks * (int64_t)v.f_frsize;
+    }
 #endif
     return a->disk_free;
+}
+
+int64_t app_disk_total(app *a)
+{
+    app_disk_free(a);
+    return a->disk_total;
 }
 
 void app_free_text(app *a, char *out, size_t cap)
@@ -566,6 +580,101 @@ const float *app_peaks(app *a, const lib_note *n, int full)
         return NULL;
     }
     return e->ready == 1 ? (full ? e->full : e->mini) : NULL;
+}
+
+/* ---- measuring notes ---- */
+
+typedef struct {
+    int64_t id;
+    char orig[1100], cleaned[1100];     /* cleaned "": none */
+    int64_t a, b;
+    int rc;
+    meas_note heard, orig_m;
+    int have_orig;
+} meas_job;
+
+static void meas_run(void *d)
+{
+    meas_job *j = d;
+    if (j->cleaned[0]) {
+        j->rc = meas_file(j->cleaned, 0, -1, CLEAN_CLICK_DEF, &j->heard, NULL);
+        if (j->rc == TC_OK && meas_file(j->orig, j->a, j->b, CLEAN_CLICK_DEF, &j->orig_m, NULL) == TC_OK) j->have_orig = 1;
+    } else {
+        j->rc = meas_file(j->orig, j->a, j->b, CLEAN_CLICK_DEF, &j->heard, NULL);
+        j->orig_m = j->heard;
+        j->have_orig = j->rc == TC_OK;
+    }
+}
+
+static void meas_next(app *a);
+
+static void meas_done(void *ctx, void *d)
+{
+    app *a = ctx;
+    meas_job *j = d;
+    if (a) {
+        a->meas_run = 0;
+        if (j->rc == TC_OK) {
+            lib_meas m;
+            memset(&m, 0, sizeof m);
+            m.peak_db = j->heard.peak_db;
+            m.rms_db = j->heard.rms_db;
+            m.lufs = j->heard.lufs;
+            m.floor_db = j->heard.floor_db;
+            m.snr_db = j->heard.snr_db;
+            m.speech_pct = j->heard.speech_pct;
+            m.clipped = j->heard.clipped;
+            m.hum = j->heard.hum;
+            m.clicks = j->heard.clicks;
+            m.hum_orig = j->have_orig ? j->orig_m.hum : 0;
+            m.clicks_orig = j->have_orig ? j->orig_m.clicks : -1;
+            m.cleaned = j->cleaned[0] != 0;
+            m.at = (int64_t)time(NULL);
+            if (lib_note_set_meas(a->lib, j->id, &m) == TC_OK) library_note_measured(a, j->id, &m);
+        }
+        meas_next(a);
+    }
+    free(j);
+}
+
+static void meas_next(app *a)
+{
+    while (!a->meas_run && a->meas_qn > 0) {
+        int64_t id = a->meas_q[0];
+        memmove(a->meas_q, a->meas_q + 1, (size_t)(a->meas_qn - 1) * sizeof *a->meas_q);
+        a->meas_qn--;
+        lib_note n;
+        if (lib_note_get(a->lib, id, &n) != TC_OK) continue;
+        meas_job *j = calloc(1, sizeof *j);
+        if (j) {
+            j->id = id;
+            app_path(a, n.original_path, j->orig, sizeof j->orig);
+            if (n.cleaned_path) app_path(a, n.cleaned_path, j->cleaned, sizeof j->cleaned);
+            j->a = n.start_frame;
+            j->b = n.end_frame;
+            a->meas_run = id;
+            if (!jobs_submit(a->jobs, meas_run, meas_done, j)) a->meas_run = 0;
+        }
+        lib_note_clear(&n);
+    }
+}
+
+void app_measure(app *a, int64_t note_id)
+{
+    if (!a || note_id <= 0 || !a->lib || !a->jobs) return;
+    for (size_t i = 0; i < a->meas_ntried; i++)
+        if (a->meas_tried[i] == note_id) return;
+    if (a->meas_ntried == a->meas_cap) {
+        size_t nc = a->meas_cap ? a->meas_cap * 2 : 64;
+        int64_t *nv = realloc(a->meas_tried, nc * sizeof *nv);
+        if (!nv) return;
+        a->meas_tried = nv;
+        a->meas_cap = nc;
+    }
+    if (a->meas_qn >= (int)(sizeof a->meas_q / sizeof *a->meas_q)) return;      /* asked again later */
+    a->meas_tried[a->meas_ntried++] = note_id;
+    a->meas_q[a->meas_qn++] = note_id;
+    meas_next(a);
 }
 
 /* ---- playback ---- */
@@ -1001,6 +1110,8 @@ int app_set_library(app *a, const char *dir)
     a->has_now = 0;
     a->queue_n = a->queue_i = 0;
     a->n_peaks = 0;
+    a->meas_ntried = 0;                     /* note ids are the old library's */
+    a->meas_qn = 0;
     lib_close(a->lib);
     a->lib = nl;
     snprintf(a->root, sizeof a->root, "%s", root);
@@ -1181,6 +1292,7 @@ int app_init(app *a, const app_options *o)
     a->virtual_input = o->virtual_input;
     a->prefer_cleaned = 1;
     a->disk_free = -1;
+    a->disk_total = -1;
 
     SDL_SetAppMetadata("Tapes", TAPES_VERSION, TAPES_APP_ID);
     SDL_SetHint(SDL_HINT_WINDOWS_INTRESOURCE_ICON, "1");           /* the icon in tapes.rc */
@@ -1300,6 +1412,7 @@ void app_shutdown(app *a)
     if (a->has_now) lib_note_clear(&a->now);
     free(a->queue);
     free(a->peaks);
+    free(a->meas_tried);
     lib_close(a->lib);
     splitter_shutdown();
     ui_free(&a->ui);

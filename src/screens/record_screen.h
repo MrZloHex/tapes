@@ -82,6 +82,10 @@ void record_feed_end(app *a);
  * calls this every step. */
 void record_background_tick(app *a);
 
+/* The input's level history (whatever view shows): the last m columns of 0.1 s, oldest first, peak
+ * and RMS in dB (either may be NULL; -200: none); returns how many are real. */
+int record_input_levels(app *a, int m, float *pk, float *rms);
+
 /* ---- the dock, for the Dock view ---- */
 
 /* What the Dock view shows. */
@@ -106,6 +110,18 @@ typedef struct {
     int autorev;                /* 0 not said, 1 off, 2 on */
     int remote;                 /* MAN / REMOTE said to be on REMOTE */
     int locked;                 /* a recording runs: the cassette and the speed stay as they are */
+    /* the copy as it goes: Copy whole tape's lane and tiles */
+    char line_more[96];         /* what follows the line while copying: " of about 30:00 · ends after 30 s of silence" */
+    double secs, total;         /* recorded so far; the side's length (both sides with auto reverse from A) */
+    const float *track;         /* peaks (dBFS) per 0.5 s of the recording, as Record's lane (valid until the next tick) */
+    int n_track;
+    int recorded;               /* a recording runs or the copy's has ended: the lane shows it */
+    double silent_s;            /* the silence so far towards Stop at the end; < 0 none */
+    double written_mb;          /* the file so far; < 0 none */
+    double rewound_s;           /* of the copy's rewind; < 0 not begun */
+    int cass_minutes;           /* a side of the cassette at 2.4 cm/s */
+    double speed_cms;
+    int auto_rewind_s;          /* the rewind worked out for this cassette */
 } record_dock_view;
 void record_dock_view_get(app *a, record_dock_view *v);
 
