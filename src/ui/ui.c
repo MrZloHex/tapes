@@ -772,9 +772,23 @@ void ui_seg(ui *u, float x, float y, float w, float h, const char *const *labels
     ui_seg_frame(u, x, y, w, h, &g);
     if (n <= 0) return;
     ui_font f = seg_font(u);
+    /* Equal cells, unless a label would not fit its cell with 6 px each side (Wave | Spectrum |
+     * Both in a style with mixed-case labels): then the room left over after the labels is
+     * shared equally, so each label gets the same padding. */
+    float tw[16], wt[16], sum = 0;
+    int fit = 1, nw = n < 16 ? n : 16;
+    for (int i = 0; i < nw; i++) {
+        tw[i] = ui_str_w(u, f, labels[i]);
+        sum += tw[i];
+        if (tw[i] + 12 > g.w / n) fit = 0;
+    }
+    if (!fit && n <= 16) {
+        float spare = fmaxf(0, g.w - (float)(n - 1) - sum) / n;
+        for (int i = 0; i < n; i++) wt[i] = tw[i] + spare;
+    }
     for (int i = 0; i < n; i++) {
         float bx, bw_;
-        ui_seg_cell(u, &g, NULL, n, i, &bx, &bw_);
+        ui_seg_cell(u, &g, fit || n > 16 ? NULL : wt, n, i, &bx, &bw_);
         int on = i == sel, dm = (dim >> i) & 1;
         uint32_t tc = ui_seg_cell_look(u, &g, bx, bw_, on, ui_hover(u, bx, g.y, bw_, g.h), dm);
         ui_clip(u, bx, g.y, bw_, g.h);
