@@ -21,6 +21,7 @@
 #include "record_screen.h"
 #include "review_screen.h"
 #include "split.h"
+#include "sqlite3.h"
 #include "store.h"
 #include "testutil.h"
 #include "theme.h"
@@ -696,6 +697,27 @@ static void start_ids_app(const char *settings_path, const char *root)
     step();
 }
 
+/* A library folder longer than the settings keep is not cut short (to another folder): none */
+static void test_long_root(void)
+{
+    const char *path = ROOT "/longroot.txt";
+    for (int len = 1100; len <= 3000; len += 1900) {
+        char *txt = malloc((size_t)len + 64);
+        int k = snprintf(txt, 64, "volume=12\nroot=/");
+        memset(txt + k, 'r', (size_t)len);
+        snprintf(txt + k + len, 64, "\nvolume=34\nlanguage=de\n");
+        CHECK(SDL_SaveFile(path, txt, strlen(txt)));
+        free(txt);
+        settings s;
+        CHECK(settings_load(&s, path) == 0);
+        CHECK(s.root[0] == 0 && s.volume == 34 && !strcmp(s.language, "de"));
+    }
+    const char *ok = "root=/a/b\n";
+    CHECK(SDL_SaveFile(path, ok, strlen(ok)));
+    settings s;
+    CHECK(settings_load(&s, path) == 0 && !strcmp(s.root, "/a/b"));
+}
+
 /* A settings file that is there but cannot be read: the app runs on the defaults, says so, and
  * never writes over it (nor makes the default library folder its own). */
 static void test_unreadable_settings(void)
@@ -816,12 +838,20 @@ static void test_note_ids(void)
     CHECK(lib_note_get(A.lib, fourth, &n) == TC_OK && n.meas.at > 0 && n.meas.peak_db < -20);
     lib_note_clear(&n);
 
-    /* a tape: all its notes forgotten */
+    /* a tape: all its notes forgotten, once it is deleted; a delete that failed (the library held
+     * by another program) forgets nothing, the notes are all there */
     settings_add_recent(&A.set, fourth, 200);
     settings_add_recent(&A.set, again, 201);
-    app_tape_forget(&A, tape);
+    sqlite3 *other = NULL;
+    CHECK(sqlite3_open(ROOT "/lib_ids/tapes.db", &other) == SQLITE_OK &&
+          sqlite3_exec(other, "BEGIN IMMEDIATE", NULL, NULL, NULL) == SQLITE_OK);
+    CHECK(app_tape_delete(&A, tape, NULL) != TC_OK);
+    CHECK(A.set.n_recent == 2 && has_peaks(again));
+    sqlite3_exec(other, "ROLLBACK", NULL, NULL, NULL);
+    sqlite3_close(other);
+    CHECK(app_tape_delete(&A, tape, NULL) == TC_OK);
     CHECK(A.set.n_recent == 0 && !has_peaks(again));
-    CHECK(lib_tape_delete(A.lib, tape, NULL) == TC_OK);
+    CHECK(lib_note_get(A.lib, again, &n) == TC_E_NOTFOUND);
 
     /* a folder path longer than the app keeps is refused, not cut short to another folder */
     char longp[1500];
@@ -1341,6 +1371,7 @@ int main(void)
 
     test_prefs();
     test_unreadable_settings();
+    test_long_root();
     test_note_ids();
 
     cleanup();

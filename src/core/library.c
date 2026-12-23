@@ -400,8 +400,8 @@ static int backup_ok(const char *path, int version)
  * undone, and an older version of the app can still open the copy. A copy already there is kept
  * if it is whole; anything else there (empty, cut short, of another version) is made again. The
  * copy is written beside it (.part) and put in its place only when it is whole. Without it the
- * library is not migrated: TC_E_IO. */
-static int backup_before_migrate(lib *l, const char *db_path, int version)
+ * library is not migrated: TC_E_IO, and why says so (when not NULL). */
+static int backup_before_migrate(lib *l, const char *db_path, int version, char *why, size_t cap_why)
 {
     size_t cap = strlen(db_path) + 32;
     char *bak = malloc(cap), *part = malloc(cap);
@@ -424,14 +424,33 @@ static int backup_before_migrate(lib *l, const char *db_path, int version)
         if (rc == TC_OK && !backup_ok(part, version)) rc = TC_E_IO;
         if (rc == TC_OK && tc_rename(part, bak) != 0) rc = TC_E_IO;
         if (rc != TC_OK && tc_path_kind(part) == TC_PATH_FILE) tc_remove(part);
+        if (rc == TC_E_IO && why && cap_why) {
+            /* the copy is the library less its free pages: what it takes on the disk */
+            int64_t bytes = 0;
+            sqlite3_stmt *st = NULL;
+            if (sqlite3_prepare_v2(l->db, "SELECT (SELECT page_count FROM pragma_page_count)"
+                                   " - (SELECT freelist_count FROM pragma_freelist_count),"
+                                   " (SELECT page_size FROM pragma_page_size)", -1, &st, NULL) == SQLITE_OK &&
+                sqlite3_step(st) == SQLITE_ROW)
+                bytes = sqlite3_column_int64(st, 0) * sqlite3_column_int64(st, 1);
+            sqlite3_finalize(st);
+            long long mb = (long long)((bytes + (1 << 20) - 1) >> 20);
+            const char *name = bak;
+            for (const char *c = bak; *c; c++) if (*c == '/' || *c == '\\') name = c + 1;
+            snprintf(why, cap_why, "Cannot make the backup %s before upgrading the library (needs about %lld MB free)",
+                     name, mb > 0 ? mb : 1);
+        }
     }
     free(bak);
     free(part);
     return rc;
 }
 
-int lib_open(const char *root, lib **out)
+int lib_open(const char *root, lib **out) { return lib_open_why(root, out, NULL, 0); }
+
+int lib_open_why(const char *root, lib **out, char *why, size_t cap_why)
 {
+    if (why && cap_why) why[0] = 0;
     if (!root || !out) return TC_E_ARG;
     lib *l = calloc(1, sizeof *l);
     if (!l) return TC_E_NOMEM;
@@ -475,7 +494,7 @@ int lib_open(const char *root, lib **out)
                 }
                 if (rc == TC_OK && (version < 1 || version > SCHEMA_VERSION)) rc = TC_E_DB;
                 if (rc == TC_OK && version < SCHEMA_VERSION) {
-                    rc = backup_before_migrate(l, sub, version);
+                    rc = backup_before_migrate(l, sub, version, why, cap_why);
                     if (rc == TC_OK) rc = migrate(l, version);
                 }
             }

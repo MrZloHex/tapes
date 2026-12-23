@@ -111,8 +111,21 @@ static void test_level_out(void)
     free(x); free(y);
 }
 
-/* A note of hiss alone is not lifted (it was: its peak to -1 dBFS, 60 dB and more); a near-silent
- * one is lifted at most the rider's 18 dB and the peak step's 18 dB. */
+/* Faint "speech": 600 ms of syllables (4 Hz) in every second, a 220 Hz voice of rms_db
+ * (about; the syllables' swell lifts its peaks) */
+static void add_syllables(float *x, int64_t n, double rms_db)
+{
+    double amp = pow(10.0, rms_db / 20.0) * 1.6;
+    for (int64_t i = 0; i < n; i++) {
+        double t = (double)i / SR;
+        if (fmod(t, 1.0) >= 0.6) continue;
+        x[i] += (float)(amp * (0.5 + 0.5 * sin(2 * TPI * 4 * t)) * sin(2 * TPI * 220 * t));
+    }
+}
+
+/* A note of hiss alone is not lifted (it was: its peak to -1 dBFS, 60 dB and more), nor one of
+ * hiss and a click; a faint voice over hiss, even one under the rider's gate, is, its loudest to
+ * -1 dBFS as ever; the step lifts at most 40 dB (all a near-silent note's hiss gets). */
 static void test_level_hiss_only(void)
 {
     int64_t n = SEC(8);
@@ -127,6 +140,40 @@ static void test_level_hiss_only(void)
     CHECK(dsp_level_out_to(y, n, SR, CLEAN_LEVEL_MAX) == TC_OK);   /* a louder target does not lift it either */
     CHECK(rms_db_range(y, 0, n) <= in + 0.1);
 
+    /* nor with a click in it (a button, a knock), here or with the presets */
+    add_sine(x, SEC(1), SEC(1.002), 3000, 0.5, SR);
+    in = rms_db_range(x, 0, n);
+    memcpy(y, x, n * sizeof *x);
+    CHECK(dsp_level_out(y, n, SR) == TC_OK);
+    printf("level, hiss and a click: %.1f -> %.1f dBFS\n", in, rms_db_range(y, 0, n));
+    CHECK(rms_db_range(y, 0, n) <= in + 0.1);
+    for (int p = CLEAN_PRESET_LIGHT; p <= CLEAN_PRESET_STRONG; p++) {
+        clean_settings cs;
+        clean_settings_default(&cs);
+        clean_preset(&cs, p, 0);
+        float *o = NULL;
+        int64_t on = 0;
+        CHECK(clean_apply(x, n, SR, &cs, &o, &on) == TC_OK);
+        CHECK(rms_db_range(o, SEC(2), SEC(8)) <= rms_db_range(x, SEC(2), SEC(8)) + 0.1);
+        free(o);
+    }
+
+    /* a faint voice 10 dB over the hiss, and one about as loud as the hiss (under the gate) */
+    double voice[2] = { -50, -56 };
+    for (int v = 0; v < 2; v++) {
+        memset(x, 0, (size_t)n * sizeof *x);
+        add_noise(x, 0, n, -60);
+        add_syllables(x, n, voice[v]);
+        memcpy(y, x, n * sizeof *x);
+        CHECK(dsp_level_out(y, n, SR) == TC_OK);
+        float pk, rms, rms_in;
+        dsp_level(x, n, NULL, &rms_in);
+        dsp_level(y, n, &pk, &rms);
+        printf("level, voice at %.0f over hiss at -60: %.1f -> %.1f dBFS, peak %.1f\n", voice[v], rms_in, rms, pk);
+        CHECK(rms - rms_in > 30);
+        if (v == 0) CHECK_NEAR(pk, -1.0, 0.2);
+    }
+
     /* a whisper of a tone over deep hiss */
     memset(x, 0, (size_t)n * sizeof *x);
     add_noise(x, 0, n, -100);
@@ -134,8 +181,10 @@ static void test_level_hiss_only(void)
     memcpy(y, x, n * sizeof *x);
     CHECK(dsp_level_out(y, n, SR) == TC_OK);
     double t_in = tone_db(x, SEC(3), SEC(5), 440, SR), t_out = tone_db(y, SEC(3), SEC(5), 440, SR);
-    printf("level, near silence: tone %.1f -> %.1f dB\n", t_in, t_out);
-    CHECK(t_out - t_in <= 36.5 && t_out - t_in > 30);
+    double h_in = rms_db_range(x, SEC(7), SEC(8)), h_out = rms_db_range(y, SEC(7), SEC(8));
+    printf("level, near silence: tone %.1f -> %.1f dB, hiss %.1f -> %.1f dBFS\n", t_in, t_out, h_in, h_out);
+    CHECK(t_out - t_in <= 18 + 40 + 0.5 && t_out - t_in > 50);
+    CHECK(h_out - h_in <= 40.5);
     free(x); free(y);
 }
 

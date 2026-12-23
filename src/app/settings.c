@@ -131,6 +131,16 @@ int settings_load(settings *s, const char *path)
     if (!f) return errno == ENOENT ? 0 : -1;
     char line[2048];
     while (fgets(line, sizeof line, f)) {
+        size_t len = strlen(line);
+        if (len == sizeof line - 1 && line[len - 1] != '\n') {
+            /* longer than any setting: the rest of it is not a line of its own, and cut short
+             * its value would be another one (a root= of another folder) */
+            int c;
+            while ((c = fgetc(f)) != EOF && c != '\n') {}
+            if (!strncmp(line, "root=", 5))
+                fprintf(stderr, "tapes: settings: the library folder is too long a path, not used\n");
+            continue;
+        }
         trim_eol(line);
         char *eq = strchr(line, '=');
         if (!eq || line[0] == '#') continue;
@@ -214,7 +224,9 @@ int settings_load(settings *s, const char *path)
             int vol = atoi(v);
             s->volume = vol < 0 ? 0 : vol > 100 ? 100 : vol;
         } else if (!strcmp(k, "root")) {
-            snprintf(s->root, sizeof s->root, "%s", v);
+            /* cut short it would name another folder: none, as if there were no line */
+            if (strlen(v) < sizeof s->root) snprintf(s->root, sizeof s->root, "%s", v);
+            else fprintf(stderr, "tapes: settings: the library folder is too long a path, not used\n");
         } else if (!strcmp(k, "input")) {
             snprintf(s->input, sizeof s->input, "%s", v);
         } else if (!strcmp(k, "rec_autostop")) {

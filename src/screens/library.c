@@ -1267,9 +1267,8 @@ static void delete_tape(app *a, libscreen *s, int64_t id)
         lib_notes_free(v, n);
     }
     app_play_drop(a, 0, id);
-    app_tape_forget(a, id);
     lib_paths paths = { NULL, 0 };
-    int rc = lib_tape_delete(a->lib, id, &paths);
+    int rc = app_tape_delete(a, id, &paths);
     if (rc != TC_OK) {
         say(a, s, 5000, "not deleted: %s", tc_strerror(rc));
         return;

@@ -15,6 +15,9 @@ typedef struct lib lib;
  * copied first (tapes.db.v<N>.bak) and then brought up to date; when the copy cannot be made
  * it is not touched and TC_E_IO comes back. A library of a newer version: TC_E_DB. */
 int lib_open(const char *root, lib **out);
+/* The same; on a failure with more to it than the code, why (cap_why bytes) gets a sentence
+ * saying what (the copy that could not be made: its name and about the room it needs), else "". */
+int lib_open_why(const char *root, lib **out, char *why, size_t cap_why);
 void lib_close(lib *l);
 const char *lib_root(const lib *l);
 const char *lib_errmsg(const lib *l);   /* last SQLite message */

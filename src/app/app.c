@@ -757,13 +757,17 @@ void app_note_forgotten(app *a, int64_t id)
     if (gone) save_settings(a);
 }
 
-void app_tape_forget(app *a, int64_t tape_id)
+int app_tape_delete(app *a, int64_t tape_id, lib_paths *paths)
 {
     lib_note *v = NULL;
     size_t n = 0;
-    if (!a || !a->lib || lib_notes_of_tape(a->lib, tape_id, &v, &n) != TC_OK) return;
-    for (size_t i = 0; i < n; i++) app_note_forgotten(a, v[i].id);
+    if (!a || !a->lib) return TC_E_ARG;
+    int rc = lib_notes_of_tape(a->lib, tape_id, &v, &n);    /* its notes, while they are there */
+    if (rc == TC_OK) rc = lib_tape_delete(a->lib, tape_id, paths);
+    if (rc == TC_OK)
+        for (size_t i = 0; i < n; i++) app_note_forgotten(a, v[i].id);
     lib_notes_free(v, n);
+    return rc;
 }
 
 /* ---- playback ---- */
@@ -1192,9 +1196,10 @@ int app_set_library(app *a, const char *dir)
         return -1;
     }
     lib *nl = NULL;
-    int rc = lib_open(root, &nl);
+    char detail[512];
+    int rc = lib_open_why(root, &nl, detail, sizeof detail);
     if (rc != TC_OK) {
-        app_notice(a, K_RED, 10000, "cannot open a library in %s: %s", root, tc_strerror(rc));
+        app_notice(a, K_RED, 10000, "cannot open a library in %s: %s", root, detail[0] ? detail : tc_strerror(rc));
         return -1;
     }
     /* a transcript finished but not stored yet goes to the library it was made for (nothing is
@@ -1442,12 +1447,14 @@ int app_init(app *a, const app_options *o)
     if (!a->fonts) { fprintf(stderr, "tapes: cannot load the fonts\n"); return -1; }
     ui_init(&a->ui, a->ren, a->fonts, a->set.style);
 
-    int rc = lib_open(a->root, &a->lib);
+    char why[512];
+    int rc = lib_open_why(a->root, &a->lib, why, sizeof why);
     if (rc != TC_OK) {
-        fprintf(stderr, "tapes: cannot open the library in %s: %s\n", a->root, tc_strerror(rc));
+        fprintf(stderr, "tapes: cannot open the library in %s: %s\n", a->root, why[0] ? why : tc_strerror(rc));
         if (a->win) {
-            char msg[1300];
-            snprintf(msg, sizeof msg, "Cannot open the library in\n%s\n(%s)", a->root, tc_strerror(rc));
+            char msg[1800];
+            if (why[0]) snprintf(msg, sizeof msg, "Cannot open the library in\n%s\n\n%s", a->root, why);
+            else snprintf(msg, sizeof msg, "Cannot open the library in\n%s\n(%s)", a->root, tc_strerror(rc));
             SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Tapes", msg, a->win);
         }
         return -1;

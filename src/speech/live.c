@@ -13,6 +13,7 @@
 #define FRAME 960                       /* 20 ms at 48 kHz: the pause finder's step */
 #define QUIET_DB (-48.0)                /* a piece quieter than this is not sent to whisper */
 #define IDLE_FREE_MS 30000              /* the model is freed after this long without a session */
+#define RETRY_MS 60000                  /* a model that would not load is tried again after this long */
 #define LIVE_STRAY_S 0.8                /* a piece this short in another language than the kept one is dropped */
 #define TAPS 48                         /* 48 -> 16 kHz low-pass */
 
@@ -32,11 +33,14 @@ struct live {
     speech_model *model;
     char loaded[1100];
     /* the model file that would not load, as it was then: not tried again until it or the
-     * choice changes (loading can take seconds, every second of a session) */
+     * choice changes (loading can take seconds, every second of a session), or a while has
+     * gone (it may have been short of memory while a batch transcription held a model) */
     char failed[1100], failed_err[300];
     Sint64 failed_size;
     SDL_Time failed_mtime;
+    Uint64 failed_at;                   /* SDL_GetTicks */
     SDL_AtomicInt loads;                /* live_load_count */
+    SDL_AtomicInt retry_ms;             /* RETRY_MS; live_set_retry_ms */
     Uint64 idle_since;
     float fir[TAPS];
 
@@ -399,8 +403,9 @@ static int ensure_model(live *l)
     SDL_Time mtime;
     file_stamp(want, &size, &mtime);
     char err[300] = "";
-    if (l->failed[0] && !strcmp(want, l->failed) && size == l->failed_size && mtime == l->failed_mtime) {
-        snprintf(err, sizeof err, "%s", l->failed_err);        /* failed before, and nothing changed */
+    if (l->failed[0] && !strcmp(want, l->failed) && size == l->failed_size && mtime == l->failed_mtime &&
+        SDL_GetTicks() - l->failed_at < (Uint64)SDL_GetAtomicInt(&l->retry_ms)) {
+        snprintf(err, sizeof err, "%s", l->failed_err);        /* failed lately, and nothing changed */
     } else {
         SDL_AddAtomicInt(&l->loads, 1);
         l->model = speech_load(want, err, sizeof err);
@@ -408,6 +413,7 @@ static int ensure_model(live *l)
         snprintf(l->failed_err, sizeof l->failed_err, "%s", err);
         l->failed_size = size;
         l->failed_mtime = mtime;
+        l->failed_at = SDL_GetTicks();
     }
     snprintf(l->loaded, sizeof l->loaded, "%s", l->model ? want : "");
     if (!l->model) {
@@ -635,6 +641,7 @@ live *live_create(Uint32 wake_event)
     l->cv = SDL_CreateCondition();
     snprintf(l->lang, sizeof l->lang, "auto");
     l->threads = 2;
+    SDL_SetAtomicInt(&l->retry_ms, RETRY_MS);
     make_fir(l->fir);
     if (!l->ring || !l->piece || !l->pcm || !l->mu || !l->cv) {
         live_destroy(l);
@@ -772,3 +779,4 @@ int live_get_lines(live *l, live_line *out, int max)
 
 const char *live_error(live *l) { return l->err; }
 int live_load_count(live *l) { return SDL_GetAtomicInt(&l->loads); }
+void live_set_retry_ms(live *l, int ms) { SDL_SetAtomicInt(&l->retry_ms, ms > 0 ? ms : RETRY_MS); }

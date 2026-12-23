@@ -297,6 +297,16 @@ static void without_model(void)
     feed(l, x, 2 * R, 2 * R, 0.05);
     CHECK(wait_state(l, LIVE_FAILED, 5));
     CHECK(live_load_count(l) > loads);                 /* (it may have caught the file half written too) */
+    /* nor when nothing changed but a while has gone (here 300 ms, in the app a minute): a load that
+     * failed for want of memory comes back */
+    CHECK(wait_state(l, LIVE_FAILED, 5));
+    live_set_retry_ms(l, 300);
+    loads = live_load_count(l);
+    feed(l, x, 3 * R, 4 * R, 0.05);
+    printf("not a model, retried: %d loads in 3 s\n", live_load_count(l) - loads);
+    CHECK(live_load_count(l) > loads && live_load_count(l) - loads <= 12);
+    CHECK(status(l).state == LIVE_FAILED);
+    live_set_retry_ms(l, 0);
     live_stop(l);
     double t0 = now_s();
     live_destroy(l);
