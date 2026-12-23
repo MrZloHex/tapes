@@ -111,6 +111,34 @@ static void test_level_out(void)
     free(x); free(y);
 }
 
+/* A note of hiss alone is not lifted (it was: its peak to -1 dBFS, 60 dB and more); a near-silent
+ * one is lifted at most the rider's 18 dB and the peak step's 18 dB. */
+static void test_level_hiss_only(void)
+{
+    int64_t n = SEC(8);
+    float *x = zeros(n), *y = zeros(n);
+    add_noise(x, 0, n, -75);
+    memcpy(y, x, n * sizeof *x);
+    CHECK(dsp_level_out(y, n, SR) == TC_OK);
+    double in = rms_db_range(x, 0, n), out = rms_db_range(y, 0, n);
+    printf("level, hiss only: %.1f -> %.1f dBFS\n", in, out);
+    CHECK(out <= in + 0.1);
+    memcpy(y, x, n * sizeof *x);
+    CHECK(dsp_level_out_to(y, n, SR, CLEAN_LEVEL_MAX) == TC_OK);   /* a louder target does not lift it either */
+    CHECK(rms_db_range(y, 0, n) <= in + 0.1);
+
+    /* a whisper of a tone over deep hiss */
+    memset(x, 0, (size_t)n * sizeof *x);
+    add_noise(x, 0, n, -100);
+    add_sine(x, SEC(2), SEC(6), 440, 0.0003, SR);
+    memcpy(y, x, n * sizeof *x);
+    CHECK(dsp_level_out(y, n, SR) == TC_OK);
+    double t_in = tone_db(x, SEC(3), SEC(5), 440, SR), t_out = tone_db(y, SEC(3), SEC(5), 440, SR);
+    printf("level, near silence: tone %.1f -> %.1f dB\n", t_in, t_out);
+    CHECK(t_out - t_in <= 36.5 && t_out - t_in > 30);
+    free(x); free(y);
+}
+
 static int peak_freq(const float *x, int64_t a, int64_t b, int sr)
 {
     int best = 0;
@@ -535,6 +563,7 @@ int main(void)
     test_hum_detect();
     test_hiss();
     test_level_out();
+    test_level_hiss_only();
     test_speed();
     test_clean_apply();
     test_presets();

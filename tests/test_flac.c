@@ -620,6 +620,45 @@ static void test_store(void)
     CHECK(store_original(WPATH, FPATH, &wav) == TC_E_ARG);
 }
 
+/* A FLAC file with an ID3v2 tag before it (some taggers put one there) is FLAC, not MP3: a small
+ * tag and one whose size takes three of the four syncsafe bytes. */
+static void test_id3(void)
+{
+    enum { N = 20000 };
+    float *x = malloc(N * sizeof *x);
+    make_signal(x, N, SIG_NOISE);
+    CHECK(write_file(FPATH, AF_FLAC, 24, 44100, x, N) == TC_OK);
+    int64_t len = 0;
+    unsigned char *p = slurp(FPATH, &len);
+    CHECK(p != NULL);
+    for (int big = 0; p && big <= 1; big++) {
+        int64_t body = big ? 70000 : 300;
+        int64_t head = 10 + body;
+        unsigned char *t = calloc(1, (size_t)(head + len));
+        memcpy(t, "ID3\3\0", 5);
+        t[7] = (unsigned char)(body >> 14 & 127);
+        t[8] = (unsigned char)(body >> 7 & 127);
+        t[9] = (unsigned char)(body & 127);
+        memcpy(t + 10, "TIT2", 4);
+        memcpy(t + head, p, (size_t)len);
+        spit(CPATH, t, head + len);
+        free(t);
+        wav_info info;
+        CHECK(wav_probe(CPATH, &info) == TC_OK && info.format == AF_FLAC && info.sample_rate == 44100 &&
+              info.bits == 24 && info.channels == 1);
+        float *y = NULL;
+        int64_t n = 0;
+        int sr = 0;
+        CHECK(wav_read(CPATH, &y, &n, &sr) == TC_OK && n == N && sr == 44100);
+        int same = n == N;
+        for (int64_t i = 0; same && i < n; i++) same = y[i] == stored(x[i], 24);
+        CHECK(same);
+        free(y);
+    }
+    free(p);
+    free(x);
+}
+
 /* A full disk: reported as WAV reports it, by the append or the close. */
 static void test_disk_full(void)
 {
@@ -639,7 +678,7 @@ static void test_disk_full(void)
         int rc = TC_OK;
         for (int64_t i = 0; i < N && rc == TC_OK; i += 4800) rc = wav_writer_append(w, x + i, 4800);
         CHECK(rc == TC_E_IO);
-        if (format == AF_FLAC) CHECK(wav_writer_append(w, x, 10) == TC_E_IO);
+        CHECK(wav_writer_append(w, x, 10) == TC_E_IO);        /* and again after: no write past a hole */
         CHECK(wav_writer_close(w) == TC_E_IO);
     }
     free(x);
@@ -655,6 +694,7 @@ int main(void)
     test_damage_and_seek();
     test_malformed();
     test_store();
+    test_id3();
     test_disk_full();
     remove(WPATH);
     remove(FPATH);

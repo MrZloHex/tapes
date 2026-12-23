@@ -1242,6 +1242,7 @@ static void delete_note(app *a, libscreen *s, int64_t id)
         say(a, s, 5000, "not deleted: %s", tc_strerror(rc));
         return;
     }
+    app_note_forgotten(a, id);
     remove_files(a, &paths);
     lib_paths_free(&paths);
     app_library_changed(a);
@@ -1266,6 +1267,7 @@ static void delete_tape(app *a, libscreen *s, int64_t id)
         lib_notes_free(v, n);
     }
     app_play_drop(a, 0, id);
+    app_tape_forget(a, id);
     lib_paths paths = { NULL, 0 };
     int rc = lib_tape_delete(a->lib, id, &paths);
     if (rc != TC_OK) {
@@ -1391,6 +1393,7 @@ static void group_delete_ask(app *a, libscreen *s)
             app_play_drop(a, ids[k], 0);
             lib_paths paths = { NULL, 0 };
             if (lib_note_delete(a->lib, ids[k], &paths) != TC_OK) continue;
+            app_note_forgotten(a, ids[k]);
             remove_files(a, &paths);
             lib_paths_free(&paths);
             done++;

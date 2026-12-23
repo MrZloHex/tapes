@@ -281,6 +281,22 @@ static void without_model(void)
     CHECK(wait_state(l, LIVE_FAILED, 5));
     CHECK(live_error(l)[0] != 0);
     printf("not a model: \"%s\"\n", live_error(l));
+    /* not loaded again every second, nor in the next session; a changed file is */
+    int loads = live_load_count(l);
+    CHECK(loads >= 1);
+    feed(l, x, 3 * R, 5 * R, 0.05);
+    CHECK(live_load_count(l) == loads);
+    live_stop(l);
+    live_start(l, 0);
+    feed(l, x, 2 * R, 0, 0.05);
+    CHECK(wait_state(l, LIVE_FAILED, 5) && live_error(l)[0] != 0);
+    CHECK(live_load_count(l) == loads);
+    io = SDL_IOFromFile("test_live_tmp.bin", "wb");
+    CHECK(io && SDL_WriteIO(io, "still not a whisper model", 25) == 25);
+    if (io) SDL_CloseIO(io);
+    feed(l, x, 2 * R, 2 * R, 0.05);
+    CHECK(wait_state(l, LIVE_FAILED, 5));
+    CHECK(live_load_count(l) > loads);                 /* (it may have caught the file half written too) */
     live_stop(l);
     double t0 = now_s();
     live_destroy(l);

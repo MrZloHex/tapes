@@ -82,7 +82,7 @@ static void test_rows(void)
             if (db[r] > db[best]) best = r;
         CHECK(abs(best - row_of(sr, fs[k])) <= 2);
         CHECK(db[best] > -3 && db[best] < 0.5);              /* a full-scale sine: about 0 dB */
-        CHECK(db[row_of(sr, fs[k] * 4)] < -60 || fs[k] * 4 > 24000);
+        CHECK(fs[k] * 4 > 24000 || db[row_of(sr, fs[k] * 4)] < -60);
     }
     /* the mean of two spectra: one with the tone, one without, reads 3 dB lower */
     memset(s.acc, 0, (size_t)(s.n / 2 + 1) * sizeof *s.acc);

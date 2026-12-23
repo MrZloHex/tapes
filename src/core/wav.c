@@ -23,6 +23,7 @@
 
 #define CHUNK_FRAMES 4096
 #define MAX_CHANNELS 8
+#define WAV_FLOAT_MAX 1000.0f           /* a float sample beyond this (+60 dBFS) is held there */
 
 static unsigned rd16(const uint8_t *p) { return p[0] | (p[1] << 8); }
 static uint32_t rd32(const uint8_t *p)
@@ -147,6 +148,30 @@ static int sniff(const unsigned char *m, size_t n)
     return AF_WAV;
 }
 
+/* sniff for an open file whose first n bytes are m: an ID3v2 tag is put before FLAC too, by
+ * some taggers; what follows the tag says which. *flac_at: where "fLaC" is (libFLAC skips
+ * the tag itself). The file position is left as it was. */
+static int sniff_file(FILE *f, const unsigned char *m, size_t n, int64_t *flac_at)
+{
+    *flac_at = 0;
+    int kind = sniff(m, n);
+    if (kind != AF_MP3 || memcmp(m, "ID3", 3)) return kind;
+    int64_t was = TELL64(f);
+    unsigned char h[10], fl[4];
+    if (was >= 0 && SEEK64(f, 0, SEEK_SET) == 0 && fread(h, 1, 10, f) == 10 &&
+        !((h[6] | h[7] | h[8] | h[9]) & 0x80)) {
+        /* the size is syncsafe (7 bits a byte), without the header. A footer (flag 0x10) is not
+         * looked past: libFLAC, which skips the tag itself, does not either */
+        int64_t end = 10 + ((int64_t)h[6] << 21 | (int64_t)h[7] << 14 | (int64_t)h[8] << 7 | h[9]);
+        if (SEEK64(f, end, SEEK_SET) == 0 && fread(fl, 1, 4, f) == 4 && !memcmp(fl, "fLaC", 4)) {
+            kind = AF_FLAC;
+            *flac_at = end;
+        }
+    }
+    if (was >= 0) SEEK64(f, was, SEEK_SET);
+    return kind;
+}
+
 int wav_probe(const char *path, wav_info *info)
 {
     if (!path || !info) return TC_E_ARG;
@@ -155,7 +180,8 @@ int wav_probe(const char *path, wav_info *info)
     if (!f) return TC_E_IO;
     unsigned char m[8];
     size_t got = fread(m, 1, 8, f);
-    int kind = got >= 4 ? sniff(m, got) : -1, rc = TC_OK, vbr = 0;
+    int64_t flac_at = 0;
+    int kind = got >= 4 ? sniff_file(f, m, got, &flac_at) : -1, rc = TC_OK, vbr = 0;
     info->format = kind;
     info->frames = -1;
     if (kind == AF_M4A) {
@@ -175,7 +201,7 @@ int wav_probe(const char *path, wav_info *info)
     } else if (kind == AF_FLAC) {
         /* STREAMINFO: rate (20 bits), channels - 1 (3), bits - 1 (5) */
         unsigned char si[18];
-        if (SEEK64(f, 4, SEEK_SET) != 0 || fread(si, 1, sizeof si, f) != sizeof si) rc = TC_E_FORMAT;
+        if (SEEK64(f, flac_at + 4, SEEK_SET) != 0 || fread(si, 1, sizeof si, f) != sizeof si) rc = TC_E_FORMAT;
         else {
             const unsigned char *b = si + 4;
             info->sample_rate = (int)((uint32_t)b[10] << 12 | (uint32_t)b[11] << 4 | b[12] >> 4);
@@ -208,7 +234,8 @@ int wav_reader_open(const char *path, wav_reader **out, wav_info *info)
     if (!r->f) { free(r); return TC_E_IO; }
     unsigned char magic[8];
     size_t got = fread(magic, 1, 8, r->f);
-    int rc, kind = got >= 4 ? sniff(magic, got) : AF_WAV;
+    int64_t flac_at = 0;
+    int rc, kind = got >= 4 ? sniff_file(r->f, magic, got, &flac_at) : AF_WAV;
     if (kind != AF_WAV) {
         /* the codec reader takes the file */
         rc = kind == AF_FLAC ? flac_reader_open(r->f, &r->fl, &r->info)
@@ -261,6 +288,11 @@ static float decode_frame(const wav_reader *r, const uint8_t *p)
             uint32_t u = rd32(p);
             float v;
             memcpy(&v, &u, 4);
+            /* NaN or infinity would poison every filter and meter after it: silence. A float
+             * file may go over full scale, but not beyond reason (60 dB over) */
+            if (!isfinite(v)) v = 0;
+            else if (v > WAV_FLOAT_MAX) v = WAV_FLOAT_MAX;
+            else if (v < -WAV_FLOAT_MAX) v = -WAV_FLOAT_MAX;
             sum += v;
             p += 4;
         }
@@ -426,6 +458,7 @@ int wav_writer_append(wav_writer *w, const float *x, int64_t n)
     uint8_t buf[CHUNK_FRAMES * 3];
     if (!w || (n > 0 && !x) || n < 0) return TC_E_ARG;
     if (w->fl) return flac_writer_append(w->fl, x, n);
+    if (w->failed) return TC_E_IO;      /* after a failed write the file has a hole: nothing more */
     int b = w->bytes;
     if ((w->frames + n) * b + 1 > 0xFFFFFFFFLL - 36) return TC_E_ARG; /* RIFF size limit */
     for (int64_t done = 0; done < n;) {

@@ -355,9 +355,11 @@ struct oggopus_reader {
     int64_t audio;                  /* first audio page */
     int64_t *pg_off, *pg_end;       /* pages where a packet ends: start, position at their end */
     int npg;
+    int64_t start;                  /* stream position of the first sample decoded (RFC 7845 4.5: 0 but
+                                       for a stream cut out of a longer one) */
     int64_t total;                  /* frames out (after the pre-skip and the end trimming) */
     int64_t pos;                    /* the frame the next read gives */
-    int64_t gpos;                   /* stream position of pcm[pcm_at] (pre-skip included) */
+    int64_t gpos;                   /* stream position of pcm[pcm_at] (pre-skip and start included) */
     int pcm_n, pcm_at;
     float pcm[MAX_DECODE * MAX_CHANNELS];
 };
@@ -370,7 +372,7 @@ static void restart(oggopus_reader *r, int idx)
     r->pcm_n = r->pcm_at = 0;
     if (idx < 0) {
         pager_at(&r->pg, r->audio);
-        r->gpos = 0;
+        r->gpos = r->start;
         return;
     }
     pager_at(&r->pg, r->pg_off[idx]);
@@ -404,6 +406,33 @@ static int decode_next(oggopus_reader *r)
     r->pcm_n = n;
     r->pcm_at = 0;
     return 1;
+}
+
+/* Where the stream starts (RFC 7845 4.5): the granule position of the first page where a packet
+ * ends, less the samples of the packets that end by then. More than 0 for a stream cut out of a
+ * longer one (no gap of silence before it, the positions are counted from there); never less
+ * than 0 (that page trims its end instead). first_g: that page's granule position. */
+static int64_t start_of(oggopus_reader *r, int64_t first_g)
+{
+    ogg_stream_state os;
+    if (ogg_stream_init(&os, r->os.serialno) != 0) return 0;
+    pager_at(&r->pg, r->audio);
+    int64_t samples = 0, g = -1;
+    ogg_page og;
+    ogg_packet op;
+    while (g < 0 && pager_next(&r->pg, &og, NULL)) {
+        if (ogg_page_serialno(&og) != os.serialno || ogg_stream_pagein(&os, &og) != 0) continue;
+        int got;
+        while ((got = ogg_stream_packetout(&os, &op)) != 0) {
+            if (got < 0 || op.bytes <= 0) continue;
+            int n = opus_packet_get_nb_samples(op.packet, (opus_int32)op.bytes, OPUS_RATE);
+            if (n > 0) samples += n;
+        }
+        g = ogg_page_granulepos(&og);
+    }
+    ogg_stream_clear(&os);
+    if (g != first_g) return 0;             /* not the page the index starts with: as before */
+    return g - samples > 0 ? g - samples : 0;
 }
 
 void oggopus_reader_close(oggopus_reader *r)
@@ -466,7 +495,8 @@ int oggopus_reader_open(FILE *f, oggopus_reader **out, wav_info *info)
         oggopus_reader_close(r);
         return rc;
     }
-    r->total = last > r->h.preskip ? last - r->h.preskip : 0;
+    r->start = r->npg > 0 ? start_of(r, r->pg_end[0]) : 0;
+    r->total = last > r->start + r->h.preskip ? last - r->start - r->h.preskip : 0;
     restart(r, -1);
     memset(info, 0, sizeof *info);
     info->sample_rate = OPUS_RATE;
@@ -484,7 +514,7 @@ int oggopus_reader_open(FILE *f, oggopus_reader **out, wav_info *info)
 int oggopus_reader_seek(oggopus_reader *r, int64_t frame)
 {
     if (!r || frame < 0 || frame > r->total) return TC_E_ARG;
-    int64_t g = frame + r->h.preskip;
+    int64_t g = frame + r->h.preskip + r->start;
     r->pos = frame;
     if (g >= r->gpos && g - r->gpos <= NEAR) return TC_OK;     /* decoding on gets there */
     /* the last page ending at least PREROLL before it: from there the decoder has settled */
@@ -510,7 +540,7 @@ int64_t oggopus_reader_read(oggopus_reader *r, float *out, int64_t n)
     int nc = r->h.channels;
     while (done < n) {
         if (r->pcm_at == r->pcm_n && !decode_next(r)) break;
-        int64_t want = r->pos + done + r->h.preskip, left = r->pcm_n - r->pcm_at;
+        int64_t want = r->pos + done + r->h.preskip + r->start, left = r->pcm_n - r->pcm_at;
         if (r->gpos < want) {               /* before the position asked for: dropped */
             int64_t d = want - r->gpos < left ? want - r->gpos : left;
             r->pcm_at += (int)d;

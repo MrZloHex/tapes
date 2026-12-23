@@ -24,7 +24,11 @@
 #include "store.h"
 #include "testutil.h"
 #include "theme.h"
+#include "tcfile.h"
 #include "wav.h"
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 
 #define ROOT "test_settings_tmp"
 #define ROOT2 ROOT "/other"
@@ -651,9 +655,187 @@ static void test_clean_more(void)
     remove(path);
 }
 
+/* A number that is none ("nan", "inf"): the default, never a NaN that passes every clamp. */
+static void test_not_numbers(void)
+{
+    const char *path = "test_settings_nan_tmp.ini";
+    FILE *f = fopen(path, "wb");
+    CHECK(f != NULL);
+    if (!f) return;
+    fputs("split=nan:-inf:1:0\nclean_more=nan:60:1:150:0:7000:1:inf:0:50:1:-nan\n", f);
+    fclose(f);
+    settings b, d;
+    settings_default(&d);
+    CHECK(settings_load(&b, path) == 0);
+    CHECK(b.split.pause_s == d.split.pause_s && b.split.quiet_db == d.split.quiet_db && b.split.trim == 1);
+    CHECK(b.clean.level_db == d.clean.level_db && b.clean.clarity_db == d.clean.clarity_db &&
+          b.clean.gate_db == d.clean.gate_db && b.clean.lowcut_hz == 150 && b.clean.clarity && b.clean.gate);
+    remove(path);
+}
+
+/* The app with a settings file of its own on a library of its own. */
+static void start_ids_app(const char *settings_path, const char *root)
+{
+    settings_file = settings_path;
+    app_options o;
+    memset(&o, 0, sizeof o);
+    o.library = root;
+    o.settings_path = settings_path;
+    o.headless = 1;
+    o.width = 1440;
+    o.height = 900;
+    o.scale = 1;
+    o.style = -1;
+    o.size = -1;
+    o.save_settings = 1;
+    o.virtual_input = 1;
+    if (app_init(&A, &o) != 0) {
+        puts("app_init failed");
+        exit(1);
+    }
+    step();
+}
+
+/* A settings file that is there but cannot be read: the app runs on the defaults, says so, and
+ * never writes over it (nor makes the default library folder its own). */
+static void test_unreadable_settings(void)
+{
+    settings s;
+    CHECK(settings_load(&s, ROOT) == -1);               /* a folder: there, not readable as a file */
+    CHECK(settings_load(&s, ROOT "/no such file") == 0);
+#ifndef _WIN32
+    const char *path = ROOT "/locked.txt", *txt = "# tapes settings\nstyle=l400\nroot=/somewhere/else\n";
+    CHECK(SDL_SaveFile(path, txt, strlen(txt)));
+    chmod(path, 0);
+    FILE *f = fopen(path, "rb");
+    if (f) {
+        fclose(f);
+        printf("unreadable settings: skipped (the file reads anyway: root?)\n");
+    } else {
+        start_ids_app(path, ROOT "/lib_locked");
+        CHECK(A.save_settings == 0 && app_notice_text(&A) && strstr(app_notice_text(&A), "settings"));
+        app_set_style(&A, STYLE_DECK);
+        app_shutdown(&A);
+        chmod(path, 0644);
+        char *now = SDL_LoadFile(path, NULL);
+        CHECK(now && !strcmp(now, txt));
+        SDL_free(now);
+        CHECK(tc_path_kind(ROOT "/locked.txt.part") == TC_PATH_NONE);
+    }
+    chmod(path, 0644);
+    remove(path);
+#endif
+}
+
+static int ids_idle(void) { return !app_busy(&A); }
+
+/* A side of one note on a buzz of amplitude amp in its own file; the note's id. */
+static int64_t ids_note(int64_t tape, const char *rel, float amp)
+{
+    char abs[1200];
+    app_path(&A, rel, abs, sizeof abs);
+    float *x = calloc(16000, sizeof *x);
+    for (int i = 0; x && i < 16000; i++) x[i] = amp * (float)((i / 40) % 2 ? 1 : -1);
+    CHECK(x && wav_write(abs, x, 16000, 16000) == TC_OK);
+    free(x);
+    lib_side_new sd;
+    memset(&sd, 0, sizeof sd);
+    sd.tape_id = tape;
+    sd.side = 'A';
+    sd.speed_cms = 2.4;
+    sd.sample_rate = 16000;
+    sd.frames = 16000;
+    sd.original_path = rel;
+    clean_settings_default(&sd.clean);
+    lib_note_new nn = { "n", 0, 16000, NULL, NULL, NULL };
+    int64_t side = 0, id = 0;
+    CHECK(lib_side_add(A.lib, &sd, &nn, 1, &side, &id) == TC_OK);
+    return id;
+}
+
+static int has_peaks(int64_t id)
+{
+    for (size_t i = 0; i < A.n_peaks; i++)
+        if (A.peaks[i].id == id) return 1;
+    return 0;
+}
+
+/* SQLite gives a deleted note's id to the next note made: what the app kept of the deleted one
+ * (waveform, measured or being measured, recent) is not the new one's. */
+static void test_note_ids(void)
+{
+    const char *root = ROOT "/lib_ids";
+    start_ids_app(ROOT "/ids.txt", root);
+    int64_t tape = 0;
+    CHECK(lib_tape_create(A.lib, "ids", "MC-60", &tape) == TC_OK);
+    int64_t id = ids_note(tape, "audio/loud.wav", 0.5f);
+    lib_note n;
+    CHECK(lib_note_get(A.lib, id, &n) == TC_OK);
+    CHECK(app_peaks(&A, &n, 1) == NULL && has_peaks(id));
+    CHECK(wait_for(ids_idle, 10000) && app_peaks(&A, &n, 1) != NULL);
+    lib_note_clear(&n);
+    settings_add_recent(&A.set, id, 100);
+    /* measured: the job runs, and before its result comes back the note goes and another takes its id */
+    app_measure(&A, id);
+    CHECK(A.meas_run == id);
+    CHECK(lib_note_delete(A.lib, id, NULL) == TC_OK);
+    app_note_forgotten(&A, id);
+    CHECK(!has_peaks(id) && A.set.n_recent == 0);
+    for (size_t i = 0; i < A.meas_ntried; i++) CHECK(A.meas_tried[i] != id);
+    int64_t again = ids_note(tape, "audio/quiet.wav", 0.05f);
+    CHECK(again == id);                                 /* the same id: the case this is about */
+    CHECK(wait_for(ids_idle, 10000));
+    CHECK(lib_note_get(A.lib, again, &n) == TC_OK && n.meas.at == 0);   /* the loud one's levels are not its */
+    /* the new note is measured (it was never tried), and its waveform is its own */
+    CHECK(app_peaks(&A, &n, 1) == NULL);
+    app_measure(&A, again);
+    CHECK(wait_for(ids_idle, 10000));
+    const float *pk = app_peaks(&A, &n, 1);
+    float most = 0;
+    for (int i = 0; pk && i < PLAYER_PEAKS; i++) most = pk[i] > most ? pk[i] : most;
+    CHECK(pk && most < 0.1f);
+    lib_note_clear(&n);
+    CHECK(lib_note_get(A.lib, again, &n) == TC_OK && n.meas.at > 0 && n.meas.peak_db < -20);
+    lib_note_clear(&n);
+
+    /* gone without the app being told (another program): the job's result is not saved on the next
+     * note either, it is not that note */
+    app_measure(&A, again);                             /* tried already: nothing */
+    CHECK(A.meas_run == 0);
+    int64_t third = ids_note(tape, "audio/loud2.wav", 0.5f);
+    app_measure(&A, third);
+    CHECK(A.meas_run == third);
+    CHECK(lib_note_delete(A.lib, third, NULL) == TC_OK);
+    int64_t fourth = ids_note(tape, "audio/quiet2.wav", 0.05f);
+    CHECK(fourth == third);
+    CHECK(wait_for(ids_idle, 10000));
+    CHECK(lib_note_get(A.lib, fourth, &n) == TC_OK && n.meas.at == 0);
+    lib_note_clear(&n);
+    app_measure(&A, fourth);                            /* asked again: measured as itself */
+    CHECK(wait_for(ids_idle, 10000));
+    CHECK(lib_note_get(A.lib, fourth, &n) == TC_OK && n.meas.at > 0 && n.meas.peak_db < -20);
+    lib_note_clear(&n);
+
+    /* a tape: all its notes forgotten */
+    settings_add_recent(&A.set, fourth, 200);
+    settings_add_recent(&A.set, again, 201);
+    app_tape_forget(&A, tape);
+    CHECK(A.set.n_recent == 0 && !has_peaks(again));
+    CHECK(lib_tape_delete(A.lib, tape, NULL) == TC_OK);
+
+    /* a folder path longer than the app keeps is refused, not cut short to another folder */
+    char longp[1500];
+    memset(longp, 'a', sizeof longp - 1);
+    longp[sizeof longp - 1] = 0;
+    memcpy(longp, ROOT "/", strlen(ROOT "/"));
+    CHECK(app_set_library(&A, longp) != 0 && !strcmp(A.root, root) && strstr(app_notice_text(&A), "too long"));
+    app_shutdown(&A);
+}
+
 int main(void)
 {
     test_clean_more();
+    test_not_numbers();
     test_layout_settings();
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
@@ -1158,6 +1340,8 @@ int main(void)
     }
 
     test_prefs();
+    test_unreadable_settings();
+    test_note_ids();
 
     cleanup();
     TEST_DONE();

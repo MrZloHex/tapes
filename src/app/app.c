@@ -183,10 +183,13 @@ void app_free_text(app *a, char *out, size_t cap)
         snprintf(out, cap, "%s free \xC2\xB7 about %.1f hours", sz, hours);
 }
 
-static void choose_root(app *a, const app_options *o)
+static int choose_root(app *a, const app_options *o)
 {
     if (o->library && *o->library) {
-        snprintf(a->root, sizeof a->root, "%s", o->library);
+        if (snprintf(a->root, sizeof a->root, "%s", o->library) >= (int)sizeof a->root) {
+            fprintf(stderr, "tapes: the library path is too long: %s\n", o->library);
+            return -1;
+        }
     } else if (a->set.root[0]) {
         snprintf(a->root, sizeof a->root, "%s", a->set.root);
     } else {
@@ -200,6 +203,7 @@ static void choose_root(app *a, const app_options *o)
         snprintf(a->set.root, sizeof a->set.root, "%s", a->root);
         a->set.n_recent = 0;
     }
+    return 0;
 }
 
 /* ---- recording devices ---- */
@@ -519,6 +523,7 @@ void app_wake_in(app *a, Uint32 ms)
 
 typedef struct {
     int64_t id;
+    unsigned serial;                    /* of the entry it is for (a deleted note's id may come back) */
     char path[1100];
     int64_t a, b;
     int rc;
@@ -543,7 +548,7 @@ static void peak_done(void *ctx, void *d)
     app *a = ctx;
     peak_job *j = d;
     app_peak_entry *e = a ? find_peaks(a, j->id) : NULL;
-    if (e) {
+    if (e && e->serial == j->serial) {
         e->ready = j->rc == TC_OK ? 1 : -1;
         memcpy(e->full, j->full, sizeof e->full);
         /* 120 columns are exactly 5 per mini column */
@@ -570,9 +575,11 @@ const float *app_peaks(app *a, const lib_note *n, int full)
         e = &a->peaks[a->n_peaks++];
         memset(e, 0, sizeof *e);
         e->id = n->id;
+        e->serial = ++a->peaks_serial;
         peak_job *j = calloc(1, sizeof *j);
         if (!j) { e->ready = -1; return NULL; }
         j->id = n->id;
+        j->serial = e->serial;
         app_path(a, n->original_path, j->path, sizeof j->path);
         j->a = n->start_frame;
         j->b = n->end_frame;
@@ -586,6 +593,7 @@ const float *app_peaks(app *a, const lib_note *n, int full)
 
 typedef struct {
     int64_t id;
+    int64_t created_at;                 /* with the paths and frames: still the same note at the end? */
     char orig[1100], cleaned[1100];     /* cleaned "": none */
     int64_t a, b;
     int rc;
@@ -608,13 +616,38 @@ static void meas_run(void *d)
 
 static void meas_next(app *a);
 
+/* Whether the note with the job's id is still the one measured: not deleted (app_note_forgotten),
+ * and no other note under its id since (SQLite gives a deleted note's id to the next one), nor
+ * other audio (its cleaned copy made or gone meanwhile). */
+static int meas_same_note(app *a, const meas_job *j)
+{
+    if (a->meas_run_forgotten) return 0;
+    lib_note n;
+    if (lib_note_get(a->lib, j->id, &n) != TC_OK) return 0;
+    char p[1100];
+    app_path(a, n.original_path, p, sizeof p);
+    int same = n.created_at == j->created_at && n.start_frame == j->a && n.end_frame == j->b && !strcmp(p, j->orig);
+    if (n.cleaned_path) app_path(a, n.cleaned_path, p, sizeof p);
+    else p[0] = 0;
+    if (strcmp(p, j->cleaned)) same = 0;
+    lib_note_clear(&n);
+    return same;
+}
+
 static void meas_done(void *ctx, void *d)
 {
     app *a = ctx;
     meas_job *j = d;
     if (a) {
+        int same = j->rc == TC_OK && meas_same_note(a, j);
+        if (j->rc == TC_OK && !same && !a->meas_run_forgotten) {
+            /* the note changed under the job: it may be measured again */
+            for (size_t i = 0; i < a->meas_ntried; i++)
+                if (a->meas_tried[i] == j->id) { a->meas_tried[i] = a->meas_tried[--a->meas_ntried]; break; }
+        }
         a->meas_run = 0;
-        if (j->rc == TC_OK) {
+        a->meas_run_forgotten = 0;
+        if (same) {
             lib_meas m;
             memset(&m, 0, sizeof m);
             m.peak_db = j->heard.peak_db;
@@ -648,11 +681,13 @@ static void meas_next(app *a)
         meas_job *j = calloc(1, sizeof *j);
         if (j) {
             j->id = id;
+            j->created_at = n.created_at;
             app_path(a, n.original_path, j->orig, sizeof j->orig);
             if (n.cleaned_path) app_path(a, n.cleaned_path, j->cleaned, sizeof j->cleaned);
             j->a = n.start_frame;
             j->b = n.end_frame;
             a->meas_run = id;
+            a->meas_run_forgotten = 0;
             if (!jobs_submit(a->jobs, meas_run, meas_done, j)) a->meas_run = 0;
         }
         lib_note_clear(&n);
@@ -675,6 +710,60 @@ void app_measure(app *a, int64_t note_id)
     a->meas_tried[a->meas_ntried++] = note_id;
     a->meas_q[a->meas_qn++] = note_id;
     meas_next(a);
+}
+
+/* ---- notes deleted ---- */
+
+void app_note_forgotten(app *a, int64_t id)
+{
+    if (!a || id <= 0) return;
+    app_play_drop(a, id, 0);
+    if (a->tr) tr_cancel(a->tr, id);                    /* a text made for it, even one not stored yet */
+    for (size_t i = 0; i < a->n_peaks; i++)
+        if (a->peaks[i].id == id) {             /* a job still making it finds no entry of its serial */
+            a->peaks[i] = a->peaks[--a->n_peaks];
+            break;
+        }
+    for (size_t i = 0; i < a->meas_ntried; i++)
+        if (a->meas_tried[i] == id) {
+            a->meas_tried[i] = a->meas_tried[--a->meas_ntried];
+            break;
+        }
+    for (int i = 0; i < a->meas_qn;)
+        if (a->meas_q[i] == id) {
+            memmove(a->meas_q + i, a->meas_q + i + 1, (size_t)(a->meas_qn - i - 1) * sizeof *a->meas_q);
+            a->meas_qn--;
+        } else {
+            i++;
+        }
+    if (a->meas_run == id) a->meas_run_forgotten = 1;      /* what it finds is not saved */
+    size_t k = 0;
+    for (size_t i = 0; i < a->queue_n; i++) {
+        if (a->queue[i] == id) {
+            if (i < a->queue_i) a->queue_i--;
+            continue;
+        }
+        a->queue[k++] = a->queue[i];
+    }
+    a->queue_n = k;
+    if (a->queue_i >= a->queue_n) a->queue_i = a->queue_n ? a->queue_n - 1 : 0;
+    int n = 0, gone = 0;
+    for (int i = 0; i < a->set.n_recent; i++) {
+        if (a->set.recent_id[i] == id) { gone = 1; continue; }
+        a->set.recent_id[n] = a->set.recent_id[i];
+        a->set.recent_at[n++] = a->set.recent_at[i];
+    }
+    a->set.n_recent = n;
+    if (gone) save_settings(a);
+}
+
+void app_tape_forget(app *a, int64_t tape_id)
+{
+    lib_note *v = NULL;
+    size_t n = 0;
+    if (!a || !a->lib || lib_notes_of_tape(a->lib, tape_id, &v, &n) != TC_OK) return;
+    for (size_t i = 0; i < n; i++) app_note_forgotten(a, v[i].id);
+    lib_notes_free(v, n);
 }
 
 /* ---- playback ---- */
@@ -1088,8 +1177,12 @@ const char *app_library_locked(app *a)
 
 int app_set_library(app *a, const char *dir)
 {
-    char root[1024];
-    snprintf(root, sizeof root, "%s", dir ? dir : "");
+    char root[sizeof a->root];
+    if (snprintf(root, sizeof root, "%s", dir ? dir : "") >= (int)sizeof root) {
+        /* cut short it would name another folder */
+        app_notice(a, K_RED, 10000, "the library folder stays: the path of that folder is too long");
+        return -1;
+    }
     size_t n = strlen(root);
     while (n > 1 && (root[n - 1] == '/' || root[n - 1] == '\\')) root[--n] = 0;
     if (!n || !strcmp(root, a->root)) return 0;
@@ -1104,6 +1197,9 @@ int app_set_library(app *a, const char *dir)
         app_notice(a, K_RED, 10000, "cannot open a library in %s: %s", root, tc_strerror(rc));
         return -1;
     }
+    /* a transcript finished but not stored yet goes to the library it was made for (nothing is
+     * queued or running: app_library_locked) */
+    transcribe_poll(a);
     /* nothing may point into the old library any more */
     player_stop(a->pl);
     if (a->has_now) lib_note_clear(&a->now);
@@ -1321,10 +1417,15 @@ int app_init(app *a, const app_options *o)
         snprintf(a->settings_path, sizeof a->settings_path, "%ssettings.txt", pref ? pref : "./");
         SDL_free(pref);
     }
-    if (settings_load(&a->set, a->settings_path) != 0)
-        fprintf(stderr, "tapes: cannot read %s, using defaults\n", a->settings_path);
+    /* a settings file there but unreadable: this session runs on defaults and never writes the
+     * file, so the user's settings (and library folder) are still there next time */
+    int settings_bad = settings_load(&a->set, a->settings_path) != 0;
+    if (settings_bad) {
+        fprintf(stderr, "tapes: cannot read %s: using defaults, settings are not saved this time\n", a->settings_path);
+        a->save_settings = 0;
+    }
     if (o->style >= 0 && o->style < STYLE_COUNT) a->set.style = o->style;
-    choose_root(a, o);
+    if (choose_root(a, o) != 0) return -1;
 
     Uint32 ev = SDL_RegisterEvents(4);
     if (ev == 0) { fprintf(stderr, "tapes: no user events\n"); return -1; }
@@ -1383,6 +1484,9 @@ int app_init(app *a, const app_options *o)
         a->state[i] = a->screens[i]->create(a);
         if (!a->state[i]) { fprintf(stderr, "tapes: cannot create a view\n"); return -1; }
     }
+    if (settings_bad)
+        app_notice(a, K_RED, 30000, "cannot read the settings file %s: defaults this time, settings are not saved",
+                   a->settings_path);
     app_draw(a);
     return 0;
 }

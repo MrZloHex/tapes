@@ -42,7 +42,9 @@ void clean_start_default(clean_start *c)
     c->gate_db = CLEAN_GATE_DEF;
 }
 
-static double clampd(double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; }
+/* NaN or infinity (a hand-edited "nan") passes every comparison: lo then (the callers give
+ * the default instead where they can) */
+static double clampd(double v, double lo, double hi) { return !isfinite(v) || v < lo ? lo : v > hi ? hi : v; }
 
 /* rec_channel in the file, in REC_CH_* order */
 static const char *const CHANNELS[] = { "auto", "left", "right", "both" };
@@ -153,8 +155,10 @@ int settings_load(settings *s, const char *path)
             double ps, q;
             int tr, one;
             if (sscanf(v, "%lf:%lf:%d:%d", &ps, &q, &tr, &one) == 4) {
-                s->split.pause_s = clampd(ps, 0.5, 10);
-                s->split.quiet_db = clampd(q, -60, -10);
+                split_start def;
+                split_start_default(&def);
+                s->split.pause_s = isfinite(ps) ? clampd(ps, 0.5, 10) : def.pause_s;
+                s->split.quiet_db = isfinite(q) ? clampd(q, -60, -10) : def.quiet_db;
                 /* the old default (a pause of 2 s) cut notes in continuous speech: a file
                  * that never left it takes the new one */
                 if (fabs(ps - 2.0) < 1e-6 && fabs(q + 30) < 1e-6) s->split.pause_s = 4.0;
@@ -179,18 +183,18 @@ int settings_load(settings *s, const char *path)
             if (sscanf(v, "%lf:%d:%d:%d:%d:%d:%d:%lf:%d:%d:%d:%lf", &lv, &hs, &lc, &lh, &hc, &hh, &ca, &cl, &ck,
                        &cs, &ga, &gt) == 12) {
                 clean_start *c = &s->clean;
-                c->level_db = clampd(lv, CLEAN_LEVEL_MIN, CLEAN_LEVEL_MAX);
+                c->level_db = isfinite(lv) ? clampd(lv, CLEAN_LEVEL_MIN, CLEAN_LEVEL_MAX) : CLEAN_LEVEL_DEF;
                 c->hum_strength = (int)clampd(hs, CLEAN_HUM_MIN, CLEAN_HUM_MAX);
                 c->lowcut = lc != 0;
                 c->lowcut_hz = (int)clampd(lh, CLEAN_LOWCUT_MIN, CLEAN_LOWCUT_MAX);
                 c->highcut = hc != 0;
                 c->highcut_hz = (int)clampd(hh, CLEAN_HIGHCUT_MIN, CLEAN_HIGHCUT_MAX);
                 c->clarity = ca != 0;
-                c->clarity_db = clampd(cl, CLEAN_CLARITY_MIN, CLEAN_CLARITY_MAX);
+                c->clarity_db = isfinite(cl) ? clampd(cl, CLEAN_CLARITY_MIN, CLEAN_CLARITY_MAX) : CLEAN_CLARITY_DEF;
                 c->click = ck != 0;
                 c->click_strength = (int)clampd(cs, CLEAN_CLICK_MIN, CLEAN_CLICK_MAX);
                 c->gate = ga != 0;
-                c->gate_db = clampd(gt, CLEAN_GATE_MIN, CLEAN_GATE_MAX);
+                c->gate_db = isfinite(gt) ? clampd(gt, CLEAN_GATE_MIN, CLEAN_GATE_MAX) : CLEAN_GATE_DEF;
             }
         } else if (!strncmp(k, "layout_", 7)) {
             /* a view's panel proportions; anything that does not fit leaves the defaults */
@@ -277,8 +281,10 @@ int settings_load(settings *s, const char *path)
             }
         }
     }
+    /* a read error part way: what was read stays, but the caller must not write the file back */
+    int rc = ferror(f) ? -1 : 0;
     fclose(f);
-    return 0;
+    return rc;
 }
 
 int settings_save(const settings *s, const char *path)

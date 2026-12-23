@@ -114,6 +114,21 @@ static void test_formats(void)
     if (n == 3) { CHECK(y[0] == 0.25f && y[1] == -0.75f && y[2] == 1.0f); }
     free(y);
 
+    /* float32 that is no number, or far beyond reason: silence, held; a little over full scale stays */
+    float bad[6] = { NAN, INFINITY, -INFINITY, 1e30f, -1e30f, 1.5f };
+    write_raw(PATH, 3, 1, 32, 48000, (unsigned char *)bad, sizeof bad);
+    CHECK(wav_read(PATH, &y, &n, &sr) == TC_OK && n == 6);
+    if (n == 6) {
+        for (int i = 0; i < 6; i++) CHECK(isfinite(y[i]));
+        CHECK(y[0] == 0 && y[1] == 0 && y[2] == 0 && y[3] == 1000.0f && y[4] == -1000.0f && y[5] == 1.5f);
+    }
+    free(y);
+    float half[4] = { NAN, 0.5f, 0.25f, 0.25f };   /* stereo: a NaN channel does not take the other with it */
+    write_raw(PATH, 3, 2, 32, 48000, (unsigned char *)half, sizeof half);
+    CHECK(wav_read(PATH, &y, &n, &sr) == TC_OK && n == 2);
+    if (n == 2) { CHECK(y[0] == 0.25f && y[1] == 0.25f); }
+    free(y);
+
     /* 16-bit stereo downmix: (L+R)/2 */
     int16_t st[4] = { 16384, -16384, 16384, 8192 };   /* frame0: +.5,-.5; frame1: +.5,+.25 */
     unsigned char sb[8];

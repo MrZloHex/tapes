@@ -31,6 +31,12 @@ struct live {
     float *pcm;                         /* the same at 16 kHz */
     speech_model *model;
     char loaded[1100];
+    /* the model file that would not load, as it was then: not tried again until it or the
+     * choice changes (loading can take seconds, every second of a session) */
+    char failed[1100], failed_err[300];
+    Sint64 failed_size;
+    SDL_Time failed_mtime;
+    SDL_AtomicInt loads;                /* live_load_count */
     Uint64 idle_since;
     float fir[TAPS];
 
@@ -360,6 +366,18 @@ static void set_state(live *l, live_state s)
     SDL_UnlockMutex(l->mu);
 }
 
+static void file_stamp(const char *path, Sint64 *size, SDL_Time *mtime)
+{
+    SDL_PathInfo info;
+    if (SDL_GetPathInfo(path, &info)) {
+        *size = (Sint64)info.size;
+        *mtime = info.modify_time;
+    } else {
+        *size = -1;
+        *mtime = 0;
+    }
+}
+
 /* Loads the model the session wants; 0 if there is none or it failed. */
 static int ensure_model(live *l)
 {
@@ -377,8 +395,20 @@ static int ensure_model(live *l)
     if (l->model && !strcmp(want, l->loaded)) return 1;
     if (l->model) speech_free(l->model);
     l->model = NULL;
+    Sint64 size;
+    SDL_Time mtime;
+    file_stamp(want, &size, &mtime);
     char err[300] = "";
-    l->model = speech_load(want, err, sizeof err);
+    if (l->failed[0] && !strcmp(want, l->failed) && size == l->failed_size && mtime == l->failed_mtime) {
+        snprintf(err, sizeof err, "%s", l->failed_err);        /* failed before, and nothing changed */
+    } else {
+        SDL_AddAtomicInt(&l->loads, 1);
+        l->model = speech_load(want, err, sizeof err);
+        snprintf(l->failed, sizeof l->failed, "%s", l->model ? "" : want);
+        snprintf(l->failed_err, sizeof l->failed_err, "%s", err);
+        l->failed_size = size;
+        l->failed_mtime = mtime;
+    }
     snprintf(l->loaded, sizeof l->loaded, "%s", l->model ? want : "");
     if (!l->model) {
         SDL_LockMutex(l->mu);
@@ -741,3 +771,4 @@ int live_get_lines(live *l, live_line *out, int max)
 }
 
 const char *live_error(live *l) { return l->err; }
+int live_load_count(live *l) { return SDL_GetAtomicInt(&l->loads); }
