@@ -2,6 +2,7 @@
 #include <string.h>
 
 #include "dsp.h"
+#include "measure.h"
 #include "testutil.h"
 
 #define SR 48000
@@ -701,6 +702,147 @@ static void test_presets(void)
     free(x);
 }
 
+/* A side for Auto: 60 s of the voice over hiss at hiss_db, and whatever the test adds. */
+static float *auto_side(int64_t n, double hiss_db)
+{
+    float *x = zeros(n);
+    add_voice(x, n, SR);
+    add_noise(x, 0, n, hiss_db);
+    return x;
+}
+
+static void auto_of(const float *x, int64_t n, const char *what, clean_auto_meas *m, clean_settings *c)
+{
+    CHECK(meas_auto_buffer(x, n, SR, m) == TC_OK);
+    clean_defaults(c);
+    clean_auto(c, m);
+    printf("auto, %s: speech %.1f, hiss %.1f (%.1f dB over), rumble %.1f dB, top %.1f dB, %.1f clicks a minute,"
+           " mains %d -> hiss %s %d, hum %d, low cut %d, high cut %d, clicks %s %d\n", what, m->speech_db, m->hiss_db,
+           m->speech_db - m->hiss_db, m->rumble_db, m->top_db, m->clicks_min, m->mains_hz, c->hiss_on ? "on" : "off",
+           c->hiss_strength, c->hum_on ? c->hum_f0 : 0, c->lowcut_on, c->highcut_on, c->click_on ? "on" : "off",
+           c->click_strength);
+    /* what every Auto does: the volume evened out, no gate, no clarity, the knobs on their steps */
+    CHECK(c->level_on && !c->gate_on && !c->clarity_on && c->hiss_strength % 5 == 0 && c->click_strength % 5 == 0);
+    CHECK(!c->hiss_on || (c->hiss_strength >= 10 && c->hiss_strength <= 60));
+    CHECK(c->lowcut_hz == CLEAN_LOWCUT_DEF && c->highcut_hz == CLEAN_HIGHCUT_DEF && c->hum_strength == CLEAN_HUM_DEF);
+}
+
+/* Auto: little or no hiss reduction on a clean tape, more on a hissy one (never more than Strong's),
+ * hum only where there is hum, the low cut only with rumble, the high cut only where the band is
+ * hiss, clicks only where there are clicks; the same audio, the same choice. */
+static void test_auto(void)
+{
+    /* the mapping: smooth, monotonic, within Strong's 60 % */
+    int prev = 100;
+    for (double snr = -10; snr <= 70; snr += 0.25) {
+        int k = clean_auto_hiss(snr);
+        CHECK(k <= prev && k <= 60 && k % 5 == 0 && (k == 0 || k >= 10));
+        if (prev != 100) CHECK(prev - k <= 5 || (prev == 10 && k == 0));      /* no jumps but to off */
+        prev = k;
+    }
+    CHECK(clean_auto_hiss(8) == 60 && clean_auto_hiss(12) == 60 && clean_auto_hiss(50) == 0 && clean_auto_hiss(NAN) == 0);
+    for (double snr = 20; snr <= 30; snr += 0.5) CHECK(clean_auto_hiss(snr) >= 30 && clean_auto_hiss(snr) <= 45);
+    prev = -1;
+    for (double r = 0; r <= 200; r += 0.25) {
+        int k = clean_auto_clicks(r);
+        CHECK(k >= prev && k <= 60 && (k == 0 || k >= 30));
+        prev = k;
+    }
+    CHECK(clean_auto_clicks(0) == 0 && clean_auto_clicks(1) == 0 && clean_auto_clicks(2) == 30 &&
+          clean_auto_clicks(40) == 60 && clean_auto_clicks(1000) == 60);
+
+    int64_t n = SEC(60);
+    clean_auto_meas m, m2;
+    clean_settings c, c2;
+    /* a clean tape: almost no hiss, nothing else */
+    float *x = auto_side(n, -80);
+    auto_of(x, n, "clean tape", &m, &c);
+    CHECK(!c.hiss_on || c.hiss_strength <= 10);
+    CHECK(!c.hum_on && !c.lowcut_on && !c.highcut_on && !c.click_on && m.mains_hz == 0);
+    /* the same audio again: the same measurements and choice, to the bit */
+    CHECK(meas_auto_buffer(x, n, SR, &m2) == TC_OK && m.speech_db == m2.speech_db && m.hiss_db == m2.hiss_db &&
+          m.rumble_db == m2.rumble_db && m.top_db == m2.top_db && m.clicks_min == m2.clicks_min &&
+          m.mains_hz == m2.mains_hz);
+    clean_defaults(&c2);
+    clean_auto(&c2, &m2);
+    CHECK(memcmp(&c, &c2, sizeof c) == 0);
+    free(x);
+    /* a typical microcassette: hiss 20..30 dB under the speech */
+    x = auto_side(n, -48);
+    auto_of(x, n, "typical tape", &m, &c);
+    double snr = m.speech_db - m.hiss_db;
+    CHECK(snr > 18 && snr < 32 && c.hiss_on && c.hiss_strength >= 30 && c.hiss_strength <= 45);
+    CHECK(!c.hum_on && !c.lowcut_on && !c.click_on);
+    CHECK(c.highcut_on);                            /* the voice has nothing over 7 kHz: there it is hiss */
+    int typical = c.hiss_strength;
+    /* a voice with sound of its own over 7 kHz (here an 8.5 kHz whistle in its syllables): no high cut */
+    for (int64_t i = 0; i < n; i++) {
+        double t = (double)i / SR, env = fmax(0, sin(2 * TPI * t / 2.3));
+        x[i] += (float)(0.02 * env * sin(2 * TPI * 8500 * t));
+    }
+    auto_of(x, n, "bright voice", &m, &c);
+    CHECK(m.top_db > CLEAN_AUTO_TOP_DB && !c.highcut_on && c.hiss_on);
+    free(x);
+    /* a hissy one: more, at most Strong's */
+    x = auto_side(n, -36);
+    auto_of(x, n, "hissy tape", &m, &c);
+    CHECK(c.hiss_on && c.hiss_strength > typical && c.hiss_strength <= 60 && c.highcut_on && !c.lowcut_on);
+    free(x);
+    /* hum: on at its frequency, and it is not rumble */
+    for (int f0 = 50; f0 <= 60; f0 += 10) {
+        x = auto_side(n, -48);
+        add_sine(x, 0, n, f0, 0.01, SR);
+        add_sine(x, 0, n, 2 * f0, 0.005, SR);
+        add_sine(x, 0, n, 3 * f0, 0.003, SR);
+        auto_of(x, n, f0 == 50 ? "50 Hz hum" : "60 Hz hum", &m, &c);
+        CHECK(c.hum_on && c.hum_f0 == f0 && !c.lowcut_on);
+        free(x);
+    }
+    /* rumble: low, wandering sound under 75 Hz all along (a motor, handling) */
+    x = auto_side(n, -48);
+    {
+        dsp_biquad lp[2];
+        dsp_biquad_lowpass(&lp[0], 60, 0.707, SR);
+        dsp_biquad_lowpass(&lp[1], 60, 0.707, SR);
+        for (int64_t i = 0; i < n; i++) {
+            float r = dsp_biquad_run(&lp[1], dsp_biquad_run(&lp[0], lcg_noise()));
+            x[i] += 0.3f * r;
+        }
+    }
+    auto_of(x, n, "rumble", &m, &c);
+    CHECK(c.lowcut_on && c.lowcut_hz == 80 && !c.hum_on);
+    free(x);
+    /* clicks: off for one or two, on for many, stronger for more */
+    int str[3];
+    const int per_min[3] = { 1, 10, 60 };
+    for (int t = 0; t < 3; t++) {
+        x = auto_side(n, -55);
+        for (int k = 0; k < per_min[t]; k++) {
+            int64_t at = SEC(0.37 + 59.0 * k / per_min[t]);
+            x[at] += 0.6f;
+            x[at + 1] -= 0.4f;
+        }
+        char what[32];
+        snprintf(what, sizeof what, "%d clicks", per_min[t]);
+        auto_of(x, n, what, &m, &c);
+        str[t] = c.click_on ? c.click_strength : 0;
+        free(x);
+    }
+    CHECK(str[0] == 0 && str[1] >= 30 && str[2] > str[1] && str[2] <= 60);
+    /* Auto leaves the speed repair and trim alone, as the presets do */
+    clean_defaults(&c);
+    c.speed_on = 1;
+    c.speed_coarse = 2.0;
+    c.trim_on = 0;
+    clean_auto(&c, &m);
+    CHECK(c.speed_on && c.speed_coarse == 2.0 && !c.trim_on);
+    /* nothing measured (silence): only the volume */
+    memset(&m, 0, sizeof m);
+    m.speech_db = m.hiss_db = m.rumble_db = m.top_db = CLEAN_AUTO_NONE;
+    clean_auto(&c, &m);
+    CHECK(!c.hiss_on && !c.hum_on && !c.lowcut_on && !c.highcut_on && !c.click_on && c.level_on);
+}
+
 int main(void)
 {
     test_defaults_unchanged();
@@ -721,5 +863,6 @@ int main(void)
     test_speed();
     test_clean_apply();
     test_presets();
+    test_auto();
     TEST_DONE();
 }

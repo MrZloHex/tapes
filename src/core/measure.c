@@ -1,6 +1,7 @@
 #include "measure.h"
 
 #include "dsp.h"
+#include "fft.h"
 #include "wav.h"
 
 #include <math.h>
@@ -174,7 +175,19 @@ static int cmp_i64(const void *a, const void *b)
     return (x > y) - (x < y);
 }
 
+static int stretch_starts(const meas_side *m, int64_t len, int count, int64_t *starts, int loud);
+
 int meas_quiet_starts(const meas_side *m, int64_t len, int count, int64_t *starts)
+{
+    return stretch_starts(m, len, count, starts, 0);
+}
+
+int meas_loud_starts(const meas_side *m, int64_t len, int count, int64_t *starts)
+{
+    return stretch_starts(m, len, count, starts, 1);
+}
+
+static int stretch_starts(const meas_side *m, int64_t len, int count, int64_t *starts, int loud)
 {
     if (!m->fl || m->nf <= 0 || len <= 0 || count <= 0) return 0;
     int64_t wf = (len + m->fl - 1) / m->fl;
@@ -193,9 +206,11 @@ int meas_quiet_starts(const meas_side *m, int64_t len, int count, int64_t *start
     }
     qsort(c, (size_t)nc, sizeof *c, cmp_cand);
     int got = 0;
-    /* digital silence (padding, a muted input) has no hiss to show: only where there is sound */
-    for (int pass = 0; pass < 2 && got < count; pass++)
-        for (int64_t k = 0; k < nc && got < count; k++) {
+    /* digital silence (padding, a muted input) has no hiss to show: only where there is sound
+     * (the quiet ones: then the silence, if there is nothing else) */
+    for (int pass = 0; pass < (loud ? 1 : 2) && got < count; pass++)
+        for (int64_t q = 0; q < nc && got < count; q++) {
+            int64_t k = loud ? nc - 1 - q : q;
             if ((c[k].e > 1e-20f) != (pass == 0)) continue;
             int64_t f = c[k].at;
             int free_ = 1;
@@ -239,6 +254,105 @@ int meas_hum_lines(const float *pw, int nb, double bin_hz, int f0, float *over_d
         if (over_db[h - 1] >= 6) found++;
     }
     return found;
+}
+
+/* ---- what Auto judges a recording by ---- */
+
+int meas_auto_fft(int sr) { return sr > 24000 ? 32768 : 16384; }
+
+/* The mean power per Hz of a spectrum's bins from lo to hi Hz, the bins near the mains lines left
+ * out (50 and 60 Hz and their multiples up to 400 Hz, where hum stands out); -1: no bins. */
+static double band_density(const meas_spectrum *sp, double lo, double hi)
+{
+    if (!sp || !sp->pw || sp->nb < 2 || !(sp->bin_hz > 0)) return -1;
+    double sum = 0, guard = 3 * sp->bin_hz + 1;      /* a line's window main lobe, and a little */
+    int used = 0;
+    for (int b = (int)ceil(lo / sp->bin_hz); b < sp->nb && b * sp->bin_hz <= hi; b++) {
+        double f = b * sp->bin_hz, d50 = fabs(f - 50 * floor(f / 50 + 0.5)), d60 = fabs(f - 60 * floor(f / 60 + 0.5));
+        if (f <= 400 + guard && (d50 <= guard || d60 <= guard)) continue;
+        sum += sp->pw[b];
+        used++;
+    }
+    return used ? sum / used / sp->bin_hz : -1;
+}
+
+static double ratio_db(double a, double b) { return a > 1e-30 && b > 1e-30 ? 10.0 * log10(a / b) : CLEAN_AUTO_NONE; }
+
+void meas_auto(const meas_side *m, const meas_spectrum *quiet, const meas_spectrum *loud, int mains_hz,
+               int64_t clicks, clean_auto_meas *out)
+{
+    memset(out, 0, sizeof *out);
+    out->speech_db = out->hiss_db = out->rumble_db = out->top_db = CLEAN_AUTO_NONE;
+    out->mains_hz = mains_hz == 50 || mains_hz == 60 ? mains_hz : 0;
+    /* the frames with sound in them: the hiss is the quietest tenth, the speech the 95th percentile */
+    float *v = m && m->nf > 0 ? malloc((size_t)m->nf * sizeof *v) : NULL;
+    int64_t k = 0;
+    for (int64_t i = 0; v && i < m->nf; i++)
+        if (m->ms[i] > 1e-20f) v[k++] = m->ms[i];
+    if (k > 0) {
+        qsort(v, (size_t)k, sizeof *v, cmp_float);
+        int64_t q = k / 10 > 0 ? k / 10 : 1;
+        double h = 0;
+        for (int64_t i = 0; i < q; i++) h += v[i];
+        out->hiss_db = meas_db(h / (double)q);
+        out->speech_db = meas_db(v[(int64_t)((double)(k - 1) * 0.95)]);
+    }
+    free(v);
+    /* rumble: what the loud parts have under 75 Hz, against the voice's low band */
+    double lo = band_density(loud, 20, 75), mid = band_density(loud, 150, 400);
+    if (lo >= 0 && mid >= 0) out->rumble_db = lo > 1e-30 ? ratio_db(lo, mid) : -100;
+    /* above 7 kHz: the loud parts over the hiss, where the rate leaves room for a band of 500 Hz */
+    double top = loud && loud->pw ? fmin(10000, 0.95 * (loud->nb - 1) * loud->bin_hz) : 0;
+    if (quiet && quiet->pw) top = fmin(top, 0.95 * (quiet->nb - 1) * quiet->bin_hz);
+    if (top >= 7500) out->top_db = ratio_db(band_density(loud, 7000, top), band_density(quiet, 7000, top));
+    double minutes = m && m->sr > 0 ? (double)m->n / m->sr / 60.0 : 0;
+    if (clicks > 0) out->clicks_min = (double)clicks / (minutes > 1 ? minutes : 1);
+}
+
+int meas_profile(const float *x, int64_t n, const int64_t *starts, int k, int nfft, float *pw)
+{
+    int nb = nfft / 2 + 1, used = 0;
+    fft_plan p;
+    if (fft_plan_init(&p, nfft) != TC_OK) return 0;
+    float *re = malloc((size_t)nfft * sizeof *re), *im = malloc((size_t)nfft * sizeof *im);
+    float *one = malloc((size_t)nb * sizeof *one);
+    for (int b = 0; b < nb; b++) pw[b] = 0;
+    for (int i = 0; re && im && one && i < k; i++) {
+        if (starts[i] < 0 || starts[i] + nfft > n) continue;
+        fft_power(&p, x + starts[i], re, im, one);
+        for (int b = 0; b < nb; b++) pw[b] += one[b];
+        used++;
+    }
+    for (int b = 0; used && b < nb; b++) pw[b] /= (float)used;
+    fft_plan_free(&p);
+    free(re);
+    free(im);
+    free(one);
+    return used;
+}
+
+int meas_auto_buffer(const float *x, int64_t n, int sr, clean_auto_meas *out)
+{
+    meas_side m;
+    int rc = meas_begin(&m, sr);
+    if (rc == TC_OK) rc = meas_feed(&m, x, n);
+    if (rc != TC_OK) { meas_free(&m); return rc; }
+    meas_end(&m);
+    int ln = meas_auto_fft(sr);
+    int64_t qs[MEAS_QUIET_COUNT], ls[MEAS_LOUD_COUNT];
+    int nq = meas_quiet_starts(&m, MEAS_QUIET_N, MEAS_QUIET_COUNT, qs), nl = meas_loud_starts(&m, ln, MEAS_LOUD_COUNT, ls);
+    float *qp = malloc((MEAS_QUIET_N / 2 + 1) * sizeof *qp), *lp = malloc((size_t)(ln / 2 + 1) * sizeof *lp);
+    if (!qp || !lp) { free(qp); free(lp); meas_free(&m); return TC_E_NOMEM; }
+    meas_spectrum q = { meas_profile(x, n, qs, nq, MEAS_QUIET_N, qp) ? qp : NULL, MEAS_QUIET_N / 2 + 1,
+                        (double)sr / MEAS_QUIET_N };
+    meas_spectrum l = { meas_profile(x, n, ls, nl, ln, lp) ? lp : NULL, ln / 2 + 1, (double)sr / ln };
+    int64_t clicks = 0;
+    rc = dsp_click_find(x, n, sr, CLEAN_CLICK_DEF, NULL, 0, &clicks);
+    if (rc == TC_OK) meas_auto(&m, &q, &l, dsp_hum_detect(x, n, sr), clicks, out);
+    free(qp);
+    free(lp);
+    meas_free(&m);
+    return rc;
 }
 
 /* ---- a note from its file ---- */

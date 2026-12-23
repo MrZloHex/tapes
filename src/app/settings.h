@@ -34,6 +34,7 @@ typedef struct {
     int click, click_strength;  /* click and pop removal */
     int gate;                   /* quiet between words */
     double gate_db;
+    int auto_on;                /* Auto (clean_auto in dsp.h): each side measured, the values above unused */
 } clean_start;
 
 typedef struct {

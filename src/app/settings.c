@@ -40,6 +40,7 @@ void clean_start_default(clean_start *c)
     c->click_strength = CLEAN_CLICK_DEF;
     c->gate = 0;
     c->gate_db = CLEAN_GATE_DEF;
+    c->auto_on = 0;
 }
 
 /* NaN or infinity (a hand-edited "nan") passes every comparison: lo then (the callers give
@@ -206,6 +207,9 @@ int settings_load(settings *s, const char *path)
                 c->gate = ga != 0;
                 c->gate_db = isfinite(gt) ? clampd(gt, CLEAN_GATE_MIN, CLEAN_GATE_MAX) : CLEAN_GATE_DEF;
             }
+        } else if (!strcmp(k, "clean_auto")) {
+            /* Auto chosen (files from before it have no such line: the knobs above) */
+            s->clean.auto_on = !strcmp(v, "1");
         } else if (!strncmp(k, "layout_", 7)) {
             /* a view's panel proportions; anything that does not fit leaves the defaults */
             for (int vw = 0; vw < LAY_VIEWS; vw++)
@@ -324,6 +328,7 @@ int settings_save(const settings *s, const char *path)
     fprintf(f, "clean_more=%.1f:%d:%d:%d:%d:%d:%d:%.1f:%d:%d:%d:%.1f\n", cm->level_db, cm->hum_strength, cm->lowcut,
             cm->lowcut_hz, cm->highcut, cm->highcut_hz, cm->clarity, cm->clarity_db, cm->click, cm->click_strength,
             cm->gate, cm->gate_db);
+    fprintf(f, "clean_auto=%d\n", cm->auto_on ? 1 : 0);
     for (int v = 0; v < LAY_VIEWS; v++) {
         char lay[16 * LAY_SLOTS * LAY_SPLITS];
         if (lay_state_format(&s->layout[v], v, lay, sizeof lay)) fprintf(f, "%s=%s\n", lay_view_key(v), lay);

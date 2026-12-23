@@ -9,6 +9,7 @@
 #define TC_MEASURE_H
 
 #include <stdint.h>
+#include "dsp.h"
 #include "err.h"
 #include "loudness.h"
 
@@ -63,6 +64,38 @@ void meas_hist_ms(const float *ms, int64_t n, double lo, double hi, int bins, fl
 /* Up to `count` stretches of len samples, the quietest ones by their frames' mean square,
  * not overlapping, in order of time: their first samples into starts. Returns how many. */
 int meas_quiet_starts(const meas_side *m, int64_t len, int count, int64_t *starts);
+
+/* The same for the loudest stretches (those with sound in them only). */
+int meas_loud_starts(const meas_side *m, int64_t len, int count, int64_t *starts);
+
+/* A mean power spectrum (fft_power's, linear) of nb bins, bin_hz apart; pw NULL: none. */
+typedef struct {
+    const float *pw;
+    int nb;
+    double bin_hz;
+} meas_spectrum;
+
+/* The spectra Auto looks at: the quietest MEAS_QUIET_N-sample stretches (MEAS_QUIET_COUNT of
+ * them: the hiss, as the Review screen's hiss profile) and the loudest meas_auto_fft(rate)
+ * ones (MEAS_LOUD_COUNT: the voice), fine enough to tell rumble from the 50 and 60 Hz lines. */
+#define MEAS_QUIET_N 4096
+#define MEAS_QUIET_COUNT 48
+#define MEAS_LOUD_COUNT 16
+int meas_auto_fft(int sample_rate);
+
+/* What the Clean rack's Auto judges a recording by (clean_auto_meas, dsp.h): from its frames,
+ * the spectra of its quietest and loudest stretches (either may have no pw), its mains hum
+ * (50, 60, 0) and the clicks dsp_click_find finds at CLEAN_CLICK_DEF (< 0: not known, none). */
+void meas_auto(const meas_side *m, const meas_spectrum *quiet, const meas_spectrum *loud, int mains_hz,
+               int64_t clicks, clean_auto_meas *out);
+
+/* The mean spectrum (fft_power) of the nfft samples at each of starts[0..k) of x[0..n), into
+ * pw (nfft / 2 + 1 bins); 0 when none of them fits, else how many were used. */
+int meas_profile(const float *x, int64_t n, const int64_t *starts, int k, int nfft, float *pw);
+
+/* All of it from a recording in memory, as the Review screen measures a side as it streams by
+ * (the same frames, stretches, hum detection and clicks; the tests'). */
+int meas_auto_buffer(const float *x, int64_t n, int sample_rate, clean_auto_meas *out);
 
 /* How far the lines of mains hum f0 (50 or 60) and its harmonics 2..5 stand over the spectrum
  * around them: pw is a power spectrum of nb bins, bin_hz apart (a hiss profile). over_db[h - 1]

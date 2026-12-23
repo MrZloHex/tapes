@@ -936,6 +936,50 @@ void clean_preset(clean_settings *s, int preset, int mains_hz)
     }
 }
 
+/* to the nearest multiple of 5 (the knobs' step) */
+static int step5(double v) { return 5 * (int)floor(v / 5.0 + 0.5); }
+
+int clean_auto_hiss(double snr_db)
+{
+    static const double X[] = { 12, 20, 30, 40, 45 }, Y[] = { 60, 45, 30, 10, 0 };
+    enum { N = (int)(sizeof X / sizeof *X) };
+    if (isnan(snr_db)) return 0;
+    double v = Y[N - 1];
+    if (snr_db <= X[0]) v = Y[0];
+    for (int i = 0; i + 1 < N; i++)
+        if (snr_db > X[i] && snr_db <= X[i + 1]) v = Y[i] + (Y[i + 1] - Y[i]) * (snr_db - X[i]) / (X[i + 1] - X[i]);
+    int k = step5(v);
+    return k < 10 ? 0 : k > 60 ? 60 : k;
+}
+
+int clean_auto_clicks(double per_min)
+{
+    if (!(per_min >= CLEAN_AUTO_CLICKS_MIN)) return 0;
+    double v = 30 + 30 * log(per_min / CLEAN_AUTO_CLICKS_MIN) / log(20.0);
+    int k = step5(v);
+    return k < 30 ? 30 : k > 60 ? 60 : k;
+}
+
+void clean_auto(clean_settings *s, const clean_auto_meas *m)
+{
+    clean_preset(s, CLEAN_PRESET_OFF, m->mains_hz);
+    int have_hiss = m->hiss_db > CLEAN_AUTO_NONE + 1 && m->speech_db > CLEAN_AUTO_NONE + 1;
+    int hiss = have_hiss ? clean_auto_hiss(m->speech_db - m->hiss_db) : 0;
+    if (hiss > 0) {
+        s->hiss_on = 1;
+        s->hiss_strength = hiss;
+    }
+    s->hum_on = m->mains_hz == 50 || m->mains_hz == 60;
+    s->lowcut_on = m->rumble_db > CLEAN_AUTO_NONE + 1 && m->rumble_db >= CLEAN_AUTO_RUMBLE_DB;
+    s->highcut_on = s->hiss_on && m->top_db > CLEAN_AUTO_NONE + 1 && m->top_db < CLEAN_AUTO_TOP_DB;
+    int clicks = clean_auto_clicks(m->clicks_min);
+    if (clicks > 0) {
+        s->click_on = 1;
+        s->click_strength = clicks;
+    }
+    s->level_on = 1;
+}
+
 int clean_apply(const float *in, int64_t n, int sr, const clean_settings *s,
                 float **out, int64_t *n_out)
 {
