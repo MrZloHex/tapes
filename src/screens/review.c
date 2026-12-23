@@ -493,11 +493,15 @@ static void selected_changed(app *a, review *s)
     want_preview(a, s, s->sel);
 }
 
+static void rename_commit(app *a, review *s);
+
 static void select_note(app *a, review *s, int i)
 {
     if (!s->n_notes) { s->sel = 0; return; }
     if (i < 0) i = 0;
     if (i >= s->n_notes) i = s->n_notes - 1;
+    /* the title box is on the chosen row: a title being typed is saved to its note before another is chosen */
+    if (s->renaming && s->notes[i].a != s->rename_a) rename_commit(a, s);
     s->sel = i;
     int rows = s->rows > 0 ? s->rows : 1;
     if (s->sel < s->top) s->top = s->sel;
@@ -992,8 +996,6 @@ static void free_measures(review *s)
     s->sp_at = -1;
     s->hold_db = -200;
 }
-
-static void rename_commit(app *a, review *s);
 
 static void install_split(app *a, review *s, const split_note *v, int64_t n)
 {
@@ -4212,6 +4214,7 @@ static void clean_turn(app *a, review *s, int arg, float v, int reset)
 static void rv_knob(app *a, void *st, int id, int arg, float v, int reset)
 {
     review *s = st;
+    rename_commit(a, s);                        /* a knob is turned without a click on the screen first */
     if (id == VH_VOLUME) {                      /* the one volume of the app; fine while saving */
         app_set_volume(a, reset ? 67 : (int)lroundf(v * 100));
         return;

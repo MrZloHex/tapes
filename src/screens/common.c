@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "speech.h"
+#include "utf8.h"
 
 void cols_layout(cols *c, float x, float w, const float *spec, int n, float gap, float pad)
 {
@@ -164,6 +165,23 @@ static void open_lang(app *a, int full, float x, float y, float w, float h, int 
  * if it is another, and "More" (the full list). */
 static int cell_lang[UI_MENU_CELLS];            /* a language index, -1 auto, -2 more */
 
+/* A language's name into a menu cell; one too long is cut between characters and ends in an ellipsis. */
+static void cell_name(char cell[16], const char *name)
+{
+    char t[16];
+    size_t n = strlen(name);
+    if (n < sizeof t) {
+        memcpy(cell, name, n + 1);
+        return;
+    }
+    memcpy(t, name, sizeof t - 1);
+    t[sizeof t - 1] = 0;
+    utf8_cut(t, (int)(sizeof t - 1 - strlen(ELLIPSIS)));
+    n = strlen(t);
+    memcpy(cell, t, n);
+    memcpy(cell + n, ELLIPSIS, sizeof ELLIPSIS);
+}
+
 int lang_cells(const app *a, char cell[][16], int *sel)
 {
     int cur = speech_lang_find(a->set.language), n = 0, shown = cur < 0;
@@ -177,13 +195,13 @@ int lang_cells(const app *a, char cell[][16], int *sel)
         lang_name(idx, name, sizeof name);
         cell_lang[n] = idx;
         if (idx == cur) *sel = n, shown = 1;
-        snprintf(cell[n++], 16, "%s", name);
+        cell_name(cell[n++], name);
     }
     if (!shown) {
         lang_name(cur, name, sizeof name);
         cell_lang[n] = cur;
         *sel = n;
-        snprintf(cell[n++], 16, "%s", name);
+        cell_name(cell[n++], name);
     }
     cell_lang[n] = -2;
     snprintf(cell[n++], 16, "More" ELLIPSIS);

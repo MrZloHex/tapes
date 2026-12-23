@@ -3682,6 +3682,7 @@ static int on_click(app *a, libscreen *s, const SDL_MouseButtonEvent *bt)
     const ui_hitbox *h = ui_hit_at(&a->ui, bt->x, bt->y);
     int id = h ? h->id : 0, arg = h ? h->arg : 0;
     click_ref ref = click_take(s, id, arg);
+    int64_t cur_id = s->n_notes ? s->notes[s->cur].id : 0;
     if (s->edit == LE_LINE) {
         line_edit_end(a, s, 1);             /* a click elsewhere saves */
         if (id == LH_LINE) {
@@ -3700,6 +3701,12 @@ static int on_click(app *a, libscreen *s, const SDL_MouseButtonEvent *bt)
             free(ref.tag);
             return 1;                       /* it is gone */
         }
+    }
+    /* these act on the chosen note: if saving took it out of the list, another one is chosen now */
+    if ((id == LH_LINE || id == LH_TX || id == LH_SCRUB || id == LH_VERSION || id == LH_FIELD)
+        && (s->n_notes ? s->notes[s->cur].id : 0) != cur_id) {
+        free(ref.tag);
+        return 1;
     }
     int r = on_click_item(a, s, bt, id, arg, ref.tag);
     free(ref.tag);

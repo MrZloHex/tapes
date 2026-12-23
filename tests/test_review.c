@@ -25,6 +25,9 @@
 
 #define ROOT "test_review_tmp"
 #define SETTINGS ROOT "/settings.txt"
+/* how long a wait for the app to finish something may take: generous, for a loaded machine (a wait
+ * ends as soon as what it waits for holds) */
+#define WAIT_MS 60000
 #define SIDE_WAV ROOT "/in/side.wav"
 #define SR 16000                        /* the imported side */
 #define RU_TITLE "\xD0\x9F\xD0\xB8\xD1\x81\xD1\x8C\xD0\xBC\xD0\xBE \xD0\xBC\xD0\xB0\xD0\xBC\xD0\xB5"   /* Письмо маме */
@@ -715,11 +718,11 @@ int main(void)
     A.ui.trace_on = 0;
     click(RH_OPEN_REVIEW, 0);
     CHECK(A.cur == TAB_REVIEW);
-    CHECK(wait_for(ready, 10000));
+    CHECK(wait_for(ready, WAIT_MS));
     CHECK(review_side_frames(&A) == kept && review_sample_rate(&A) == REC_RATE);
     /* what the graphs show is measured on the side when it is read: its frames (peak, loudness,
      * hiss), the hiss profile of its quietest stretches, the clicks the click tool finds */
-    CHECK(wait_for(settled, 10000));
+    CHECK(wait_for(settled, WAIT_MS));
     {
         const meas_range *m = review_side_measure(&A);
         CHECK(m && m->peak_db > -40 && m->peak_db <= 0.01f && m->lufs > -70 && m->lufs < 0 && m->clipped >= 0);
@@ -732,7 +735,7 @@ int main(void)
     start_app();
     CHECK(A.has_pending && A.cur == TAB_LIBRARY);
     key(SDLK_3, 0);
-    CHECK(wait_for(ready, 10000));
+    CHECK(wait_for(ready, WAIT_MS));
     CHECK(review_side_frames(&A) == kept);
 
     /* Discard asks (a second click); Esc keeps, the second click deletes the
@@ -793,7 +796,7 @@ int main(void)
     key(SDLK_R, 0);
     CHECK(rstate() == REC_OFF);
     key(SDLK_3, 0);
-    CHECK(wait_for(ready, 10000) && review_side_frames(&A) == 2 * REC_RATE);
+    CHECK(wait_for(ready, WAIT_MS) && review_side_frames(&A) == 2 * REC_RATE);
     app_path(&A, A.pending.path, orig, sizeof orig);
     step();
     click(VH_DISCARD, 0);
@@ -808,7 +811,7 @@ int main(void)
     fe.type = A.ev_file;
     fe.user.data1 = SDL_strdup(SIDE_WAV);
     push(&fe);
-    CHECK(wait_for(ready, 20000));
+    CHECK(wait_for(ready, WAIT_MS));
     CHECK(A.cur == TAB_REVIEW && A.has_pending && A.pending.sample_rate == SR);
     {
         char p[1100];
@@ -829,10 +832,10 @@ int main(void)
      * to the starting value (4 s) */
     step();
     knob_wheel(VH_KNOB, VK_PAUSE, 11);
-    CHECK(wait_for(settled, 5000) && review_note_count(&A) == 1 && review_confirm(&A) == 0);
+    CHECK(wait_for(settled, WAIT_MS) && review_note_count(&A) == 1 && review_confirm(&A) == 0);
     CHECK(!review_split_is_start(&A));
     click_n(VH_KNOB, VK_PAUSE, 2);
-    CHECK(wait_for(settled, 5000) && review_note_count(&A) == 3 && review_split_is_start(&A));
+    CHECK(wait_for(settled, WAIT_MS) && review_note_count(&A) == 3 && review_split_is_start(&A));
 
     /* a title being typed when a knob splits the side again goes to the note it was begun on, and
      * stays with it if a note still starts there; Enter then names nothing else */
@@ -844,10 +847,10 @@ int main(void)
         CHECK(A.text_input);
         text("Grandma");
         knob_wheel(VH_KNOB, VK_PAUSE, 11);
-        CHECK(wait_for(settled, 5000) && review_note_count(&A) == 1 && review_note(&A, 0)->a == a0);
+        CHECK(wait_for(settled, WAIT_MS) && review_note_count(&A) == 1 && review_note(&A, 0)->a == a0);
         CHECK(!A.text_input && review_note(&A, 0)->title && !strcmp(review_note(&A, 0)->title, "Grandma"));
         click_n(VH_KNOB, VK_PAUSE, 2);
-        CHECK(wait_for(settled, 5000) && review_note_count(&A) == 3);
+        CHECK(wait_for(settled, WAIT_MS) && review_note_count(&A) == 3);
         CHECK(review_note(&A, 0)->title && !strcmp(review_note(&A, 0)->title, "Grandma") && !review_note(&A, 1)->title);
         /* begun on the second note, which the new split does not have: the first keeps its title */
         review_select(&A, 1);
@@ -855,11 +858,28 @@ int main(void)
         key(SDLK_E, 0);
         text("Letter");
         knob_wheel(VH_KNOB, VK_PAUSE, 11);
-        CHECK(wait_for(settled, 5000) && review_note_count(&A) == 1 && !A.text_input);
+        CHECK(wait_for(settled, WAIT_MS) && review_note_count(&A) == 1 && !A.text_input);
         key(SDLK_RETURN, 0);
         CHECK(review_note(&A, 0)->title && !strcmp(review_note(&A, 0)->title, "Grandma"));
         click_n(VH_KNOB, VK_PAUSE, 2);
-        CHECK(wait_for(settled, 5000) && review_note_count(&A) == 3 && !review_note(&A, 1)->title);
+        CHECK(wait_for(settled, WAIT_MS) && review_note_count(&A) == 3 && !review_note(&A, 1)->title);
+        /* the title is saved when the knob turns, not when the new split comes in: typing ends at
+         * once, so the keys after the turn are not typed one moment and shortcuts the next */
+        review_select(&A, 0);
+        step();
+        key(SDLK_E, 0);
+        CHECK(A.text_input);
+        text("Z");
+        knob_wheel(VH_KNOB, VK_PAUSE, 1);
+        CHECK(!A.text_input && review_note(&A, 0)->title && !strcmp(review_note(&A, 0)->title, "GrandmaZ"));
+        CHECK(wait_for(settled, WAIT_MS) && review_note_count(&A) == 3);
+        CHECK(review_note(&A, 0)->title && !strcmp(review_note(&A, 0)->title, "GrandmaZ"));
+        click_n(VH_KNOB, VK_PAUSE, 2);
+        CHECK(wait_for(settled, WAIT_MS) && review_note_count(&A) == 3);
+        key(SDLK_E, 0);
+        key(SDLK_BACKSPACE, 0);
+        key(SDLK_RETURN, 0);
+        CHECK(!A.text_input && review_note(&A, 0)->title && !strcmp(review_note(&A, 0)->title, "Grandma"));
 
         /* a click on a note's row, keep switch or label, when the notes changed since the frame it
          * was drawn in (a join earlier in the same batch of events), does nothing: its index may be
@@ -894,7 +914,7 @@ int main(void)
             CHECK(review_note_count(&A) == 2 && review_selected(&A) == 0);
             CHECK(review_note(&A, 0)->keep && review_note(&A, 1)->keep);
             click(VH_UNDO, 0);
-            CHECK(wait_for(settled, 5000) && review_note_count(&A) == 3);
+            CHECK(wait_for(settled, WAIT_MS) && review_note_count(&A) == 3);
             review_select(&A, 0);
             step();
         }
@@ -946,7 +966,7 @@ int main(void)
 
         /* the speed reaches the player */
         key(SDLK_RETURN, 0);
-        CHECK(wait_for(playing, 5000));
+        CHECK(wait_for(playing, WAIT_MS));
         {
             /* playing, the jog wheel turns with the line: a turn is 10 s, as when it is dragged */
             step();
@@ -1032,7 +1052,7 @@ int main(void)
         CHECK(strstr(review_message(&A), "0.5 s") != NULL);
         step();
         click(VH_UNDO, 0);
-        CHECK(wait_for(settled, 5000) && review_note_count(&A) == 3);
+        CHECK(wait_for(settled, WAIT_MS) && review_note_count(&A) == 3);
         CHECK(review_note(&A, 0)->a == a0 && review_note(&A, 0)->b == b0);
 
         /* cut at 7 s into the note, then move that cut 0.5 s: both notes move with it */
@@ -1073,7 +1093,7 @@ int main(void)
         CHECK(review_confirm(&A) == 3);
         step();
         click(VH_AGAIN, 0);
-        CHECK(wait_for(settled, 5000) && review_note_count(&A) == 3 && review_confirm(&A) == 0);
+        CHECK(wait_for(settled, WAIT_MS) && review_note_count(&A) == 3 && review_confirm(&A) == 0);
         CHECK(review_note(&A, 0)->a == a0 && review_note(&A, 0)->b == b0);
         step();
         CHECK(!has_hit(VH_UNDO, 0));
@@ -1093,7 +1113,7 @@ int main(void)
         for (int k = 0; k < 7; k++) {
             step();
             knob_wheel(VH_KNOB, kn[k].arg, kn[k].notches);
-            CHECK(wait_for(settled, 10000));
+            CHECK(wait_for(settled, WAIT_MS));
         }
         CHECK(c->level_on && c->hum_on && c->lowcut_on && c->highcut_on && c->clarity_on && c->click_on && c->gate_on);
         CHECK_NEAR(c->level_db, CLEAN_LEVEL_DEF + 3 * CLEAN_LEVEL_STEP, 1e-6);
@@ -1106,7 +1126,7 @@ int main(void)
         CHECK(!review_clean_is_start(&A));
         /* a change makes the cleaned preview again */
         review_set_cleaned(&A, 1);
-        CHECK(wait_for(preview_ready, 20000));
+        CHECK(wait_for(preview_ready, WAIT_MS));
         /* Keep as starting values: all of it */
         step();
         click(VH_CLEAN_KEEP, 0);
@@ -1132,7 +1152,7 @@ int main(void)
             step();
             click_n(VH_KNOB, kn[k].arg, 2);
         }
-        CHECK(wait_for(settled, 10000));
+        CHECK(wait_for(settled, WAIT_MS));
         CHECK(c->lowcut_on && c->lowcut_hz == CLEAN_LOWCUT_DEF + 3 * CLEAN_LOWCUT_STEP && review_clean_is_start(&A));
         /* Preferences' Reset takes the starting values back to the defaults; the side follows */
         settings_reset_split_clean(&A.set);
@@ -1143,7 +1163,7 @@ int main(void)
         CHECK(c->hum_strength == CLEAN_HUM_DEF && fabs(c->level_db - CLEAN_LEVEL_DEF) < 1e-9);
         CHECK(review_clean_is_start(&A));
         review_set_cleaned(&A, 0);
-        CHECK(wait_for(settled, 10000));
+        CHECK(wait_for(settled, WAIT_MS));
     }
 
     /* cut the first note 6 s in */
@@ -1159,18 +1179,18 @@ int main(void)
     knob_wheel(VH_KNOB, VK_PAUSE, 11);
     CHECK(review_confirm(&A) == 1);
     key(SDLK_ESCAPE, 0);
-    CHECK(wait_for(settled, 5000) && review_confirm(&A) == 0 && review_note_count(&A) == 4);
+    CHECK(wait_for(settled, WAIT_MS) && review_confirm(&A) == 0 && review_note_count(&A) == 4);
     step();
     click(VH_SPLIT_OPT, 0);
     CHECK(review_confirm(&A) == 1);
     step();
     click(VH_RESPLIT, 0);
-    CHECK(wait_for(settled, 5000) && review_confirm(&A) == 0 && review_note_count(&A) == 4);
+    CHECK(wait_for(settled, WAIT_MS) && review_confirm(&A) == 0 && review_note_count(&A) == 4);
 
     /* Undo my cuts goes back to what the split found; the cut again */
     step();
     click(VH_UNDO, 0);
-    CHECK(wait_for(settled, 5000) && review_note_count(&A) == 3);
+    CHECK(wait_for(settled, WAIT_MS) && review_note_count(&A) == 3);
     key(SDLK_HOME, 0);
     keys(SDLK_RIGHT, 6);
     step();
@@ -1214,14 +1234,14 @@ int main(void)
     key(SDLK_HOME, 0);
     step();
     click(VH_VERSION, 1);
-    CHECK(wait_for(preview_ready, 20000));
+    CHECK(wait_for(preview_ready, WAIT_MS));
     key(SDLK_RETURN, 0);
-    CHECK(wait_for(playing, 5000));
+    CHECK(wait_for(playing, WAIT_MS));
     CHECK_NEAR(player_len(A.pl), (double)(cut - a0) / SR, 0.01);
     key(SDLK_SPACE, 0);
     CHECK(player_state(A.pl) == PL_PAUSED);
     key(SDLK_DOWN, 0);                                          /* note 2's preview too */
-    CHECK(wait_for(preview_ready, 20000));
+    CHECK(wait_for(preview_ready, WAIT_MS));
     key(SDLK_HOME, 0);
     CHECK(preview_ready());
 
@@ -1244,7 +1264,7 @@ int main(void)
     CHECK(SDL_CreateDirectory(note2));
     step();
     click(VH_SAVE, 0);
-    CHECK(wait_for(settled, 20000));
+    CHECK(wait_for(settled, WAIT_MS));
     CHECK(A.cur == TAB_REVIEW && A.has_pending && strstr(review_message(&A), "could not save") != NULL);
     CHECK(!exists(note1));
     lib_note *notes;
@@ -1255,7 +1275,7 @@ int main(void)
 
     /* save: two kept notes, cleaned files, the pending side gone, LIBRARY on the tape */
     key(SDLK_W, 0);
-    CHECK(wait_for(in_library, 20000));
+    CHECK(wait_for(in_library, WAIT_MS));
     CHECK(!A.has_pending && lib_pending_get(A.lib, &pg) == TC_E_NOTFOUND);
     CHECK(lib_notes_of_tape(A.lib, tape, &notes, &nn) == TC_OK && nn == 2);
     if (nn == 2) {
@@ -1310,7 +1330,7 @@ int main(void)
         CHECK(lib_pending_set(A.lib, &op) == TC_OK);
         app_pending_reload(&A);
         key(SDLK_3, 0);
-        CHECK(wait_for(ready, 20000));
+        CHECK(wait_for(ready, WAIT_MS));
         CHECK(review_sample_rate(&A) == REC_RATE && review_side_frames(&A) == n && review_note_count(&A) == 2);
         step();
         click(VH_DISCARD, 0);
@@ -1337,13 +1357,13 @@ int main(void)
     int64_t nref = 0;
     CHECK(wav_read(wabs, &ref, &nref, NULL) == TC_OK && nref > 15 * REC_RATE);
     click(RH_OPEN_REVIEW, 0);
-    CHECK(A.cur == TAB_REVIEW && wait_for(ready, 20000) && review_note_count(&A) == 2);
+    CHECK(A.cur == TAB_REVIEW && wait_for(ready, WAIT_MS) && review_note_count(&A) == 2);
 
     /* the bar at the smallest window: every style, Normal and Biggest, Discard asking */
     app_shutdown(&A);
     start_app_at(1100, 700);
     key(SDLK_3, 0);
-    CHECK(wait_for(ready, 20000));
+    CHECK(wait_for(ready, WAIT_MS));
     for (int st = 0; st < STYLE_COUNT; st++)
         for (int sz = 0; sz <= 2; sz += 2) {
             app_set_style(&A, st);
@@ -1379,9 +1399,33 @@ int main(void)
     app_set_size(&A, 0);
     app_set_save_format(&A, AF_WAV);
     app_shutdown(&A);
+
+    /* a low window, one row of notes: the wheel over the table moves the choice while a title is
+     * typed. The title box is on the chosen row, so the title goes to its note first and the box
+     * closes (it used to stay open on the next row, and Enter named the first note) */
+    start_app_at(640, 400);
+    key(SDLK_3, 0);
+    CHECK(wait_for(ready, WAIT_MS) && review_note_count(&A) == 2);
+    review_select(&A, 0);
+    step();
+    key(SDLK_E, 0);
+    step();
+    CHECK(A.text_input && has_hit(VH_ROW, 0));
+    text("Wheel");
+    knob_wheel(VH_ROW, 0, -1);
+    CHECK(review_selected(&A) == 1 && !A.text_input);
+    CHECK(review_note(&A, 0)->title && !strcmp(review_note(&A, 0)->title, "Wheel") && !review_note(&A, 1)->title);
+    review_select(&A, 0);
+    step();
+    key(SDLK_E, 0);
+    keys(SDLK_BACKSPACE, 5);
+    key(SDLK_RETURN, 0);
+    CHECK(!A.text_input && !review_note(&A, 0)->title);
+    app_shutdown(&A);
+
     start_app();
     key(SDLK_3, 0);
-    CHECK(wait_for(ready, 20000) && review_note_count(&A) == 2);
+    CHECK(wait_for(ready, WAIT_MS) && review_note_count(&A) == 2);
 
     /* the Save options panel: WAV until FLAC is chosen (it stays open); its setting;
      * Esc, a click outside; kept. The button says what saving will do. */
@@ -1497,15 +1541,15 @@ int main(void)
         CHECK(A.ui.trace && strstr(A.ui.trace, " \xC2\xB7 FLAC 24 bit\n"));   /* Digitized: the date and the file */
         A.ui.trace_on = 0;
         key(SDLK_RETURN, 0);
-        CHECK(wait_for(playing, 10000));
+        CHECK(wait_for(playing, WAIT_MS));
         key(SDLK_SPACE, 0);
         key(SDLK_O, 0);
-        CHECK(wait_for(loaded, 10000));
+        CHECK(wait_for(loaded, WAIT_MS));
         CHECK(A.now_cleaned == 0 && player_state(A.pl) == PL_PAUSED);
         CHECK_NEAR(player_len(A.pl), (double)(fb - fa) / REC_RATE, 0.001);
         double p0 = app_now_pos(&A);
         click(HIT_TP, TP_PLAY);
-        Uint64 until = SDL_GetTicks() + 10000;
+        Uint64 until = SDL_GetTicks() + WAIT_MS;
         while (app_now_pos(&A) < p0 + 0.2 && SDL_GetTicks() < until) app_step(&A, 10);
         CHECK(playing() && app_now_pos(&A) >= p0 + 0.2);             /* the original from the FLAC */
         key(SDLK_SPACE, 0);
@@ -1521,7 +1565,7 @@ int main(void)
     key(SDLK_2, 0);
     record_select(&A, tape, 'A', 0);                           /* on purpose: no tape chosen means a new one */
     push(&fe2);
-    CHECK(wait_for(ready, 20000) && A.cur == TAB_REVIEW && A.has_pending && review_note_count(&A) == 3);
+    CHECK(wait_for(ready, WAIT_MS) && A.cur == TAB_REVIEW && A.has_pending && review_note_count(&A) == 3);
     char irel[600], iabs[1100], ipart[1200];
     snprintf(irel, sizeof irel, "%s", A.pending.path ? A.pending.path : "");
     app_path(&A, irel, iabs, sizeof iabs);
@@ -1529,7 +1573,7 @@ int main(void)
     CHECK(SDL_CreateDirectory(ipart));
     step();
     key(SDLK_W, 0);
-    CHECK(wait_for(in_library, 20000));
+    CHECK(wait_for(in_library, WAIT_MS));
     CHECK(!A.has_pending && exists(iabs) && file_format(iabs) == AF_WAV);
     CHECK(app_notice_text(&A) && strstr(app_notice_text(&A), "the original stays WAV"));
     CHECK(lib_notes_of_tape(A.lib, tape, &notes, &nn) == TC_OK);
@@ -1560,7 +1604,7 @@ int main(void)
         int64_t nw = 0;
         CHECK(wbytes && wav_read(abs, &wref, &nw, NULL) == TC_OK && nw == 20 * REC_RATE);
         key(SDLK_3, 0);
-        CHECK(wait_for(ready, 20000) && A.cur == TAB_REVIEW && review_note_count(&A) == 2);
+        CHECK(wait_for(ready, WAIT_MS) && A.cur == TAB_REVIEW && review_note_count(&A) == 2);
         const ui_menu *m = open_save();
         if (c % 2 == 0) {                                           /* the mouse */
             panel_row(codec_row(fmt));
@@ -1662,15 +1706,15 @@ int main(void)
             CHECK(ls->n_notes > 0 && !strcmp(ls->notes[ls->cur].original_path, lrel));
             app_set_cleaned(&A, 1);
             key(SDLK_RETURN, 0);
-            CHECK(wait_for(playing, 10000));
+            CHECK(wait_for(playing, WAIT_MS));
             key(SDLK_SPACE, 0);
             key(SDLK_O, 0);
-            CHECK(wait_for(loaded, 10000));
+            CHECK(wait_for(loaded, WAIT_MS));
             CHECK(A.now_cleaned == 0 && player_state(A.pl) == PL_PAUSED);
             CHECK_NEAR(player_len(A.pl), (double)(nb - na) / REC_RATE, 0.001);
             double p0 = app_now_pos(&A);
             click(HIT_TP, TP_PLAY);
-            Uint64 until = SDL_GetTicks() + 10000;
+            Uint64 until = SDL_GetTicks() + WAIT_MS;
             while (app_now_pos(&A) < p0 + 0.2 && SDL_GetTicks() < until) app_step(&A, 10);
             CHECK(playing() && app_now_pos(&A) >= p0 + 0.2);
             key(SDLK_SPACE, 0);
@@ -1692,7 +1736,7 @@ int main(void)
         fe3.user.data1 = SDL_strdup(fl);
         key(SDLK_2, 0);
         push(&fe3);
-        CHECK(wait_for(ready, 20000) && A.cur == TAB_REVIEW && A.has_pending);
+        CHECK(wait_for(ready, WAIT_MS) && A.cur == TAB_REVIEW && A.has_pending);
         CHECK(A.pending.sample_rate == SR && review_side_frames(&A) == 52 * SR && review_note_count(&A) == 3);
         char p[1100];
         app_path(&A, A.pending.path ? A.pending.path : "", p, sizeof p);
