@@ -89,6 +89,7 @@ add_library(tapecore STATIC
   src/core/loudness.c
   src/core/measure.c
   src/core/levelhist.c
+  src/core/spectro.c
   src/core/resample.c
   src/core/split.c
   src/core/peaks.c
@@ -437,6 +438,7 @@ add_library(tapesapp STATIC
   src/ui/theme.c
   src/ui/layout.c
   src/ui/splitter.c
+  src/ui/specgram.c
   src/ui/ui.c
   src/ui/textfield.c
   src/ui/cassette.c

@@ -6,6 +6,7 @@
 #define SCREENS_LIBRARY_SCREEN_H
 
 #include "app.h"
+#include "specgram.h"
 #include "textfield.h"
 
 extern const screen library_screen;
@@ -35,7 +36,8 @@ enum {  /* hit ids */
     LH_SUGGEST,               /* a tag suggested while typing tags, arg = index */
     LH_GROUP,                 /* an action on the picked notes, arg = GA_* */
     LH_UNTAG,                 /* takes a tag off the picked notes, arg = index */
-    LH_TEXTPANE               /* the text panel under the notes */
+    LH_TEXTPANE,              /* the text panel under the notes */
+    LH_VIEW                   /* the Note panel's WAVE | SPECTRUM | BOTH, arg 0..2 */
 };
 
 enum { LF_LEFT, LF_CENTRE, LF_RIGHT, LF_SEARCH };            /* focus */
@@ -145,6 +147,9 @@ typedef struct libscreen {
     float *ov;                      /* OV_COLS peaks, 0..1 */
     int64_t ov_id;
     int ov_cleaned, ov_state;       /* the version; 0 none, 1 working, 2 ready, -1 failed */
+    sg_source ov_sg;                /* its spectrogram (ready with the peaks) */
+    float ov_cover;                 /* the share of it drawn in the last frame, -1 not shown */
+    lib_rect r_ov;                  /* the graph's place in the last frame */
 } libscreen;
 
 /* A note was measured (app_measure): its readings show at once. */
@@ -164,6 +169,10 @@ void library_show(app *a, int64_t tape_id, int64_t note_id);
  * percent, its stored text standing in for the lines found so far, with the
  * notes after it that have no text queued. No model runs. */
 void library_demo_transcribing(app *a, int percent);
+/* The Note panel's spectrogram in the last frame: the share of the note it covered (0..1), -1 when it
+ * was not shown; and the graph's place (x, y, w, h). */
+float library_spec_cover(app *a);
+void library_note_rect(app *a, float r[4]);
 /* Screenshot mode: opens a drop-down of the view by name ("language",
  * "quality", "output") or a right-click menu on the selected note ("note",
  * "move") or the viewed tape ("tape"). 1 if there is one. */

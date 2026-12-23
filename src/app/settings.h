@@ -68,11 +68,15 @@ typedef struct {
     split_start split;
     clean_start clean;
     lay_state layout[LAY_VIEWS];    /* where the borders between panels were dragged, per view */
+    /* what Review's editor and the Library's Note panel show: SET_VIEW_* (WAVE, SPECTRUM, BOTH) */
+    int view_review, view_library;
     /* measured transcription speed per model file name: audio and wall seconds
      * of the notes done, older runs counting half each time a new one is added */
     int n_speed;
     struct { char model[96]; double audio_s, wall_s; } speed[SETTINGS_SPEEDS];
 } settings;
+
+enum { SET_VIEW_WAVE, SET_VIEW_SPECTRUM, SET_VIEW_BOTH };
 
 void settings_default(settings *s);
 void split_start_default(split_start *s);

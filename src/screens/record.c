@@ -3190,6 +3190,7 @@ static const help_row rec_help[] = {
     { "3", "Choose the tape (the list starts on a new tape) and the side, then press r or Record on the Deck." },
     { "4", "Press PLAY on the recorder. It stops by itself at the end of the side." },
     { "5", "Review the notes and save them." },
+    { "input", "the level of the last 60 s, the live spectrum with the hum and the hiss, and the readings under them; Recording file says what is being written" },
     { "dock", "With the dock connected, its keys, Copy whole tape and MAN \xC2\xB7 REMOTE are on the Dock view (4). A copy records here like any other side; Stop ends it." },
     { "r", "record" },
     { "space", "pause or go on" },

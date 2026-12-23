@@ -20,6 +20,7 @@
 #include "recorder.h"
 #include "layout.h"
 #include "settings.h"
+#include "specgram.h"
 #include "splitter.h"
 #include "transcribe.h"
 #include "ui.h"
@@ -148,6 +149,7 @@ struct app {
     char settings_path[1024];
     int save_settings;
     jobs *jobs;
+    specgram *spec;             /* the spectrograms' tiles (Review, the Library's Note panel); NULL: none */
     app_peak_entry *peaks;
     size_t n_peaks, cap_peaks;
     int64_t disk_free;          /* bytes free in the library folder, -1 unknown */

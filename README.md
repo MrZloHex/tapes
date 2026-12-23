@@ -125,10 +125,9 @@ work.
 Four views, chosen at the top left: **Library**, **Record**, **Review**
 ("Review · 1" when a recorded side is waiting) and **Dock**. The toolbar has the only
 transport keys (previous, play or pause, stop, next, record); they act on the
-view you are in. In Library and Review the tall meter on the right shows the sound
-going out (or coming in, while a side records). Record has no strip, because
-its own **Input** panel shows the same thing, and neither has Dock, which shows the
-dock's own level. The bar at the bottom shows the input, the output, the recording
+view you are in. The sound going out shows in Review's **Meters** panel and in the
+OUT and LUFS bars beside the Library's player; Record's **Input** panel shows the
+sound coming in, and Dock the dock's own level. The bar at the bottom shows the input, the output, the recording
 format, the free disk space and the version. **?** shows the help and keys of
 the view; hovering over a control says what it does.
 
@@ -148,6 +147,22 @@ copy.
 | **Record** | Choose the tape, the side and the input, check the level, record a side. Live text shows a draft of what is said while it records. | r record, space pause, s stop and review, m listen through the speakers |
 | **Review** | The side you just recorded, or one waiting: split it into notes, clean it (hiss, hum, volume, speed), cut, join, name, keep or drop notes, set the volume you hear, then save them to the library with the format and speech to text you choose in **Save options**. | enter play, `\` cut at the line, j join, u undo my cuts, `[` `]` start and end here, `,` `.` 5 s back and on, `+` `−` zoom, l loop, x keep or drop, e name, o original or cleaned, w save |
 | **Dock** | The dock on the recorder's REMOTE jack: the recorder's keys, Copy whole tape, the dock's state and level, and how the recorder's switches are set. | c Copy whole tape or cancel it, w rewind, s STOP |
+
+**Instruments.** Each view also shows what Tapes measures, all worked out on this
+computer from the sound it has. Review: the side as **Wave**, **Spectrum** (a
+spectrogram: time across, frequency up on a log scale from 50 Hz to 20 kHz, loud
+parts bright) or **Both** (the switch in the side's strip; with **Cleaned**, a
+note's cleaned copy once it is made), an overview of the whole side over the note
+lane, the **Spectrum** panel (the sound at the blue line, as recorded and cleaned,
+with the hiss floor, the hum lines and the speech band), **Meters** (peak, RMS,
+loudness, floor, signal to noise), each note **measured** in figures, Split's levels
+of the side, and a small graph at each Clean tool. Library: the **Note** panel (the
+chosen note's sound, spectrogram or both, with its text's lines over their times),
+tape maps under each tape in the browser, **In the library**, the Inspector's
+**Measured** readings and words the speech to text was unsure of underlined. Record: the
+level of the last 60 s, a live spectrum, diagnostics and the **Recording file**
+panel. Dock: **Link**, the **Dock log** and **Level · dock and recording**. The
+Wave / Spectrum / Both choice is kept for Review and the Note panel each.
 
 Everywhere: **1**–**4** switch views, **?** or **F1** help, **Ctrl ,**
 Preferences, **Ctrl +** / **Ctrl −** / **Ctrl 0** the interface size, and

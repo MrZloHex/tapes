@@ -71,6 +71,10 @@ int review_selected(app *a);
 void review_select(app *a, int i);
 void review_set_cleaned(app *a, int on);            /* as the Original | Cleaned switch */
 int review_preview_ready(app *a);                   /* cleaned preview of the selected note */
+/* The spectrogram in the last frame: the share of the side's frames in view it covered (0..1), -1
+ * when it was not shown (Wave); and where the sound was drawn (x, y, w, h). */
+float review_spec_cover(app *a);
+void review_wave_rect(app *a, float r[4]);
 int64_t review_side_frames(app *a);
 int review_sample_rate(app *a);
 int review_hum(app *a);                             /* detected mains hum: 50, 60 or 0 */

@@ -21,6 +21,7 @@
 #include "loudness.h"
 #include "measure.h"
 #include "record_screen.h"
+#include "specgram.h"
 #include "split.h"
 #include "store.h"
 #include "textfield.h"
@@ -48,6 +49,7 @@ typedef struct {
     int moving;                         /* Save is renaming it into a note file */
     Uint32 made_ms;                     /* how long the cleaning took */
     int64_t frames;                     /* its length */
+    sg_source sg;                       /* its spectrogram (ready ones) */
 } rv_prev;
 
 #define SPEC_N 4096                     /* the analyser's FFT, and the hiss profile's */
@@ -156,7 +158,9 @@ struct review {
     /* the meters: the held peak */
     float hold_db;
     Uint64 hold_until;
-    int view_mode;                      /* the editor: 0 WAVE, 1 SPECTRUM, 2 BOTH */
+    sg_source sg;                       /* the side's spectrogram (specgram.h; key 0: none yet) */
+    float sg_cover;                     /* the share of it drawn in the last frame, -1 not shown */
+    float wave_y, wave_h;
     int narrow;                         /* the last frame was laid out narrow (tabs) */
 };
 
@@ -388,6 +392,8 @@ static void prev_done(void *ctx, void *d)
     s->prev[idx].after_db = j->after_db;
     s->prev[idx].made_ms = j->ms;
     s->prev[idx].frames = j->frames;
+    /* coloured as the side is, so the two compare */
+    sg_source_set(&s->prev[idx].sg, j->dst, 0, j->frames, s->sr, s->sg.top_db);
     if (s->play_wait && s->sel >= 0 && s->sel < s->n_notes && s->notes[s->sel].a == j->a &&
         s->notes[s->sel].b == j->b) {
         s->play_wait = 0;
@@ -1038,6 +1044,7 @@ static void load_done(void *ctx, void *d)
     memset(&j->ms, 0, sizeof j->ms);
     s->have_ms = s->ms.nf > 0;
     if (s->have_ms) meas_all(&s->ms, &s->all);
+    sg_source_set(&s->sg, s->orig, 0, s->n, s->sr, spectro_top_db(s->have_ms ? s->all.peak_db : MEAS_NONE));
     s->hiss_pw = j->hiss_pw;
     j->hiss_pw = NULL;
     if (s->hiss_pw)
@@ -1120,6 +1127,9 @@ static void propose_split(app *a, review *s, const split_params *np)
 static void reset(app *a, review *s)
 {
     stop_play(a, s);
+    for (int i = 0; i < s->n_prev; i++) sg_forget(a->spec, s->prev[i].sg.key);
+    sg_forget(a->spec, s->sg.key);
+    memset(&s->sg, 0, sizeof s->sg);
     prune_previews(s, 0);
     free_notes(s);
     free(s->lv);
@@ -1735,6 +1745,7 @@ static void discard(app *a, review *s)
 #define RULER_H 18
 #define AX_L 34                         /* the dB scale left of the sound */
 #define AX_R 14
+#define AX_HZ 30                        /* the Hz scale right of the spectrogram */
 #define BOX_MIN 40                      /* the sound keeps at least this */
 #define RACK_W 392                      /* Clean, on the right */
 #define METERS_H 172
@@ -1936,14 +1947,16 @@ static void draw_editor(app *a, review *s, float x, float y, float w, float h)
     float top = panel_head(u, x, y, w, h, title, meta, &after);
     ui_hit(u, x, y, w, h, VH_PANEL, 0);
 
-    /* in the strip, at the right: View WAVE | SPECTRUM | BOTH (the spectrogram is not built yet) */
+    /* in the strip, at the right: View WAVE | SPECTRUM | BOTH */
+    int vmode = a->set.view_review;
     {
         static const char *const vm[3] = { "Wave", "Spectrum", "Both" };
         float sw = ui_seg_w(u, vm, 3, 9), sx = x + w - 6 - sw, cy = y + UI_STRIP / 2.0f;
         float vw = ui_str_w(u, f_hint(), "View");
         if (sx - 8 - vw > after + 8) ui_str(u, f_hint(), sx - 8 - vw, cy + 0.5f, "View", UK(u, K_DIM));
-        ui_seg(u, sx, cy - 11, sw, 22, vm, 3, s->view_mode, 6, VH_VIEW);
-        ui_tip(u, "Wave: the sound of the side. The spectrogram (Spectrum, Both) is not in this version yet");
+        ui_seg(u, sx, cy - 11, sw, 22, vm, 3, vmode, 0, VH_VIEW);
+        ui_tip(u, "Wave: the sound \xC2\xB7 Spectrum: its frequencies over time, low at the bottom, loud ones bright "
+                  "\xC2\xB7 Both: the sound over its spectrogram");
     }
 
     /* the tool row: keys in groups, then the chosen note; at the right the wheel, Speed, Volume and
@@ -2024,7 +2037,8 @@ static void draw_editor(app *a, review *s, float x, float y, float w, float h)
     }
 
     /* the side: the overview, the notes' lane, the sound with its dB scale, the ruler */
-    float ex = x + 1 + AX_L, ew = w - 2 - AX_L - AX_R;
+    int spec = vmode != SET_VIEW_WAVE;
+    float ex = x + 1 + AX_L, ew = w - 2 - AX_L - (spec ? AX_HZ : AX_R);
     float oy = top + th + 4, ly = oy + OV_H + 4, wy = ly + LANE_H, ry = y + h - 2 - RULER_H, wh = ry - wy;
     if (wh < 10) wh = 10;
     int64_t va = s->view_a, vl = view_len(s), vb = va + vl;
@@ -2069,7 +2083,9 @@ static void draw_editor(app *a, review *s, float x, float y, float w, float h)
                           : "The whole side \xC2\xB7 click to put the blue line there");
 
     /* the dB and the Hz scale's names over the sound */
-    ui_str_r(u, (ui_font){ T_SEMI, 0, 10.5f, 0.06f }, ex - 4, ly + LANE_H / 2.0f, "dB", UK(u, K_FAINT));
+    if (vmode != SET_VIEW_SPECTRUM)
+        ui_str_r(u, (ui_font){ T_SEMI, 0, 10.5f, 0.06f }, ex - 4, ly + LANE_H / 2.0f, "dB", UK(u, K_FAINT));
+    if (spec) ui_str(u, (ui_font){ T_SEMI, 0, 10.5f, 0.06f }, ex + ew + 4, ly + LANE_H / 2.0f, "Hz", UK(u, K_FAINT));
 
     /* the lane: each note as a chip over its time, the chosen one lit; the cuts as handles */
     ui_clip(u, ex, ly, ew, LANE_H);
@@ -2111,10 +2127,31 @@ static void draw_editor(app *a, review *s, float x, float y, float w, float h)
     ui_box(u, ex, wy, ew, wh, 0, UK(u, K_WELL), UK(u, K_EDGE));
     s->wave_x = ex;
     s->wave_w = ew;
+    s->wave_y = wy;
+    s->wave_h = wh;
     ui_hit(u, ex, wy, ew, wh, VH_WAVE, 0);
     ui_tip(u, "Click to put the blue line there \xC2\xB7 turn the wheel to move along when zoomed in");
     float mid = wy + wh / 2, half = wh / 2 - 3;
     ui_clip(u, ex + 1, wy + 1, ew - 2, wh - 2);
+    /* the spectrogram: the side's, and with Cleaned the cleaned copies over their notes where
+     * they are made (the original shows until they are) */
+    float cover = 1;
+    if (spec && a->spec && s->sg.key) {
+        cover = sg_draw(a->spec, u, &s->sg, (double)va, (double)vb, ex, wy + 1, ew, wh - 2);
+        for (int i = 0; s->cleaned && clean_enabled(&s->cs) && i < s->n_notes; i++) {
+            const rv_note *n = &s->notes[i];
+            if (n->b <= va || n->a >= vb) continue;
+            rv_prev *p = find_preview(s, n->a, n->b);
+            if (!p || p->state != 2 || !p->sg.key || n->b <= n->a) continue;
+            double k = (double)p->frames / (double)(n->b - n->a);
+            int64_t fa = n->a > va ? n->a : va, fb = n->b < vb ? n->b : vb;
+            float x0 = ex + (float)((double)(fa - va) / fpx), x1 = ex + (float)((double)(fb - va) / fpx);
+            sg_draw(a->spec, u, &p->sg, (double)(fa - n->a) * k, (double)(fb - n->a) * k, x0, wy + 1, x1 - x0, wh - 2);
+        }
+    } else if (spec) {
+        cover = 0;
+    }
+    s->sg_cover = spec ? cover : -1;
     if (s->n_notes) {
         const rv_note *n = &s->notes[s->sel];
         float x0 = ex + (float)((double)(n->a - va) / fpx), x1 = ex + (float)((double)(n->b - va) / fpx);
@@ -2122,8 +2159,11 @@ static void draw_editor(app *a, review *s, float x, float y, float w, float h)
         ui_rect_a(u, x0, wy + 1, 1, wh - 2, c_cyan(u), 0.55f);
         ui_rect_a(u, x1 - 1, wy + 1, 1, wh - 2, c_cyan(u), 0.55f);
     }
-    ui_rect_a(u, ex + 1, mid, ew - 2, 1, 0xFFFFFF, 0.05f);
-    {
+    /* the sound: alone (Wave, and Spectrum while nothing of it is made), or pale over the
+     * spectrogram (Both, and Spectrum while it is being made) */
+    int wave = !spec || vmode == SET_VIEW_BOTH || cover < 0.999f, over = spec && cover > 0;
+    if (!over) ui_rect_a(u, ex + 1, mid, ew - 2, 1, 0xFFFFFF, 0.05f);
+    if (wave) {
         int cols = (int)(ew - 2), step = cols > 1400 ? 2 : 1, nc = cols / step;
         static float pk[2000];
         if (nc > 2000) nc = 2000;
@@ -2135,9 +2175,16 @@ static void draw_editor(app *a, review *s, float x, float y, float w, float h)
             float hh = fmaxf(0.5f, fminf(1, pk[c]) * half);
             t0[c] = mid - hh;
             t1[c] = mid + hh;
-            tc[c] = sound_rgb(u, s, f);
+            tc[c] = over ? 0xD9D0FF : sound_rgb(u, s, f);
         }
-        ui_columns(u, ex + 1, (float)step, nc, t0, t1, tc, 0.92f);
+        ui_columns(u, ex + 1, (float)step, nc, t0, t1, tc, over ? 0.34f : 0.92f);
+    }
+    if (spec && cover < 0.999f && s->state == RV_READY) {
+        const char *cm = "making the spectrogram" ELLIPSIS;
+        ui_font cf = f_hint();
+        float cw = ui_str_w(u, cf, cm) + 12;
+        ui_rrect_a(u, ex + 6, wy + 6, cw, 18, 2, UK(u, K_PANEL), 0.85f);
+        ui_str(u, cf, ex + 12, wy + 15, cm, UK(u, K_DIM));
     }
     for (int i = 0; i < s->n_notes; i++) {
         if (!is_cut(s, i) || cut_at(s, i) < va || cut_at(s, i) > vb) continue;
@@ -2152,11 +2199,14 @@ static void draw_editor(app *a, review *s, float x, float y, float w, float h)
         ui_rect(u, px_line, wy + 1, 2, wh - 2, c_cyan(u));
     }
     ui_unclip(u);
-    /* the scale: 0 at the edges, -6 at half the height, -inf in the middle */
+    /* the scale: 0 at the edges, -6 at half the height, -inf in the middle; the Hz scale on the right */
     ui_font af = f_ax();
-    ui_str_r(u, af, ex - 4, wy + 6, "0", UK(u, K_FAINT));
-    ui_str_r(u, af, ex - 4, wy + wh - 6, "0", UK(u, K_FAINT));
-    if (wh > 70) {
+    if (spec) sg_hz_axis(u, s->sr, ex + ew + 4, wy + 1, wh - 2, af, UK(u, K_FAINT));
+    if (vmode != SET_VIEW_SPECTRUM) {
+        ui_str_r(u, af, ex - 4, wy + 6, "0", UK(u, K_FAINT));
+        ui_str_r(u, af, ex - 4, wy + wh - 6, "0", UK(u, K_FAINT));
+    }
+    if (wh > 70 && vmode != SET_VIEW_SPECTRUM) {
         ui_str_r(u, af, ex - 4, mid - half * 0.5f, MINUS "6", UK(u, K_FAINT));
         ui_str_r(u, af, ex - 4, mid + half * 0.5f, MINUS "6", UK(u, K_FAINT));
         ui_str_r(u, af, ex - 4, mid, MINUS "\xE2\x88\x9E", UK(u, K_FAINT));
@@ -3880,8 +3930,10 @@ static int on_click(app *a, review *s, const SDL_MouseButtonEvent *b)
     case VH_ZOOM: set_zoom(s, arg < 0 ? s->zoom / 2 : s->zoom * 2); break;
     case VH_LOOP: s->loop = !s->loop; break;
     case VH_VIEW:
-        if (arg == 0) s->view_mode = 0;
-        else say(a, s, K_ORANGE, 5000, "the spectrogram is not in this version yet: Wave shows the sound");
+        if (arg >= SET_VIEW_WAVE && arg <= SET_VIEW_BOTH && arg != a->set.view_review) {
+            a->set.view_review = arg;
+            app_save_settings(a);
+        }
         break;
     case VH_GRAPH: break;
     case VH_SCROLL:
@@ -4260,6 +4312,7 @@ static void *rv_create(app *a)
     s->zoom = 1;
     s->sp_at = -1;
     s->hold_db = -200;
+    s->sg_cover = -1;
     s->pending_gen = a->pending_gen - 1;     /* load on first show */
     split_params_default(&s->sp);
     clean_settings_default(&s->cs);
@@ -4284,6 +4337,8 @@ static void rv_destroy(app *a, void *st)
 
 static const help_row rv_help[] = {
     { "click", "in the sound to move the blue line" },
+    { "view", "Wave, Spectrum or Both over the side: the sound, its spectrogram (low sounds at the bottom, loud ones bright, the Hz scale on the right), or the sound over it; with Cleaned, a note's cleaned copy once it is made" },
+    { "panels", "Spectrum: the sound at the blue line as recorded and cleaned, with the hiss, the hum and the speech band; Meters: what you hear and the side's loudness; Note \xC2\xB7 measured: the chosen note in figures" },
     { "knob", "drag sideways or up, or turn the wheel; double-click: the starting value" },
     { "volume", "the knob beside Original / Cleaned: how loud you hear it, here and in the library" },
     { "speed", "the knob under it: listen faster or slower (0.5 to 2 times); nothing saved changes" },
@@ -4376,6 +4431,16 @@ void review_starting_values(app *a)
         s->cs.gate_db = c.gate_db;
         clean_changed(a, s);
     }
+}
+
+float review_spec_cover(app *a) { review *s = self(a); return s ? s->sg_cover : -1; }
+void review_wave_rect(app *a, float r[4])
+{
+    review *s = self(a);
+    r[0] = s ? s->wave_x : 0;
+    r[1] = s ? s->wave_y : 0;
+    r[2] = s ? s->wave_w : 0;
+    r[3] = s ? s->wave_h : 0;
 }
 
 int review_preview_ready(app *a)

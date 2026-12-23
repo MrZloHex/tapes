@@ -1357,6 +1357,7 @@ int app_init(app *a, const app_options *o)
     a->tr = tr_create(a->ev_wake);
     a->live = live_create(a->ev_wake);
     if (!a->jobs || !a->pl || !a->rec || !a->tr || !a->live) { fprintf(stderr, "tapes: out of memory\n"); return -1; }
+    a->spec = sg_create(a->ren, a->ev_wake);       /* none: the views show the waveform only */
     dock_start(a, o);
     if (o->model) snprintf(a->model_cli, sizeof a->model_cli, "%s", o->model);
     beside_program(TAPES_VAD_FILE, 0, a->vad_path, sizeof a->vad_path);
@@ -1408,6 +1409,8 @@ void app_shutdown(app *a)
     jobs_destroy(a->jobs);           /* before the views: jobs may point into them */
     for (int i = 0; i < a->n_screens; i++)
         if (a->state[i]) a->screens[i]->destroy(a, a->state[i]);
+    sg_destroy(a->spec);             /* after the views, before the renderer: it holds textures */
+    a->spec = NULL;
     if (a->has_pending) lib_pending_free(&a->pending);
     if (a->has_now) lib_note_clear(&a->now);
     free(a->queue);
@@ -1738,7 +1741,7 @@ void app_handle_event(app *a, SDL_Event *e)
 
 int app_busy(app *a)
 {
-    return player_state(a->pl) == PL_LOADING || jobs_poll(a->jobs, a) > 0;
+    return player_state(a->pl) == PL_LOADING || jobs_poll(a->jobs, a) > 0 || sg_pending(a->spec) > 0;
 }
 
 int app_step(app *a, int timeout)
@@ -2285,6 +2288,7 @@ void app_draw(app *a)
 
     playback_tick(a);
     jobs_poll(a->jobs, a);
+    sg_frame(a->spec);
     transcribe_poll(a);
     if (a->n_screens && a->screens[a->cur]->tick) a->screens[a->cur]->tick(a, a->state[a->cur]);
     if (a->n_screens > TAB_RECORD && a->cur != TAB_RECORD) record_background_tick(a);   /* the dock and a copy go on */

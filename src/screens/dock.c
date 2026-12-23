@@ -1067,6 +1067,7 @@ static const help_row dk_help[] = {
     { "3", "Copy whole tape rewinds for the Rewind time, starts the recording of the side chosen on Record, presses PLAY and stops after 30 s of silence; the side then waits in Review. It never presses REC." },
     { "keys", "The keys in the Dock panel's title press the recorder's: REVIEW rewinds while held down, a quick click rewinds for the whole Rewind time; PLAY; STOP; REC records over the tape, so it asks twice. The lit key, named beside them, is the one the dock pressed last: the recorder gives no feedback." },
     { "level", "Input at the dock is the peak the dock measures, before the sound reaches this computer." },
+    { "log", "Link: how fast the dock answers; Dock log: what was sent and what came back; Level \xC2\xB7 dock and recording: both levels over the last 2 minutes." },
     { "c", "Copy whole tape, or cancel it" },
     { "w", "rewind for the Rewind time (STOP ends it)" },
     { "s", "STOP on the recorder; during a copy: end it" },

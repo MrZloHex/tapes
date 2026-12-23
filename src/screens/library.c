@@ -102,6 +102,28 @@ static double note_start_s(const lib_note *n)
     return n->sample_rate > 0 ? (double)n->start_frame / n->sample_rate : 0;
 }
 
+/* Where a note sits on its tape's side, in seconds. Each recording of a side counts its notes from
+ * its own start; when a side was recorded more than once, a later recording goes after the
+ * earlier ones (as the side lanes show them), not over them from 0:00. every is in the order
+ * lib_notes_all gives: by tape, side, recording, place. */
+static double note_place_s(const lib_note *every, size_t n_every, const lib_note *n)
+{
+    double base = 0, end = 0;
+    int64_t side_id = -1;
+    for (size_t i = 0; i < n_every; i++) {
+        const lib_note *o = &every[i];
+        if (o->tape_id != n->tape_id || o->side != n->side) continue;
+        if (o->side_id != side_id) {
+            side_id = o->side_id;
+            base = end;
+        }
+        double st = base + note_start_s(o);
+        if (o->id == n->id) return st;
+        end = fmax(end, st + note_seconds(o));
+    }
+    return note_start_s(n);
+}
+
 /* Loads the selected note's text and side facts. The same note again (after any
  * library change) keeps the text's place. */
 /* What a sound file is, by its content: "WAV 24 bit", "FLAC 16 bit", "MP3 128 kbps". 0 if unreadable. */
@@ -1785,12 +1807,20 @@ static void tape_map(app *a, libscreen *s, const lib_tape *tp, float x, float y,
         float ly = y + 3 + sd * 9, lx = x + 10, lw = w - 10;
         ui_str(u, f, x, ly + 2, sd ? "B" : "A", UK(u, K_FAINT));
         ui_rect(u, lx, ly, lw, 4, UK(u, K_WELL));
+        double base = 0, end = 0;       /* a later recording of the side goes after the earlier (note_place_s) */
+        int64_t side_id = -1;
         for (size_t i = 0; i < s->n_every; i++) {
             const lib_note *n = &s->every[i];
             if (n->tape_id != tp->id || n->side != (sd ? 'B' : 'A')) continue;
+            if (n->side_id != side_id) {
+                side_id = n->side_id;
+                base = end;
+            }
+            double st = base + note_start_s(n);
+            end = fmax(end, st + note_seconds(n));
             double cap = side_capacity(tp, n->speed_cms > 0 ? n->speed_cms : 2.4);
             if (cap <= 0) continue;
-            double a0 = note_start_s(n) / cap, a1 = (note_start_s(n) + note_seconds(n)) / cap;
+            double a0 = st / cap, a1 = (st + note_seconds(n)) / cap;
             if (a0 > 1) continue;
             if (a1 > 1) a1 = 1;
             float nx = lx + lw * (float)a0, nw = fmaxf(1.5f, lw * (float)(a1 - a0) - 1);
@@ -2319,27 +2349,63 @@ static void draw_table(app *a, libscreen *s, float x, float y, float w, float h)
 static void draw_text(app *a, libscreen *s, const lib_note *n, float x, float w, float cx, float cy, float cw,
                       float bottom);
 
-/* The Note panel: the chosen note as heard, its waveform against full scale with its text's lines
- * marked over their times, the playhead while it plays, and the time under it. */
+/* The Note panel: the chosen note as heard, its waveform against full scale and (Spectrum, Both)
+ * its spectrogram with the Hz scale on the right, its text's lines marked over their times, the
+ * playhead while it plays, and the time under it. */
 #define OV_MIN 120
 #define OV_MAX 340
+#define OV_HZ 30                        /* the Hz scale right of the spectrogram */
 static void draw_overview(app *a, libscreen *s, const lib_note *n, float x, float y, float w, float h)
 {
     ui *u = &a->ui;
+    const ui_theme *t = u->t;
     char title[300], meta[160], len[16];
     double secs = note_seconds(n);
     snprintf(title, sizeof title, "Note" DOT "%s", *n->title ? n->title : "Untitled note");
     snprintf(len, sizeof len, "%02d:%04.1f", (int)(secs / 60), fmod(secs, 60));
     snprintf(meta, sizeof meta, "%s" DOT "%d kHz" DOT "%s", len, n->sample_rate / 1000, s->ov_cleaned ? "cleaned" : "original");
-    float top = ui_panel(u, x, y, w, h, title, meta);
+    float top = ui_panel(u, x, y, w, h, title, NULL);
     ui_hit(u, x, y, w, h, LH_LIST, 2);
-    float px = x + 10, pw = w - 20, ly = top + 6, lh = 18;          /* the lines' marks */
+    /* in the strip: the words after the title, and View WAVE | SPECTRUM | BOTH at the right */
+    int vmode = a->set.view_library, spec = vmode != SET_VIEW_WAVE;
+    {
+        static const char *const vm[3] = { "Wave", "Spectrum", "Both" };
+        ui_font tf = { (uint8_t)(t->strip_semi ? T_SEMI : T_SANS), 1, t->strip_px, t->strip_ls };
+        ui_font mf = t->meta_sans ? ui_f(T_SANS, t->meta_px) : ui_f(T_MONO, 11);
+        float cy = y + UI_STRIP / 2.0f, sw = ui_seg_w(u, vm, 3, 9), sx = x + w - 6 - sw;
+        float mx = x + 10 + ui_str_w(u, tf, title) + 10, vw = ui_str_w(u, ui_f(T_SANS, 11.5f), "View");
+        ui_seg(u, sx, cy - 11, sw, 22, vm, 3, vmode, 0, LH_VIEW);
+        ui_tip(u, "Wave: the sound \xC2\xB7 Spectrum: its frequencies over time, low at the bottom, loud ones bright "
+                  "\xC2\xB7 Both: the sound over its spectrogram");
+        float room = sx - 8 - mx;
+        if (room > vw + 8 + ui_str_w(u, mf, meta) + 8) {
+            ui_str(u, ui_f(T_SANS, 11.5f), sx - 8 - vw, cy + 0.5f, "View", UK(u, K_DIM));
+            room -= vw + 8;
+        }
+        if (room > 24) ui_str_fit(u, mf, mx, cy + 0.5f, room - 8, meta, UK(u, K_DIM));
+    }
+    float px = x + 10, pw = w - 20 - (spec ? OV_HZ : 0), ly = top + 6, lh = 18;   /* the lines' marks */
     float gy = ly + lh + 2, gh = y + h - 1 - 8 - IN_AX_H - gy;
     if (gh < 30) gh = 30;
     ui_rect(u, px, gy, pw, gh, UK(u, K_ROOT));
-    ui_rect_a(u, px, roundf(gy + gh / 2), pw, 1, 0xFFFFFF, 0.06f);
-    /* the waveform */
-    if (s->ov_state == 2 && s->ov && s->ov_id == n->id) {
+    s->r_ov = (lib_rect){ px, gy, pw, gh };
+    int ready = s->ov_state == 2 && s->ov && s->ov_id == n->id;
+    /* the spectrogram */
+    float cover = 0;
+    if (spec && ready && a->spec && s->ov_sg.key) {
+        ui_clip(u, px, gy, pw, gh);
+        cover = sg_draw(a->spec, u, &s->ov_sg, 0, (double)sg_source_len(&s->ov_sg), px, gy, pw, gh);
+        ui_unclip(u);
+    }
+    if (spec) {
+        ui_str(u, (ui_font){ T_SEMI, 0, 10.5f, 0.06f }, px + pw + 4, ly + lh / 2, "Hz", UK(u, K_FAINT));
+        sg_hz_axis(u, n->sample_rate, px + pw + 4, gy, gh, in_ax(), UK(u, K_FAINT));
+    }
+    s->ov_cover = spec ? cover : -1;
+    int over = spec && cover > 0;
+    if (!over) ui_rect_a(u, px, roundf(gy + gh / 2), pw, 1, 0xFFFFFF, 0.06f);
+    /* the waveform: alone, or pale over the spectrogram (Both, and Spectrum while it is made) */
+    if (ready && (!spec || vmode == SET_VIEW_BOTH || cover < 0.999f)) {
         enum { NB = 1024 };
         static float v[NB], tops[NB], bots[NB];
         static uint32_t cc[NB];
@@ -2355,42 +2421,51 @@ static void draw_overview(app *a, libscreen *s, const lib_note *n, float x, floa
             if (hh < 0.5f) hh = 0.5f;
             tops[i] = mid - hh;
             bots[i] = mid + hh;
-            cc[i] = i < played ? in_lit(u) : UK(u, K_WAVE);
+            cc[i] = over ? 0xD9D0FF : i < played ? in_lit(u) : UK(u, K_WAVE);
         }
-        ui_columns(u, px, pw / nb, nb, tops, bots, cc, 0.9f);
-    } else {
+        ui_columns(u, px, pw / nb, nb, tops, bots, cc, over ? 0.34f : 0.9f);
+    } else if (!ready) {
         ui_str_c(u, in_cap(), px + pw / 2, gy + gh / 2, s->ov_state == -1 ? "the sound file cannot be read" : ELLIPSIS,
                  UK(u, K_DIM));
     }
-    /* the text's lines over their times */
+    if (spec && ready && cover < 0.999f) {
+        const char *cm = "making the spectrogram" ELLIPSIS;
+        float cw = ui_str_w(u, in_cap(), cm) + 12;
+        ui_rrect_a(u, px + 6, gy + 6, cw, 18, 2, UK(u, K_PANEL), 0.85f);
+        ui_str(u, in_cap(), px + 12, gy + 15, cm, UK(u, K_DIM));
+    }
+    /* the text's lines over their times: every line keeps its mark; where they crowd, the labels
+     * thin out (the time goes first, then the number), and the mark's tooltip still has the line */
     size_t ns;
     const lib_segment *segs = n->id == s->detail_id ? shown_segs(s, &ns) : NULL;
     if (!segs) ns = 0;
     ui_font mf = ui_f(T_MONO, 11);
     float last = -1e9f;
     for (size_t k = 0; k < ns && secs > 0; k++) {
-        float mx = px + pw * (float)((double)segs[k].t0_ms / 1000.0 / secs);
-        if (mx > px + pw - 4) continue;
+        float mx = px + pw * (float)fmin(1, (double)segs[k].t0_ms / 1000.0 / secs);
+        if (mx > px + pw - 2) mx = px + pw - 2;
+        ui_rect_a(u, mx, gy, 1, gh, in_cyan(u), 0.35f);
         char t[32], ts[16];
         fmt_mmss(ts, sizeof ts, (double)segs[k].t0_ms / 1000.0);
         snprintf(t, sizeof t, "%u" DOT "%s", (unsigned)(k + 1), ts);
         float tw = ui_str_w(u, mf, t) + 10;
-        if (mx < last + 2) continue;                        /* crowded: the next that fits */
-        /* up to the next line's mark (or the end): the time where it fits, else the number */
+        /* room up to the next line's mark (or the end) */
         float room = px + pw - mx;
         if (k + 1 < ns) room = fminf(room, px + pw * (float)((double)segs[k + 1].t0_ms / 1000.0 / secs) - mx - 2);
         if (tw > room) {
             snprintf(t, sizeof t, "%u", (unsigned)(k + 1));
             tw = ui_str_w(u, mf, t) + 10;
-            if (tw > room + 2 && k + 1 < ns) continue;
         }
-        ui_rect(u, mx, ly, tw, lh, UK(u, K_STRIP));
-        ui_rect(u, mx, ly, 2, lh, in_cyan(u));
-        ui_str(u, mf, mx + 6, ly + lh / 2, t, UK(u, K_TEXT));
-        ui_rect_a(u, mx, gy, 1, gh, in_cyan(u), 0.35f);
-        ui_hit(u, mx, ly, tw, lh, LH_LINE, (int)k);
+        int label = mx >= last + 2 && (tw <= room + 2 || k + 1 == ns);
+        if (label) {
+            ui_rect(u, mx, ly, tw, lh, UK(u, K_STRIP));
+            ui_str(u, mf, mx + 6, ly + lh / 2, t, UK(u, K_TEXT));
+            last = mx + tw;
+        }
+        ui_rect(u, mx, ly + (label ? 0 : 5), 2, label ? lh : lh - 5, in_cyan(u));
+        float hx = label ? mx : mx - 2, hw = label ? tw : 6;
+        ui_hit(u, hx, ly, hw, lh, LH_LINE, (int)k);
         ui_tip(u, segs[k].text);
-        last = mx + tw;
     }
     /* the playhead */
     if (app_now_id(a) == n->id && secs > 0) {
@@ -2678,14 +2753,20 @@ static void draw_on_tape(app *a, libscreen *s, const lib_note *n, float cx, floa
     cy += 1;
     int mins = t ? lib_cassette_minutes(t->cassette) : 0;
     double speed = n->speed_cms > 0 ? n->speed_cms : 2.4, full = cass_side_seconds(mins, speed);
-    double st = note_start_s(n), len = note_seconds(n), at = st;
+    double st = note_place_s(s->every, s->n_every, n), len = note_seconds(n), at = st;
     if (app_now_id(a) == n->id) at += app_now_pos(a);
     if (at > full) at = full;
     /* how far the side is used: up to the end of its last note */
-    double used = 0;
-    for (size_t i = 0; i < s->n_every; i++) {
+    double used = 0, base = 0;
+    int64_t side_id = -1;
+    for (size_t i = 0; i < s->n_every; i++) {           /* as note_place_s places them */
         const lib_note *o = &s->every[i];
-        if (o->tape_id == n->tape_id && o->side == n->side) used = fmax(used, note_start_s(o) + note_seconds(o));
+        if (o->tape_id != n->tape_id || o->side != n->side) continue;
+        if (o->side_id != side_id) {
+            side_id = o->side_id;
+            base = used;
+        }
+        used = fmax(used, base + note_start_s(o) + note_seconds(o));
     }
     char meta[64];
     snprintf(meta, sizeof meta, "Side %c" DOT "%d %% in", n->side, full > 0 ? (int)floor(at / full * 100 + 0.5) : 0);
@@ -3642,6 +3723,12 @@ static int on_click(app *a, libscreen *s, const SDL_MouseButtonEvent *bt)
         break;
     }
     case LH_TEXTPANE: set_focus(a, s, LF_RIGHT); break;
+    case LH_VIEW:
+        if (arg >= SET_VIEW_WAVE && arg <= SET_VIEW_BOTH && arg != a->set.view_library) {
+            a->set.view_library = arg;
+            app_save_settings(a);
+        }
+        break;
     case LH_CHIP: {
         char t[128];
         if (s->n_notes && tag_at(s->note_tags[s->cur], arg, t, sizeof t)) {
@@ -3827,12 +3914,26 @@ typedef struct {
     int64_t a, b;
     int rc;
     float pk[OV_COLS];
+    int sr;                             /* the file's rate and length, for the spectrogram */
+    int64_t len;
+    float peak_db;
 } ov_job;
 
 static void ov_run(void *d)
 {
     ov_job *j = d;
     j->rc = peaks_wav_abs(j->path, j->a, j->b, OV_COLS, j->pk);
+    if (j->rc != TC_OK) return;
+    wav_reader *r;
+    wav_info info;
+    if (wav_reader_open(j->path, &r, &info) == TC_OK) {
+        j->sr = info.sample_rate;
+        j->len = info.frames;
+        wav_reader_close(r);
+    }
+    float mx = 0;
+    for (int i = 0; i < OV_COLS; i++) mx = fmaxf(mx, j->pk[i]);
+    j->peak_db = mx > 0 ? 20 * log10f(mx) : -200.0f;
 }
 
 static void ov_done(void *ctx, void *d)
@@ -3844,6 +3945,9 @@ static void ov_done(void *ctx, void *d)
         if (j->rc == TC_OK && (s->ov || (s->ov = malloc(OV_COLS * sizeof *s->ov)))) {
             memcpy(s->ov, j->pk, sizeof j->pk);          /* against full scale: the quiet stays quiet */
             s->ov_state = 2;
+            int64_t b = j->b < j->len ? j->b : j->len;
+            if (j->sr > 0 && b > j->a) sg_source_set(&s->ov_sg, j->path, j->a, b, j->sr, spectro_top_db(j->peak_db));
+            else memset(&s->ov_sg, 0, sizeof s->ov_sg);
         } else s->ov_state = -1;
     }
     free(j);
@@ -3861,6 +3965,7 @@ static void ov_follow(app *a, libscreen *s)
     s->ov_id = n->id;
     s->ov_cleaned = cleaned;
     s->ov_state = 1;
+    memset(&s->ov_sg, 0, sizeof s->ov_sg);
     ov_job *j = calloc(1, sizeof *j);
     if (!j) {
         s->ov_state = -1;
@@ -3973,6 +4078,7 @@ static void *lib_create(app *a)
     s->tr_follow = 1;
     s->tr_follow_seg = -1;
     s->live_dirty = 1;
+    s->ov_cover = -1;
     s->focus = LF_CENTRE;
     s->view = LV_TAPE;
     s->rows = 10;
@@ -4006,6 +4112,8 @@ static void lib_destroy(app *a, void *st)
 static const help_row lib_help[] = {
     { "click", "pick a note; click it again to play or pause" },
     { "text line", "click to hear from there; double click to correct it" },
+    { "note", "the Note panel: the chosen note as its sound, its spectrogram or both (View), with its text's lines over their times" },
+    { "readings", "the tape maps under each tape, In the library, Measured in the Inspector, and the OUT and LUFS bars by the player" },
     { "/", "search titles, tags and text; esc clears it" },
     { "\xE2\x86\x91 \xE2\x86\x93", "move in the list; with shift, pick the notes on the way" },
     { UI_CMD " click", "pick one more note, or one less; shift click: all from the last one" },
@@ -4103,6 +4211,16 @@ void library_demo_transcribing(app *a, int percent)
     s->live_dirty = 1;
     s->tr_follow = 0;
     if (shown) seg_move(a, s, (int)shown - 1);
+}
+
+float library_spec_cover(app *a) { libscreen *s = self(a); return s ? s->ov_cover : -1; }
+void library_note_rect(app *a, float r[4])
+{
+    libscreen *s = self(a);
+    r[0] = s ? s->r_ov.x : 0;
+    r[1] = s ? s->r_ov.y : 0;
+    r[2] = s ? s->r_ov.w : 0;
+    r[3] = s ? s->r_ov.h : 0;
 }
 
 int library_open_menu(app *a, const char *name)

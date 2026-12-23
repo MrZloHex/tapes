@@ -48,6 +48,16 @@ static double clampd(double v, double lo, double hi) { return v < lo ? lo : v > 
 static const char *const CHANNELS[] = { "auto", "left", "right", "both" };
 #define N_CHANNELS ((int)(sizeof CHANNELS / sizeof *CHANNELS))
 
+/* view_review and view_library in the file, in SET_VIEW_* order */
+static const char *const VIEWS[] = { "wave", "spectrum", "both" };
+
+static int view_of(const char *v, int def)
+{
+    for (int i = 0; i < 3; i++)
+        if (!strcmp(v, VIEWS[i])) return i;
+    return def;
+}
+
 void settings_default(settings *s)
 {
     memset(s, 0, sizeof *s);
@@ -67,6 +77,8 @@ void settings_default(settings *s)
         s->save_value[c->format] = c->def;
     }
     s->save_keep_full = 1;
+    s->view_review = SET_VIEW_BOTH;     /* the spectrogram with the waveform over it */
+    s->view_library = SET_VIEW_BOTH;
 }
 
 /* A whole decimal number (nothing else on the line), or -1. */
@@ -132,6 +144,10 @@ int settings_load(settings *s, const char *path)
             snprintf(s->output, sizeof s->output, "%s", v);
         } else if (!strcmp(k, "live_text")) {
             s->live_text = atoi(v) != 0;
+        } else if (!strcmp(k, "view_review")) {
+            s->view_review = view_of(v, s->view_review);
+        } else if (!strcmp(k, "view_library")) {
+            s->view_library = view_of(v, s->view_library);
         } else if (!strcmp(k, "split")) {
             /* pause:quiet:trim:one_note */
             double ps, q;
@@ -282,6 +298,8 @@ int settings_save(const settings *s, const char *path)
             s->input, s->output, s->rec_autostop, s->rec_speakers, s->rec_wait,
             CHANNELS[s->rec_channel >= 0 && s->rec_channel < N_CHANNELS ? s->rec_channel : 0],
             s->rec_bits == 16 ? 16 : REC_BITS, s->live_text, s->rec_slow ? 1 : 0, s->dock_rewind_s, s->dock_port);
+    fprintf(f, "view_review=%s\nview_library=%s\n", VIEWS[s->view_review >= 0 && s->view_review < 3 ? s->view_review : 2],
+            VIEWS[s->view_library >= 0 && s->view_library < 3 ? s->view_library : 2]);
     fprintf(f, "split=%.2f:%.1f:%d:%d\nclean=%d:%d:%d:%d:%d\n", s->split.pause_s, s->split.quiet_db, s->split.trim,
             s->split.one_note, s->clean.hiss, s->clean.strength, s->clean.hum, s->clean.hum_hz, s->clean.even);
     const clean_start *cm = &s->clean;

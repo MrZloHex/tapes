@@ -1,4 +1,4 @@
-foreach(name wav flac lossy dsp split peaks library analysis)
+foreach(name wav flac lossy dsp split peaks library analysis spectro)
   add_executable(test_${name} test_${name}.c)
   target_link_libraries(test_${name} PRIVATE tapecore)
   target_compile_definitions(test_${name} PRIVATE _POSIX_C_SOURCE=200809L)
@@ -131,3 +131,11 @@ if(NOT WIN32)
   add_test(NAME dock_ui COMMAND test_dock_ui)
   set_tests_properties(dock_ui PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 180)
 endif()
+
+# The spectrogram in Review and the Library's Note panel: drawn once its tiles are made, the
+# WAVE / SPECTRUM / BOTH switch kept in the settings, zoom, the cleaned copy.
+add_executable(test_spectro_ui test_spectro_ui.c)
+target_link_libraries(test_spectro_ui PRIVATE tapesapp)
+project_warnings(test_spectro_ui)
+add_test(NAME spectro_ui COMMAND test_spectro_ui)
+set_tests_properties(spectro_ui PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 180)
