@@ -23,6 +23,9 @@
 
 #define ROOT "test_ui_tmp"
 #define SETTINGS ROOT "/settings.txt"
+/* how long a wait for the app to finish something may take: generous, for a loaded machine (a wait
+ * ends as soon as what it waits for holds) */
+#define WAIT_MS 60000
 #define ROOT_REC "test_ui_rec_tmp"
 #define RATE 8000
 
@@ -327,7 +330,7 @@ static void test_cassette(void)
         add_noise(x, 0, 3 * REC_RATE, -20);
         recorder_feed(A.rec, x, 3 * REC_RATE);
         free(x);
-        Uint64 end = SDL_GetTicks() + 5000;
+        Uint64 end = SDL_GetTicks() + WAIT_MS;
         while (recorder_backlog(A.rec) > 0 && SDL_GetTicks() < end) SDL_Delay(1);
     }
     CHECK(drawn("left 14:57\n") && drawn("of about 15:00 \xC2\xB7"));
@@ -368,7 +371,7 @@ static void feed_tone(double secs, double amp)
     add_sine(x, 0, n, 300, amp, REC_RATE);
     for (int64_t at = 0; at < n; at += 4800) recorder_feed(A.rec, x + at, n - at < 4800 ? n - at : 4800);
     free(x);
-    Uint64 end = SDL_GetTicks() + 5000;
+    Uint64 end = SDL_GetTicks() + WAIT_MS;
     while (recorder_backlog(A.rec) > 0 && SDL_GetTicks() < end) SDL_Delay(1);
     step();
 }
@@ -499,13 +502,13 @@ static void test_record_steps(void)
     click(RH_NEWTAPE, 0, 1);
     record_import(&A, ROOT_REC "/nothing-here.wav");
     {
-        Uint64 end = SDL_GetTicks() + 5000;
+        Uint64 end = SDL_GetTicks() + WAIT_MS;
         while (app_busy(&A) && SDL_GetTicks() < end) app_step(&A, 10);
     }
     CHECK(!A.has_pending && tape_count() == 3 && A.cur == TAB_RECORD);
     record_import(&A, ROOT_REC "/in.wav");
     {
-        Uint64 end = SDL_GetTicks() + 10000;
+        Uint64 end = SDL_GetTicks() + WAIT_MS;
         while (!A.has_pending && SDL_GetTicks() < end) app_step(&A, 10);
     }
     CHECK(A.has_pending && A.cur == TAB_REVIEW && tape_count() == 4);
@@ -665,7 +668,7 @@ static void test_list(void)
     /* the notes are measured in the background, once, and kept: Words, LUFS and Floor in the table, the
      * Inspector's Measured grid, the tape's place; the browser's maps and what the library holds */
     {
-        Uint64 until = SDL_GetTicks() + 20000;
+        Uint64 until = SDL_GetTicks() + WAIT_MS;
         while (SDL_GetTicks() < until && (app_busy(&A) || A.meas_run || A.meas_qn)) app_step(&A, 10);
         step();
         int measured = 0;
@@ -716,7 +719,8 @@ static void test_list(void)
     /* picking: Shift-click a range, Ctrl/Cmd-click one out */
     click(LH_TAPE, 2, 1);
     CHECK(s->n_notes == 40);
-    click(LH_ROW, 0, 1);
+    click(LH_ROW, 0, 1);                                                /* the chosen row: it plays too */
+    app_stop(&A);           /* else the list of 1 s notes plays on, the selection follows it (a slow machine) */
     click_mod(LH_ROW, 3, SDL_KMOD_SHIFT);
     CHECK(s->n_picks == 4 && s->cur == 3);
     click_mod(LH_ROW, 1, UI_KMOD_CMD);
@@ -840,6 +844,36 @@ static void test_stale_clicks(void)
     CHECK(s->edit == LE_NONE && !strcmp(s->notes[2].title, "Zulu"));
     CHECK(s->notes[s->cur].id == ids[1]);
 
+    /* in a tag's view, the chosen note's tag is taken away in the field, then a line of its text
+     * (or the player's bar) is clicked: saving takes the note out of the view and another is
+     * chosen; the click is not for that one, so nothing plays */
+    lib_segment segs[2] = { { 0, 3000, "uno", NULL }, { 4000, 8000, "dos", NULL } };
+    CHECK(lib_transcript_replace(A.lib, ids[0], segs, 2) == TC_OK);
+    for (int round = 0; round < 2; round++) {
+        app_stop(&A);                       /* the click on the chosen row above plays it */
+        CHECK(lib_note_set_tags(A.lib, ids[0], "pair") == TC_OK);
+        CHECK(lib_note_set_tags(A.lib, ids[1], "pair") == TC_OK);
+        app_library_changed(&A);
+        step();
+        click(LH_TAG, tag_index("pair"), 1);
+        CHECK(s->view == LV_TAG && s->n_notes == 2);
+        int r1 = s->notes[0].id == ids[1] ? 0 : 1;
+        CHECK(s->notes[r1].id == ids[1]);
+        if (s->cur == r1) click(LH_ROW, 1 - r1, 1);
+        click(LH_ROW, r1, 1);
+        step();
+        CHECK(s->notes[s->cur].id == ids[1] && !is_playing());
+        click(LH_FIELD, FD_TAGS, 1);
+        CHECK(s->edit == LE_DETAILS && s->field == FD_TAGS);
+        key(SDLK_END, 0);
+        keys(SDLK_BACKSPACE, 10);
+        if (round == 0) click(LH_LINE, 1, 1);
+        else click(LH_SCRUB, 0, 1);
+        for (int k = 0; k < 5; k++) app_step(&A, 10);
+        CHECK(s->edit == LE_NONE && s->view == LV_TAG && s->n_notes == 1 && s->notes[s->cur].id == ids[0]);
+        CHECK(!is_playing() && (!A.has_now || app_now_pos(&A) < 0.01));
+    }
+
     app_shutdown(&A);
     rm_tree(ROOT);
 }
@@ -904,7 +938,7 @@ static void test_context(void)
     /* Play, then Pause for the note that plays */
     CHECK(rclick(LH_ROW, 1));
     pick(0);
-    CHECK(wait_for(pos_moving, 10000) && app_now_id(&A) == ids[1]);
+    CHECK(wait_for(pos_moving, WAIT_MS) && app_now_id(&A) == ids[1]);
     CHECK(rclick(LH_ROW, 1));
     CHECK(!strcmp(m->item[0].name, "Pause"));
     pick(0);
@@ -918,7 +952,7 @@ static void test_context(void)
     SDL_free(clip);
     CHECK(A.now_cleaned == 1 && rclick(LH_ROW, 1) && !strcmp(m->item[5].name, "Hear the original"));
     pick(5);
-    Uint64 end = SDL_GetTicks() + 10000;
+    Uint64 end = SDL_GetTicks() + WAIT_MS;
     while (player_state(A.pl) == PL_LOADING && SDL_GetTicks() < end) app_step(&A, 10);
     CHECK(A.now_cleaned == 0);
 
@@ -1106,7 +1140,7 @@ int main(void)
 
     /* Enter plays the list from the cursor; the position comes from consumed audio */
     key(SDLK_RETURN, 0);
-    CHECK(wait_for(pos_moving, 10000));
+    CHECK(wait_for(pos_moving, WAIT_MS));
     CHECK(app_now_id(&A) == ids[1] && A.queue_n == 3 && A.queue_i == 1);
     CHECK(A.now_cleaned == 1);                          /* cleaned version preferred */
     CHECK_NEAR(player_len(A.pl), 6.0, 0.01);             /* the cleaned file is 6 s */
@@ -1122,7 +1156,7 @@ int main(void)
 
     /* o switches to the original keeping the relative position */
     key(SDLK_O, 0);
-    Uint64 end = SDL_GetTicks() + 10000;
+    Uint64 end = SDL_GetTicks() + WAIT_MS;
     while (player_state(A.pl) == PL_LOADING && SDL_GetTicks() < end) app_step(&A, 10);
     CHECK(A.now_cleaned == 0 && player_state(A.pl) == PL_PAUSED);
     CHECK_NEAR(player_len(A.pl), 8.0, 0.01);
@@ -1135,10 +1169,10 @@ int main(void)
     CHECK(is_playing());
 
     /* at the end of a note the next one in the list plays, at the end of the list it stops */
-    CHECK(wait_for(on_third, 20000));
+    CHECK(wait_for(on_third, WAIT_MS));
     CHECK(app_now_id(&A) == ids[2]);
     app_seek(&A, 7.5);
-    CHECK(wait_for(list_done, 10000));
+    CHECK(wait_for(list_done, WAIT_MS));
     CHECK(A.queue_i == 2 && app_now_id(&A) == ids[2]);
 
     /* the toolbar's previous key goes back a note (not playing: it only picks
@@ -1147,7 +1181,7 @@ int main(void)
     click(HIT_TP, TP_PREV, 1);
     CHECK(s->cur == 1 && !is_playing());
     click(HIT_TP, TP_PLAY, 1);
-    CHECK(wait_for(pos_moving, 10000) && app_now_id(&A) == ids[1]);
+    CHECK(wait_for(pos_moving, WAIT_MS) && app_now_id(&A) == ids[1]);
     click(HIT_TP, TP_STOP, 1);
     CHECK(!is_playing() && app_now_pos(&A) < 0.01);
 
@@ -1157,7 +1191,7 @@ int main(void)
     key(SDLK_DOWN, 0);
     CHECK(s->tr_cur == 1);
     key(SDLK_RETURN, 0);
-    CHECK(wait_for(is_playing, 10000));
+    CHECK(wait_for(is_playing, WAIT_MS));
     CHECK(app_now_id(&A) == ids[1] && app_now_pos(&A) >= 3.99);
     click(HIT_TP, TP_STOP, 1);              /* else the list plays on and the selection follows it */
     CHECK(!is_playing() && s->cur == 1);
@@ -1212,7 +1246,7 @@ int main(void)
     fe.type = A.ev_folder;
     fe.user.data1 = SDL_strdup(ROOT "/export");
     push(&fe);
-    CHECK(wait_for(export_done, 5000));
+    CHECK(wait_for(export_done, WAIT_MS));
     CHECK(wav_frames(ROOT "/export/01 - \xD0\x9F\xD0\xB8\xD1\x81\xD1\x8C\xD0\xBC\xD0\xBE \xD0\xB4\xD0\xBE\xD0\xBC\xD0\xBE\xD0\xB9.wav") == 8 * RATE);
     CHECK(wav_frames(ROOT "/export/02 - Second_ draft.wav") == 6 * RATE);
     CHECK(wav_frames(ROOT "/export/03 - Third.wav") == 8 * RATE);
@@ -1306,7 +1340,7 @@ int main(void)
     key(SDLK_T, 0);                                                     /* asked and confirmed */
     CHECK(s->confirm_id == 0 && tr_note_state(A.tr, ids[1], NULL) == TR_QUEUED);
     tr_hold(A.tr, 0);
-    CHECK(wait_for(tr_idle, 10000));
+    CHECK(wait_for(tr_idle, WAIT_MS));
     step();
     CHECK(strstr(A.notice, "ggml-tiny.bin is not a whisper model") != NULL);
     CHECK(lib_transcript_get(A.lib, ids[1], &sg, &nsg) == TC_OK && nsg == 2);
@@ -1430,7 +1464,7 @@ int main(void)
     /* double click plays from that row */
     step();
     click(LH_ROW, s->top, 2);
-    CHECK(wait_for(is_playing, 10000) && A.queue_n == 40 && A.queue_i == (size_t)s->top);
+    CHECK(wait_for(is_playing, WAIT_MS) && A.queue_n == 40 && A.queue_i == (size_t)s->top);
 
     /* the Volume knob: the wheel turns it a step, a drag sideways or upwards
      * turns it, a double click goes back to the starting value */

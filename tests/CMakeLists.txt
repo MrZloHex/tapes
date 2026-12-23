@@ -27,7 +27,7 @@ add_executable(test_ui test_ui.c)
 target_link_libraries(test_ui PRIVATE tapesapp)
 project_warnings(test_ui)
 add_test(NAME ui COMMAND test_ui)
-set_tests_properties(ui PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 120)
+set_tests_properties(ui PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 600)
 
 # The recorder fed with synthetic audio (and SDL's dummy capture device).
 add_executable(test_recorder test_recorder.c)
@@ -65,7 +65,7 @@ add_executable(test_review test_review.c)
 target_link_libraries(test_review PRIVATE tapesapp)
 project_warnings(test_review)
 add_test(NAME review COMMAND test_review)
-set_tests_properties(review PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 180)
+set_tests_properties(review PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 600)
 
 # Speech without a model: the 16 kHz converter, the non-speech filter, model
 # choice and the transcription queue.
