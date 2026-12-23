@@ -14,6 +14,8 @@ typedef struct {
     const char *fail;           /* this command (upper case) is answered with "ERR relay fault" */
     int fail_first_stops;       /* the first n STOPs are answered "ERR relay fault" and not carried out */
     const char *slow;           /* this command is answered only after 800 ms (past the program's timeout) */
+    int slow_ms;                /* ... or after this long (0: 800) */
+    int old_firmware;           /* a firmware from before LEVEL?: "ERR unknown command" to it */
     const char *mute;           /* this command is never answered */
 } fakedock_options;
 
@@ -33,5 +35,7 @@ void fakedock_state(fakedock *f, char *name, int cap, int *review);
 int fakedock_watchdog_fired(fakedock *f);
 /* From now on this command (upper case, NULL none) is answered with "ERR relay fault". */
 void fakedock_set_fail(fakedock *f, const char *cmd);
+/* From now on this command (upper case, NULL none) is never answered. */
+void fakedock_set_mute(fakedock *f, const char *cmd);
 
 #endif

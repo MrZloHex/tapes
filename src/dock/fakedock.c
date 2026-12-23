@@ -15,6 +15,7 @@ int fakedock_saw_rec(fakedock *f) { (void)f; return 0; }
 void fakedock_state(fakedock *f, char *name, int cap, int *review) { (void)f; (void)name; (void)cap; (void)review; }
 int fakedock_watchdog_fired(fakedock *f) { (void)f; return 0; }
 void fakedock_set_fail(fakedock *f, const char *cmd) { (void)f; (void)cmd; }
+void fakedock_set_mute(fakedock *f, const char *cmd) { (void)f; (void)cmd; }
 #else
 #include <ctype.h>
 #include <fcntl.h>
@@ -43,6 +44,7 @@ struct fakedock {
     long long last_cmd;
     int watchdog_fired;
     char fail[48];              /* the command answered with an error, "" none */
+    char mute[48];              /* the command never answered, "" none */
 };
 
 static long long now_ms(void)
@@ -79,8 +81,9 @@ static void handle(fakedock *f, char *line)
     if (!strcmp(line, "LEVEL?")) f->n_level++;
     else if (f->n_log < LOG_MAX) { memcpy(f->log[f->n_log], line, strnlen(line, 47)); f->log[f->n_log][strnlen(line, 47)] = 0; f->n_log++; }
     f->last_cmd = now_ms();
+    int muted = f->mute[0] && !strcmp(line, f->mute);
     pthread_mutex_unlock(&f->mu);
-    if (f->o.deaf || (f->o.mute && !strcmp(line, f->o.mute))) return;
+    if (f->o.deaf || (f->o.mute && !strcmp(line, f->o.mute)) || muted) return;
     pthread_mutex_lock(&f->mu);
     int failing = (f->o.fail && !strcmp(line, f->o.fail)) || (f->fail[0] && !strcmp(line, f->fail));
     pthread_mutex_unlock(&f->mu);
@@ -94,7 +97,8 @@ static void handle(fakedock *f, char *line)
         return;
     }
     if (f->o.slow && !strcmp(line, f->o.slow)) {
-        struct timespec ts = { 0, 800000000L };
+        int ms = f->o.slow_ms > 0 ? f->o.slow_ms : 800;
+        struct timespec ts = { ms / 1000, (long)(ms % 1000) * 1000000L };
         nanosleep(&ts, NULL);
     }
     pthread_mutex_lock(&f->mu);
@@ -135,7 +139,7 @@ static void handle(fakedock *f, char *line)
     } else if (!strcmp(line, "STATE?")) {
         pthread_mutex_unlock(&f->mu);
         reply(f, "OK STATE %s REVIEW=%d RELAYS=0x%X RAW=0", NAMES[st], rv, rv ? 3 : st == 1 ? 2 : st == 2 ? 1 : 0);
-    } else if (!strcmp(line, "LEVEL?")) {
+    } else if (!strcmp(line, "LEVEL?") && !f->o.old_firmware) {
         pthread_mutex_unlock(&f->mu);
         /* a level that wanders: a slow triangle between -27 and -9 dB, with some flutter */
         long long ms = now_ms();
@@ -267,6 +271,13 @@ void fakedock_set_fail(fakedock *f, const char *cmd)
 {
     pthread_mutex_lock(&f->mu);
     snprintf(f->fail, sizeof f->fail, "%s", cmd ? cmd : "");
+    pthread_mutex_unlock(&f->mu);
+}
+
+void fakedock_set_mute(fakedock *f, const char *cmd)
+{
+    pthread_mutex_lock(&f->mu);
+    snprintf(f->mute, sizeof f->mute, "%s", cmd ? cmd : "");
     pthread_mutex_unlock(&f->mu);
 }
 

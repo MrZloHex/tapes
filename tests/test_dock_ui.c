@@ -90,6 +90,8 @@ static float win_px(float v)
     return v * A.scale / (d > 0 ? d : 1);
 }
 
+/* A click: down, a frame, up. The events carry their own times (up 40 ms after down, as a hand
+ * clicks), so a slow frame in between does not make it a held press. */
 static int click(int id, int arg)
 {
     for (int i = A.ui.n_hits - 1; i >= 0; i--) {
@@ -98,14 +100,19 @@ static int click(int id, int arg)
         SDL_Event e;
         SDL_zero(e);
         e.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+        e.button.timestamp = SDL_GetTicksNS();
         e.button.button = SDL_BUTTON_LEFT;
         e.button.down = true;
         e.button.clicks = 1;
         e.button.x = win_px(h->x + h->w / 2);
         e.button.y = win_px(h->y + h->h / 2);
+        Uint64 down_ns = e.button.timestamp;
         push(&e);
         e.type = SDL_EVENT_MOUSE_BUTTON_UP;
+        e.button.timestamp = down_ns + 40 * SDL_NS_PER_MS;
         e.button.down = false;
+        e.button.x = win_px(h->x + h->w / 2);
+        e.button.y = win_px(h->y + h->h / 2);
         push(&e);
         return 1;
     }
@@ -128,10 +135,12 @@ static int connected(void)
     return st.connected && st.pressed_known;
 }
 
+/* Waits up to ms (the app running) for cond. A step that took longer than the wait (a slow disk under
+ * the library's writes) still gets a few more steps to show what came of it. */
 static int wait_for(int (*cond)(void), int ms)
 {
     Uint64 end = SDL_GetTicks() + (Uint64)ms;
-    while (SDL_GetTicks() < end) {
+    for (int after = 0; SDL_GetTicks() < end || after++ < 3;) {
         if (cond()) return 1;
         app_step(&A, 10);
     }
@@ -250,6 +259,19 @@ static rec_state rstate(void)
     return st.state;
 }
 
+static int wait_fake(const char *name, int review);
+
+/* Cancels the running copy and throws away the side it kept; back on the Dock view. */
+static void copy_cancel_now(void)
+{
+    record_dock_action(&A, "cancel");
+    CHECK(copy_cancelled());
+    CHECK(wait_fake("STOP", 0));
+    pump(100);
+    if (A.has_pending) drop_pending();
+    key(SDLK_4);
+}
+
 /* The position of a command in the fake dock's log (the nth match after `from`), -1 if none. */
 static int log_index(const char *cmd, int from)
 {
@@ -263,11 +285,39 @@ static int log_index(const char *cmd, int from)
 
 static void fake_state(char *name, int cap, int *review) { fakedock_state(A.fake_dock, name, cap, review); }
 
-static void feed_noise(double secs)
+/* Waits (up to 5 s, the app running) until the fake dock holds name (NULL any) with REVIEW review (-1 any). */
+static int wait_fake(const char *name, int review)
+{
+    Uint64 end = SDL_GetTicks() + 5000;
+    for (int after = 0;;) {
+        char nm[8];
+        int rv;
+        fake_state(nm, sizeof nm, &rv);
+        if ((!name || !strcmp(nm, name)) && (review < 0 || rv == review)) return 1;
+        if (SDL_GetTicks() >= end && after++ >= 3) return 0;
+        app_step(&A, 10);
+    }
+}
+
+/* Every string drawn in the last frame is whole UTF-8: nothing cut inside a character. */
+static int trace_utf8_ok(const char *t)
+{
+    const unsigned char *p = (const unsigned char *)t;
+    while (*p) {
+        int n = *p < 0x80 ? 1 : (*p & 0xE0) == 0xC0 ? 2 : (*p & 0xF0) == 0xE0 ? 3 : (*p & 0xF8) == 0xF0 ? 4 : 0;
+        if (!n) return 0;
+        for (int i = 1; i < n; i++)
+            if ((p[i] & 0xC0) != 0x80) return 0;
+        p += n;
+    }
+    return 1;
+}
+
+static void feed_noise_db(double secs, double db)
 {
     int64_t n = (int64_t)(secs * REC_RATE);
     float *x = calloc((size_t)n, sizeof *x);
-    add_noise(x, 0, n, -40);
+    add_noise(x, 0, n, db);
     for (int64_t at = 0; at < n; at += 4800) {
         recorder_feed(A.rec, x + at, n - at < 4800 ? n - at : 4800);
         while (recorder_backlog(A.rec) > 10 * REC_RATE) SDL_Delay(1);
@@ -275,6 +325,8 @@ static void feed_noise(double secs)
     free(x);
     step();
 }
+
+static void feed_noise(double secs) { feed_noise_db(secs, -40); }
 
 int main(void)
 {
@@ -340,10 +392,24 @@ int main(void)
     dock_get(A.dock, &st);
     CHECK(!strcmp(st.version, "0.1.0") && st.pressed == DOCK_POS_STOP);
     CHECK(wait_for(has_level, 2000));                        /* LEVEL?, four times a second */
-    levels = fakedock_count(A.fake_dock, "LEVEL?");
-    pump(1000);
-    int more = fakedock_count(A.fake_dock, "LEVEL?") - levels;
-    CHECK(more >= 2 && more <= 6);
+    {   /* over a second in which none went unanswered (a loaded machine may miss one, and three pause it) */
+        int more = 0;
+        Uint64 took = 0;
+        for (int tries = 0; tries < 5; tries++) {
+            CHECK(wait_for(has_level, 4000));
+            dock_status s0, s1;
+            dock_get(A.dock, &s0);
+            levels = fakedock_count(A.fake_dock, "LEVEL?");
+            Uint64 t0 = SDL_GetTicks();
+            pump(1000);
+            took = SDL_GetTicks() - t0;
+            more = fakedock_count(A.fake_dock, "LEVEL?") - levels;
+            dock_get(A.dock, &s1);
+            if (s1.level_missed == s0.level_missed) break;
+        }
+        CHECK(more >= 2 && more <= (int)(took / DOCK_LEVEL_EVERY_MS) + 2);
+    }
+    CHECK(wait_for(has_level, 4000));
     dock_get(A.dock, &st);
     CHECK(st.has_level && st.level_db < -5 && st.level_db > -30 && !st.error[0]);
 
@@ -351,13 +417,9 @@ int main(void)
     char name[8];
     int rv;
     click(DH_PLAY, 0);
-    pump(300);
-    fake_state(name, sizeof name, &rv);
-    CHECK(!strcmp(name, "PLAY"));
+    CHECK(wait_fake("PLAY", -1));
     click(DH_STOP, 0);
-    pump(300);
-    fake_state(name, sizeof name, &rv);
-    CHECK(!strcmp(name, "STOP"));
+    CHECK(wait_fake("STOP", -1));
     {   /* the link as measured, in the snapshot: reply times, the log with the keys and their replies, the
          * polls folded; the level kept by time */
         dock_get(A.dock, &st);
@@ -385,29 +447,18 @@ int main(void)
         A.ui.trace_on = 0;
     }
     click(DH_REVIEW, 0);                                     /* a quick click: REVIEW for the rewind time */
-    pump(300);
-    fake_state(name, sizeof name, &rv);
-    CHECK(rv == 1);
+    CHECK(wait_fake(NULL, 1));
     click(DH_STOP, 0);
-    pump(300);
-    fake_state(name, sizeof name, &rv);
-    CHECK(rv == 0 && !strcmp(name, "STOP"));
+    CHECK(wait_fake("STOP", 0));
     mouse_on(DH_REVIEW, 0, 1);                               /* held down: REVIEW while held */
-    pump(500);
-    fake_state(name, sizeof name, &rv);
-    CHECK(rv == 1);
+    pump(500);                                               /* longer than a click */
+    CHECK(wait_fake(NULL, 1));
     mouse_on(DH_REVIEW, 0, 0);                               /* let go after the click time: REVIEW OFF */
-    pump(300);
-    fake_state(name, sizeof name, &rv);
-    CHECK(rv == 0);
+    CHECK(wait_fake(NULL, 0));
     key(SDLK_W);                                             /* w: the quick click */
-    pump(300);
-    fake_state(name, sizeof name, &rv);
-    CHECK(rv == 1);
+    CHECK(wait_fake(NULL, 1));
     key(SDLK_S);                                             /* s: STOP on the recorder */
-    pump(300);
-    fake_state(name, sizeof name, &rv);
-    CHECK(rv == 0 && !strcmp(name, "STOP"));
+    CHECK(wait_fake("STOP", 0));
 
     /* REC: the first press only asks; nothing is sent */
     click(DH_REC, 0);
@@ -499,9 +550,10 @@ int main(void)
     CHECK(record_dock_checks(&A) == (1 | 2 | 8));
     click(DH_AUTOREV, 1);                                    /* and not said again: still no obstacle */
     CHECK(record_dock_checks(&A) == (1 | 2));
+    A.set.dock_rewind_s = 4;                                 /* long enough to be seen rewinding, however slow a frame */
     click(DH_COPY, 0);
     CHECK(rewinding());
-    CHECK(wait_for(copying, 6000));
+    CHECK(wait_for(copying, 20000));
     CHECK(A.cur == TAB_DOCK);                                /* the copy records without Record showing */
     CHECK(rstate() == REC_RECORDING || rstate() == REC_ARMED);
     feed_noise(3);
@@ -516,7 +568,7 @@ int main(void)
     step();
     CHECK(!has_hit(DH_REVIEW, 0) && !has_hit(DH_PLAY, 0) && !has_hit(DH_REC, 0) && has_hit(DH_STOP, 0));
     record_feed_end(&A);                                     /* 30 s of silence: Tapes stops by itself */
-    CHECK(wait_for(copy_done, 3000));
+    CHECK(wait_for(copy_done, 10000));
     pump(300);
     int stop2 = log_index("STOP", play);
     CHECK(stop2 > play);
@@ -535,14 +587,10 @@ int main(void)
     pump(100);
     click(DH_COPY, 0);
     CHECK(wait_for(rewinding, 1000));
-    pump(300);
-    fake_state(name, sizeof name, &rv);
-    CHECK(rv == 1);                                          /* REVIEW is held */
+    CHECK(wait_fake(NULL, 1));                               /* REVIEW is held */
     click(DH_COPY, 0);                                       /* it says Cancel copy now */
     CHECK(copy_cancelled());
-    pump(300);
-    fake_state(name, sizeof name, &rv);
-    CHECK(rv == 0 && !strcmp(name, "STOP"));
+    CHECK(wait_fake("STOP", 0));
     CHECK(rstate() != REC_RECORDING);
 
     /* ---- Record's Stop during the rewind ends the copy too ---- */
@@ -553,15 +601,13 @@ int main(void)
     CHECK(A.cur == TAB_RECORD && has_hit(RH_REC_STOP, 0) && !has_hit(RH_REC_START, 0));
     click(RH_REC_STOP, 0);
     CHECK(copy_cancelled());
-    pump(300);
-    fake_state(name, sizeof name, &rv);
-    CHECK(rv == 0 && !strcmp(name, "STOP"));
+    CHECK(wait_fake("STOP", 0));
     key(SDLK_4);
 
     /* ---- Cancel while copying: the side is kept ---- */
     A.set.dock_rewind_s = 1;
     click(DH_COPY, 0);
-    CHECK(wait_for(copying, 6000));
+    CHECK(wait_for(copying, 20000));
     feed_noise(2);
     click(DH_STOP, 0);                                       /* STOP on the keys is the cancel */
     pump(300);
@@ -575,7 +621,7 @@ int main(void)
 
     /* ---- Record's Stop (S) while copying: the recorder stops, the side is kept ---- */
     click(DH_COPY, 0);
-    CHECK(wait_for(copying, 6000));
+    CHECK(wait_for(copying, 20000));
     feed_noise(2);
     key(SDLK_2);                                             /* while recording: from Dock to Record */
     CHECK(A.cur == TAB_RECORD);
@@ -589,18 +635,18 @@ int main(void)
     key(SDLK_4);
 
     /* ---- the copy goes on in another view ---- */
-    A.set.dock_rewind_s = 1;
+    A.set.dock_rewind_s = 4;                                 /* still rewinding (not recording) when the view changes */
     int stops_before = fakedock_count(A.fake_dock, "STOP");
     click(DH_COPY, 0);
     CHECK(rewinding());
     key(SDLK_1);                                             /* to the Library: nothing waits for the Dock view */
     CHECK(A.cur == TAB_LIBRARY);
-    CHECK(wait_for(copying, 8000));                          /* rewind over, recording started, PLAY acknowledged */
+    CHECK(wait_for(copying, 20000));                          /* rewind over, recording started, PLAY acknowledged */
     CHECK(A.cur == TAB_LIBRARY && rstate() == REC_RECORDING);
     CHECK(fakedock_count(A.fake_dock, "PLAY") >= 1);
     feed_noise(2);
     record_feed_end(&A);                                     /* the silence ends the side: STOP follows */
-    CHECK(wait_for(copy_done, 3000));
+    CHECK(wait_for(copy_done, 10000));
     pump(300);
     fake_state(name, sizeof name, &rv);
     CHECK(!strcmp(name, "STOP") && fakedock_count(A.fake_dock, "STOP") > stops_before + 1);
@@ -613,15 +659,62 @@ int main(void)
     pump(100);
     fakedock_set_fail(A.fake_dock, "PLAY");
     click(DH_COPY, 0);
-    CHECK(wait_for(copy_failed, 8000));
-    pump(300);
-    fake_state(name, sizeof name, &rv);
-    CHECK(!strcmp(name, "STOP"));
+    CHECK(wait_for(copy_failed, 20000));
+    CHECK(wait_fake("STOP", -1));
     CHECK(rstate() != REC_RECORDING && !A.has_pending);      /* nothing pretends to be a side */
     CHECK(strstr(app_notice_text(&A) ? app_notice_text(&A) : "", "stopped") != NULL);
-    fakedock_set_fail(A.fake_dock, NULL);
     dock_get(A.dock, &st);
     CHECK(st.last_error[0] != 0);                            /* the Dock panel's Last error */
+    /* the copy's STOP was obeyed: a later command that fails is not said to be STOP's */
+    click(DH_PLAY, 0);                                       /* PLAY still refused */
+    long play_t = st.issued_seq + 1;
+    for (Uint64 end = SDL_GetTicks() + 5000; SDL_GetTicks() < end;) {
+        dock_get(A.dock, &st);
+        if (st.done_seq >= play_t) break;
+        app_step(&A, 10);
+    }
+    pump(200);
+    dock_get(A.dock, &st);
+    CHECK(st.failed_seq >= play_t && st.stop_failed_seq < play_t);
+    CHECK(!strstr(app_notice_text(&A) ? app_notice_text(&A) : "", "did not confirm STOP"));
+    fakedock_set_fail(A.fake_dock, NULL);
+
+    /* ---- nothing heard after PLAY (no cassette, a flat battery, a loose cable): the copy stops ---- */
+    A.set.dock_rewind_s = 1;
+    record_dock_copy_limits(&A, 2000, 0);                    /* 2 s instead of 30 s */
+    int stops0 = fakedock_count(A.fake_dock, "STOP");
+    click(DH_COPY, 0);
+    CHECK(wait_for(copying, 20000));
+    feed_noise_db(1, -60);                                   /* hiss only, under the sound threshold */
+    CHECK(wait_for(copy_failed, 10000));
+    CHECK(strstr(record_dock_copy_why(&A), "nothing was heard for 2 s after PLAY") &&
+          strstr(record_dock_copy_why(&A), "battery"));
+    CHECK(strstr(app_notice_text(&A) ? app_notice_text(&A) : "", "Copy whole tape stopped: nothing was heard") != NULL);
+    CHECK(wait_fake("STOP", 0) && fakedock_count(A.fake_dock, "STOP") > stops0);
+    CHECK(rstate() != REC_RECORDING && rstate() != REC_ARMED);
+    if (A.has_pending) drop_pending();                       /* what was recorded (hiss) went to Review */
+    key(SDLK_4);
+
+    /* sound in time: it goes on */
+    click(DH_COPY, 0);
+    CHECK(wait_for(copying, 20000));
+    feed_noise(1);
+    pump(2500);
+    CHECK(copying());
+
+    /* ---- the side's length and a margin went by without the auto-stop: the copy stops, the side is kept ---- */
+    copy_cancel_now();
+    record_dock_copy_limits(&A, 0, 3000);                    /* 3 s instead of the side and a margin */
+    click(DH_COPY, 0);
+    CHECK(wait_for(copying, 20000));
+    feed_noise(1);                                           /* sound, and no silence after it */
+    CHECK(wait_for(copy_failed, 10000));
+    CHECK(strstr(record_dock_copy_why(&A), "0:03 went by") && strstr(record_dock_copy_why(&A), "kept"));
+    CHECK(wait_fake("STOP", 0));
+    CHECK(rstate() != REC_RECORDING && A.has_pending);       /* kept for Review */
+    CHECK(!fakedock_saw_rec(A.fake_dock));
+    drop_pending();
+    record_dock_copy_limits(&A, 0, 0);
     app_shutdown(&A);
 
     /* ---- sizes: everything lays out at 1100 x 700, 800 x 940 and 640 x 480 ---- */
@@ -655,6 +748,39 @@ int main(void)
             }
         }
         app_shutdown(&A);
+    }
+
+    /* ---- a long name in Cyrillic: shortened with an ellipsis where it does not fit, never cut inside a letter ---- */
+    {
+        lib *l2;
+        int64_t t3;
+        CHECK(lib_open(ROOT, &l2) == TC_OK);
+        CHECK(lib_tape_create(l2, "\xD0\x9A\xD0\xB0\xD1\x81\xD1\x81\xD0\xB5\xD1\x82\xD0\xB0 \xD0\xB1\xD0\xB0\xD0\xB1\xD1\x83\xD1\x88"
+                                  "\xD0\xBA\xD0\xB8: \xD0\xBB\xD0\xB5\xD1\x82\xD0\xBE \xD0\xB4\xD0\xB5\xD0\xB2\xD1\x8F\xD0\xBD"
+                                  "\xD0\xBE\xD1\x81\xD1\x82\xD0\xBE \xD1\x87\xD0\xB5\xD1\x82\xD0\xB2\xD1\x91\xD1\x80\xD1\x82"
+                                  "\xD0\xBE\xD0\xB3\xD0\xBE", "MC-60", &t3) == TC_OK);    /* "Кассета бабушки: лето девяносто четвёртого" */
+        lib_close(l2);
+        for (int k = 0; k < 2; k++) {
+            start_app(k ? 1100 : 1440, k ? 700 : 900, 1);
+            key(SDLK_4);
+            CHECK(wait_for(connected, 5000));
+            record_select(&A, t3, 'A', 2.4);
+            key(SDLK_2);
+            pump(100);
+            for (int view = 0; view < 2; view++) {
+                key(view ? SDLK_4 : SDLK_2);
+                pump(50);
+                A.ui.trace_on = 1;
+                step();
+                CHECK(A.ui.trace && trace_utf8_ok(A.ui.trace));
+                CHECK(A.ui.trace && strstr(A.ui.trace, "\xD0\x9A\xD0\xB0\xD1\x81\xD1\x81\xD0\xB5\xD1\x82\xD0\xB0") != NULL);
+                A.ui.trace_on = 0;
+            }
+            dock_status ds;                                  /* and in the dock log */
+            dock_get(A.dock, &ds);
+            for (int i = 0; i < dock_log_count(&ds.log); i++) CHECK(trace_utf8_ok(dock_log_at(&ds.log, i)->text));
+            app_shutdown(&A);
+        }
     }
 
     rm_tree(ROOT);

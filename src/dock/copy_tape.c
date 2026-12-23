@@ -18,6 +18,25 @@ void ct_init(copy_tape *m)
 {
     memset(m, 0, sizeof *m);
     m->state = CT_IDLE;
+    m->hear_ms = CT_HEAR_MS;
+}
+
+void ct_set_limits(copy_tape *m, long long hear_ms, long long max_ms)
+{
+    m->hear_ms = hear_ms > 0 ? hear_ms : CT_HEAR_MS;
+    m->max_ms = max_ms > 0 ? max_ms : 0;
+}
+
+void ct_heard(copy_tape *m)
+{
+    if (m->state == CT_PLAY || m->state == CT_COPYING) m->heard = 1;
+}
+
+/* "1:05" for ms (whole seconds). */
+static void mmss(char *out, size_t cap, long long ms)
+{
+    long long s = (ms + 500) / 1000;
+    snprintf(out, cap, "%lld:%02lld", s / 60, s % 60);
 }
 
 int ct_running(const copy_tape *m)
@@ -76,6 +95,25 @@ void ct_tick(copy_tape *m, long long now)
         if (now - m->t_state >= CT_SETTLE_MS) {
             push(m, CTA_START_RECORDING);
             enter(m, CT_STARTING, now);
+        }
+        break;
+    case CT_COPYING:
+        /* the auto-stop needs sound first: without any, the recording would go on until the disk is full */
+        if (!m->heard && now - m->t_state >= m->hear_ms) {
+            long long s = (m->hear_ms + 500) / 1000;
+            snprintf(m->why, sizeof m->why, "nothing was heard for %lld s after PLAY; check the cassette, the battery "
+                     "and the cable", s > 0 ? s : 1);
+            push(m, CTA_STOP);
+            push(m, CTA_STOP_RECORDING);                /* kept: a very quiet side is still a side */
+            enter(m, CT_FAILED, now);
+        } else if (m->max_ms > 0 && now - m->t_state >= m->max_ms) {
+            char t[24];
+            mmss(t, sizeof t, m->max_ms);
+            snprintf(m->why, sizeof m->why, "%s went by (the side and a margin) without the silence at its end; "
+                     "what was recorded is kept", t);
+            push(m, CTA_STOP);
+            push(m, CTA_STOP_RECORDING);
+            enter(m, CT_FAILED, now);
         }
         break;
     default:

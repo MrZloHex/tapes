@@ -132,8 +132,9 @@ void record_dock_view_get(app *a, record_dock_view *v);
  * asked), -1 if there is no such action or no dock. */
 int record_dock_action(app *a, const char *name);
 /* The REVIEW key: 1 pressed (held until released), 0 released (a quick click goes on for the
- * Rewind time), -1 the window lost the mouse (lets go at once). */
-void record_dock_review(app *a, int down);
+ * Rewind time), -1 the window lost the mouse (lets go at once). at_ms: when it happened (SDL ticks,
+ * the event's own timestamp, so that a slow frame does not turn a click into a hold); 0 now. */
+void record_dock_review(app *a, int down, Uint64 at_ms);
 /* A switch said on the Dock view's On the recorder: RSW_CASSETTE 0..2 (30, 60, 90 min),
  * RSW_SPEED 0 / 1 (2.4, 1.2; it counts as said for the tape), RSW_AUTOREV 0 / 1 (off, on; the one
  * already said again: not said), RSW_REMOTE 0 / 1 (MAN, REMOTE). The cassette and the speed do not
@@ -148,6 +149,9 @@ unsigned record_dock_checks(app *a);
 const char *record_dock_copy_why(app *a);
 /* The copy-a-tape machine's state (CT_IDLE if none). */
 ct_state record_dock_copy_state(app *a);
+/* Tests: the copy's limits instead of the usual (0 keeps it): nothing heard for hear_ms after PLAY,
+ * copying for longer than max_ms (normally the side's length and a margin). */
+void record_dock_copy_limits(app *a, int hear_ms, int max_ms);
 /* Screenshot mode: waits for the (fake) dock and puts the Dock view in a state:
  * "idle" (some checks ticked), "copy" (Copy whole tape running, recording),
  * "rec" (REC asked once). Returns 1 if a recording was started (record_discard
