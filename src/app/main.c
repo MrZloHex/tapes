@@ -68,7 +68,7 @@ int main(int argc, char **argv)
     const char *shot = NULL, *search = NULL, *menu = NULL;
     int tape = -1, note = 0, pick0 = 0, pick1 = 0;
     double playing_at = -1, feed = 0, rv_line = -1;
-    int rv_zoom = 0;
+    double rv_zoom = 0;
     const char *import = NULL, *feed_wav = NULL, *dock_demo = NULL;
     int feed_end = 0;
     float dlg_scroll = 0;
@@ -118,7 +118,7 @@ int main(int argc, char **argv)
         else if (!strcmp(k, "--import") && v) { import = v; i++; }
         else if (!strcmp(k, "--cleaned")) cleaned = 1;
         else if (!strcmp(k, "--review-zoom") && v) {
-            rv_zoom = atoi(v);
+            rv_zoom = atof(v);
             const char *at = strchr(v, '@');
             if (at) rv_line = atof(at + 1);
             i++;

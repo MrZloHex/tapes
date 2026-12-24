@@ -42,6 +42,7 @@ void ui_begin(ui *u, float s, float w, float h, uint64_t now_ms)
     u->h = h;
     u->now = now_ms;
     u->n_hits = 0;
+    u->hits_gen++;
     u->n_clip = 0;
     u->trace_len = 0;
     if (u->trace) u->trace[0] = 0;
@@ -1559,10 +1560,12 @@ void ui_menu_open(ui *u, int id, int arg, float ax, float ay, float aw, float ah
 {
     ui_menu *m = &u->menu;
     int again = m->open && m->panel && m->id == id && m->arg == arg, focus = m->focus, keys = m->keys;
+    float wheel = m->wheel;
     memset(m, 0, sizeof *m);
     if (again) {                /* a panel filled anew: the keyboard stays where it was */
         m->focus = focus;
         m->keys = keys;
+        m->wheel = wheel;
     }
     m->open = 1;
     m->id = id;
@@ -1982,9 +1985,9 @@ int ui_menu_event(ui *u, const SDL_Event *e, int *id, int *arg, int *index)
     case SDL_EVENT_MOUSE_BUTTON_UP:
         return 1;
     case SDL_EVENT_MOUSE_WHEEL: {
-        float dy = e->wheel.y;
-        if (e->wheel.direction == SDL_MOUSEWHEEL_FLIPPED) dy = -dy;
-        m->top += dy > 0 ? -3 : dy < 0 ? 3 : 0;
+        float dx, dy;
+        ui_wheel_d(&e->wheel, 0, &dx, &dy);
+        m->top -= ui_wheel_take(&m->wheel, dy * 3);         /* 3 rows a notch */
         if (m->top > m->n - m->vis) m->top = m->n - m->vis;
         if (m->top < 0) m->top = 0;
         return 1;
@@ -2012,6 +2015,26 @@ int ui_menu_event(ui *u, const SDL_Event *e, int *id, int *arg, int *index)
     default:
         return 0;
     }
+}
+
+/* ---- the wheel ---- */
+
+void ui_wheel_d(const SDL_MouseWheelEvent *w, int hand, float *dx, float *dy)
+{
+    float k = hand && w->direction == SDL_MOUSEWHEEL_FLIPPED ? -1.0f : 1.0f;
+    *dx = w->x * k;
+    *dy = w->y * k;
+}
+
+int ui_wheel_take(float *acc, float d)
+{
+    if ((d > 0 && *acc < 0) || (d < 0 && *acc > 0)) *acc = 0;
+    *acc += d;
+    /* a hair over, so ten turns of 0.1 make a whole one */
+    int n = (int)(*acc > 0 ? floorf(*acc + 1e-4f) : -floorf(-*acc + 1e-4f));
+    *acc -= (float)n;
+    if (fabsf(*acc) < 1e-4f) *acc = 0;
+    return n;
 }
 
 /* ---- knobs ---- */
@@ -2056,14 +2079,27 @@ int ui_knob_event(ui *u, const SDL_Event *e, int *id, int *arg, float *v)
     case SDL_EVENT_MOUSE_WHEEL: {
         const ui_hitbox *b = ui_hit_at(u, e->wheel.mouse_x, e->wheel.mouse_y);
         if (!b || b->kind != UI_HIT_KNOB) return 0;
-        float dy = e->wheel.y;
-        if (e->wheel.direction == SDL_MOUSEWHEEL_FLIPPED) dy = -dy;
-        if (dy == 0) dy = e->wheel.x;
-        float nv = b->value + (dy > 0 ? b->step : dy < 0 ? -b->step : 0);
-        if (nv < 0) nv = 0;
-        if (nv > 1) nv = 1;
+        float dx, dy;
+        ui_wheel_d(&e->wheel, 1, &dx, &dy);
+        if (dy == 0) dy = dx;
+        /* a step a notch; a touchpad's small turns add up to steps (the knobs' values go in steps) */
+        if (b->id != u->wheel_id || b->arg != u->wheel_arg) {
+            u->wheel_id = b->id;
+            u->wheel_arg = b->arg;
+            u->wheel_acc = 0;
+            u->wheel_hits = -1;
+        }
+        int n = ui_wheel_take(&u->wheel_acc, dy);
         *id = b->id;
         *arg = b->arg;
+        if (!n) return 1;
+        /* turned again before it was drawn anew: on from the value it was given, not the drawn one */
+        float base = u->wheel_hits == u->hits_gen ? u->wheel_v : b->value;
+        float nv = base + (float)n * b->step;
+        if (nv < 0) nv = 0;
+        if (nv > 1) nv = 1;
+        u->wheel_v = nv;
+        u->wheel_hits = u->hits_gen;
         *v = nv;
         return 2;
     }

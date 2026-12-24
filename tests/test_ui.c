@@ -131,6 +131,20 @@ static void wheel(float x, float y, int dy)
     push(&e);
 }
 
+/* The wheel turned dy at x, y with mod held: a touchpad sends parts of a notch (0.1). */
+static void wheel_f(float x, float y, float dy, SDL_Keymod mod)
+{
+    SDL_Event e;
+    SDL_zero(e);
+    e.type = SDL_EVENT_MOUSE_WHEEL;
+    e.wheel.y = dy;
+    e.wheel.mouse_x = x;
+    e.wheel.mouse_y = y;
+    SDL_SetModState(mod);
+    push(&e);
+    SDL_SetModState(SDL_KMOD_NONE);
+}
+
 static int tag_index(const char *name)
 {
     for (size_t i = 0; i < L()->n_tags; i++)
@@ -1811,6 +1825,26 @@ int main(void)
     wheel(s->r_list.x + 100, s->r_list.y + s->r_list.h / 2, 1);
     step();
     CHECK(s->top == top - 3);
+    /* a touchpad's small turns (a tenth of a notch) add up: none is lost, and it stops at the ends */
+    {
+        float lx = s->r_list.x + 100, ly = s->r_list.y + s->r_list.h / 2;
+        top = s->top;
+        for (int k = 0; k < 3; k++) wheel_f(lx, ly, 0.1f, 0);
+        CHECK(s->top == top);                                 /* 0.9 of a row so far */
+        wheel_f(lx, ly, 0.1f, 0);
+        CHECK(s->top == top - 1);
+        for (int k = 0; k < 6; k++) wheel_f(lx, ly, 0.1f, 0);
+        CHECK(s->top == top - 3);                             /* ten of them: a notch, 3 rows */
+        wheel_f(lx, ly, 1, SDL_KMOD_LCTRL);                   /* Ctrl+wheel: zooms, and there is nothing to zoom */
+        CHECK(s->top == top - 3);
+        for (int k = 0; k < 400; k++) wheel_f(lx, ly, 0.1f, 0);
+        CHECK(s->top == 0);
+        for (int k = 0; k < 600; k++) wheel_f(lx, ly, -0.1f, 0);
+        step();
+        CHECK(s->top == (int)s->n_notes - s->rows);
+        key(SDLK_END, 0);
+        step();
+    }
     key(SDLK_PAGEUP, 0);
     CHECK(s->cur == 39 - (s->rows - 1) && s->cur >= s->top);
     /* double click plays from that row */
@@ -1859,6 +1893,31 @@ int main(void)
         CHECK(A.set.volume == 67);
         wheel(kx, ky, -1);
         wheel(kx, ky, -1);
+        CHECK(A.set.volume == 57);
+        /* a touchpad's small turns: a step for each notch's worth, none for less, in one batch of
+         * events as well (no runaway, nothing lost); two notches before it is drawn again: two steps */
+        for (int k = 0; k < 9; k++) wheel_f(kx, ky, 0.1f, 0);
+        CHECK(A.set.volume == 57);
+        wheel_f(kx, ky, 0.1f, 0);
+        CHECK(A.set.volume == 62);
+        SDL_Event we;
+        SDL_zero(we);
+        we.type = SDL_EVENT_MOUSE_WHEEL;
+        we.wheel.mouse_x = kx;
+        we.wheel.mouse_y = ky;
+        we.wheel.y = -0.1f;
+        for (int k = 0; k < 25; k++) SDL_PushEvent(&we);
+        step();
+        CHECK(A.set.volume == 52);
+        we.wheel.y = 1;
+        SDL_PushEvent(&we);
+        SDL_PushEvent(&we);
+        step();
+        CHECK(A.set.volume == 62);
+        wheel_f(kx, ky, -0.5f, 0);                            /* the other way: starts afresh */
+        wheel_f(kx, ky, -0.5f, 0);
+        CHECK(A.set.volume == 57);
+        wheel_f(kx, ky, 1, SDL_KMOD_LCTRL);                   /* Ctrl+wheel does not turn it */
         CHECK(A.set.volume == 57);
     }
 

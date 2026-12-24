@@ -8,6 +8,7 @@
  * stored and checked, a FLAC that cannot be written keeping the WAV, and MP3,
  * Opus and M4A (in a build with AAC) with the full-quality copy kept and not
  * (and failing). */
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -288,6 +289,61 @@ static void knob_wheel(int id, int arg, int notches)
     printf("no knob %d/%d on screen\n", id, arg);
     g_failures++;
 }
+
+/* The wheel at x, y (logical) turned dx, dy (a touchpad: parts of a notch), with mod held. */
+static void wheel_at(float x, float y, float dx, float dy, SDL_Keymod mod)
+{
+    SDL_Event e;
+    SDL_zero(e);
+    e.type = SDL_EVENT_MOUSE_WHEEL;
+    e.wheel.x = dx;
+    e.wheel.y = dy;
+    e.wheel.integer_x = (Sint32)dx;
+    e.wheel.integer_y = (Sint32)dy;
+    e.wheel.mouse_x = win_px(x);
+    e.wheel.mouse_y = win_px(y);
+    SDL_SetModState(mod);
+    push(&e);
+    SDL_SetModState(SDL_KMOD_NONE);
+}
+
+static float ptr_x, ptr_y;               /* where pointer_to put the pointer */
+
+/* The pointer moved to x, y (no button held). */
+static void pointer_to(float x, float y)
+{
+    ptr_x = x;
+    ptr_y = y;
+    SDL_Event e;
+    SDL_zero(e);
+    e.type = SDL_EVENT_MOUSE_MOTION;
+    e.motion.x = win_px(x);
+    e.motion.y = win_px(y);
+    push(&e);
+}
+
+/* A pinch update: the fingers' distance changed by scale since the last one. */
+static void pinch(float scale)
+{
+#if UI_HAS_PINCH
+    SDL_Event e;
+    SDL_zero(e);
+    e.type = SDL_EVENT_PINCH_UPDATE;
+    e.pinch.scale = scale;
+    push(&e);
+#else
+    wheel_at(ptr_x, ptr_y, 0, (float)(log2(scale) / 0.5), SDL_KMOD_LCTRL);    /* an SDL without pinches: the same zoom */
+#endif
+}
+
+/* The frame under x in the waveform as it was last drawn (w: its hit box). */
+static double frame_under(const ui_hitbox *w, float x)
+{
+    double vl = (double)(int64_t)((double)review_side_frames(&A) / review_zoom(&A));
+    return (double)review_view_start(&A) + (x - w->x - 1) / (w->w - 2) * vl;
+}
+
+static int view_peaks_read(void) { return review_view_peaks(&A) == 1; }
 
 static void ctrl_q(void)
 {
@@ -1456,6 +1512,102 @@ int main(void)
         key(SDLK_MINUS, 0);
         key(SDLK_MINUS, 0);
         CHECK(review_zoom(&A) == 1 && review_view_start(&A) == 0);
+
+        /* a pinch and Ctrl+wheel zoom by any amount around the pointer: the time under it stays
+         * under it; Shift+wheel, a sideways swipe and the wheel move along in proportion */
+        {
+            step();
+            const ui_hitbox *w0 = hit_of(VH_WAVE, 0);
+            CHECK(w0 != NULL);
+            if (w0) {
+                const ui_hitbox w = *w0;
+                float px = w.x + 1 + (w.w - 2) * 0.3f, wy = w.y + w.h / 2;
+                double px_frames = (double)side / (w.w - 2);           /* a pixel at 1x */
+                pointer_to(px, wy);
+                double t0 = frame_under(&w, px);
+                for (int k = 0; k < 10; k++) pinch(1.1f);
+                double z = review_zoom(&A);
+                CHECK_NEAR(z, pow(1.1, 10), 0.01);
+                CHECK_NEAR(frame_under(&w, px), t0, px_frames / z);   /* within a pixel */
+                CHECK(drawn("2.6" "\xC3\x97"));                     /* the readout: 2.6x */
+                /* out again, as far as it goes: the whole side */
+                for (int k = 0; k < 20; k++) pinch(0.9f);
+                CHECK(review_zoom(&A) == 1 && review_view_start(&A) == 0);
+                /* outside the editor (over the notes) a pinch does nothing */
+                const ui_hitbox *row = hit_of(VH_ROW, 0);
+                CHECK(row != NULL);
+                if (row) {
+                    pointer_to(row->x + row->w / 2, row->y + row->h / 2);
+                    pinch(1.5f);
+                    CHECK(review_zoom(&A) == 1);
+                    int top0 = review_selected(&A);
+                    wheel_at(row->x + row->w / 2, row->y + row->h / 2, 0, 1, SDL_KMOD_LCTRL);   /* nor Ctrl+wheel */
+                    CHECK(review_zoom(&A) == 1 && review_selected(&A) == top0);
+                }
+
+                /* Ctrl+wheel: a mouse notch by the square root of 2, a touchpad's small turns in
+                 * proportion; around the pointer, also over the ruler under the sound */
+                float px2 = w.x + 1 + (w.w - 2) * 0.7f;
+                wheel_at(px2, wy, 0, 1, SDL_KMOD_LCTRL);
+                CHECK_NEAR(review_zoom(&A), sqrt(2.0), 1e-6);
+                CHECK(drawn("1.4" "\xC3\x97"));
+                double t1 = frame_under(&w, px2);
+                wheel_at(px2, wy, 0, 1, SDL_KMOD_LCTRL);
+                CHECK_NEAR(review_zoom(&A), 2, 1e-9);
+                CHECK_NEAR(frame_under(&w, px2), t1, px_frames / 2);
+                double t2 = frame_under(&w, px2);
+                float ruler_y = w.y + w.h + 6;
+                for (int k = 0; k < 20; k++) wheel_at(px2, ruler_y, 0, 0.1f, SDL_KMOD_LCTRL);
+                CHECK_NEAR(review_zoom(&A), 4, 1e-3);
+                CHECK_NEAR(frame_under(&w, px2), t2, px_frames / 4);
+                wheel_at(px2, wy, 0, -0.5f, SDL_KMOD_LCTRL);              /* a touchpad turn back */
+                CHECK_NEAR(review_zoom(&A), 4 * pow(2, -0.25), 1e-3);
+                for (int k = 0; k < 40; k++) wheel_at(px2, wy, 0, 1, SDL_KMOD_LCTRL);
+                CHECK(review_zoom(&A) == review_max_zoom(&A));          /* no further than + goes */
+
+                /* the view's own peaks are read once a pinch has stopped, not on every step of it;
+                 * a small pinch within what was read reads nothing new */
+                key(SDLK_MINUS, 0);
+                key(SDLK_MINUS, 0);
+                key(SDLK_MINUS, 0);
+                key(SDLK_MINUS, 0);                                     /* 8x */
+                CHECK(review_zoom(&A) == 8);
+                pointer_to(px, wy);
+                for (int k = 0; k < 8; k++) pinch(1.25f);               /* about 48x */
+                CHECK(review_view_peaks(&A) == 0);                      /* not yet: the fingers may go on */
+                CHECK(wait_for(view_peaks_read, WAIT_MS));
+                pinch(1.1f);
+                CHECK(review_view_peaks(&A) == 1);                      /* the same read covers it */
+                key(SDLK_PLUS, 0);                                      /* a key: twice, from any zoom */
+                CHECK_NEAR(review_zoom(&A), 2 * 1.1 * pow(1.25, 8) * 8, 0.05);
+
+                /* along the side: Shift+wheel and a sideways swipe; the wheel as it is; ends hold */
+                while (review_zoom(&A) > 4) key(SDLK_MINUS, 0);
+                z = review_zoom(&A);
+                int64_t vl = (int64_t)((double)side / z);
+                for (int k = 0; k < 200; k++) wheel_at(px, wy, -0.5f, 0, SDL_KMOD_NONE);
+                CHECK(review_view_start(&A) == 0);
+                for (int k = 0; k < 400; k++) wheel_at(px, ruler_y, 0.5f, 0, SDL_KMOD_NONE);
+                CHECK(review_view_start(&A) == side - vl);
+                for (int k = 0; k < 400; k++) wheel_at(px, wy, 0, 0.5f, SDL_KMOD_NONE);   /* the wheel up: back */
+                CHECK(review_view_start(&A) == 0);
+                wheel_at(px, wy, 0, -1, SDL_KMOD_LSHIFT);               /* Shift + the wheel down: later */
+                CHECK_NEAR((double)review_view_start(&A), (double)(vl / 8), 2);
+                wheel_at(px, wy, 0, 1, SDL_KMOD_LSHIFT);
+                CHECK(review_view_start(&A) == 0);
+                for (int k = 0; k < 10; k++) wheel_at(px, wy, 0.1f, 0, SDL_KMOD_NONE);    /* a swipe to the right */
+                CHECK_NEAR((double)review_view_start(&A), (double)(vl / 8), 10);
+                int64_t v1 = review_view_start(&A);
+                for (int k = 0; k < 5; k++) wheel_at(px, wy, 0, 0.1f, SDL_KMOD_NONE);     /* the wheel up, a touchpad */
+                CHECK(review_view_start(&A) < v1 && review_view_start(&A) > 0);
+                CHECK(review_zoom(&A) == z);                            /* moving along does not zoom */
+                printf("pinch and Ctrl+wheel zoom: around the pointer within a pixel; along the side at %.2fx\n", z);
+            }
+            key(SDLK_MINUS, 0);
+            key(SDLK_MINUS, 0);
+            key(SDLK_MINUS, 0);
+            CHECK(review_zoom(&A) == 1 && review_view_start(&A) == 0);
+        }
 
         /* a click while a note plays: it plays on from there, in another note or the same one;
          * between notes it stops; paused, a click does not start it */

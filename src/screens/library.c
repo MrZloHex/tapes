@@ -4209,24 +4209,26 @@ static int on_context(app *a, libscreen *s, const SDL_MouseButtonEvent *bt)
 
 static int on_wheel(app *a, libscreen *s, const SDL_MouseWheelEvent *w)
 {
-    float dy = w->y;
-    if (w->direction == SDL_MOUSEWHEEL_FLIPPED) dy = -dy;
-    if (dy == 0) return 1;
-    int steps = dy > 0 ? 1 : -1;
+    float dx, dy, hx, hy;
+    ui_wheel_d(w, 0, &dx, &dy);                 /* in proportion: a touchpad scrolls by pixels, a notch by 3 rows */
+    ui_wheel_d(w, 1, &hx, &hy);
     float mx = w->mouse_x, my = w->mouse_y;
+    if (SDL_GetModState() & SDL_KMOD_CTRL) return 1;    /* Ctrl+wheel zooms; nothing here zooms */
+    if (dy == 0) return 1;
     if (in_rect(&s->r_browse, mx, my)) {
-        s->browse_scroll -= (float)(steps * 3 * ROW);
+        s->browse_scroll -= dy * 3 * ROW;
     } else if (in_rect(&s->r_list, mx, my)) {
-        s->top -= steps * 3;
+        s->top -= ui_wheel_take(&s->top_wheel, dy * 3);         /* whole rows: a touchpad's add up */
     } else if (in_rect(&s->r_text, mx, my)) {
-        s->tr_scroll -= (float)(steps * 3 * LINE_H);
+        s->tr_scroll -= dy * 3 * LINE_H;
         s->tr_follow = 0;
     } else if (in_rect(&s->r_insp, mx, my) && s->insp_max > 0) {
-        s->insp_scroll -= (float)(steps * 3 * ROW);
+        s->insp_scroll -= dy * 3 * ROW;
     } else if (in_rect(&s->r_scrub, mx, my) && a->has_now) {
-        app_seek(a, app_now_pos(a) - steps * 5);
+        int d = ui_wheel_take(&s->seek_wheel, hy * 5);          /* 5 s a notch, the hand's way; whole seconds */
+        if (d) app_seek(a, app_now_pos(a) - d);
     }
-    (void)a;
+    (void)dx;
     return 1;
 }
 
@@ -4487,6 +4489,7 @@ static const help_row lib_help[] = {
     { "\xE2\x86\x91 \xE2\x86\x93", "move in the list; with shift, pick the notes on the way" },
     { "home end", "the first or the last note (in the browser: row; in the text: line)" },
     { "pgup pgdn", "a page up or down, the same way" },
+    { "wheel", "scroll the browser, the notes, the inspector and the text (a touchpad smoothly); over the player bar: 5 s back or on" },
     { UI_CMD " click", "pick one more note, or one less; shift click: all from the last one" },
     { UI_CMD " a", "pick every note listed; esc: back to one" },
     { "column head", "sort by it; again: the other way; a third time: as on the tapes" },

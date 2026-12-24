@@ -507,9 +507,33 @@ static void test_narrow_chrome(void)
     SDL_Event e;
     SDL_zero(e);
     e.type = SDL_EVENT_MOUSE_WHEEL;
-    e.wheel.y = -50;
+    /* a touchpad's small turns scroll it by pixels, and it stops at its ends */
+    e.wheel.y = -0.1f;
     e.wheel.mouse_x = 300 * A.scale;
     e.wheel.mouse_y = 200 * A.scale;
+    SDL_PushEvent(&e);
+    step();
+    CHECK(A.dlg_scroll > 0 && A.dlg_scroll < 10);
+    float sc1 = A.dlg_scroll;
+    SDL_PushEvent(&e);
+    step();
+    CHECK_NEAR(A.dlg_scroll, 2 * sc1, 0.01);
+    check_hits_inside(APP_MIN_W, APP_MIN_H, "preferences partly scrolled");
+    for (int k = 0; k < 2000 && A.dlg_scroll < A.dlg_max; k++) { SDL_PushEvent(&e); step(); }
+    CHECK(A.dlg_scroll == A.dlg_max);
+    SDL_PushEvent(&e);
+    step();
+    CHECK(A.dlg_scroll == A.dlg_max);
+    e.wheel.y = 0.1f;
+    for (int k = 0; k < 2000 && A.dlg_scroll > 0; k++) { SDL_PushEvent(&e); step(); }
+    CHECK(A.dlg_scroll == 0);
+    SDL_SetModState(SDL_KMOD_LCTRL);                        /* Ctrl+wheel: nothing (no zoom here) */
+    e.wheel.y = -1;
+    SDL_PushEvent(&e);
+    step();
+    SDL_SetModState(SDL_KMOD_NONE);
+    CHECK(A.dlg_scroll == 0);
+    e.wheel.y = -50;
     SDL_PushEvent(&e);
     step();
     CHECK(A.dlg_scroll > 0);
@@ -533,6 +557,12 @@ static void test_narrow_chrome(void)
     step();
     CHECK(A.dlg_max > 0);
     check_hits_inside(APP_MIN_W, APP_MIN_H, "help");
+    e.wheel.y = -0.1f;                                      /* Help too: by pixels, to its end */
+    SDL_PushEvent(&e);
+    step();
+    CHECK(A.dlg_scroll > 0 && A.dlg_scroll < 10);
+    for (int k = 0; k < 4000 && A.dlg_scroll < A.dlg_max; k++) { SDL_PushEvent(&e); step(); }
+    CHECK(A.dlg_scroll == A.dlg_max);
     key(SDLK_ESCAPE, 0);
     CHECK(A.dialog == DLG_NONE);
     app_shutdown(&A);

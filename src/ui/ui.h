@@ -82,6 +82,7 @@ typedef struct {
     int nrows;
     ui_menu_row row[UI_MENU_ROWS];
     int focus, keys;                /* focus: 0 the list, i + 1 row i; keys: last used */
+    float wheel;                    /* a touchpad's turn not yet worth a row */
 } ui_menu;
 
 typedef struct ui {
@@ -98,6 +99,7 @@ typedef struct ui {
     int calm;               /* reduce motion (Preferences): nothing turns or runs by itself */
     ui_hitbox *hits;
     int n_hits, cap_hits;
+    int hits_gen;               /* counts the frames (ui_begin): which frame the hit boxes are of */
     int tip_off;                /* the last control had no hit box: ui_tip does nothing */
     SDL_Rect clip[8];
     int n_clip;
@@ -110,6 +112,10 @@ typedef struct ui {
     /* knob drag */
     int drag, drag_id, drag_arg;
     float drag_x, drag_y, drag_v0, drag_step;
+    /* knob under the wheel: the one turned last, its turn not yet worth a step, and the value it
+     * was given (later events before the next frame turn on from there) */
+    int wheel_id, wheel_arg, wheel_hits;
+    float wheel_acc, wheel_v;
     /* tests: with trace_on, every string drawn in the frame is kept, one per line */
     int trace_on;
     char *trace;
@@ -297,6 +303,19 @@ void ui_menu_rule(ui *u);               /* a hairline between parts */
  * Shift+Tab between them, Left/Right change the setting, Enter/Space choose or
  * flip, Esc closes. */
 int ui_menu_event(ui *u, const SDL_Event *e, int *id, int *arg, int *index);
+
+/* ---- the wheel ----
+ * A mouse wheel turns in notches of 1; a touchpad (and a fine wheel) sends many events of a small
+ * part of one. Everything moves in proportion, so a notch moves as before and a touchpad smoothly. */
+/* The turn to scroll content by: y > 0 up (away from the user), x > 0 to the right, as the system
+ * sends it (natural scrolling included). With hand, as the hand moved (natural scrolling undone):
+ * for knobs, sliders and the jog wheel, which turn the way the finger goes. */
+void ui_wheel_d(const SDL_MouseWheelEvent *w, int hand, float *dx, float *dy);
+/* Adds d to *acc and takes out the whole units in it (a turn the other way starts afresh): what a
+ * list that moves by whole rows moves now; the rest waits for the next event. */
+int ui_wheel_take(float *acc, float d);
+/* Two fingers drawn apart or together on a touchpad (SDL_EVENT_PINCH_*, SDL 3.4 and later). */
+#define UI_HAS_PINCH SDL_VERSION_ATLEAST(3, 4, 0)
 
 /* ---- knobs ---- */
 /* Feeds mouse events. Returns 0: not a knob event; 1: used, no change; 2: new

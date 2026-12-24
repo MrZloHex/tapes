@@ -1378,7 +1378,8 @@ static void draw_safety(pf *p)
 /* A help row is a key (or a click) rather than a step or a word about a panel. */
 static int is_key(const char *k)
 {
-    static const char *const names[] = { "enter", "space", "del", "esc", "tab", "click", "right", "shift", "ctrl", "cmd" };
+    static const char *const names[] = { "enter", "space", "del", "esc", "tab", "click", "right", "shift", "ctrl", "cmd",
+                                          "wheel", "pinch" };
     int digits = 1;
     for (const char *c = k; *c; c++) digits &= *c >= '0' && *c <= '9';
     if (digits) return 0;               /* a numbered step */
@@ -1787,9 +1788,12 @@ int prefs_event(app *a, SDL_Event *e)
         if (e->button.button != SDL_BUTTON_LEFT) return 1;
         click(a, ui_hit_at(u, e->button.x, e->button.y));
         return 1;
-    case SDL_EVENT_MOUSE_WHEEL:
-        a->dlg_scroll -= e->wheel.y * 48;
+    case SDL_EVENT_MOUSE_WHEEL: {
+        float dx, dy;
+        ui_wheel_d(&e->wheel, 0, &dx, &dy);
+        a->dlg_scroll -= dy * 48;                   /* in proportion: a touchpad scrolls by pixels */
         return 1;
+    }
     case SDL_EVENT_MOUSE_BUTTON_UP: case SDL_EVENT_TEXT_INPUT:
         return 1;
     case SDL_EVENT_KEY_DOWN: {
