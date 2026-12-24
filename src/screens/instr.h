@@ -43,6 +43,8 @@ typedef struct {
     const float *pk2;                   /* a second level as a line over it (the dock's), NULL none */
     uint32_t pk2_rgb;
     int pk_line;                        /* the peaks as a line (in pk_rgb), not an area */
+    int join;                           /* a line (pk_line, pk2) goes on over up to this many columns
+                                         * without a level; a longer gap breaks it */
 } in_hist;
 float in_history(ui *u, float x, float y, float w, float h, const in_hist *g);
 #define IN_AX_W 30                      /* room of the dB labels */

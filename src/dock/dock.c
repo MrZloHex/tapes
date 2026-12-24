@@ -757,7 +757,11 @@ static void thread_run(void *arg)
             d->level_cut = 0;
             unlock(&d->sy);
             poll_level(d);
-            next_level = mono_ms() + DOCK_LEVEL_EVERY_MS;
+            /* on a fixed clock (not after the answer: the round trip would stretch every interval
+             * and leave quarter seconds without a reading); behind it, the next one goes out now */
+            long long after = mono_ms();
+            next_level = (next_level ? next_level : now) + DOCK_LEVEL_EVERY_MS;
+            if (next_level < after) next_level = after;
             lock(&d->sy);
             continue;
         }

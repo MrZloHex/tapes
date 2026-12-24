@@ -548,6 +548,16 @@ static void draw_level(app *a, dockscreen *s, const record_dock_view *v, float p
                 srt[j - 1] = t;
             }
         fl = srt[(int)(0.1 * (n - 1) + 0.5)];
+        /* a quarter second whose reading came late (up to four in a row, between two that came)
+         * is drawn at the level before it, not as a drop to the floor */
+        for (int i = 1; i < DOCK_LV_N; i++) {
+            if (lvq[i] > IN_NONE || lvq[i - 1] <= IN_NONE) continue;
+            int j = i;
+            while (j < DOCK_LV_N && lvq[j] <= IN_NONE) j++;
+            if (j < DOCK_LV_N && j - i <= 4)
+                for (int k = i; k < j; k++) lvq[k] = lvq[i - 1];
+            i = j;
+        }
     }
     in_hist g = { .pk = have ? lvq : NULL, .n = DOCK_LV_N, .lo = -60, .hi = 0, .limit_db = -200, .hiss_db = -200,
                   .axis = 1 };
@@ -699,7 +709,7 @@ static void draw_link(app *a, const record_dock_view *v, float px, float cy, flo
     }
     cy += 21;
     /* the level polls */
-    if (conn && d->level_asked) snprintf(t, sizeof t, "4" "\xC3\x97" " a second" DOT "%ld unanswered", d->level_missed);
+    if (conn && d->level_asked) snprintf(t, sizeof t, "5" "\xC3\x97" " a second" DOT "%ld unanswered", d->level_missed);
     else if (conn && d->level_unsupported) snprintf(t, sizeof t, "not in this firmware");
     else snprintf(t, sizeof t, conn ? "only while this view shows" : DASH);
     ui_str(u, ui_f(T_SANS, 11.5f), px, cy, "Level asked", UK(u, K_DIM));
@@ -953,7 +963,7 @@ static void draw_compare(app *a, const record_dock_view *v, float x, float y, fl
     if (gh < 40) gh = 40;
     in_hist g = { .pk = hr ? rc : NULL, .n = DOCK_LV_N, .lo = -66, .hi = 0, .limit_db = -200, .hiss_db = -200,
                   .span_s = 120, .axis = 1, .pk_line = 1, .pk_rgb = UK(u, K_ACCENT), .pk2 = hd ? dk : NULL,
-                  .pk2_rgb = in_cyan(u) };
+                  .pk2_rgb = in_cyan(u), .join = 4 };
     in_history(u, px, gy, pw, gh, &g);
     ui_hit(u, px + IN_AX_W, gy, pw - IN_AX_W, gh - IN_AX_H, DH_NONE_TIP, 0);
     {

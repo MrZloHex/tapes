@@ -63,6 +63,31 @@ static float lvl_y(double db, double lo, double hi, float y, float h)
     return y + h * (float)(1 - (db - lo) / (hi - lo));
 }
 
+/* Levels (n columns, cw wide from ix) as a line over lo..hi dB; it goes on over up to join columns
+ * without a level (a reading that came late) and breaks at a longer gap. A lone level is a dot. */
+static void level_line(ui *u, const float *v, int n, float ix, float cw, double lo, double hi, float iy, float ih,
+                       int join, uint32_t rgb)
+{
+    enum { CH = 1024 };
+    float xs[CH], ys[CH];
+    int m = 0, gap = 0;
+    if (n > CH) n = CH;
+    for (int i = 0; i <= n; i++) {
+        if (i < n && v[i] > IN_NONE && !isnan(v[i])) {
+            xs[m] = ix + cw * (i + 0.5f);
+            ys[m] = lvl_y(v[i], lo, hi, iy, ih);
+            m++;
+            gap = 0;
+            continue;
+        }
+        if (i < n && m > 0 && ++gap <= join) continue;
+        if (m > 1) ui_polyline(u, xs, ys, m, 1.3f, rgb, 0.95f);
+        else if (m == 1) ui_rect(u, xs[0] - 0.65f, ys[0] - 0.65f, 1.3f, 1.3f, rgb);
+        m = 0;
+        gap = 0;
+    }
+}
+
 float in_history(ui *u, float x, float y, float w, float h, const in_hist *g)
 {
     float px = x + (g->axis ? IN_AX_W : 0), pw = x + w - px, ph = h - (g->span_s > 0 ? IN_AX_H : 0);
@@ -109,35 +134,11 @@ float in_history(ui *u, float x, float y, float w, float h, const in_hist *g)
                 m++;
             }
             ui_polyline(u, xs, ys, m, 1, ui_mix(UK(u, K_TEXT), pc, 0.25f), 0.8f);
-        } else if (g->pk) {                           /* the peaks as a line, broken where there are none */
-            float xs[CH], ys[CH];
-            int m = 0;
-            for (int i = 0; i <= n; i++) {
-                if (i < n && src[i] > IN_NONE) {
-                    xs[m] = ix + cw * (i + 0.5f);
-                    ys[m] = lvl_y(src[i], lo, hi, iy, ih);
-                    m++;
-                    continue;
-                }
-                if (m > 1) ui_polyline(u, xs, ys, m, 1.3f, pc, 0.95f);
-                m = 0;
-            }
+        } else if (g->pk) {                           /* the peaks as a line */
+            level_line(u, src, n, ix, cw, lo, hi, iy, ih, g->join, pc);
         }
-        if (g->pk2) {
-            float xs[CH], ys[CH];
-            const float *p2 = g->pk2 + (g->n - n);
-            int m = 0;
-            for (int i = 0; i <= n; i++) {
-                if (i < n && p2[i] > IN_NONE) {
-                    xs[m] = ix + cw * (i + 0.5f);
-                    ys[m] = lvl_y(p2[i], lo, hi, iy, ih);
-                    m++;
-                    continue;
-                }
-                if (m > 1) ui_polyline(u, xs, ys, m, 1.3f, g->pk2_rgb ? g->pk2_rgb : in_cyan(u), 0.95f);
-                m = 0;
-            }
-        }
+        if (g->pk2) level_line(u, g->pk2 + (g->n - n), n, ix, cw, lo, hi, iy, ih, g->join,
+                               g->pk2_rgb ? g->pk2_rgb : in_cyan(u));
     }
     if (g->limit_db > IN_NONE) {
         float ly = roundf(lvl_y(g->limit_db, lo, hi, iy, ih)) + 0.5f;

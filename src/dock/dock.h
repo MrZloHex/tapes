@@ -21,7 +21,8 @@ typedef enum { DOCK_CMD_STOP, DOCK_CMD_PLAY, DOCK_CMD_REC, DOCK_CMD_REVIEW_ON, D
                DOCK_CMD_REVIEW_MS /* arg = ms, 1..60000 */ } dock_cmd;
 
 #define DOCK_REPLY_MS 500           /* longest wait for one reply */
-#define DOCK_LEVEL_EVERY_MS 250     /* LEVEL? while the level is watched: four times a second */
+#define DOCK_LEVEL_EVERY_MS 200     /* LEVEL? while the level is watched: five times a second, on a fixed
+                                     * clock, so every quarter second of lv gets a reading */
 #define DOCK_LEVEL_REPLY_MS 150     /* and its wait for the answer (a command queued meanwhile cuts it short) */
 #define DOCK_CUT_SLICE_MS 5         /* a wait a command may cut short (LEVEL?, the keepalive) looks this often */
 
