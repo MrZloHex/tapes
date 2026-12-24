@@ -36,7 +36,7 @@ jobs:
           # the oldest supported Ubuntu runner: its glibc (2.35) is what the package needs
           - os: ubuntu-22.04
           - os: windows-2022
-          - os: macos-14
+          - os: macos-15        # Apple silicon (arm64)
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -124,5 +124,7 @@ jobs:
           ls -l dist
           pre=
           case "$GITHUB_REF_NAME" in *-*) pre=--prerelease ;; esac
-          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
-            --title "Tapes $GITHUB_REF_NAME" --generate-notes $pre
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+              --title "Tapes $GITHUB_REF_NAME" --generate-notes $pre
+          gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
