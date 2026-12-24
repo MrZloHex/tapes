@@ -133,6 +133,7 @@ typedef struct libscreen {
     int focus;
     int edit, field;
     textfield search, newtape, fields[FD_COUNT], grouptag;
+    Uint64 search_due;              /* typed into the search: it runs then (a pause in the typing); 0 none */
     const char *sugg[6];                  /* tags offered for what is being typed (point into tags) */
     int n_sugg;
     int text_centre;                /* the text shows under the notes, not in the inspector */
@@ -147,6 +148,7 @@ typedef struct libscreen {
     lib_note *every;
     size_t n_every;
     int64_t tot_text, tot_words, tot_cleaned, tot_bytes;
+    int sizes_ok;                   /* tot_bytes is up to date: the files are looked at again after a change */
     double tot_secs;
     char tot_langs[64];
     /* the selected note's extras: its side's Clean settings, its files' sizes */

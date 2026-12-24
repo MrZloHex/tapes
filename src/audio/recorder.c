@@ -607,6 +607,7 @@ int recorder_start(recorder *r, const char *path, int wait_for_sound)
         SDL_SetError("cannot create %s", path);
         return -1;
     }
+    wav_writer_set_sync(r->w, 1);       /* a recording is on the disk every 2 s: a crash loses at most that */
     SDL_SetAtomicU32(&r->wpos, 0);
     SDL_SetAtomicU32(&r->rpos, 0);
     SDL_SetAtomicInt(&r->quit, 0);

@@ -374,10 +374,25 @@ struct wav_writer {
     int sample_rate;
     int bytes;            /* per frame (mono): 2 or 3 */
     int64_t frames;
-    int64_t synced;       /* frames known to be on the disk */
+    int64_t synced;       /* frames handed to the file (with sync: known to be on the disk) */
     int64_t patched;      /* frames the header says (it is brought up to date now and then) */
+    int64_t syncs;        /* fsyncs before the close */
+    int sync;             /* fsync every ~2 s (a live recording), not only flush */
     int failed;
 };
+
+void wav_writer_set_sync(wav_writer *w, int on)
+{
+    if (!w) return;
+    if (w->fl) flac_writer_set_sync(w->fl, on);
+    else w->sync = on != 0;
+}
+
+int64_t wav_writer_syncs(const wav_writer *w)
+{
+    if (w && w->fl) return flac_writer_syncs(w->fl);
+    return w ? w->syncs : 0;
+}
 
 /* RIFF size: the header after "RIFF....", the data and its pad byte. */
 static void header_bytes(uint8_t h[44], int sample_rate, int bytes, uint32_t data_bytes)
@@ -481,7 +496,9 @@ int wav_writer_append(wav_writer *w, const float *x, int64_t n)
         w->synced = -1;                 /* the header goes to the disk with the next sync, now */
     }
     if (w->frames - w->synced >= 2 * (int64_t)w->sample_rate) {
-        if (tc_fsync(w->f) != 0) { w->failed = 1; return TC_E_IO; }
+        /* a file made from others is synced once, at close: an fsync every 2 s made an import 50x slower */
+        if ((w->sync ? tc_fsync(w->f) : fflush(w->f)) != 0) { w->failed = 1; return TC_E_IO; }
+        if (w->sync) w->syncs++;
         w->synced = w->frames;
     }
     return TC_OK;

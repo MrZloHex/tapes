@@ -267,26 +267,6 @@ static void free_view(libscreen *s)
     s->n_notes = 0;
 }
 
-static int search_notes(app *a, const char *q, lib_note **out, size_t *n)
-{
-    int64_t *ids;
-    size_t k;
-    int rc = lib_search(a->lib, q, &ids, &k);
-    if (rc != TC_OK) return rc;
-    lib_note *v = calloc(k ? k : 1, sizeof *v);
-    if (!v) {
-        free(ids);
-        return TC_E_NOMEM;
-    }
-    size_t m = 0;
-    for (size_t i = 0; i < k; i++)
-        if (lib_note_get(a->lib, ids[i], &v[m]) == TC_OK) m++;
-    free(ids);
-    *out = v;
-    *n = m;
-    return TC_OK;
-}
-
 /* ---- picked notes: two or more act together ---- */
 
 static int picked(const libscreen *s, int64_t id)
@@ -445,7 +425,7 @@ static void reload_view(app *a, libscreen *s, int64_t keep_id)
     case LV_TAPE: rc = lib_notes_of_tape(a->lib, s->view_tape, &v, &n); break;
     case LV_TAG: rc = lib_notes_with_tag(a->lib, s->view_tag, &v, &n); break;
     case LV_UNTAGGED: rc = lib_notes_with_tag(a->lib, NULL, &v, &n); break;
-    case LV_SEARCH: rc = search_notes(a, s->search.s, &v, &n); break;
+    case LV_SEARCH: rc = lib_search_notes(a->lib, s->search.s, &v, &n); break;
     default: rc = lib_notes_all(a->lib, &v, &n); break;
     }
     if (rc != TC_OK) {
@@ -467,8 +447,7 @@ static void reload_view(app *a, libscreen *s, int64_t keep_id)
             }
     s->n_picks = kept;
     s->note_tags = calloc(n ? n : 1, sizeof *s->note_tags);
-    for (size_t i = 0; s->note_tags && i < n; i++)
-        if (lib_note_get_tags(a->lib, v[i].id, &s->note_tags[i]) != TC_OK) s->note_tags[i] = NULL;
+    if (s->note_tags) lib_notes_tags(a->lib, v, n, s->note_tags);      /* all NULL when it fails */
     int cur = 0;
     for (size_t i = 0; keep_id && i < n; i++)
         if (v[i].id == keep_id) cur = (int)i;
@@ -537,14 +516,26 @@ static void load_every(app *a, libscreen *s)
     lib_notes_free(s->every, s->n_every);
     s->every = NULL;
     s->n_every = 0;
-    s->tot_text = s->tot_words = s->tot_cleaned = s->tot_bytes = 0;
+    s->tot_text = s->tot_words = s->tot_cleaned = 0;
     s->tot_secs = 0;
     s->tot_langs[0] = 0;
     if (lib_notes_all(a->lib, &s->every, &s->n_every) != TC_OK) {
         s->every = NULL;
         s->n_every = 0;
+        s->tot_bytes = 0;
+        s->sizes_ok = 0;
         return;
     }
+    /* the files' sizes only after a change (lib_changed), not on every reload (clearing the search) */
+    int sizes = !s->sizes_ok;
+    if (sizes) s->tot_bytes = 0;
+    s->sizes_ok = 1;
+    /* the sides' originals seen so far (a hash set: a side's notes come together, but sides of other
+     * tapes may name the same file) */
+    size_t cap = 16;
+    while (sizes && cap < 2 * s->n_every) cap *= 2;
+    const char **seen_v = sizes ? calloc(cap, sizeof *seen_v) : NULL;
+    if (sizes && !seen_v) s->sizes_ok = 0;
     for (size_t i = 0; i < s->n_every; i++) {
         const lib_note *n = &s->every[i];
         s->tot_secs += note_seconds(n);
@@ -557,14 +548,18 @@ static void load_every(app *a, libscreen *s)
             snprintf(s->tot_langs + strlen(s->tot_langs), sizeof s->tot_langs - strlen(s->tot_langs), "%s%s",
                      s->tot_langs[0] ? ", " : "", n->transcript_lang);
         char path[1100];
+        if (n->cleaned_path) s->tot_cleaned++;
+        if (!seen_v) continue;
         if (n->cleaned_path) {
-            s->tot_cleaned++;
             app_path(a, n->cleaned_path, path, sizeof path);
             s->tot_bytes += file_bytes(path);
         }
-        int seen = 0;                                   /* the side's files once */
-        for (size_t k = 0; k < i && !seen; k++) seen = !strcmp(s->every[k].original_path, n->original_path);
-        if (seen) continue;
+        uint32_t h = 2166136261u;                       /* the side's files once */
+        for (const char *c = n->original_path; *c; c++) h = (h ^ (unsigned char)*c) * 16777619u;
+        size_t k = h & (cap - 1);
+        while (seen_v[k] && strcmp(seen_v[k], n->original_path)) k = (k + 1) & (cap - 1);
+        if (seen_v[k]) continue;
+        seen_v[k] = n->original_path;
         app_path(a, n->original_path, path, sizeof path);
         s->tot_bytes += file_bytes(path);
         for (int c = 0; c < store_count(); c++) {
@@ -572,6 +567,7 @@ static void load_every(app *a, libscreen *s)
             if (store_beside(path, store_codec_at(c)->format, beside, sizeof beside)) s->tot_bytes += file_bytes(beside);
         }
     }
+    free(seen_v);
 }
 
 void library_note_measured(app *a, int64_t id, const lib_meas *m)
@@ -628,8 +624,11 @@ static int current_item(const libscreen *s)
 
 /* ---- actions ---- */
 
+static void apply_search(app *a, libscreen *s);
+
 static void set_focus(app *a, libscreen *s, int f)
 {
+    if (s->focus == LF_SEARCH && f != LF_SEARCH && s->search_due) apply_search(a, s);   /* what was typed, now */
     s->focus = f;
     app_text_input(a, f == LF_SEARCH || s->edit != LE_NONE);
 }
@@ -654,6 +653,7 @@ static void set_view(app *a, libscreen *s, int view, int64_t tape, const char *t
     char *t = tag ? dupstr(tag) : NULL;
     free(s->view_tag);
     s->view_tag = t;
+    s->search_due = 0;
     if (view != LV_SEARCH && s->search.len) tf_set(&s->search, "");
     picks_clear(s);
     reload_view(a, s, 0);
@@ -661,6 +661,7 @@ static void set_view(app *a, libscreen *s, int view, int64_t tape, const char *t
 
 static void search_clear(app *a, libscreen *s)
 {
+    s->search_due = 0;
     tf_set(&s->search, "");
     if (s->view != LV_SEARCH) return;
     s->view = s->prev_view;
@@ -673,6 +674,7 @@ static void search_clear(app *a, libscreen *s)
 
 static void apply_search(app *a, libscreen *s)
 {
+    s->search_due = 0;
     if (!s->search.len) {
         search_clear(a, s);
         return;
@@ -686,6 +688,20 @@ static void apply_search(app *a, libscreen *s)
         s->view = LV_SEARCH;
     }
     reload_view(a, s, 0);
+}
+
+/* What was typed into the search runs after a pause in the typing (each search reads the whole
+ * list again); emptied, the view goes back at once. Enter (leaving the field) runs it at once. */
+#define SEARCH_PAUSE_MS 100
+
+static void search_soon(app *a, libscreen *s)
+{
+    if (!s->search.len) {
+        apply_search(a, s);
+        return;
+    }
+    s->search_due = SDL_GetTicks() + SEARCH_PAUSE_MS;
+    app_wake_in(a, SEARCH_PAUSE_MS);
 }
 
 static void play_from(app *a, libscreen *s, int i, double start)
@@ -3636,7 +3652,7 @@ static int on_key(app *a, libscreen *s, const SDL_Event *e)
             set_focus(a, s, LF_CENTRE);
             show_focus(a, s);
         } else if (r == TF_CHANGED) {
-            apply_search(a, s);
+            search_soon(a, s);
         }
         return 1;
     }
@@ -3724,7 +3740,7 @@ static int on_text(app *a, libscreen *s, const SDL_Event *e)
     else if (s->edit == LE_DETAILS) tf_event(&s->fields[s->field], e);
     else if (s->edit == LE_NEWTAPE || s->edit == LE_RENAME) tf_event(&s->newtape, e);
     else if (s->focus == LF_SEARCH) {
-        if (tf_event(&s->search, e) == TF_CHANGED) apply_search(a, s);
+        if (tf_event(&s->search, e) == TF_CHANGED) search_soon(a, s);
     } else return 0;
     return 1;
 }
@@ -4212,6 +4228,7 @@ static void lib_tick(app *a, void *st)
                 }
     }
     Uint64 now = SDL_GetTicks();
+    if (s->search_due && now >= s->search_due) apply_search(a, s);
     if (s->confirm_id && (now >= s->confirm_until || !s->n_notes || s->notes[s->cur].id != s->confirm_id))
         s->confirm_id = 0;
     if (s->del_kind && now >= s->del_until) del_clear(s);
@@ -4224,6 +4241,7 @@ static void lib_tick(app *a, void *st)
 static void lib_changed(app *a, void *st)
 {
     libscreen *s = st;
+    s->sizes_ok = 0;
     reload_all(a, s, s->n_notes ? s->notes[s->cur].id : 0);
 }
 

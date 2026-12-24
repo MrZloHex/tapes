@@ -36,7 +36,8 @@ static libscreen *L(void) { return A.state[0]; }
 
 static void cleanup(void)
 {
-    static const char *files[] = { ROOT "/tapes.db", ROOT "/tapes.db-journal", SETTINGS,
+    static const char *files[] = { ROOT "/tapes.db", ROOT "/tapes.db-journal", ROOT "/tapes.db-wal",
+                                   ROOT "/tapes.db-shm", SETTINGS,
                                    ROOT "/audio/a.wav", ROOT "/audio/a2-clean.wav", ROOT "/audio/b.wav",
                                    ROOT "/audio/long.wav", ROOT "/audio",
                                    ROOT "/export/01 - \xD0\x9F\xD0\xB8\xD1\x81\xD1\x8C\xD0\xBC\xD0\xBE \xD0\xB4\xD0\xBE\xD0\xBC\xD0\xBE\xD0\xB9.wav",
@@ -76,6 +77,13 @@ static void text(const char *utf8)
     e.type = SDL_EVENT_TEXT_INPUT;
     e.text.text = utf8;
     push(&e);
+}
+
+/* The search runs after a pause in the typing (SEARCH_PAUSE_MS): the app is woken for it. */
+static void search_settle(void)
+{
+    Uint64 until = SDL_GetTicks() + 200;
+    while (SDL_GetTicks() < until) app_step(&A, -1);
 }
 
 /* Clicks the centre of the hit box (id, arg) drawn in the last frame. */
@@ -883,6 +891,7 @@ static void test_stale_clicks(void)
     app_stop(&A);
     key(SDLK_SLASH, 0);
     text("Second");
+    search_settle();
     CHECK(s->view == LV_SEARCH && s->n_notes == 1 && s->notes[s->cur].id == ids[1]);
     click(LH_ROW, 0, 1);                    /* the chosen row: it plays */
     CHECK(wait_for(is_playing, WAIT_MS) && app_now_id(&A) == ids[1]);
@@ -1549,13 +1558,17 @@ int main(void)
     key(SDLK_SLASH, 0);
     CHECK(s->focus == LF_SEARCH && A.text_input);
     text("\xD0\xB4\xD0\xBE\xD0\xBC");                                   /* дом */
+    CHECK(s->view != LV_SEARCH);                                        /* not while typing */
+    search_settle();
     CHECK(s->view == LV_SEARCH && s->n_notes == 1 && s->notes[0].id == ids[0]);
     key(SDLK_BACKSPACE, 0);
     key(SDLK_BACKSPACE, 0);
     key(SDLK_BACKSPACE, 0);
     CHECK(s->view != LV_SEARCH && s->n_notes == 3);                     /* empty query: back */
     text("beta");
-    CHECK(s->view == LV_SEARCH && s->n_notes == 1 && s->notes[0].id == ids[3]);
+    key(SDLK_RETURN, 0);                                                /* Enter: at once, to the list */
+    CHECK(s->view == LV_SEARCH && s->n_notes == 1 && s->notes[0].id == ids[3] && s->focus == LF_CENTRE);
+    key(SDLK_SLASH, 0);
     key(SDLK_ESCAPE, 0);
     CHECK(s->view == LV_TAPE && s->view_tape == s->tapes[0].id && s->n_notes == 3 && s->search.len == 0);
     CHECK(s->focus == LF_CENTRE && !A.text_input);

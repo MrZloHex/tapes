@@ -14,9 +14,19 @@
 
 #define SCHEMA_VERSION 5
 
+/* Statements kept prepared for the next call with the same SQL (stmt_get, stmt_done): the hot
+ * paths (a note, its tags, a search, every UPDATE through execf) skip SQLite's parser. */
+#define STMT_CACHE 32
+
 struct lib {
     sqlite3 *db;
     char *root;
+    struct {
+        sqlite3_stmt *st;
+        uint32_t hash;          /* of its SQL */
+        int busy;               /* handed out, not given back yet */
+    } cache[STMT_CACHE];
+    unsigned evict;             /* the next entry to make room in when all are taken */
 };
 
 /* The cleaning knobs added in version 4 (side's clean_* columns after clean_trim_on), with
@@ -227,6 +237,86 @@ static int bind_args(sqlite3_stmt *st, const char *fmt, va_list ap)
     return TC_OK;
 }
 
+static uint32_t sql_hash(const char *s)
+{
+    uint32_t h = 2166136261u;
+    for (; *s; s++) h = (h ^ (unsigned char)*s) * 16777619u;
+    return h;
+}
+
+/* A statement for sql: the one kept from an earlier call when it is free, else a new one that is kept
+ * (or, with every place taken by statements in use, one that stmt_done finalizes). */
+static int stmt_get(lib *l, sqlite3_stmt **st, const char *sql)
+{
+    uint32_t h = sql_hash(sql);
+    int room = -1;
+    for (int i = 0; i < STMT_CACHE; i++) {
+        if (!l->cache[i].st) {
+            if (room < 0) room = i;
+            continue;
+        }
+        if (!l->cache[i].busy && l->cache[i].hash == h && !strcmp(sqlite3_sql(l->cache[i].st), sql)) {
+            l->cache[i].busy = 1;
+            *st = l->cache[i].st;
+            return TC_OK;
+        }
+    }
+    for (int k = 0; room < 0 && k < STMT_CACHE; k++) {
+        int i = (int)(l->evict++ % STMT_CACHE);
+        if (!l->cache[i].busy) {
+            sqlite3_finalize(l->cache[i].st);
+            l->cache[i].st = NULL;
+            room = i;
+        }
+    }
+    if (sqlite3_prepare_v3(l->db, sql, -1, room >= 0 ? SQLITE_PREPARE_PERSISTENT : 0, st, NULL) != SQLITE_OK) {
+        sqlite3_finalize(*st);
+        *st = NULL;
+        return TC_E_DB;
+    }
+    if (room >= 0) {
+        l->cache[room].st = *st;
+        l->cache[room].hash = h;
+        l->cache[room].busy = 1;
+    }
+    return TC_OK;
+}
+
+/* Gives back a statement from stmt_get: reset (so it holds no read transaction open) and unbound. */
+static void stmt_done(lib *l, sqlite3_stmt *st)
+{
+    if (!st) return;
+    for (int i = 0; i < STMT_CACHE; i++)
+        if (l->cache[i].st == st) {
+            sqlite3_reset(st);
+            sqlite3_clear_bindings(st);
+            l->cache[i].busy = 0;
+            return;
+        }
+    sqlite3_finalize(st);
+}
+
+static void stmt_cache_free(lib *l)
+{
+    for (int i = 0; i < STMT_CACHE; i++) {
+        sqlite3_finalize(l->cache[i].st);
+        l->cache[i].st = NULL;
+        l->cache[i].busy = 0;
+    }
+}
+
+/* stmt_get and the arguments bound like prepare(); give it back with stmt_done. */
+static int cached(lib *l, sqlite3_stmt **st, const char *sql, const char *fmt, ...)
+{
+    va_list ap;
+    if (stmt_get(l, st, sql) != TC_OK) return TC_E_DB;
+    va_start(ap, fmt);
+    int rc = bind_args(*st, fmt, ap);
+    va_end(ap);
+    if (rc != TC_OK) { stmt_done(l, *st); *st = NULL; }
+    return rc;
+}
+
 static int prepare(lib *l, sqlite3_stmt **st, const char *sql, const char *fmt, ...)
 {
     va_list ap;
@@ -243,12 +333,12 @@ static int execf(lib *l, const char *sql, const char *fmt, ...)
 {
     sqlite3_stmt *st;
     va_list ap;
-    if (sqlite3_prepare_v2(l->db, sql, -1, &st, NULL) != SQLITE_OK) return TC_E_DB;
+    if (stmt_get(l, &st, sql) != TC_OK) return TC_E_DB;
     va_start(ap, fmt);
     int rc = bind_args(st, fmt, ap);
     va_end(ap);
     if (rc == TC_OK && sqlite3_step(st) != SQLITE_DONE) rc = TC_E_DB;
-    sqlite3_finalize(st);
+    stmt_done(l, st);
     return rc;
 }
 
@@ -264,9 +354,9 @@ static int tx_end(lib *l, int rc)
 static int note_exists(lib *l, int64_t id)
 {
     sqlite3_stmt *st;
-    if (prepare(l, &st, "SELECT 1 FROM note WHERE id=?1", "i", id) != TC_OK) return TC_E_DB;
+    if (cached(l, &st, "SELECT 1 FROM note WHERE id=?1", "i", id) != TC_OK) return TC_E_DB;
     int rc = sqlite3_step(st);
-    sqlite3_finalize(st);
+    stmt_done(l, st);
     return rc == SQLITE_ROW ? TC_OK : (rc == SQLITE_DONE ? TC_E_NOTFOUND : TC_E_DB);
 }
 
@@ -497,6 +587,38 @@ static int backup_before_migrate(lib *l, const char *db_path, int version, char 
     return rc;
 }
 
+/* The journal mode a pragma leaves (lower case) in mode; 0 when it fails. */
+static int journal_pragma(lib *l, const char *sql, char *mode, size_t cap)
+{
+    sqlite3_stmt *st;
+    mode[0] = 0;
+    if (sqlite3_prepare_v2(l->db, sql, -1, &st, NULL) != SQLITE_OK) return 0;
+    int ok = sqlite3_step(st) == SQLITE_ROW;
+    if (ok) snprintf(mode, cap, "%s", nz((const char *)sqlite3_column_text(st, 0)));
+    sqlite3_finalize(st);
+    for (char *c = mode; *c; c++) *c = (char)tolower((unsigned char)*c);
+    return ok;
+}
+
+/* While open, the library writes ahead (WAL) with synchronous=NORMAL: a change is an append to
+ * tapes.db-wal without waiting for the disk (the rollback journal with FULL sync took 4 ms an UPDATE
+ * on the UI thread, 300 ms while the disk was busy). A crash or a power cut may lose the last changes,
+ * never the file. Where WAL cannot be had (a file system without the shared memory it needs, as some
+ * network shares) the rollback journal as before; a library left in WAL mode there is opened alone
+ * (exclusive locking) once to put it back. The mode stays in tapes.db: opened again, nothing is
+ * written. */
+static int journal_open(lib *l)
+{
+    char mode[16];
+    if (journal_pragma(l, "PRAGMA journal_mode=WAL", mode, sizeof mode) && !strcmp(mode, "wal"))
+        return run(l, "PRAGMA synchronous=NORMAL");
+    if (journal_pragma(l, "PRAGMA journal_mode=DELETE", mode, sizeof mode) && !strcmp(mode, "delete")) return TC_OK;
+    if (run(l, "PRAGMA locking_mode=EXCLUSIVE") == TC_OK &&
+        journal_pragma(l, "PRAGMA journal_mode=DELETE", mode, sizeof mode) && !strcmp(mode, "delete"))
+        return run(l, "PRAGMA locking_mode=NORMAL");
+    return TC_E_DB;
+}
+
 int lib_open(const char *root, lib **out) { return lib_open_why(root, out, NULL, 0); }
 
 int lib_open_why(const char *root, lib **out, char *why, size_t cap_why)
@@ -519,7 +641,8 @@ int lib_open_why(const char *root, lib **out, char *why, size_t cap_why)
         /* another copy of the app (or a backup tool) holding the file: wait a little, do not fail at once */
         else sqlite3_busy_timeout(l->db, 3000);
     }
-    if (rc == TC_OK) rc = run(l, "PRAGMA foreign_keys=ON; PRAGMA journal_mode=DELETE;");
+    if (rc == TC_OK) rc = run(l, "PRAGMA foreign_keys=ON;");
+    if (rc == TC_OK) rc = journal_open(l);
 
     /* create the schema on first use, refuse databases from the future */
     if (rc == TC_OK) {
@@ -561,7 +684,13 @@ int lib_open_why(const char *root, lib **out, char *why, size_t cap_why)
 void lib_close(lib *l)
 {
     if (!l) return;
-    if (l->db) sqlite3_close(l->db);
+    if (l->db) {
+        /* every statement finalized, so the close goes through: the last connection to close puts the
+         * WAL into tapes.db and removes tapes.db-wal and -shm, and the folder of a closed library is
+         * whole as it is (a copy of it is a backup) */
+        stmt_cache_free(l);
+        sqlite3_close(l->db);
+    }
     free(l->root);
     free(l);
 }
@@ -888,12 +1017,11 @@ static int notes_query(lib *l, const char *tail, lib_note **out, size_t *n, cons
     va_list ap;
     if (!l || !out || !n) return TC_E_ARG;
     snprintf(sql, sizeof sql, "%s%s", NOTE_SELECT, tail);
-    if (sqlite3_prepare_v2(l->db, sql, -1, &st, NULL) != SQLITE_OK) return TC_E_DB;
+    if (stmt_get(l, &st, sql) != TC_OK) return TC_E_DB;
     va_start(ap, fmt);
     int rc = bind_args(st, fmt, ap);
     va_end(ap);
-    if (rc != TC_OK) { sqlite3_finalize(st); return rc; }
-    if (rc != TC_OK) return rc;
+    if (rc != TC_OK) { stmt_done(l, st); return rc; }
     lib_note *v = NULL;
     size_t cnt = 0, cap = 0;
     int step;
@@ -909,7 +1037,7 @@ static int notes_query(lib *l, const char *tail, lib_note **out, size_t *n, cons
         cnt++;
     }
     if (rc == TC_OK && step != SQLITE_DONE) rc = TC_E_DB;
-    sqlite3_finalize(st);
+    stmt_done(l, st);
     if (rc != TC_OK) { lib_notes_free(v, cnt); return rc; }
     *out = v;
     *n = cnt;
@@ -939,12 +1067,12 @@ int lib_note_get(lib *l, int64_t id, lib_note *out)
 {
     sqlite3_stmt *st;
     if (!l || !out) return TC_E_ARG;
-    int rc = prepare(l, &st, NOTE_SELECT "WHERE n.id=?1", "i", id);
+    int rc = cached(l, &st, NOTE_SELECT "WHERE n.id=?1", "i", id);
     if (rc != TC_OK) return rc;
     int step = sqlite3_step(st);
     if (step == SQLITE_ROW) rc = note_from_row(st, out);
     else rc = step == SQLITE_DONE ? TC_E_NOTFOUND : TC_E_DB;
-    sqlite3_finalize(st);
+    stmt_done(l, st);
     return rc;
 }
 
@@ -989,7 +1117,7 @@ int lib_side_clean(lib *l, int64_t side_id, clean_settings *c)
 {
     sqlite3_stmt *st;
     if (!l || !c) return TC_E_ARG;
-    int rc = prepare(l, &st,
+    int rc = cached(l, &st,
         "SELECT clean_hiss_on, clean_hiss_strength, clean_hum_on, clean_hum_f0, clean_level_on,"
         " clean_speed_on, clean_speed_coarse, clean_speed_fine_pct, clean_trim_on, " CLEAN_V4_NAMES
         " FROM side WHERE id=?1", "i", side_id);
@@ -1019,7 +1147,7 @@ int lib_side_clean(lib *l, int64_t side_id, clean_settings *c)
         c->gate_on = sqlite3_column_int(st, 19);
         c->gate_db = sqlite3_column_double(st, 20);
     }
-    sqlite3_finalize(st);
+    stmt_done(l, st);
     return s == SQLITE_ROW ? TC_OK : s == SQLITE_DONE ? TC_E_NOTFOUND : TC_E_DB;
 }
 
@@ -1061,7 +1189,7 @@ int lib_note_get_tags(lib *l, int64_t id, char **csv)
 {
     sqlite3_stmt *st;
     if (!l || !csv) return TC_E_ARG;
-    int rc = prepare(l, &st,
+    int rc = cached(l, &st,
         "SELECT COALESCE(group_concat(name, ', '), '') FROM"
         " (SELECT t.name FROM note_tag nt JOIN tag t ON t.id=nt.tag_id"
         "  WHERE nt.note_id=?1 ORDER BY t.name COLLATE NOCASE)", "i", id);
@@ -1072,7 +1200,81 @@ int lib_note_get_tags(lib *l, int64_t id, char **csv)
     } else {
         rc = TC_E_DB;
     }
-    sqlite3_finalize(st);
+    stmt_done(l, st);
+    return rc;
+}
+
+typedef struct { int64_t id; size_t at; } id_at;
+
+static int id_at_cmp(const void *a, const void *b)
+{
+    const id_at *x = a, *y = b;
+    return x->id < y->id ? -1 : x->id > y->id;
+}
+
+/* Appends ", name" (name alone first) to *s, of *len bytes so far. */
+static int csv_add(char **s, size_t *len, const char *name)
+{
+    size_t k = strlen(name), o = *len;
+    char *n = realloc(*s, o + (o ? 2 : 0) + k + 1);
+    if (!n) return TC_E_NOMEM;
+    if (o) { n[o++] = ','; n[o++] = ' '; }
+    memcpy(n + o, name, k + 1);
+    *s = n;
+    *len = o + k;
+    return TC_OK;
+}
+
+int lib_notes_tags(lib *l, const lib_note *v, size_t n, char **csv)
+{
+    if (!l || (n && (!v || !csv))) return TC_E_ARG;
+    for (size_t i = 0; i < n; i++) csv[i] = NULL;
+    if (!n) return TC_OK;
+    /* the ids as a JSON array for json_each, and sorted, to find each row's notes */
+    id_at *ix = malloc(n * sizeof *ix);
+    char *ids = malloc(n * 22 + 3);
+    size_t *len = calloc(n, sizeof *len);
+    int rc = ix && ids && len ? TC_OK : TC_E_NOMEM;
+    if (rc == TC_OK) {
+        size_t o = 0;
+        ids[o++] = '[';
+        for (size_t i = 0; i < n; i++) {
+            ix[i] = (id_at){ v[i].id, i };
+            o += (size_t)snprintf(ids + o, 23, "%s%lld", i ? "," : "", (long long)v[i].id);
+        }
+        ids[o++] = ']';
+        ids[o] = 0;
+        qsort(ix, n, sizeof *ix, id_at_cmp);
+    }
+    sqlite3_stmt *st = NULL;
+    if (rc == TC_OK)
+        rc = cached(l, &st, "SELECT nt.note_id, t.name FROM note_tag nt JOIN tag t ON t.id=nt.tag_id"
+                            " WHERE nt.note_id IN (SELECT value FROM json_each(?1))"
+                            " ORDER BY nt.note_id, t.name COLLATE NOCASE", "t", ids);
+    if (rc == TC_OK) {
+        int step;
+        size_t p = 0;
+        while ((step = sqlite3_step(st)) == SQLITE_ROW) {
+            int64_t id = sqlite3_column_int64(st, 0);
+            const char *name = nz((const char *)sqlite3_column_text(st, 1));
+            while (p < n && ix[p].id < id) p++;
+            for (size_t q = p; rc == TC_OK && q < n && ix[q].id == id; q++)
+                rc = csv_add(&csv[ix[q].at], &len[ix[q].at], name);
+            if (rc != TC_OK) break;
+        }
+        if (rc == TC_OK && step != SQLITE_DONE) rc = TC_E_DB;
+        stmt_done(l, st);
+    }
+    for (size_t i = 0; rc == TC_OK && i < n; i++)
+        if (!csv[i] && !(csv[i] = dup_str(""))) rc = TC_E_NOMEM;
+    if (rc != TC_OK)
+        for (size_t i = 0; i < n; i++) {
+            free(csv[i]);
+            csv[i] = NULL;
+        }
+    free(ix);
+    free(ids);
+    free(len);
     return rc;
 }
 
@@ -1174,8 +1376,8 @@ int lib_transcript_get(lib *l, int64_t note_id, lib_segment **out, size_t *n)
     if (!l || !out || !n) return TC_E_ARG;
     *out = NULL;
     *n = 0;
-    int rc = prepare(l, &st, "SELECT t0_ms, t1_ms, text, unsure FROM transcript_segment WHERE note_id=?1"
-                             " ORDER BY t0_ms, rowid", "i", note_id);
+    int rc = cached(l, &st, "SELECT t0_ms, t1_ms, text, unsure FROM transcript_segment WHERE note_id=?1"
+                            " ORDER BY t0_ms, rowid", "i", note_id);
     if (rc != TC_OK) return rc;
     lib_segment *v = NULL;
     size_t cnt = 0, cap = 0;
@@ -1196,7 +1398,7 @@ int lib_transcript_get(lib *l, int64_t note_id, lib_segment **out, size_t *n)
         cnt++;
     }
     if (rc == TC_OK && step != SQLITE_DONE) rc = TC_E_DB;
-    sqlite3_finalize(st);
+    stmt_done(l, st);
     if (rc != TC_OK) { lib_transcript_free(v, cnt); return rc; }
     *out = v;
     *n = cnt;
@@ -1237,6 +1439,9 @@ static char *fts_query(const char *text)
     return q;
 }
 
+/* The match, ranked: title before tags before notes before transcript, then by id. */
+#define SEARCH_SQL(head) head "WHERE note_fts MATCH ?1 ORDER BY bm25(note_fts, 10.0, 2.0, 5.0, 1.0), note_fts.rowid"
+
 int lib_search(lib *l, const char *query, int64_t **ids, size_t *n)
 {
     if (!l || !query || !ids || !n) return TC_E_ARG;
@@ -1247,9 +1452,7 @@ int lib_search(lib *l, const char *query, int64_t **ids, size_t *n)
     if (!*q) { free(q); return TC_OK; }
 
     sqlite3_stmt *st;
-    int rc = prepare(l, &st,
-        "SELECT rowid FROM note_fts WHERE note_fts MATCH ?1"
-        " ORDER BY bm25(note_fts, 10.0, 2.0, 5.0, 1.0), rowid", "t", q);
+    int rc = cached(l, &st, SEARCH_SQL("SELECT rowid FROM note_fts "), "t", q);
     free(q);
     if (rc != TC_OK) return rc;
     int64_t *v = NULL;
@@ -1265,11 +1468,25 @@ int lib_search(lib *l, const char *query, int64_t **ids, size_t *n)
         v[cnt++] = sqlite3_column_int64(st, 0);
     }
     if (rc == TC_OK && step != SQLITE_DONE) rc = TC_E_DB;
-    sqlite3_finalize(st);
+    stmt_done(l, st);
     if (rc != TC_OK) { free(v); return rc; }
     *ids = v;
     *n = cnt;
     return TC_OK;
+}
+
+int lib_search_notes(lib *l, const char *query, lib_note **out, size_t *n)
+{
+    if (!l || !query || !out || !n) return TC_E_ARG;
+    *out = NULL;
+    *n = 0;
+    char *q = fts_query(query);
+    if (!q) return TC_E_NOMEM;
+    if (!*q) { free(q); return TC_OK; }
+    /* notes_query with the match and its ranking: one query for the whole list */
+    int rc = notes_query(l, SEARCH_SQL("JOIN note_fts ON note_fts.rowid=n.id "), out, n, "t", q);
+    free(q);
+    return rc;
 }
 
 /* ---- delete ---- */

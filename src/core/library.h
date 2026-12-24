@@ -147,6 +147,8 @@ int64_t lib_count_words(const char *text);
 /* ---- tags ---- */
 int lib_note_set_tags(lib *l, int64_t id, const char *csv);   /* replaces all tags */
 int lib_note_get_tags(lib *l, int64_t id, char **csv);        /* "a, b"; free() */
+/* lib_note_get_tags of each of v[n] in one query: csv[i] for v[i] (free() each). */
+int lib_notes_tags(lib *l, const lib_note *v, size_t n, char **csv);
 
 typedef struct { char *name; int64_t count; } lib_tag_count;
 /* Tags in use, most used first; *untagged = notes without any tag (may be NULL). */
@@ -172,6 +174,8 @@ void lib_transcript_free(lib_segment *v, size_t n);
 /* Note ids ranked by relevance over title, notes, tags and transcript. The last
  * word matches as a prefix. Any text is accepted. *ids is malloc'd (NULL if none). */
 int lib_search(lib *l, const char *query, int64_t **ids, size_t *n);
+/* The notes of lib_search, in its order, in one query (release with lib_notes_free). */
+int lib_search_notes(lib *l, const char *query, lib_note **out, size_t *n);
 
 /* ---- delete: rows only; returned relative paths are for the caller to remove ----
  * A tape's paths are its sides' originals, the copies kept beside them (store.h,
