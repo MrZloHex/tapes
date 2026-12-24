@@ -684,6 +684,15 @@ static void test_prefs(void)
     click(HIT_PREF_RESET, 1);
     CHECK(A.pref_confirm == 0 && A.set.split.pause_s == 5 && A.set.rec_bits == 16);
     pref_section(PS_LIBRARY);
+    {
+        int sf = A.set.save_format;                         /* the greyed Store originals as is refused */
+        int other = store_codec_at(0)->format == sf ? 1 : 0;
+        CHECK(pref_find(HIT_PREF_PICK + PC_SAVE_FORMAT, other) != NULL);
+        click(HIT_PREF_PICK + PC_SAVE_FORMAT, other);
+        CHECK(A.set.save_format == sf && strstr(A.notice, "the format stays: a recording is running"));
+        A.dlg_scroll = 0;
+        step();
+    }
     click(HIT_PREF_LIBRARY, 0);
     CHECK(strstr(A.notice, "the library folder stays: a recording is running") != NULL);
     step();
@@ -1368,11 +1377,51 @@ static void test_pref_controls(void)
         prefs_name_preview(&A, pv, sizeof pv);
         CHECK(drawn(pv) && strstr(pv, "02 - A"));
     }
-    click(HIT_PREF_ACT, PA_NAME_FIELD);                     /* everything typed away: the last good one stays */
+    click(HIT_PREF_ACT, PA_NAME_FIELD);                     /* everything typed away: the one from before stays */
     for (int k = 0; k < 40; k++) key(SDLK_BACKSPACE, 0);
     CHECK(A.set.export_name[0]);
+    key(SDLK_RETURN, 0);
+    CHECK(!prefs_editing(&A) && A.dialog == DLG_PREFS && !strcmp(A.set.export_name, "{n} - {side}{title}") &&
+          file_has("export_name={n} - {side}{title}\n"));
+    click(HIT_PREF_ACT, PA_NAME_FIELD);                     /* Esc puts back what was there before typing */
+    {
+        SDL_Event e;
+        SDL_zero(e);
+        e.type = SDL_EVENT_TEXT_INPUT;
+        e.text.text = "X2?s";
+        push(&e);
+    }
+    CHECK(!strcmp(A.set.export_name, "{n} - {side}{title}X2?s"));
+    key(SDLK_Q, SDL_KMOD_CTRL);                             /* Ctrl+Q is not for the text: it asks to quit */
+    CHECK(A.quit && !strstr(A.set.export_name, "q") && !strstr(A.set.export_name, "Q"));
+    A.quit = 0;
+    step();                                                 /* what the quitting step left in the queue */
     key(SDLK_ESCAPE, 0);
-    CHECK(!prefs_editing(&A) && A.dialog == DLG_PREFS);
+    CHECK(!prefs_editing(&A) && A.dialog == DLG_PREFS && !strcmp(A.set.export_name, "{n} - {side}{title}") &&
+          file_has("export_name={n} - {side}{title}\n"));
+    /* Ctrl +, Ctrl - and Ctrl 0 work with Preferences open, and with Help open; F1 opens Help while typing */
+    key(SDLK_EQUALS, SDL_KMOD_CTRL);
+    CHECK(A.dialog == DLG_PREFS && A.set.size == 1 && A.scale == 1.15f);
+    key(SDLK_0, SDL_KMOD_CTRL);
+    CHECK(A.dialog == DLG_PREFS && A.set.size == 0 && A.scale == 1);
+    click(HIT_PREF_ACT, PA_NAME_FIELD);
+    CHECK(prefs_editing(&A));
+    key(SDLK_F1, 0);
+    CHECK(A.dialog == DLG_HELP && !prefs_editing(&A) && !strcmp(A.set.export_name, "{n} - {side}{title}"));
+    key(SDLK_KP_PLUS, SDL_KMOD_CTRL);
+    CHECK(A.dialog == DLG_HELP && A.set.size == 1);
+    key(SDLK_MINUS, SDL_KMOD_CTRL);
+    CHECK(A.dialog == DLG_HELP && A.set.size == 0);
+    key(SDLK_COMMA, SDL_KMOD_CTRL);
+    CHECK(A.dialog == DLG_PREFS);
+    /* the greyed "Go straight there" (no export folder) is refused, and leaves Ask each time */
+    click(HIT_PREF_ACT, PA_EXPORT_DIR_CLEAR);
+    step();
+    click(HIT_PREF_PICK + PC_EXPORT_ASK, 1);
+    click(HIT_PREF_PICK + PC_EXPORT_ASK, 0);
+    CHECK(A.set.export_ask && file_has("export_ask=1\n"));
+    CHECK(app_set_export_dir(&A, ROOT "/exports") == 0);
+    step();
     click(HIT_PREF_ACT, PA_NAME_DEFAULT);
     CHECK(!strcmp(A.set.export_name, "{n} - {title}") && file_has("export_name={n} - {title}\n"));
     click(HIT_PREF_ACT, PA_EXPORT_DIR_CLEAR);
@@ -1824,6 +1873,15 @@ int main(void)
             settings m;
             CHECK(settings_load(&m, SETTINGS) == 0 && m.split.pause_s == want[i]);
         }
+        /* but a pause of 2 s chosen in this version (the file has a version) stays 2 s */
+        settings m;
+        settings_default(&m);
+        m.split.pause_s = 2.0;
+        m.split.quiet_db = -30;
+        CHECK(settings_save(&m, SETTINGS) == 0 && file_has("split=2.00:-30.0:"));
+        settings back;
+        CHECK(settings_load(&back, SETTINGS) == 0 && back.split.pause_s == 2.0 && back.split.quiet_db == -30);
+        CHECK(settings_save(&back, SETTINGS) == 0 && settings_load(&back, SETTINGS) == 0 && back.split.pause_s == 2.0);
     }
 
     /* the channel in the file: every value round-trips; a file from before it

@@ -15,7 +15,7 @@ typedef struct {
 } textfield;
 
 enum {
-    TF_IGNORED = -1,  /* not a text field event */
+    TF_IGNORED = -1,  /* not a text field event, or a Ctrl (Cmd) key it leaves to the app */
     TF_NONE,          /* handled, nothing to report (cursor moved) */
     TF_CHANGED,
     TF_ENTER,

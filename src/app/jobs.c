@@ -185,6 +185,18 @@ int jobs_threads(const jobs *j) { return j ? j->nthreads : 1; }
 
 int jobs_urgent(jobs *j) { return j ? SDL_GetAtomicInt(&j->n_urgent) : 0; }
 
+int jobs_lane_busy(jobs *j, int lane)
+{
+    if (!j || lane <= 0 || lane > 30) return 0;
+    SDL_LockMutex(j->mu);
+    int busy = (j->lanes & (1u << lane)) != 0;
+    for (int qi = 0; qi < 2 && !busy; qi++)
+        for (const job *jb = (qi ? &j->todo : &j->urgent)->head; jb && !busy; jb = jb->next)
+            busy = jb->lane == lane && !jb->helper;
+    SDL_UnlockMutex(j->mu);
+    return busy;
+}
+
 int jobs_submit_lane(jobs *j, int lane, job_run_fn run, job_done_fn done, void *data)
 {
     if (!j) { done(NULL, data); return 0; }

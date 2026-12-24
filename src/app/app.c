@@ -387,22 +387,41 @@ static float display_scale(SDL_Window *w, SDL_DisplayID d)
     return s < 1 ? 1 : s > 4 ? 4 : s;
 }
 
+/* The size of what is drawn into, in device pixels (the window, or the screenshot's surface). */
+static void output_px(app *a, int *pw, int *ph)
+{
+    *pw = *ph = 0;
+    if (a->ren) SDL_GetCurrentRenderOutputSize(a->ren, pw, ph);
+    if ((*pw <= 0 || *ph <= 0) && a->win) SDL_GetWindowSizeInPixels(a->win, pw, ph);
+}
+
 int app_size_fits(app *a, int size)
 {
     if (size < 0 || size > 2) return 0;
+    if (size == 0) return 1;                            /* Normal is always there: it draws smaller if it must */
+    float s = a->base_scale * app_size_factor(size);
+    int pw, ph;
+    output_px(a, &pw, &ph);                             /* the window as it is (a tile, say) */
+    if (pw > 0 && ph > 0 && ((float)pw < APP_MIN_W * s || (float)ph < APP_MIN_H * s)) return 0;
     if (!a->win) return 1;
     int upw, uph;
     display_px(SDL_GetDisplayForWindow(a->win), &upw, &uph);
-    float s = a->base_scale * app_size_factor(size);
     return (float)upw >= APP_MIN_W * s && (float)uph >= APP_MIN_H * s;
 }
 
-static void apply_min_size(app *a)
+/* The scale things are drawn at in an output of pw x ph pixels: the one the chosen Size asks for,
+ * or less when the window is smaller than the layout needs at it (a tile smaller than the Size's
+ * minimum, two windows stacked, a floating window resized small). Then everything is drawn smaller,
+ * down to below Normal if it must, so that nothing is ever cut off; the chosen Size stays as it is
+ * and comes back as the window grows. The window is never asked to change size: a tiling window
+ * manager (sway) does not take that, and SDL would draw at the asked size anyway. */
+static float fit_scale(app *a, int pw, int ph)
 {
-    if (!a->win) return;
-    float dens = SDL_GetWindowPixelDensity(a->win);
-    if (dens <= 0) dens = 1;
-    SDL_SetWindowMinimumSize(a->win, (int)(APP_MIN_W * a->scale / dens), (int)(APP_MIN_H * a->scale / dens));
+    float want = a->base_scale * app_size_factor(a->set.size);
+    if (pw <= 0 || ph <= 0) return want;
+    float fit = fminf((float)pw / APP_MIN_W, (float)ph / APP_MIN_H);
+    float s = fminf(want, fit);
+    return s < APP_MIN_SCALE ? APP_MIN_SCALE : s;
 }
 
 void app_set_size(app *a, int size)
@@ -410,16 +429,17 @@ void app_set_size(app *a, int size)
     if (size < 0) size = 0;
     if (size > 2) size = 2;
     if (!app_size_fits(a, size)) {
-        app_notice(a, K_ORANGE, 5000, "that size does not fit this screen");
+        app_notice(a, K_ORANGE, 5000, "that size does not fit this window");
         return;
     }
-    float old = a->scale;
     a->set.size = size;
-    a->scale = a->base_scale * app_size_factor(size);
     /* The window keeps its size and the layout fits itself into it. Asking for a new window size
-     * broke tiling window managers (sway): a tiled window cannot change size, no configure came back,
-     * and the drawing went on at the asked size, cut off at the bottom or short of the tile. */
-    if (a->win && old != a->scale) apply_min_size(a);
+     * (or a minimum size: SDL then asks for the size it remembers) broke tiling window managers
+     * (sway): a tiled window cannot change size, and the drawing went on at the asked size, cut
+     * off at the bottom or short of the tile. */
+    int pw, ph;
+    output_px(a, &pw, &ph);
+    a->scale = fit_scale(a, pw, ph);
     save_settings(a);
 }
 
@@ -451,10 +471,7 @@ static int create_target(app *a, const app_options *o)
     int upw, uph;
     display_px(d, &upw, &uph);
     a->base_scale = display_scale(NULL, d);
-    /* the chosen size if it fits, else the biggest that does */
-    while (size > 0 && ((float)upw < APP_MIN_W * a->base_scale * app_size_factor(size) ||
-                        (float)uph < APP_MIN_H * a->base_scale * app_size_factor(size)))
-        size--;
+    /* the chosen size stays chosen: on a screen too small for it, it is drawn smaller (fit_scale) */
     a->set.size = size;
     a->scale = a->base_scale * app_size_factor(size);
     if (lw * a->scale > upw) lw = (int)(upw / a->scale);
@@ -466,13 +483,14 @@ static int create_target(app *a, const app_options *o)
     if (!a->win) return -1;
     set_window_icon(a->win);
     float ws = display_scale(a->win, d);
-    if (fabsf(ws - a->base_scale) > 0.01f) {
-        a->base_scale = ws;
-        a->scale = ws * app_size_factor(size);
-    }
-    apply_min_size(a);
+    if (fabsf(ws - a->base_scale) > 0.01f) a->base_scale = ws;
+    /* no minimum size either: sway ignores it, and SDL's Wayland backend would then lay out for a
+     * bigger window than the tile it has (cut off); below the minimum it is drawn smaller instead */
     a->ren = SDL_CreateRenderer(a->win, NULL);
     if (!a->ren) return -1;
+    int pw, ph;
+    output_px(a, &pw, &ph);
+    a->scale = fit_scale(a, pw, ph);
     SDL_SetRenderVSync(a->ren, 1);
     return 0;
 }
@@ -484,11 +502,9 @@ static void display_changed(app *a)
     float ws = display_scale(a->win, SDL_GetDisplayForWindow(a->win));
     if (fabsf(ws - a->base_scale) < 0.01f) return;
     a->base_scale = ws;
-    int size = a->set.size;
-    while (size > 0 && !app_size_fits(a, size)) size--;
-    a->set.size = size;
-    a->scale = ws * app_size_factor(size);
-    apply_min_size(a);
+    int pw, ph;
+    output_px(a, &pw, &ph);
+    a->scale = fit_scale(a, pw, ph);                    /* the chosen size stays; drawn smaller if it must */
 }
 
 void app_text_input(app *a, int on)
@@ -1824,6 +1840,16 @@ static void request_quit(app *a)
         return;
     }
     if (app_recording(a)) record_stop_keep(a);
+    else if (jobs_lane_busy(a->jobs, JOB_LANE_LIBRARY) && !a->quit) {
+        /* a Save (or an import, an export, a backup) is not finished: quitting drops it, so it asks
+         * first. The side stays waiting for review either way. */
+        Uint64 now = SDL_GetTicks();
+        if (!a->quit_busy_until || now > a->quit_busy_until) {
+            a->quit_busy_until = now + 8000;
+            app_notice(a, K_ORANGE, 8000, "saving into the library \xC2\xB7 press " UI_CMD "+Q again to quit without finishing");
+            return;
+        }
+    }
     a->quit = 1;
 }
 
@@ -1863,6 +1889,19 @@ static void close_dialog(app *a)
 void app_dialog(app *a, int which) { open_dialog(a, which); }
 void app_quit_request(app *a) { request_quit(a); }
 
+int app_cmd_key(app *a, const SDL_Event *e)
+{
+    if (e->type != SDL_EVENT_KEY_DOWN || !(e->key.mod & UI_KMOD_CMD)) return 0;
+    switch (e->key.key) {
+    case SDLK_Q: request_quit(a); return 1;
+    case SDLK_EQUALS: case SDLK_PLUS: case SDLK_KP_PLUS: app_set_size(a, a->set.size + 1); return 1;
+    case SDLK_MINUS: case SDLK_KP_MINUS: if (a->set.size > 0) app_set_size(a, a->set.size - 1); return 1;
+    case SDLK_0: case SDLK_KP_0: app_set_size(a, 0); return 1;
+    case SDLK_COMMA: open_dialog(a, DLG_PREFS); return 1;
+    default: return 0;
+    }
+}
+
 /* Clicks and keys while Help is open (Preferences: prefs_event). 1 = used. */
 static int dialog_event(app *a, SDL_Event *e)
 {
@@ -1888,6 +1927,7 @@ static int dialog_event(app *a, SDL_Event *e)
         return 1;
     case SDL_EVENT_KEY_DOWN: {
         SDL_Keycode k = e->key.key;
+        if (app_cmd_key(a, e)) return 1;               /* Ctrl+Q, Ctrl +/-/0, Ctrl+, as anywhere */
         if (k == SDLK_ESCAPE || k == SDLK_RETURN) close_dialog(a);
         else if (k == SDLK_PAGEDOWN || k == SDLK_DOWN) a->dlg_scroll += k == SDLK_DOWN ? 48 : a->lh * 0.6f;
         else if (k == SDLK_PAGEUP || k == SDLK_UP) a->dlg_scroll -= k == SDLK_UP ? 48 : a->lh * 0.6f;
@@ -1895,10 +1935,6 @@ static int dialog_event(app *a, SDL_Event *e)
         else if (k == SDLK_END) a->dlg_scroll = 1e6f;
         else if (k == SDLK_F1 || k == SDLK_QUESTION || (k == SDLK_SLASH && (e->key.mod & SDL_KMOD_SHIFT)))
             open_dialog(a, DLG_HELP);
-        else if (k == SDLK_COMMA && (e->key.mod & UI_KMOD_CMD))
-            open_dialog(a, DLG_PREFS);
-        else if (k == SDLK_Q && (e->key.mod & UI_KMOD_CMD))
-            request_quit(a);
         return 1;
     }
     default:
@@ -2018,20 +2054,12 @@ void app_handle_event(app *a, SDL_Event *e)
     if (e->type == SDL_EVENT_KEY_DOWN) {
         SDL_Keymod mod = e->key.mod;
         SDL_Keycode key = e->key.key;
-        if (mod & UI_KMOD_CMD) {
-            switch (key) {
-            case SDLK_Q: request_quit(a); return;
-            case SDLK_EQUALS: case SDLK_PLUS: case SDLK_KP_PLUS: app_set_size(a, a->set.size + 1); return;
-            case SDLK_MINUS: case SDLK_KP_MINUS: if (a->set.size > 0) app_set_size(a, a->set.size - 1); return;
-            case SDLK_0: case SDLK_KP_0: app_set_size(a, 0); return;
-            case SDLK_COMMA: open_dialog(a, DLG_PREFS); return;
-            default: break;
-            }
-        }
-        /* ? (shift+/ wherever the layout has it) or F1: Help */
-        int help_key = key == SDLK_F1 || (!(mod & (UI_KMOD_CMD | SDL_KMOD_CTRL | SDL_KMOD_ALT)) &&
-                       (key == SDLK_QUESTION || (key == SDLK_SLASH && (mod & SDL_KMOD_SHIFT))));
-        if (help_key && !a->text_input) {
+        if (app_cmd_key(a, e)) return;
+        /* ? (shift+/ wherever the layout has it) or F1: Help. F1 types nothing, so it opens Help
+         * while a text field has the keys too. */
+        int qmark = !(mod & (UI_KMOD_CMD | SDL_KMOD_CTRL | SDL_KMOD_ALT)) &&
+                    (key == SDLK_QUESTION || (key == SDLK_SLASH && (mod & SDL_KMOD_SHIFT)));
+        if (key == SDLK_F1 || (qmark && !a->text_input)) {
             open_dialog(a, DLG_HELP);
             return;
         }
@@ -2113,7 +2141,7 @@ static const tb_level TB_LEVEL[4] = {
 /* The workstation look shows a side waiting as a badge on Review ("Review · 1" elsewhere): its width. */
 static float tb_badge_w(app *a, int tab)
 {
-    return a->ui.t->sg_lit && tab == TAB_REVIEW && a->has_pending && !app_recording(a) ? 21 : 0;
+    return a->ui.t->sg_lit && tab == TAB_REVIEW && a->n_waiting && !app_recording(a) ? 21 : 0;
 }
 
 /* The small label on the time display. */
@@ -2153,8 +2181,10 @@ static void draw_toolbar(app *a, const view_info *vi)
     ui_rect(u, 0, h - 1, w, 1, t->tb_edge);
     u->band = 1;
 
+    /* the sides waiting: the pending one, and a copy's side B behind it */
+    a->n_waiting = a->has_pending ? 1 + (lib_pending_has_next(a->lib) != 0) : 0;
     char rv[32];
-    if (a->has_pending && !app_recording(a) && !t->sg_lit) snprintf(rv, sizeof rv, "Review \xC2\xB7 1");
+    if (a->n_waiting && !app_recording(a) && !t->sg_lit) snprintf(rv, sizeof rv, "Review \xC2\xB7 %d", a->n_waiting);
     else snprintf(rv, sizeof rv, "Review");
     /* the fullest level whose left part and the two buttons on the right fit */
     int level = 0;
@@ -2190,7 +2220,9 @@ static void draw_toolbar(app *a, const view_info *vi)
         if (bw > 0) {           /* the badge: a side is waiting */
             float bx = lx + ui_str_w(u, nf, labels[i]) / 2 + 6 + 7.5f;
             ui_circle(u, bx, sg.y + sg.h / 2, 7.5f, UK(u, K_ACCENT));
-            ui_str_c(u, (ui_font){ T_SEMI, 0, 10.5f, 0 }, bx, sg.y + sg.h / 2, "1", UK(u, K_ONACCENT));
+            char nb[8];
+            snprintf(nb, sizeof nb, "%d", a->n_waiting);
+            ui_str_c(u, (ui_font){ T_SEMI, 0, 10.5f, 0 }, bx, sg.y + sg.h / 2, nb, UK(u, K_ONACCENT));
         }
         ui_hit(u, nx, sg.y, nw, sg.h, HIT_TAB, i);
     }
@@ -2255,9 +2287,10 @@ static void draw_toolbar(app *a, const view_info *vi)
 #define CHIP(round, led, text, tcol, id)                                                                    \
     do {                                                                                                    \
         const char *txt_ = (text);                                                                          \
-        float cw_ = lv->dots ? 9 : chip_w(a, txt_);                                                          \
-        if (r - cw_ >= left) {                                                                              \
-            if (lv->dots) {                                                                                 \
+        int dot_ = lv->dots || r - chip_w(a, txt_) < left;     /* no room for its text: a dot */            \
+        float cw_ = dot_ ? 9 : chip_w(a, txt_);                                                              \
+        if (r - cw_ >= left && nchip < 4) {                                                                 \
+            if (dot_) {                                                                                     \
                 snprintf(chip_tip[nchip], sizeof chip_tip[nchip], "%.90s", txt_);                              \
                 ui_led(u, r - cw_, cy, 1, (led), (round));                                                  \
                 ui_hit(u, r - cw_ - 4, cy - 12, cw_ + 8, 24, (id), 0);                                     \
@@ -2265,7 +2298,7 @@ static void draw_toolbar(app *a, const view_info *vi)
             } else {                                                                                        \
                 led_chip(a, r - cw_, cy, (round), (led), txt_, (tcol), (id));                               \
             }                                                                                               \
-            r -= cw_ + (lv->dots ? 14 : 18);                                                                \
+            r -= cw_ + (dot_ ? 14 : 18);                                                                    \
         }                                                                                                   \
     } while (0)
 
@@ -2291,7 +2324,9 @@ static void draw_toolbar(app *a, const view_info *vi)
     CHIP(1, in_led, in, t->tb_dim, 0);
     /* a side waiting (while recording, the pending side is the recording) */
     int busy = rs.state == REC_RECORDING || rs.state == REC_PAUSED || rs.state == REC_ARMED;
-    if (a->has_pending && !busy && a->cur != TAB_REVIEW) CHIP(0, UK(u, K_ACCENT), "1 side waiting in review", t->tb_text, HIT_GO_REVIEW);
+    if (a->n_waiting && !busy && a->cur != TAB_REVIEW)
+        CHIP(0, UK(u, K_ACCENT), a->n_waiting > 1 ? "2 sides waiting in review" : "1 side waiting in review", t->tb_text,
+             HIT_GO_REVIEW);
     /* speech to text */
     int ti = 0, tn = 0, tp = 0;
     if (a->tr && tr_busy(a->tr, &ti, &tn, &tp)) {
@@ -2402,6 +2437,7 @@ void app_draw(app *a)
 {
     int pw = 0, ph = 0;
     SDL_GetCurrentRenderOutputSize(a->ren, &pw, &ph);
+    a->scale = fit_scale(a, pw, ph);                    /* the window as it is now */
     a->lw = (float)pw / a->scale;
     a->lh = (float)ph / a->scale;
 

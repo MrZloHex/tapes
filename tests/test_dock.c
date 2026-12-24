@@ -873,7 +873,14 @@ static void test_wrong_answer_owes_nothing(void)
     fakedock_set_ignore(f, "PLAY");                                     /* "OK STATE STOP" to PLAY */
     long t = dock_send(d, DOCK_CMD_PLAY, 0);
     WAIT_FOR(d, st, 3000, st.done_seq >= t);
-    CHECK(st.failed_seq == t && strstr(st.failed_text, "no reply"));
+    /* an answer, the wrong one: said so (not "no reply"), and no step towards losing the dock */
+    CHECK(st.failed_seq == t && !strstr(st.failed_text, "no reply") &&
+          strstr(st.failed_text, "answered PLAY with STATE STOP") && st.n_failed == 1);
+    for (int i = 0; i < 3; i++) {
+        long tw = dock_send(d, DOCK_CMD_PLAY, 0);
+        WAIT_FOR(d, st, 3000, st.done_seq >= tw);
+    }
+    CHECK(st.connected && st.n_failed == 4 && st.issued_seq - st.conn_seq == 4);
     fakedock_set_ignore(f, NULL);
     fakedock_set_fail(f, "REVIEW ON");
     long t2 = dock_send(d, DOCK_CMD_REVIEW_ON, 0);

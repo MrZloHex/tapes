@@ -227,6 +227,10 @@ static void pick(app *a, int ctl, int cell)
         break;
     }
     case PC_EXPORT_ASK:
+        if (cell == 0 && !s->export_dir[0]) {           /* greyed: there is no folder to go to */
+            app_notice(a, K_ORANGE, 5000, "choose an export folder first: until then it asks each time");
+            break;
+        }
         s->export_ask = cell == 1;
         saved(a);
         break;
@@ -263,6 +267,7 @@ static void pick(app *a, int ctl, int cell)
         saved(a);
         break;
     case PC_SAVE_FORMAT:
+        if (app_recording_refuses(a, "the format stays")) break;     /* greyed while recording */
         if (cell >= 0 && cell < store_count()) app_set_save_format(a, store_codec_at(cell)->format);
         break;
     case PC_SAVE_VALUE: {
@@ -362,6 +367,15 @@ static const notice_list *notices(const char *path)
         int open = 0;
         for (const char *c = line; *c; c++) open += *c == '(' ? 1 : *c == ')' ? -1 : 0;
         snprintf(l.what[l.n], sizeof l.what[0], "%s%s", line, open > 0 ? ")" : "");
+        if (!strncmp(l.what[l.n], "SDL ", 4) && l.what[l.n][4] >= '0' && l.what[l.n][4] <= '9') {
+            /* the SDL the program runs with (a system one may be another than the one in the file) */
+            int v = SDL_GetVersion();
+            const char *rest = strchr(l.what[l.n] + 4, ' ');
+            char was[96];
+            snprintf(was, sizeof was, "%s", rest ? rest : "");
+            snprintf(l.what[l.n], sizeof l.what[0], "SDL %d.%d.%d%.60s", SDL_VERSIONNUM_MAJOR(v), SDL_VERSIONNUM_MINOR(v),
+                     SDL_VERSIONNUM_MICRO(v), was);
+        }
         const char *lic = semi ? semi + 1 : "";
         while (*lic == ' ') lic++;
         snprintf(l.lic[l.n], sizeof l.lic[0], "%s", lic);
@@ -405,29 +419,49 @@ static void act(app *a, int which)
 
 /* ---- the name pattern ---- */
 
-static textfield *name_tf(const app *a) { return a->pref_name; }
+/* the pattern being typed, and the one it had when typing began (Esc, or nothing typed, puts it back) */
+typedef struct {
+    textfield t;
+    char old[sizeof ((settings *)0)->export_name];
+} name_edit;
+
+static textfield *name_tf(const app *a) { return a->pref_name ? &((name_edit *)a->pref_name)->t : NULL; }
 void prefs_closed(app *a) { name_end(a, 1); }
 int prefs_editing(const app *a) { return a->pref_name != NULL; }
 
 static void name_begin(app *a)
 {
     if (a->pref_name) return;
-    textfield *t = calloc(1, sizeof *t);
-    if (!t) return;
-    tf_init(t);
-    tf_set(t, a->set.export_name);
-    a->pref_name = t;
+    name_edit *n = calloc(1, sizeof *n);
+    if (!n) return;
+    tf_init(&n->t);
+    tf_set(&n->t, a->set.export_name);
+    snprintf(n->old, sizeof n->old, "%s", a->set.export_name);
+    a->pref_name = n;
     app_text_input(a, 1);
 }
 
-/* The pattern typed: kept as it goes (keep), or put back as it was (Esc). Ends the typing. */
+static int blank(const char *v)
+{
+    while (*v == ' ') v++;
+    return !*v;
+}
+
+/* The pattern typed: kept as it is (keep), or put back as it was before typing (Esc).
+ * Typed away to nothing, the one from before stays too. Ends the typing. */
 static void name_end(app *a, int keep)
 {
-    textfield *t = name_tf(a);
-    if (!t) return;
-    (void)keep;
-    tf_free(t);
-    free(t);
+    name_edit *n = a->pref_name;
+    if (!n) return;
+    const char *v = n->t.s ? n->t.s : "";
+    if (!keep || blank(v) || strlen(v) >= sizeof a->set.export_name) {
+        if (strcmp(a->set.export_name, n->old)) {
+            snprintf(a->set.export_name, sizeof a->set.export_name, "%s", n->old);
+            app_save_settings(a);
+        }
+    }
+    tf_free(&n->t);
+    free(n);
     a->pref_name = NULL;
     app_text_input(a, 0);
 }
@@ -438,9 +472,7 @@ static void name_typed(app *a)
     textfield *t = name_tf(a);
     if (!t) return;
     const char *v = t->s ? t->s : "";
-    const char *p = v;
-    while (*p == ' ') p++;
-    if (!*p || strlen(v) >= sizeof a->set.export_name) return;     /* empty: the last good one stays */
+    if (blank(v) || strlen(v) >= sizeof a->set.export_name) return;     /* empty: the last good one stays */
     snprintf(a->set.export_name, sizeof a->set.export_name, "%s", v);
     app_save_settings(a);
 }
@@ -603,9 +635,17 @@ static void pf_seg_row(pf *p, const char *label, const char *note, const char *c
         float room = p->cx + p->cw - r - 12;
         if (ui_str_w(u, b, reading) <= room) {
             ui_str(u, b, r + 12, p->cy + 14, reading, UK(u, K_DIM));
-        } else {                        /* under it */
-            ui_str_fit(u, f_mono(10.5f), p->cx, p->cy + 28 + 10, p->cw, reading, UK(u, K_DIM));
-            p->rowh = fmaxf(p->rowh, 28 + 18);
+        } else {                        /* under it, on more lines if it needs them */
+            ui_font mf = f_mono(10.5f);
+            ui_span sp[3];
+            int nl = ui_wrap(u, mf, reading, p->cw, sp, 3);
+            if (nl < 1) nl = 1;
+            for (int k = 0; k < nl; k++) {
+                float ly = p->cy + 28 + 10 + k * 14;
+                if (k == nl - 1) ui_str_fit(u, mf, p->cx, ly, p->cw, reading + sp[k].start, UK(u, K_DIM));
+                else ui_strn(u, mf, p->cx, ly, reading + sp[k].start, sp[k].len, UK(u, K_DIM));
+            }
+            p->rowh = fmaxf(p->rowh, p->cy - p->y + 28 + 18 + (nl - 1) * 14);
         }
     }
     pf_next(p);
@@ -947,7 +987,7 @@ static void draw_export(pf *p)
         if (t) tf_draw(u, t, f_mono(12), p->cx + 8, p->cy + 15, fw - 16, UK(u, K_TEXT), 1);
         else ui_str_fit(u, f_mono(12), p->cx + 8, p->cy + 15, fw - 16, st->export_name, UK(u, K_TEXT));
         ui_hit(u, p->cx, p->cy, fw, 30, HIT_PREF_ACT, PA_NAME_FIELD);
-        ui_tip(u, "Click to change it; Enter or a click elsewhere keeps it, Esc ends typing");
+        ui_tip(u, "Click to change it; Enter or a click elsewhere keeps it, Esc puts it back as it was");
         ui_key(u, p->cx + fw + 8, p->cy, dw, 30, "Default", KEY_PLAIN, !strcmp(st->export_name, TEXTOUT_PATTERN_DEFAULT),
                HIT_PREF_ACT, PA_NAME_DEFAULT);
     }
@@ -1016,21 +1056,24 @@ static void draw_dock(pf *p)
     }
     pf_next(p);
     /* the readings, read only */
-    pf_row(p, "Dock", NULL, 3 * 18);
+    /* in two columns, or in one where two would cut the values short */
+    int cols = fminf(p->cw, 520) >= 2 * 250 ? 2 : 1;
+    pf_row(p, "Dock", NULL, (6 / cols) * 18);
     {
-        float col = fminf(p->cw, 520) / 2;
+        float col = fminf(p->cw, 520) / cols;
         long long ago = ds.connected && ds.connected_ms ? (ds.at_ms - ds.connected_ms) / 1000 : -1;
         if (ago >= 0) snprintf(t1, sizeof t1, "%lld min %lld s", ago / 60, ago % 60);
         else snprintf(t1, sizeof t1, DASH);
         char rv[32], cm[64];
         if (ds.reply_ms >= 0 && ds.connected) snprintf(rv, sizeof rv, "%d ms", ds.reply_ms);
         else snprintf(rv, sizeof rv, DASH);
-        snprintf(cm, sizeof cm, "%ld sent" DOT "%ld failed", ds.issued_seq, ds.failed_seq ? 1L : 0L);
+        /* since the dock was found */
+        snprintf(cm, sizeof cm, "%ld sent" DOT "%ld failed", ds.issued_seq - ds.conn_seq, ds.n_failed);
         const char *k[6] = { "Firmware", "Port", "Connected for", "Reply", "Commands", "Last problem" };
         const char *v[6] = { ds.version[0] ? ds.version : DASH, ds.port[0] ? ds.port : DASH, t1, rv, cm,
                              ds.last_error[0] ? ds.last_error : "none" };
         for (int i = 0; i < 6; i++) {
-            float x = p->cx + (i % 2) * col, y = p->cy + 9 + (i / 2) * 18;
+            float x = p->cx + (i % cols) * col, y = p->cy + 9 + (i / cols) * 18;
             float kw = ui_str(u, f_note(), x, y, k[i], UK(u, K_DIM));
             ui_str_fit(u, f_mono(11), x + fmaxf(kw + 8, 92), y, col - fmaxf(kw + 8, 92) - 10, v[i], UK(u, K_TEXT));
         }
@@ -1086,7 +1129,7 @@ static void draw_dock(pf *p)
 }
 
 /* A stacked bar of what the library takes (audio, database, backups) against the disk, with its key. */
-static void storage_bar(pf *p, float x, float y, float w)
+static float storage_bar(pf *p, float x, float y, float w)
 {
     app *a = p->a;
     ui *u = p->u;
@@ -1112,20 +1155,26 @@ static void storage_bar(pf *p, float x, float y, float w)
             bx += pw;
         }
     }
+    /* the key: an item that does not fit after the others goes on a line of its own below */
     static const char *const key[4] = { "Sound", "Database", "Backups", "Free" };
-    float kx = x;
+    float kx = x, ky = y + 20;
     for (int i = 0; i < 4; i++) {
         char v[48], sz[32];
         int64_t b = i < 3 ? part[i] : fb;
         if (b >= 0) fmt_size(sz, sizeof sz, b);
         else snprintf(sz, sizeof sz, DASH);
         snprintf(v, sizeof v, "%s %s", key[i], sz);
-        if (i < 3) ui_rect(u, kx, y + 20, 8, 8, col[i]);
-        else ui_box(u, kx, y + 20, 8, 8, 1, UK(u, K_WELL), UK(u, K_EDGE));
-        float tw = ui_str(u, f_note(), kx + 12, y + 24, v, UK(u, K_DIM));
+        float tw = ui_str_w(u, f_note(), v);
+        if (kx > x && kx + 12 + tw > x + w) {
+            kx = x;
+            ky += 15;
+        }
+        if (i < 3) ui_rect(u, kx, ky, 8, 8, col[i]);
+        else ui_box(u, kx, ky, 8, 8, 1, UK(u, K_WELL), UK(u, K_EDGE));
+        ui_str_fit(u, f_note(), kx + 12, ky + 4, x + w - kx - 12, v, UK(u, K_DIM));
         kx += 12 + tw + 18;
-        if (kx > x + w) break;
     }
+    return ky + 8 - y;
 }
 
 static void draw_library(pf *p)
@@ -1150,7 +1199,7 @@ static void draw_library(pf *p)
         snprintf(meta, sizeof meta, "%lld sound files" DOT "%lld backups", (long long)c->use.audio_files,
                  (long long)c->use.backups);
     pf_row(p, "Storage", c->have_use ? meta : "measuring" ELLIPSIS, 34);
-    storage_bar(p, p->cx, p->cy + 2, fw);
+    p->rowh = fmaxf(p->rowh, p->cy - p->y + 2 + storage_bar(p, p->cx, p->cy + 2, fw) + 4);
     pf_next(p);
     pf_row(p, "", NULL, 14);
     ui_str_fit(u, f_mono(10.5f), p->cx, p->cy + 5, fw, line, UK(u, K_DIM));
@@ -1718,12 +1767,20 @@ int prefs_event(app *a, SDL_Event *e)
         }
     }
     if (a->pref_name && (e->type == SDL_EVENT_TEXT_INPUT || e->type == SDL_EVENT_KEY_DOWN)) {
+        if (e->type == SDL_EVENT_KEY_DOWN && e->key.key == SDLK_F1) {     /* F1 types nothing: Help */
+            app_dialog(a, DLG_HELP);
+            return 1;
+        }
         int r = tf_event(name_tf(a), e);
         if (r == TF_CHANGED) name_typed(a);
         else if (r == TF_ENTER || r == TF_TAB || r == TF_BACKTAB) name_end(a, 1);
         else if (r == TF_ESCAPE) name_end(a, 0);
         if (r != TF_IGNORED) return 1;
-        if (e->type == SDL_EVENT_KEY_DOWN && !(e->key.mod & UI_KMOD_CMD)) return 1;   /* keys are for the text */
+        if (e->type == SDL_EVENT_KEY_DOWN) {
+            /* keys are for the text, but for Ctrl+Q, Ctrl +/-/0 and Ctrl+, */
+            app_cmd_key(a, e);
+            return 1;
+        }
     }
     switch (e->type) {
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
@@ -1739,6 +1796,7 @@ int prefs_event(app *a, SDL_Event *e)
         SDL_Keycode k = e->key.key;
         SDL_Keymod mod = e->key.mod;
         int sec = section(a);
+        if (app_cmd_key(a, e)) return 1;               /* Ctrl+Q, Ctrl +/-/0, Ctrl+, as anywhere */
         if (k == SDLK_ESCAPE && a->pref_confirm) a->pref_confirm = 0;     /* takes the question back */
         else if (k == SDLK_ESCAPE || k == SDLK_RETURN) app_dialog(a, DLG_PREFS);
         else if (k == SDLK_TAB) set_section(a, (sec + ((mod & SDL_KMOD_SHIFT) ? PS_COUNT - 1 : 1)) % PS_COUNT);
@@ -1754,10 +1812,6 @@ int prefs_event(app *a, SDL_Event *e)
         else if (k == SDLK_UP) a->dlg_scroll -= 48;
         else if (k == SDLK_F1 || k == SDLK_QUESTION || (k == SDLK_SLASH && (mod & SDL_KMOD_SHIFT)))
             app_dialog(a, DLG_HELP);
-        else if (k == SDLK_COMMA && (mod & UI_KMOD_CMD))
-            app_dialog(a, DLG_PREFS);
-        else if (k == SDLK_Q && (mod & UI_KMOD_CMD))
-            app_quit_request(a);
         return 1;
     }
     default:

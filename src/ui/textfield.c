@@ -97,6 +97,12 @@ int tf_event(textfield *t, const SDL_Event *e)
         }
         return TF_NONE;
     default:
+        /* with Ctrl (Cmd on macOS) a key types nothing: it is for the app (Ctrl+Q, Ctrl+, ...) */
+#ifdef __APPLE__
+        if (mod & SDL_KMOD_GUI) return TF_IGNORED;
+#else
+        if (mod & SDL_KMOD_CTRL) return TF_IGNORED;
+#endif
         /* other keys produce text input events (or nothing); keep them away from shortcuts */
         return TF_NONE;
     }

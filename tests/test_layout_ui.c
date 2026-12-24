@@ -2,6 +2,7 @@
  * SDL events: Library's columns and its Notes / Text border, the weights saved in the
  * settings file and read back after a restart, the double click, Preferences' Reset
  * layout, a settings file with garbage in it, and Review's splits. */
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -754,6 +755,11 @@ static void test_narrow_dock(int w, int h)
         /* the lower row takes the rest: the log and the level side by side */
         CHECK(root && root->rect[2].y > root->rect[1].y + root->rect[1].h && root->rect[2].h >= 170);
         CHECK(root && root->rect[2].y + root->rect[2].h <= root->y + root->h + 0.5f);
+        /* the lower row divides where the middle row does, at any width (the same widths for both) */
+        {
+            const lay_split *mr = split_of(LAY_DOCK, 1), *lr = split_of(LAY_DOCK, 2);
+            CHECK(mr && lr && fabsf(mr->rect[0].w - lr->rect[0].w) < 0.5f && fabsf(mr->rect[1].x - lr->rect[1].x) < 0.5f);
+        }
         /* the border between Copy whole tape and On the recorder drags, and is kept */
         float before = panel_w(LAY_DOCK, 1, 1);
         drag_border(LAY_DOCK, 1, 0, -60, 0);
@@ -763,6 +769,64 @@ static void test_narrow_dock(int w, int h)
         check_hits_inside((float)w, (float)h, what);
     }
     app_shutdown(&A);
+}
+
+/* A window smaller than the layout needs at the chosen size (a small tile, two windows stacked) is
+ * drawn smaller, down to below Normal, never cut off; the chosen size stays chosen. */
+static void test_fit_scale(void)
+{
+    cleanup();
+    SDL_CreateDirectory(ROOT);
+    start_app(500, 380);
+    CHECK(A.scale < 1 && A.lw >= APP_MIN_W - 0.5f && A.lh >= APP_MIN_H - 0.5f);
+    for (int t = 0; t < TAB_COUNT; t++) {
+        key((SDL_Keycode)(SDLK_1 + t), 0);
+        step();
+        CHECK(A.cur == t);
+        check_hits_inside(A.lw, A.lh, "500x380");
+    }
+    CHECK(app_size_fits(&A, 0) && !app_size_fits(&A, 1) && !app_size_fits(&A, 2));
+    app_set_size(&A, 2);                                /* does not fit this window: refused */
+    CHECK(A.set.size == 0 && strstr(A.notice, "does not fit"));
+    app_shutdown(&A);
+
+    /* Biggest chosen before, in a window too narrow for it (headless, the window's pixels stay as they
+     * were made: as a tile does): drawn as big as fits */
+    start_app(752, 888);
+    A.set.size = 2;
+    step();
+    CHECK(A.set.size == 2 && A.scale > 1.15f && A.scale < 1.3f && fabsf(A.lw - APP_MIN_W) < 0.5f);
+    check_hits_inside(A.lw, A.lh, "752x888 biggest");
+    CHECK(app_size_fits(&A, 1) && !app_size_fits(&A, 2));
+    app_set_size(&A, 1);
+    CHECK(A.set.size == 1 && A.scale == 1.15f);
+    app_shutdown(&A);
+    CHECK(file_has("size=1\n"));
+
+    /* two sides waiting (a copy's side B behind side A): counted as two; at 1100 wide the chip that
+     * has no room for its words is a dot that still leads to Review */
+    for (int wide = 0; wide < 2; wide++) {
+        start_app(wide ? 1512 : 1100, wide ? 892 : 700);
+        int64_t t = 0;
+        CHECK(lib_tape_create(A.lib, "Waiting", "MC-60", &t) == TC_OK);
+        lib_pending pd = { t, 'A', 2.4, "audio/a.wav", 48000, 0 };
+        CHECK(lib_pending_set(A.lib, &pd) == TC_OK);
+        pd.side = 'B';
+        pd.path = "audio/b.wav";
+        CHECK(lib_pending_set_next(A.lib, &pd) == TC_OK);
+        app_pending_reload(&A);
+        A.ui.trace_on = 1;
+        app_set_style(&A, STYLE_STUDIO);
+        key(SDLK_1, 0);
+        step();
+        CHECK(A.n_waiting == 2 && find_hit(HIT_GO_REVIEW, 0) != NULL);
+        CHECK(A.ui.trace && strstr(A.ui.trace, "Review \xC2\xB7 2") && !strstr(A.ui.trace, "1 side waiting"));
+        if (wide) CHECK(strstr(A.ui.trace, "2 sides waiting in review") != NULL);
+        lib_pending_clear_next(A.lib);
+        lib_pending_clear(A.lib);
+        app_pending_reload(&A);
+        app_shutdown(&A);
+    }
 }
 
 int main(void)
@@ -784,6 +848,7 @@ int main(void)
     test_narrow_record(640, 480);
     test_narrow_dock(800, 940);
     test_narrow_dock(640, 480);
+    test_fit_scale();
     cleanup();
     testdir_leave();
     TEST_DONE();

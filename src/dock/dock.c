@@ -254,6 +254,8 @@ static int reply_matches(const char *cmd, const dock_reply *r)
  * before the next line's own. An ERR carries no command name ("ERR unknown command", firmware
  * cmd.c), so this is how a late ERR to a LEVEL? that was cut short is told from the command's. */
 typedef struct { int n; long long at; } owed_t;
+#define DOCK_WRONG_ANSWER (-3)          /* exchange: the dock answered the line, but not with what it asks for
+                                         * ("OK STATE STOP" to PLAY); the answer is in r */
 #define OWED_MAX 3
 #define OWED_MS 2000                    /* an answer this late is not looked for any more */
 
@@ -276,12 +278,18 @@ static int exchange(serial *p, const char *cmd, int reply_ms, dock_reply *r, con
     if (serial_write(p, line, strlen(line), reply_ms) != 0) return SERIAL_GONE;
     long long end = mono_ms() + reply_ms;
     int answered = 0;                                           /* a reply came that was not an owed one */
+    dock_reply wrong;                                           /* the last of them */
+    memset(&wrong, 0, sizeof wrong);
     for (;;) {
         long long left = end - mono_ms();
         if (left <= 0 || (quit && *quit)) {
             if (owed && !answered) {                            /* its answer may still come */
                 if (owed->n < OWED_MAX) owed->n++;
                 owed->at = mono_ms();
+            }
+            if (answered && !(quit && *quit)) {                 /* it answered, but not what was asked */
+                *r = wrong;
+                return DOCK_WRONG_ANSWER;
             }
             return SERIAL_TIMEOUT;
         }
@@ -300,6 +308,7 @@ static int exchange(serial *p, const char *cmd, int reply_ms, dock_reply *r, con
         }
         if (reply_matches(cmd, r)) return 0;
         answered = 1;
+        wrong = *r;
     }
 }
 
@@ -381,10 +390,11 @@ static int talk(dock *d, const char *cmd, int reply_ms, dock_reply *r, const vol
     int ms = (int)(t1 - t0);
     double wall = dock_wall_now();
     char text[96];
-    if (rc == 0) snprintf(text, sizeof text, "%s %.80s", r->ok ? "OK" : "ERR", r->text);
+    int answer = rc == 0 || rc == DOCK_WRONG_ANSWER;   /* the dock answered */
+    if (answer) snprintf(text, sizeof text, "%s %.80s", r->ok ? "OK" : "ERR", r->text);
     else snprintf(text, sizeof text, "%s", rc == SERIAL_GONE ? "the port is gone" : quit && *quit ? "cut short" : "no reply");
     lock(&d->sy);
-    if (rc == 0) {
+    if (answer) {
         dock_tring_add(&d->st.rt, t1, (float)ms);
         d->st.reply_ms = ms;
         d->st.last_reply_ms = t1;
@@ -402,7 +412,7 @@ static int talk(dock *d, const char *cmd, int reply_ms, dock_reply *r, const vol
         dock_fold_add(&d->st.f_state, wall, 1, ms, text);
     } else {
         if (is_state && rc == 0 && r->ok) dock_fold_add(&d->st.f_state, wall, 1, ms, text);
-        dock_log_add(&d->st.log, wall, DL_CMD, rc == 0 && r->ok, rc == 0 ? ms : -1, cmd, text);
+        dock_log_add(&d->st.log, wall, DL_CMD, rc == 0 && r->ok, answer ? ms : -1, cmd, text);
     }
     changed(d);
     unlock(&d->sy);
@@ -452,6 +462,7 @@ static void finish_ticket(dock *d, long seq, int ok, const char *why)
 {
     if (seq > d->st.done_seq) d->st.done_seq = seq;
     if (!ok && seq > 0) {
+        if (seq > d->st.conn_seq) d->st.n_failed++;
         d->st.failed_seq = seq;
         snprintf(d->st.failed_text, sizeof d->st.failed_text, "%s", why);
     }
@@ -474,7 +485,11 @@ static void disconnect(dock *d, const char *why)
     d->st.pressed = DOCK_POS_UNKNOWN;
     d->st.review = 0;
     d->review_until = 0;
-    if (d->qn > 0 || d->st.issued_seq > d->st.done_seq) finish_ticket(d, d->st.issued_seq, 0, why);
+    if (d->qn > 0 || d->st.issued_seq > d->st.done_seq) {
+        long open = d->st.issued_seq - d->st.done_seq;   /* every one not dealt with fails */
+        if (open > 1) d->st.n_failed += open - 1;
+        finish_ticket(d, d->st.issued_seq, 0, why);
+    }
     d->qn = 0;
     d->st.has_level = 0;
     d->st.level_unsupported = 0;
@@ -534,6 +549,11 @@ static int run(dock *d, const char *cmd, long seq, const volatile int *cut)
             d->failures = 0;
             apply(d, &r);
             snprintf(why, sizeof why, "the dock says: %s", r.text);
+        } else if (rc == DOCK_WRONG_ANSWER) {
+            /* it answers, so it is there (no step towards losing it): what it holds is not what was asked */
+            d->failures = 0;
+            apply(d, &r);
+            snprintf(why, sizeof why, "the dock answered %s with %.100s", cmd, r.text);
         } else if (rc == SERIAL_GONE) {
             break;
         } else {
@@ -628,10 +648,12 @@ static void search(dock *d)
     d->level_misses = 0;
     d->level_pause_until = 0;
     d->st.connected_ms = mono_ms();
+    d->st.conn_seq = d->st.issued_seq;  /* the commands are counted afresh */
+    d->st.n_failed = 0;
     d->st.f_state.last_text[0] = 0;     /* the first answer is logged */
     {
         char det[160];
-        snprintf(det, sizeof det, "%.100s" "\xC2\xB7" " firmware %.30s", list[k], version[0] ? version : "?");
+        snprintf(det, sizeof det, "%.100s" " \xC2\xB7 " "firmware %.30s", list[k], version[0] ? version : "?");
         log_event(d, "found the dock", det);
     }
     changed(d);

@@ -244,8 +244,8 @@ static void knob_wheel(int id, int arg, int notches)
             e.type = SDL_EVENT_MOUSE_WHEEL;
             e.wheel.y = notches < 0 ? -1.0f : 1.0f;
             e.wheel.integer_y = notches < 0 ? -1 : 1;
-            e.wheel.mouse_x = x;
-            e.wheel.mouse_y = y;
+            e.wheel.mouse_x = win_px(x);                     /* events come in window coordinates */
+            e.wheel.mouse_y = win_px(y);
             push(&e);
         }
         return;
@@ -1779,8 +1779,10 @@ int main(void)
 
     /* a low window, one row of notes: the wheel over the table moves the choice while a title is
      * typed. The title box is on the chosen row, so the title goes to its note first and the box
-     * closes (it used to stay open on the next row, and Enter named the first note) */
-    start_app_at(640, 400);
+     * closes (it used to stay open on the next row, and Enter named the first note). A window lower
+     * than the layout's 480 is drawn smaller rather than cut; at half scale (the least) a 320 x 200
+     * window holds the 640 x 400 layout with its one row */
+    start_app_at(320, 200);
     key(SDLK_3, 0);
     CHECK(wait_for(ready, WAIT_MS) && review_note_count(&A) == 2);
     review_select(&A, 0);
