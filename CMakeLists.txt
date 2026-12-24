@@ -2,6 +2,11 @@ cmake_minimum_required(VERSION 3.28)
 # macOS: the oldest system the app is built for (before project(): it sets the compiler flags)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Oldest macOS the app runs on")
 project(l400 VERSION 1.0.0 LANGUAGES C)
+# macOS: SDL (Cocoa) and whisper.cpp (Metal) have Objective-C sources and enable the language
+# in their own scopes; enabled here, at the top, so the generator has its rules for every target
+if(APPLE)
+  enable_language(OBJC)
+endif()
 
 # ---- build choices ----
 # Packages: one self-contained program. TAPES_PORTABLE_CPU builds whisper.cpp
