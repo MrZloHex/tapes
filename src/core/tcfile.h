@@ -27,6 +27,15 @@ int tc_mkdir(const char *path_utf8);
 enum { TC_PATH_NONE, TC_PATH_FILE, TC_PATH_DIR };
 int tc_path_kind(const char *path_utf8);
 
+/* Calls fn for each entry of a directory but "." and "..": its UTF-8 name, whether it is a
+ * directory, its size in bytes (0 for directories and links) and when it last changed (Unix
+ * seconds). A link is not followed (it counts as a file of size 0). fn returns non-zero to stop.
+ * 0 when all were seen, 1 when fn stopped it, -1 when the directory cannot be read. */
+typedef int (*tc_dir_fn)(void *ud, const char *name, int is_dir, long long size, long long mtime);
+int tc_dir_list(const char *path_utf8, tc_dir_fn fn, void *ud);
+/* Removes an empty directory. 0 on success. */
+int tc_rmdir(const char *path_utf8);
+
 /* 1 if the directory is missing or has no entries but "." and "..". */
 int tc_dir_empty(const char *path_utf8);
 

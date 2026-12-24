@@ -189,3 +189,13 @@ ct_action ct_next(copy_tape *m)
     m->qn--;
     return a;
 }
+
+long long ct_copy_max_ms(double total_s, int margin_pct, int margin_min_s)
+{
+    if (!(total_s > 0) || total_s > 1e7) return 0;
+    if (margin_pct < 0) margin_pct = 0;
+    if (margin_min_s < 0) margin_min_s = 0;
+    double margin = total_s * margin_pct / 100.0;
+    if (margin < margin_min_s) margin = margin_min_s;
+    return (long long)((total_s + margin) * 1000);
+}

@@ -82,6 +82,23 @@ typedef struct {
     int spec_cmap;              /* the spectrogram's colours: SPEC_CMAP_* (spectro.h) */
     int spec_range_db;          /* how far under the top the colours reach, dB (84) */
     int ask_delete;             /* the Library asks once before deleting a note or a tape */
+    /* Export (the Library's): the sound as AF_* with each format's setting, the texts beside it,
+     * the file names and the folder */
+    int export_format;
+    int export_value[AF_COUNT];
+    int export_txt, export_srt, export_vtt;
+    int export_ask;             /* 1: choose the folder each time (export_dir where it starts); 0: straight there */
+    char export_name[128];      /* the name pattern (textout.h), "{n} - {title}" */
+    char export_dir[1024];      /* "" none */
+    /* the dock */
+    int dock_auto;              /* look for the dock by itself (0: only after Search or Connect) */
+    int dock_hear_s;            /* Copy whole tape: nothing heard this long after PLAY ends it (120) */
+    int dock_margin_pct;        /* and it ends past the side's length and this much more (10 %) ... */
+    int dock_margin_min_s;      /* ... at least this much more (120 s) */
+    /* library care */
+    int backup_auto;            /* SET_BACKUP_*: copies of tapes.db by themselves */
+    int backup_keep;            /* the newest this many backups stay (5) */
+    int backup_audio;           /* Back up now and the daily one copy the sound files too */
     /* measured transcription speed per model file name: audio and wall seconds
      * of the notes done, older runs counting half each time a new one is added */
     int n_speed;
@@ -96,6 +113,12 @@ enum { SET_TIME_MMSS, SET_TIME_HMS };          /* "62:03" or "1:02:03" */
 #define SET_THREADS_MAX 64
 #define SET_UNSURE_MIN 5
 #define SET_UNSURE_MAX 95
+enum { SET_BACKUP_OFF, SET_BACKUP_QUIT, SET_BACKUP_DAILY };
+#define SET_HEAR_MIN 10
+#define SET_HEAR_MAX 3600
+#define SET_MARGIN_MAX 100
+#define SET_MARGIN_MIN_MAX 3600
+#define SET_KEEP_MAX 100
 #define SET_RANGE_MIN 36
 #define SET_RANGE_MAX 144
 

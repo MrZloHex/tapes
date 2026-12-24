@@ -2093,18 +2093,16 @@ static const char *copy_blocked(app *a, recscreen *s)
 }
 
 /* The longest a copy records: the side (with auto reverse from A, unless it was said to be off: both
- * sides) and a margin for a tape longer than it says, 10 %, at least 2 minutes. A cassette that was
- * not said counts as the longest there is. Past it the auto-stop is not coming (hiss above its
- * silence, a recorder that does not stop at the end). */
-static long long copy_max_ms(recscreen *s)
+ * sides) and a margin for a tape longer than it says (Preferences, Dock: 10 %, at least 2 minutes). A
+ * cassette that was not said counts as the longest there is. Past it the auto-stop is not coming (hiss
+ * above its silence, a recorder that does not stop at the end). */
+static long long copy_max_ms(app *a, recscreen *s)
 {
     int on[3];
     chk_state(s, on);
     double side = cass_said(s) ? side_total(s) : cass_side_seconds(lib_cassette_minutes(CASS[2]), s->speed);
     double total = side * (on[2] != 1 && s->side == 'A' ? 2 : 1);
-    if (total <= 0) return 0;
-    double margin = total * 0.10 < 120 ? 120 : total * 0.10;
-    return (long long)((total + margin) * 1000);
+    return ct_copy_max_ms(total, a->set.dock_margin_pct, a->set.dock_margin_min_s);
 }
 
 void record_dock_copy_limits(app *a, int hear_ms, int max_ms)
@@ -2143,7 +2141,9 @@ int record_dock_copy(app *a)
     int secs = rewind_s(a, s);
     s->ct_rewind_end = now + secs * 1000LL;
     ct_start(&s->ct, now, secs * 1000LL);
-    ct_set_limits(&s->ct, s->ct_hear_ms, s->ct_max_ms > 0 ? s->ct_max_ms : copy_max_ms(s));
+    int hear_s = a->set.dock_hear_s >= SET_HEAR_MIN && a->set.dock_hear_s <= SET_HEAR_MAX ? a->set.dock_hear_s : 120;
+    ct_set_limits(&s->ct, s->ct_hear_ms > 0 ? s->ct_hear_ms : hear_s * 1000LL,
+                  s->ct_max_ms > 0 ? s->ct_max_ms : copy_max_ms(a, s));
     {
         char nm[64], rw[16], det[160];
         tape_label(s, nm, sizeof nm);
@@ -2304,10 +2304,7 @@ int record_dock_action(app *a, const char *name)
 {
     recscreen *s = self(a);
     if (!s || !name) return -1;
-    if (!strcmp(name, "scan")) {
-        if (a->dock) dock_rescan(a->dock);
-        return a->dock ? 0 : -1;
-    }
+    if (!strcmp(name, "scan")) return app_dock_search(a);
     /* the rewind time and the switches do not need the dock */
     if (!strcmp(name, "rewind-") || !strcmp(name, "rewind+")) {
         rewind_nudge(a, s, name[6] == '-' ? -10 : 10);

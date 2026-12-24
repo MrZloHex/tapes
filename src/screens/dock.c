@@ -1061,9 +1061,9 @@ static void dk_destroy(app *a, void *st)
 }
 
 static const help_row dk_help[] = {
-    { "1", "Plug the dock into the recorder's REMOTE jack and its USB port into this computer. It is found by itself; Search looks again now. A dock on another serial port: start Tapes with --dock-port " PORT_EXAMPLE "." },
+    { "1", "Plug the dock into the recorder's REMOTE jack and its USB port into this computer. It is found by itself; Search looks again now. A dock on another serial port: choose it in Preferences, Dock, or start Tapes with --dock-port " PORT_EXAMPLE "." },
     { "2", "Under On the recorder, say how the L400 is set: MAN \xC2\xB7 REMOTE on REMOTE (the dock's keys need it), the speed switch, auto reverse. The dock cannot set them." },
-    { "3", "Copy whole tape rewinds for the Rewind time, starts the recording of the side chosen on Record, presses PLAY and stops after 30 s of silence; the side then waits in Review. It also stops, keeping what was recorded, if nothing is heard within 2 min of PLAY or the side's length and a margin go by. It never presses REC." },
+    { "3", "Copy whole tape rewinds for the Rewind time, starts the recording of the side chosen on Record, presses PLAY and stops after the auto-stop's silence (30 s; Preferences, Audio); the side then waits in Review. It also stops, keeping what was recorded, if nothing is heard within 2 min of PLAY or the side's length and a margin go by (both in Preferences, Dock). It never presses REC." },
     { "keys", "The keys in the Dock panel's title press the recorder's: REVIEW rewinds while held down, a quick click rewinds for the whole Rewind time; PLAY; STOP; REC records over the tape, so it asks twice. The lit key, named beside them, is the one the dock pressed last: the recorder gives no feedback." },
     { "level", "Input at the dock is the peak the dock measures, before the sound reaches this computer." },
     { "log", "Link: how fast the dock answers; Dock log: what was sent and what came back; Level \xC2\xB7 dock and recording: both levels over the last 2 minutes." },

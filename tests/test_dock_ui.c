@@ -745,6 +745,22 @@ int main(void)
     CHECK(rewinding());
     CHECK(record_dock_copy_max_ms(&A) == (2 * 1800 + 360) * 1000LL);
     copy_cancel_now();
+    /* Preferences, Dock: the margin as set (20 %, at least 5 min), and the time without sound */
+    A.set.dock_margin_pct = 20;
+    A.set.dock_margin_min_s = 300;
+    A.set.dock_hear_s = 30;
+    click(DH_COPY, 0);
+    CHECK(rewinding());
+    CHECK(record_dock_copy_max_ms(&A) == (2 * 1800 + 720) * 1000LL);
+    copy_cancel_now();
+    A.set.dock_margin_pct = 0;                               /* none: the 5 min still */
+    click(DH_COPY, 0);
+    CHECK(rewinding());
+    CHECK(record_dock_copy_max_ms(&A) == (2 * 1800 + 300) * 1000LL);
+    copy_cancel_now();
+    A.set.dock_margin_pct = 10;
+    A.set.dock_margin_min_s = 120;
+    A.set.dock_hear_s = 120;
 
     /* ---- a noise before PLAY (the rewind, a key) is not the tape playing ---- */
     record_dock_copy_limits(&A, 4000, 0);

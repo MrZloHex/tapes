@@ -14,6 +14,7 @@
 #include "dock.h"
 #include "fakedock.h"
 #include "jobs.h"
+#include "libcare.h"
 #include "library.h"
 #include "live.h"
 #include "player.h"
@@ -123,6 +124,23 @@ typedef struct {
 
 enum { DLG_NONE, DLG_HELP, DLG_PREFS };
 
+/* Library care (care.h): the one job under way, its progress, and what the last ones found. */
+enum { CARE_NONE, CARE_USAGE, CARE_BACKUP, CARE_CHECK };
+typedef struct {
+    int busy;                   /* CARE_* under way */
+    volatile int64_t done, total;   /* its progress: bytes (backup) or rows (check); the job writes them */
+    volatile int stop;          /* set as the app ends */
+    int last;                   /* CARE_* that msg is about */
+    char msg[300];              /* what the last backup or check came to */
+    int msg_k;                  /* K_* */
+    libcare_report rep;         /* the last check */
+    int have_rep;
+    libcare_usage use;          /* the last look at the disk */
+    int have_use;
+    Uint64 use_at;
+    Uint64 next_auto;           /* when to see again whether a daily backup is due */
+} app_care;
+
 struct app {
     /* platform */
     SDL_Window *win;
@@ -138,6 +156,7 @@ struct app {
     Uint32 ev_folder;           /* user event: folder chosen, data1 = SDL_strdup'd path */
     Uint32 ev_file;             /* user event: WAV file chosen, data1 = SDL_strdup'd path */
     Uint32 ev_library;          /* user event: library folder chosen, data1 = SDL_strdup'd path */
+    Uint32 ev_export_dir;       /* user event: Preferences' export folder chosen, data1 = SDL_strdup'd path */
     Uint64 wake_at;             /* views may ask for a redraw at this tick (0 = none) */
     int text_input;
     int quit;
@@ -189,6 +208,14 @@ struct app {
     char output_name[256];
     recorder *rec;
     dock *dock;                 /* the dock on the recorder's REMOTE jack (NULL: none looked for) */
+    char dock_cli_port[256];    /* --dock-port */
+    int dock_waiting;           /* "Connect automatically" off: not looking until asked */
+    int dock_asked;             /* Search or Connect asked: it looks from now on */
+    /* Preferences, Dock: the serial ports by name (a job lists them; none is opened) */
+    char pref_ports[16][256];
+    int pref_n_ports, pref_ports_state; /* 0 not listed, 1 listing, 2 listed */
+    app_care care;
+    void *pref_name;            /* Preferences, Export: the name pattern being typed (a textfield; NULL: not) */
     fakedock *fake_dock;        /* --fake-dock */
     live *live;                 /* draft speech to text while recording */
     int quit_armed;             /* Ctrl+Q once while recording: the next one stops and quits */
@@ -322,6 +349,18 @@ void app_measure(app *a, int64_t note_id);
  * first, whatever the app keeps of notes no longer there); its result. */
 void app_note_forgotten(app *a, int64_t note_id);
 int app_tape_delete(app *a, int64_t tape_id, lib_paths *paths);
+
+/* ---- the dock ---- */
+/* Looks for the dock anew with the settings of now (its port, Connect automatically); refused while a
+ * recording or a copy runs (-1, with a notice). The dock lets go of the recorder (STOP) first. */
+int app_dock_restart(app *a);
+/* Search (the Dock view) and Connect (Preferences): looks now, also when it does not by itself. */
+int app_dock_search(app *a);
+
+/* ---- export ---- */
+/* Preferences' Choose folder (not headless): the folder dialog, then app_set_export_dir. */
+void app_choose_export_dir(app *a);
+int app_set_export_dir(app *a, const char *dir);      /* "" none; kept in the settings; 0 on success */
 
 /* ---- library folder ---- */
 void app_choose_library(app *a);              /* folder dialog, then app_set_library (not headless) */

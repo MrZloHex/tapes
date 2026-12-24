@@ -1,4 +1,4 @@
-foreach(name wav flac lossy dsp split peaks library analysis spectro)
+foreach(name wav flac lossy dsp split peaks library analysis spectro textout libcare)
   add_executable(test_${name} test_${name}.c)
   target_link_libraries(test_${name} PRIVATE tapecore)
   target_compile_definitions(test_${name} PRIVATE _POSIX_C_SOURCE=200809L)
@@ -44,7 +44,7 @@ target_link_libraries(test_settings PRIVATE tapesapp)
 target_compile_definitions(test_settings PRIVATE _POSIX_C_SOURCE=200809L)  # testdir.h: getpid, chdir
 project_warnings(test_settings)
 add_test(NAME settings COMMAND test_settings)
-set_tests_properties(settings PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 120)
+set_tests_properties(settings PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 600)
 
 # Dragging the borders between panels (Library, Review): saved, restored, reset.
 add_executable(test_layout_ui test_layout_ui.c)

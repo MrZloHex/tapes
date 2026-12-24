@@ -5,27 +5,35 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "care.h"
 #include "common.h"
+#include "copy_tape.h"
 #include "dsp.h"
 #include "help.h"
 #include "record_screen.h"
 #include "review_screen.h"
 #include "spectro.h"
+#include "serial.h"
 #include "speech.h"
+#include "store.h"
 #include "tcfile.h"
+#include "textfield.h"
+#include "textout.h"
 
 /* ---- sections ---- */
 
-static const char *const SEC_KEY[PS_COUNT] = { "general", "audio", "clean", "speech", "library",
+static const char *const SEC_KEY[PS_COUNT] = { "general", "audio", "clean", "speech", "export", "dock", "library",
                                                "display", "safety", "keyboard", "about" };
-static const char *const SEC_NAME[PS_COUNT] = { "General", "Audio", "Cleaning & split", "Speech to text",
-                                                "Library", "Display", "Safety", "Keyboard", "About" };
+static const char *const SEC_NAME[PS_COUNT] = { "General", "Audio", "Cleaning & split", "Speech to text", "Export",
+                                                "Dock", "Library", "Display", "Safety", "Keyboard", "About" };
 static const char *const SEC_NOTE[PS_COUNT] = {
     "How Tapes looks and reads",
     "The sound coming in and going out",
     "What a new side starts with in Review",
     "Turning notes into text, on this computer",
-    "Where the notes are kept",
+    "What Export in the Library writes, and where",
+    "The ESP32 dock on the recorder's REMOTE jack",
+    "Where the notes are kept, and keeping them safe",
     "The spectrogram and the views",
     "Questions before things go",
     "Every key, by view (the same as Help)",
@@ -44,9 +52,12 @@ int prefs_section_find(const char *key)
 
 static int section(const app *a) { return a->pref_section >= 0 && a->pref_section < PS_COUNT ? a->pref_section : 0; }
 
+static void name_end(app *a, int keep);
+
 static void set_section(app *a, int s)
 {
     if (s < 0 || s >= PS_COUNT || s == a->pref_section) return;
+    name_end(a, 1);
     a->pref_section = s;
     a->pref_confirm = 0;
     a->dlg_scroll = 0;
@@ -60,6 +71,10 @@ static const int AUTOSTOP_S[] = { 10, 20, 30, 60, 120 };
 static const int DISK_MIN[] = { 5, 10, 20, 30, 60 };
 static const int UNSURE[] = { 30, 40, 50, 60, 70 };
 static const int RANGE_DB[] = { 60, 72, 84, 96, 120 };
+static const int HEAR_S[] = { 30, 60, 120, 300, 600 };
+static const int MARGIN_PCT[] = { 0, 5, 10, 20, 30 };
+static const int MARGIN_MIN_S[] = { 0, 60, 120, 300 };
+static const int KEEP_N[] = { 3, 5, 10, 20 };
 #define COUNT(v) ((int)(sizeof v / sizeof *v))
 
 int prefs_thread_choices(int *v, int max)
@@ -195,6 +210,69 @@ static void pick(app *a, int ctl, int cell)
         s->ask_delete = cell == 1;
         saved(a);
         break;
+    case PC_EXPORT_FORMAT:
+        if (cell >= 0 && cell < store_count()) s->export_format = store_codec_at(cell)->format;
+        saved(a);
+        break;
+    case PC_EXPORT_VALUE: {
+        const store_codec *c = store_codec_of(s->export_format);
+        if (c && cell >= 0 && cell < c->n) s->export_value[c->format] = c->values[cell];
+        saved(a);
+        break;
+    }
+    case PC_EXPORT_TEXT: {
+        int *t = cell == 0 ? &s->export_txt : cell == 1 ? &s->export_srt : cell == 2 ? &s->export_vtt : NULL;
+        if (t) *t = !*t;
+        saved(a);
+        break;
+    }
+    case PC_EXPORT_ASK:
+        s->export_ask = cell == 1;
+        saved(a);
+        break;
+    case PC_DOCK_AUTO:
+        if ((s->dock_auto != 0) == (cell == 1)) break;
+        s->dock_auto = cell == 1;
+        saved(a);
+        if (s->dock_auto) app_dock_search(a);           /* it looks now */
+        else if (!a->dock_asked) app_dock_restart(a);   /* and stops looking (one connected stays until restart) */
+        break;
+    case PC_DOCK_HEAR:
+        if (cell >= 0 && cell < COUNT(HEAR_S)) s->dock_hear_s = HEAR_S[cell];
+        saved(a);
+        break;
+    case PC_DOCK_MARGIN:
+        if (cell >= 0 && cell < COUNT(MARGIN_PCT)) s->dock_margin_pct = MARGIN_PCT[cell];
+        saved(a);
+        break;
+    case PC_DOCK_MARGIN_MIN:
+        if (cell >= 0 && cell < COUNT(MARGIN_MIN_S)) s->dock_margin_min_s = MARGIN_MIN_S[cell];
+        saved(a);
+        break;
+    case PC_BACKUP_AUTO:
+        if (cell >= SET_BACKUP_OFF && cell <= SET_BACKUP_DAILY) s->backup_auto = cell;
+        a->care.next_auto = 0;                          /* daily: looked at now */
+        saved(a);
+        break;
+    case PC_BACKUP_KEEP:
+        if (cell >= 0 && cell < COUNT(KEEP_N)) s->backup_keep = KEEP_N[cell];
+        saved(a);
+        break;
+    case PC_BACKUP_AUDIO:
+        s->backup_audio = cell == 1;
+        saved(a);
+        break;
+    case PC_SAVE_FORMAT:
+        if (cell >= 0 && cell < store_count()) app_set_save_format(a, store_codec_at(cell)->format);
+        break;
+    case PC_SAVE_VALUE: {
+        const store_codec *c = store_codec_of(s->save_format);
+        if (c && cell >= 0 && cell < c->n) app_set_save_value(a, c->format, c->values[cell]);
+        break;
+    }
+    case PC_SAVE_KEEP:
+        app_set_save_keep_full(a, cell == 1);
+        break;
     default:
         break;
     }
@@ -302,7 +380,112 @@ static void act(app *a, int which)
         else app_open_path(a, p);
     } else if (which == PA_SETTINGS_FILE) {
         app_open_path(a, a->settings_path);
+    } else if (which == PA_EXPORT_DIR) {
+        app_choose_export_dir(a);
+    } else if (which == PA_EXPORT_DIR_CLEAR) {
+        app_set_export_dir(a, "");
+    } else if (which == PA_NAME_DEFAULT) {
+        name_end(a, 0);
+        snprintf(a->set.export_name, sizeof a->set.export_name, "%s", TEXTOUT_PATTERN_DEFAULT);
+        app_save_settings(a);
+    } else if (which == PA_DOCK_CONNECT) {
+        if (app_dock_search(a) == 0) app_notice(a, K_TEXT, 4000, "looking for the dock");
+    } else if (which == PA_LIST_PORTS) {
+        a->pref_ports_state = 0;                        /* listed again at the next frame */
+    } else if (which == PA_BACKUP) {
+        if (care_backup(a, a->set.backup_audio) == 0) app_notice(a, K_TEXT, 4000, "backing up the library" ELLIPSIS);
+    } else if (which == PA_CHECK) {
+        if (care_check(a) == 0) app_notice(a, K_TEXT, 4000, "checking the library" ELLIPSIS);
+    } else if (which == PA_OPEN_BACKUPS) {
+        char p[1100];
+        snprintf(p, sizeof p, "%s/" LIBCARE_DIR, a->root);
+        if (tc_mkdir(p) == 0) app_open_path(a, p);
     }
+}
+
+/* ---- the name pattern ---- */
+
+static textfield *name_tf(const app *a) { return a->pref_name; }
+void prefs_closed(app *a) { name_end(a, 1); }
+int prefs_editing(const app *a) { return a->pref_name != NULL; }
+
+static void name_begin(app *a)
+{
+    if (a->pref_name) return;
+    textfield *t = calloc(1, sizeof *t);
+    if (!t) return;
+    tf_init(t);
+    tf_set(t, a->set.export_name);
+    a->pref_name = t;
+    app_text_input(a, 1);
+}
+
+/* The pattern typed: kept as it goes (keep), or put back as it was (Esc). Ends the typing. */
+static void name_end(app *a, int keep)
+{
+    textfield *t = name_tf(a);
+    if (!t) return;
+    (void)keep;
+    tf_free(t);
+    free(t);
+    a->pref_name = NULL;
+    app_text_input(a, 0);
+}
+
+/* What was typed, kept at once when there is something in it. */
+static void name_typed(app *a)
+{
+    textfield *t = name_tf(a);
+    if (!t) return;
+    const char *v = t->s ? t->s : "";
+    const char *p = v;
+    while (*p == ' ') p++;
+    if (!*p || strlen(v) >= sizeof a->set.export_name) return;     /* empty: the last good one stays */
+    snprintf(a->set.export_name, sizeof a->set.export_name, "%s", v);
+    app_save_settings(a);
+}
+
+void prefs_name_preview(const app *a, char *out, size_t cap)
+{
+    const store_codec *c = store_codec_of(a->set.export_format);
+    textout_fields f = { 2, 2, "Second: draft", "Tape 01", 'A', 1766563200 /* 24 dec 2025 */, 222 };
+    char name[160];
+    textout_name(a->set.export_name, &f, name, sizeof name);
+    snprintf(out, cap, "%s%s", name, c ? c->ext : ".wav");
+}
+
+/* ---- the dock's ports, listed by name in a job (none is opened) ---- */
+
+typedef struct {
+    char ports[16][256];
+    int n;
+} port_job;
+
+static void ports_run(void *d)
+{
+    port_job *j = d;
+    j->n = (int)serial_list_ports(NULL, j->ports, 16);
+}
+
+static void ports_done(void *ctx, void *d)
+{
+    app *a = ctx;
+    port_job *j = d;
+    if (a) {
+        memcpy(a->pref_ports, j->ports, sizeof a->pref_ports);
+        a->pref_n_ports = j->n;
+        a->pref_ports_state = 2;
+    }
+    free(j);
+}
+
+static void ports_list(app *a)
+{
+    if (a->pref_ports_state != 0) return;
+    port_job *j = calloc(1, sizeof *j);
+    if (!j) return;
+    a->pref_ports_state = 1;
+    if (!jobs_submit(a->jobs, ports_run, ports_done, j)) a->pref_ports_state = 0;
 }
 
 /* ---- layout ---- */
@@ -702,36 +885,378 @@ static void draw_speech(pf *p)
                up, un, usel, 0, PC_UNSURE, NULL);
 }
 
+
+static void draw_export(pf *p)
+{
+    app *a = p->a;
+    ui *u = p->u;
+    const settings *st = &a->set;
+    char line[300];
+    pf_group(p, "Sound", "what Export (x) in the Library writes for each note");
+    const char *fc[8];
+    int nf = store_count() < 8 ? store_count() : 8, fsel = 0;
+    for (int i = 0; i < nf; i++) {
+        fc[i] = store_codec_at(i)->name;
+        if (store_codec_at(i)->format == st->export_format) fsel = i;
+    }
+    const store_codec *c = store_codec_of(st->export_format);
+    pf_seg_row(p, "Format", c ? c->info : NULL, fc, nf, fsel, 0, PC_EXPORT_FORMAT, NULL);
+    if (c && c->n) {
+        const char *vc[STORE_MAX_VALUES];
+        int vsel = store_value_index(c, st->export_value[c->format]);
+        for (int i = 0; i < c->n; i++) vc[i] = c->labels[i];
+        char note[96];
+        snprintf(note, sizeof note, "%s%s%s", c->setting, c->unit ? ", " : "", c->unit ? c->unit : "");
+        int64_t est = store_estimate(c->format, store_value(c, st->export_value[c->format]), (int64_t)REC_RATE * 60, REC_RATE, 16);
+        char sz[32];
+        fmt_size(sz, sizeof sz, est);
+        snprintf(line, sizeof line, "a minute: about %s", sz);
+        pf_seg_row(p, "Quality", note, vc, c->n, vsel, 0, PC_EXPORT_VALUE, line);
+    } else {
+        char sz[32];
+        fmt_size(sz, sizeof sz, (int64_t)REC_RATE * 2 * 60);
+        snprintf(line, sizeof line, "16 bit PCM, the note's own rate" DOT "a minute at 48 kHz: about %s", sz);
+        pf_row(p, "Quality", NULL, 18);
+        ui_str_fit(u, f_mono(11), p->cx, p->cy + 9, p->cw, line, UK(u, K_DIM));
+        pf_next(p);
+    }
+
+    pf_group(p, "Text", "beside the sound, for notes that have their text");
+    pf_row(p, "Files", "Plain text with times; subtitles (SRT, VTT) with each line's start and end", 28);
+    {
+        static const char *const tl[3] = { "TXT", "SRT", "VTT" };
+        static const char *const tn[3] = { "mm:ss  text", "SubRip", "WebVTT" };
+        int on[3] = { st->export_txt, st->export_srt, st->export_vtt };
+        float x = p->cx;
+        for (int i = 0; i < 3; i++) {
+            float w = ui_toggle(u, x, p->cy + 14, tl[i], tn[i], on[i], 0, HIT_PREF_PICK + PC_EXPORT_TEXT, i);
+            x += w + 22;
+            if (x > p->cx + p->cw) break;
+        }
+    }
+    pf_next(p);
+
+    pf_group(p, "Names", NULL);
+    pf_row(p, "File name", "{n} number" DOT "{title}" DOT "{tape}" DOT "{side}" DOT "{date}" DOT "{time}" DOT "{length}", 30);
+    {
+        float dw = ui_key_w(u, "Default"), fw = fminf(p->cw, 460) - dw - 8;
+        textfield *t = name_tf(a);
+        int focused = t != NULL;
+        ui_well(u, p->cx, p->cy, fw, 30, u->t->r_field, focused || ui_hover(u, p->cx, p->cy, fw, 30));
+        if (focused) ui_frame(u, p->cx, p->cy, fw, 30, u->t->r_field, UK(u, K_ACCENT));
+        if (t) tf_draw(u, t, f_mono(12), p->cx + 8, p->cy + 15, fw - 16, UK(u, K_TEXT), 1);
+        else ui_str_fit(u, f_mono(12), p->cx + 8, p->cy + 15, fw - 16, st->export_name, UK(u, K_TEXT));
+        ui_hit(u, p->cx, p->cy, fw, 30, HIT_PREF_ACT, PA_NAME_FIELD);
+        ui_tip(u, "Click to change it; Enter or a click elsewhere keeps it, Esc ends typing");
+        ui_key(u, p->cx + fw + 8, p->cy, dw, 30, "Default", KEY_PLAIN, !strcmp(st->export_name, TEXTOUT_PATTERN_DEFAULT),
+               HIT_PREF_ACT, PA_NAME_DEFAULT);
+    }
+    pf_next(p);
+    char pv[220];
+    prefs_name_preview(a, pv, sizeof pv);
+    pf_row(p, "Example", "The second note, \"Second: draft\" on Tape 01, side A", 18);
+    ui_str_fit(u, f_mono(12), p->cx, p->cy + 9, p->cw, pv, UK(u, K_ACCENT));
+    {
+        /* the texts' names beside it */
+        size_t n = strlen(pv);
+        const char *dot = strrchr(pv, '.');
+        size_t stem = dot ? (size_t)(dot - pv) : n;
+        char tx[260] = "";
+        size_t o = 0;
+        int want[3] = { st->export_txt, st->export_srt, st->export_vtt };
+        static const char *const ex[3] = { ".txt", ".srt", ".vtt" };
+        for (int i = 0; i < 3; i++)
+            if (want[i] && o < sizeof tx) o += (size_t)snprintf(tx + o, sizeof tx - o, "%s%.*s%s", o ? "   " : "", (int)stem, pv, ex[i]);
+        if (tx[0]) {
+            ui_str_fit(u, f_mono(11), p->cx, p->cy + 26, p->cw, tx, UK(u, K_DIM));
+            p->rowh = fmaxf(p->rowh, 34);
+        }
+    }
+    pf_next(p);
+
+    pf_group(p, "Folder", NULL);
+    pf_row(p, "Export folder", st->export_dir[0] ? "Where Export goes" : "None yet: Export asks each time", 30);
+    {
+        float kw = ui_key_w(u, "Choose folder"), cw2 = ui_key_w(u, "Clear"), fw = fminf(p->cw, 520);
+        ui_key(u, p->cx + fw - kw, p->cy, kw, 30, "Choose folder", KEY_PLAIN, 0, HIT_PREF_ACT, PA_EXPORT_DIR);
+        ui_key(u, p->cx + fw - kw - 8 - cw2, p->cy, cw2, 30, "Clear", KEY_PLAIN, !st->export_dir[0], HIT_PREF_ACT,
+               PA_EXPORT_DIR_CLEAR);
+        if (st->export_dir[0]) folder_readout(a, p->cx, p->cy + 15, fw - kw - cw2 - 28, st->export_dir, 30);
+        else ui_str(u, f_note(), p->cx, p->cy + 15, DASH, UK(u, K_DIM));
+    }
+    pf_next(p);
+    static const char *const ask[2] = { "Go straight there", "Ask each time" };
+    pf_seg_row(p, "Choosing the folder", "Ask each time starts the folder dialog in the export folder", ask, 2,
+               st->export_ask != 0, st->export_dir[0] ? 0 : 1, PC_EXPORT_ASK, NULL);
+}
+
+static void draw_dock(pf *p)
+{
+    app *a = p->a;
+    ui *u = p->u;
+    const settings *st = &a->set;
+    char line[300], t1[64];
+    dock_status ds;
+    memset(&ds, 0, sizeof ds);
+    if (a->dock) dock_get(a->dock, &ds);
+    ports_list(a);
+
+    pf_group(p, "Link", ds.connected ? "connected" : a->dock_waiting ? "not looking" : "looking");
+    pf_row(p, "Status", NULL, 30);
+    {
+        uint32_t led = ds.connected ? UK(u, K_GREEN) : a->dock_waiting ? UK(u, K_FAINT) : UK(u, K_ORANGE);
+        ui_led(u, p->cx + 4, p->cy + 15, 1, led, 1);
+        if (ds.connected) snprintf(line, sizeof line, "connected on %s", ds.port);
+        else if (a->dock_waiting) snprintf(line, sizeof line, "not looking: Connect automatically is off");
+        else snprintf(line, sizeof line, "looking in %s", ds.searched[0] ? ds.searched : "no port");
+        float kw = ui_key_w(u, "Connect now"), fw = fminf(p->cw, 520);
+        ui_str_fit(u, ui_body(u), p->cx + 18, p->cy + 15, fw - kw - 30, line, UK(u, K_TEXT));
+        ui_key(u, p->cx + fw - kw, p->cy, kw, 30, ds.connected ? "Connected" : a->dock_waiting ? "Connect now" : "Search",
+               KEY_PLAIN, ds.connected, HIT_PREF_ACT, PA_DOCK_CONNECT);
+    }
+    pf_next(p);
+    /* the readings, read only */
+    pf_row(p, "Dock", NULL, 3 * 18);
+    {
+        float col = fminf(p->cw, 520) / 2;
+        long long ago = ds.connected && ds.connected_ms ? (ds.at_ms - ds.connected_ms) / 1000 : -1;
+        if (ago >= 0) snprintf(t1, sizeof t1, "%lld min %lld s", ago / 60, ago % 60);
+        else snprintf(t1, sizeof t1, DASH);
+        char rv[32], cm[64];
+        if (ds.reply_ms >= 0 && ds.connected) snprintf(rv, sizeof rv, "%d ms", ds.reply_ms);
+        else snprintf(rv, sizeof rv, DASH);
+        snprintf(cm, sizeof cm, "%ld sent" DOT "%ld failed", ds.issued_seq, ds.failed_seq ? 1L : 0L);
+        const char *k[6] = { "Firmware", "Port", "Connected for", "Reply", "Commands", "Last problem" };
+        const char *v[6] = { ds.version[0] ? ds.version : DASH, ds.port[0] ? ds.port : DASH, t1, rv, cm,
+                             ds.last_error[0] ? ds.last_error : "none" };
+        for (int i = 0; i < 6; i++) {
+            float x = p->cx + (i % 2) * col, y = p->cy + 9 + (i / 2) * 18;
+            float kw = ui_str(u, f_note(), x, y, k[i], UK(u, K_DIM));
+            ui_str_fit(u, f_mono(11), x + fmaxf(kw + 8, 92), y, col - fmaxf(kw + 8, 92) - 10, v[i], UK(u, K_TEXT));
+        }
+    }
+    pf_next(p);
+
+    pf_group(p, "Port", NULL);
+    pf_row(p, "Serial port", "Auto: the ports that call themselves Tapes; another is tried as well", 30);
+    {
+        float kw = ui_key_w(u, "List again"), fw = fminf(p->cw, 520);
+        char val[300];
+        if (a->dock_cli_port[0]) snprintf(val, sizeof val, "%s (--dock-port)", a->dock_cli_port);
+        else snprintf(val, sizeof val, "%s", st->dock_port[0] ? st->dock_port : "Auto");
+        ui_dd(u, p->cx, p->cy, fw - kw - 8, 30, "Port", val, a->dock_cli_port[0] ? 0 : HIT_PREF_DD, PD_PORT);
+        ui_key(u, p->cx + fw - kw, p->cy, kw, 30, "List again", KEY_PLAIN, a->pref_ports_state == 1, HIT_PREF_ACT,
+               PA_LIST_PORTS);
+    }
+    pf_next(p);
+    if (a->pref_ports_state == 2)
+        snprintf(line, sizeof line, "%d serial port%s here" DOT "listed by name, none opened", a->pref_n_ports,
+                 a->pref_n_ports == 1 ? "" : "s");
+    else
+        snprintf(line, sizeof line, "listing the serial ports" ELLIPSIS);
+    pf_row(p, "", NULL, 14);
+    ui_str_fit(u, f_note(), p->cx, p->cy + 5, p->cw, line, UK(u, K_DIM));
+    p->rowh = 10;
+    pf_next(p);
+    pf_seg_row(p, "Connect automatically", "Off: only after Search (Dock view) or Connect now", OFF_ON, 2,
+               st->dock_auto != 0, 0, PC_DOCK_AUTO, NULL);
+
+    pf_group(p, "Copy whole tape", "when a copy gives up by itself");
+    char cells[8][16];
+    const char *cp[8];
+    int sel, n = value_cells(HEAR_S, COUNT(HEAR_S), st->dock_hear_s, "%d s", cells, &sel);
+    for (int i = 0; i < n; i++) cp[i] = cells[i];
+    pf_seg_row(p, "No sound after PLAY", "No cassette, a flat battery, a loose cable: the copy stops", cp, n, sel, 0,
+               PC_DOCK_HEAR, NULL);
+    n = value_cells(MARGIN_PCT, COUNT(MARGIN_PCT), st->dock_margin_pct, "+%d %%", cells, &sel);
+    for (int i = 0; i < n; i++) cp[i] = cells[i];
+    pf_seg_row(p, "Longer than the side", "A tape a bit longer than it says still fits", cp, n, sel, 0, PC_DOCK_MARGIN,
+               NULL);
+    n = value_cells(MARGIN_MIN_S, COUNT(MARGIN_MIN_S), st->dock_margin_min_s, "%d s", cells, &sel);
+    for (int i = 0; i < n; i++) {
+        if (MARGIN_MIN_S[i] == 0 && i < COUNT(MARGIN_MIN_S)) snprintf(cells[i], 16, "none");
+        cp[i] = cells[i];
+    }
+    long long mx = ct_copy_max_ms(30 * 60, st->dock_margin_pct, st->dock_margin_min_s), ms2 = ct_copy_max_ms(15 * 60, st->dock_margin_pct, st->dock_margin_min_s);
+    char a1[16], a2[16];
+    fmt_mmss(a1, sizeof a1, mx / 1000.0);
+    fmt_mmss(a2, sizeof a2, ms2 / 1000.0);
+    snprintf(line, sizeof line, "a 30 min side stops by %s at the latest, a 15 min one by %s", a1, a2);
+    pf_seg_row(p, "At least", "The margin is never less than this", cp, n, sel, 0, PC_DOCK_MARGIN_MIN, line);
+}
+
+/* A stacked bar of what the library takes (audio, database, backups) against the disk, with its key. */
+static void storage_bar(pf *p, float x, float y, float w)
+{
+    app *a = p->a;
+    ui *u = p->u;
+    const libcare_usage *us = &a->care.use;
+    int64_t fb = app_disk_free(a), tb = app_disk_total(a);
+    double total = tb > 0 ? (double)tb : (double)(us->audio_bytes + us->db_bytes + us->backup_bytes + (fb > 0 ? fb : 0));
+    ui_box(u, x, y, w, 10, 2, UK(u, K_WELL), UK(u, K_EDGE));
+    uint32_t col[3] = { UK(u, K_ACCENT), UK(u, K_GREEN), UK(u, K_CURSOR) };
+    int64_t part[3] = { us->audio_bytes, us->db_bytes, us->backup_bytes };
+    float bx = x + 1;
+    if (total > 0) {
+        /* the rest of the disk that is used (by other things) in grey, first */
+        double other = tb > 0 && fb >= 0 ? (double)(tb - fb - part[0] - part[1] - part[2]) : 0;
+        if (other > 0) {
+            float ow = (float)((w - 2) * other / total);
+            ui_rect(u, bx, y + 1, ow, 8, UK(u, K_FAINT));
+            bx += ow;
+        }
+        for (int i = 0; i < 3; i++) {
+            float pw = (float)((w - 2) * part[i] / total);
+            if (part[i] > 0 && pw < 2) pw = 2;
+            ui_rect(u, bx, y + 1, pw, 8, col[i]);
+            bx += pw;
+        }
+    }
+    static const char *const key[4] = { "Sound", "Database", "Backups", "Free" };
+    float kx = x;
+    for (int i = 0; i < 4; i++) {
+        char v[48], sz[32];
+        int64_t b = i < 3 ? part[i] : fb;
+        if (b >= 0) fmt_size(sz, sizeof sz, b);
+        else snprintf(sz, sizeof sz, DASH);
+        snprintf(v, sizeof v, "%s %s", key[i], sz);
+        if (i < 3) ui_rect(u, kx, y + 20, 8, 8, col[i]);
+        else ui_box(u, kx, y + 20, 8, 8, 1, UK(u, K_WELL), UK(u, K_EDGE));
+        float tw = ui_str(u, f_note(), kx + 12, y + 24, v, UK(u, K_DIM));
+        kx += 12 + tw + 18;
+        if (kx > x + w) break;
+    }
+}
+
 static void draw_library(pf *p)
 {
     app *a = p->a;
     ui *u = p->u;
     int rec = app_recording(a);
-    char line[200];
+    const settings *st = &a->set;
+    app_care *c = &a->care;
+    char line[300];
+    if (!c->busy && (!c->have_use || SDL_GetTicks() - c->use_at > 30000)) care_usage(a);
+
     pf_group(p, "Folder", NULL);
     pf_row(p, "Library folder", "The notes, their sound and tapes.db; moving to another starts or opens a library there", 30);
     float kw = ui_key_w(u, "Change folder"), fw = fminf(p->cw, 520);
     ui_key(u, p->cx + fw - kw, p->cy, kw, 30, "Change folder", KEY_PLAIN, rec, HIT_PREF_LIBRARY, 0);
     folder_readout(a, p->cx, p->cy + 15, fw - kw - 12, a->root, 0);
     pf_next(p);
-    /* the disk: a gauge of what is used, and what is free in hours of recording */
-    int64_t fb = app_disk_free(a), tb = app_disk_total(a);
     app_free_text(a, line, sizeof line);
-    pf_row(p, "Disk", NULL, 30);
-    float gw = fminf(p->cw, 520);
-    ui_box(u, p->cx, p->cy + 4, gw, 8, 2, UK(u, K_WELL), UK(u, K_EDGE));
-    if (fb >= 0 && tb > 0) {
-        float used = (float)(1.0 - (double)fb / (double)tb);
-        if (used < 0) used = 0;
-        if (used > 1) used = 1;
-        ui_rect(u, p->cx + 1, p->cy + 5, (gw - 2) * used, 6, used > 0.95f ? UK(u, K_RED) : UK(u, K_ACCENT));
-        char tot[32], b2[96];
-        fmt_size(tot, sizeof tot, tb);
-        snprintf(b2, sizeof b2, "%.0f %% used of %s", used * 100, tot);
-        ui_str_r(u, f_mono(10.5f), p->cx + gw, p->cy + 22, b2, UK(u, K_DIM));
-    }
-    ui_str_fit(u, f_mono(10.5f), p->cx, p->cy + 22, gw * 0.6f, line, UK(u, K_DIM));
+    char meta[96] = "";
+    if (c->have_use)
+        snprintf(meta, sizeof meta, "%lld sound files" DOT "%lld backups", (long long)c->use.audio_files,
+                 (long long)c->use.backups);
+    pf_row(p, "Storage", c->have_use ? meta : "measuring" ELLIPSIS, 34);
+    storage_bar(p, p->cx, p->cy + 2, fw);
     pf_next(p);
+    pf_row(p, "", NULL, 14);
+    ui_str_fit(u, f_mono(10.5f), p->cx, p->cy + 5, fw, line, UK(u, K_DIM));
+    p->rowh = 10;
+    pf_next(p);
+
+    pf_group(p, "Backups", "copies of tapes.db in the library's backups folder");
+    pf_row(p, "Back up now", "A consistent copy of the database as it is, checked once made", 30);
+    {
+        int busy = c->busy == CARE_BACKUP;
+        float bw = fminf(p->cw, 180);
+        ui_key(u, p->cx, p->cy, bw, 30, busy ? "Backing up" ELLIPSIS : "Back up now", KEY_PLAIN, busy || rec, HIT_PREF_ACT,
+               PA_BACKUP);
+        float ow = ui_key_w(u, "Open folder");
+        if (p->cw - bw > ow + 20) ui_key(u, p->cx + fw - ow, p->cy, ow, 30, "Open folder", KEY_PLAIN, 0, HIT_PREF_ACT, PA_OPEN_BACKUPS);
+        if (busy) {
+            float px = p->cx + bw + 12, pw = fw - bw - ow - 36;
+            if (pw > 40) {
+                double fr = c->total > 0 ? (double)c->done / (double)c->total : 0;
+                if (fr > 1) fr = 1;
+                ui_rrect(u, px, p->cy + 12, pw, 6, 3, UK(u, K_WELL));
+                ui_rrect(u, px, p->cy + 12, fmaxf(6, (float)(pw * fr)), 6, 3, UK(u, K_ACCENT));
+            }
+        }
+    }
+    pf_next(p);
+    if (c->last == CARE_BACKUP && c->msg[0]) {
+        pf_row(p, "", NULL, 14);
+        ui_str_fit(u, f_note(), p->cx, p->cy + 5, p->cw, c->msg, UK(u, c->msg_k));
+        p->rowh = 10;
+        pf_next(p);
+    }
+    pf_seg_row(p, "With the sound files", "Back up now and the daily backup copy the audio folder too: as much again",
+               OFF_ON, 2, st->backup_audio != 0, 0, PC_BACKUP_AUDIO, NULL);
+    static const char *const ba[3] = { "Off", "On quit", "Daily" };
+    char newest[96] = "no backup yet";
+    if (c->have_use && c->use.newest_backup > 0) {
+        char d[32];
+        fmt_date(d, sizeof d, c->use.newest_backup);
+        snprintf(newest, sizeof newest, "the newest: %s", d);
+    }
+    pf_seg_row(p, "Automatic backup", "On quit: the database as Tapes closes; daily: once a day while it runs", ba, 3,
+               st->backup_auto, 0, PC_BACKUP_AUTO, newest);
+    char kc[8][16];
+    const char *kp[8];
+    int ksel, kn = value_cells(KEEP_N, COUNT(KEEP_N), st->backup_keep, "%d", kc, &ksel);
+    for (int i = 0; i < kn; i++) kp[i] = kc[i];
+    pf_seg_row(p, "Keep the last", "Older backups go once a new one is made", kp, kn, ksel, 0, PC_BACKUP_KEEP, NULL);
+
+    pf_group(p, "Check", NULL);
+    pf_row(p, "Check the library", "The database's own check, and whether every note's sound file is there", 30);
+    {
+        int busy = c->busy == CARE_CHECK;
+        float bw = fminf(p->cw, 180);
+        ui_key(u, p->cx, p->cy, bw, 30, busy ? "Checking" ELLIPSIS : "Check library", KEY_PLAIN, busy, HIT_PREF_ACT, PA_CHECK);
+    }
+    pf_next(p);
+    if (c->have_rep) {
+        const libcare_report *r = &c->rep;
+        int nrows = 3 + r->n_show;
+        pf_row(p, "Result", NULL, nrows * 17);
+        float y = p->cy + 8;
+        char v[220];
+        ui_led(u, p->cx + 4, y, 1, r->db_ok ? UK(u, K_GREEN) : UK(u, K_RED), 1);
+        snprintf(v, sizeof v, "database: %s", r->db_result);
+        ui_str_fit(u, f_note(), p->cx + 16, y, p->cw - 16, v, UK(u, K_TEXT));
+        y += 17;
+        ui_led(u, p->cx + 4, y, 1, r->missing_originals ? UK(u, K_ORANGE) : UK(u, K_GREEN), 1);
+        snprintf(v, sizeof v, "%lld sides: %lld recording%s missing (%lld notes without sound)", (long long)r->sides,
+                 (long long)r->missing_originals, r->missing_originals == 1 ? "" : "s", (long long)r->notes_without_sound);
+        ui_str_fit(u, f_note(), p->cx + 16, y, p->cw - 16, v, UK(u, K_TEXT));
+        y += 17;
+        ui_led(u, p->cx + 4, y, 1, r->missing_cleaned ? UK(u, K_ORANGE) : UK(u, K_GREEN), 1);
+        snprintf(v, sizeof v, "%lld notes: %lld cleaned cop%s missing", (long long)r->notes, (long long)r->missing_cleaned,
+                 r->missing_cleaned == 1 ? "y" : "ies");
+        ui_str_fit(u, f_note(), p->cx + 16, y, p->cw - 16, v, UK(u, K_TEXT));
+        y += 17;
+        for (int i = 0; i < r->n_show; i++, y += 17)
+            ui_str_fit(u, f_mono(10.5f), p->cx + 16, y, p->cw - 16, r->show[i], UK(u, K_DIM));
+        pf_next(p);
+    }
+
+    pf_group(p, "Originals", "the recording of each side, which its notes play from");
+    const char *fc[8];
+    int nf = store_count() < 8 ? store_count() : 8, fsel = 0;
+    for (int i = 0; i < nf; i++) {
+        fc[i] = store_codec_at(i)->name;
+        if (store_codec_at(i)->format == st->save_format) fsel = i;
+    }
+    pf_seg_row(p, "Store originals as", "Review's Format; a side's recording stays as long as it has notes",
+               fc, nf, fsel, rec ? -1 : 0, PC_SAVE_FORMAT, NULL);
+    const store_codec *sc = store_codec_of(st->save_format);
+    if (sc && sc->n) {
+        const char *vc[STORE_MAX_VALUES];
+        for (int i = 0; i < sc->n; i++) vc[i] = sc->labels[i];
+        pf_seg_row(p, sc->setting, sc->unit, vc, sc->n, store_value_index(sc, st->save_value[sc->format]), 0, PC_SAVE_VALUE,
+                   NULL);
+    }
+    if (sc && !sc->lossless)
+        pf_seg_row(p, "Keep the full-quality copy", "Off: the WAV goes once the smaller copy passed its check", OFF_ON, 2,
+                   st->save_keep_full != 0, 0, PC_SAVE_KEEP, NULL);
+    else if (sc && sc->format != AF_WAV) {
+        pf_row(p, "Keep the full-quality copy", "FLAC is the same sound sample for sample: the WAV goes once that is checked", 18);
+        ui_str(u, f_note(), p->cx, p->cy + 9, "not needed", UK(u, K_DIM));
+        pf_next(p);
+    }
 }
 
 /* The spectrogram's colour map as a bar with its dB scale. */
@@ -969,6 +1494,8 @@ static void draw_section(pf *p, int sec)
     case PS_AUDIO: draw_audio(p); break;
     case PS_CLEAN: draw_clean(p); break;
     case PS_SPEECH: draw_speech(p); break;
+    case PS_EXPORT: draw_export(p); break;
+    case PS_DOCK: draw_dock(p); break;
     case PS_LIBRARY: draw_library(p); break;
     case PS_DISPLAY: draw_display(p); break;
     case PS_SAFETY: draw_safety(p); break;
@@ -1071,7 +1598,7 @@ static void open_dd(app *a, const ui_hitbox *h)
 {
     ui *u = &a->ui;
     int menu = h->arg == PD_SECTION ? MENU_PREF_SECTION : h->arg == PD_INPUT ? MENU_INPUT
-             : h->arg == PD_LANG ? MENU_LANG : MENU_QUALITY;
+             : h->arg == PD_LANG ? MENU_LANG : h->arg == PD_PORT ? MENU_PREF_PORT : MENU_QUALITY;
     if (ui_menu_is_open(u, menu)) {
         ui_menu_close(u);
         return;
@@ -1087,6 +1614,17 @@ static void open_dd(app *a, const ui_hitbox *h)
         menu_input(a, h->x, h->y, h->w, h->h, up, 0);
         break;
     case PD_LANG: menu_language(a, h->x, h->y, h->w, h->h, up, 0); break;
+    case PD_PORT: {
+        ui_menu_open(u, MENU_PREF_PORT, 0, h->x, h->y, h->w, h->h, up, 0);
+        ui_menu_add(u, "Auto", "the ports that call themselves Tapes", !a->set.dock_port[0]);
+        int listed = 0;
+        for (int i = 0; i < a->pref_n_ports && i < 15; i++) {
+            ui_menu_add(u, a->pref_ports[i], "", !strcmp(a->pref_ports[i], a->set.dock_port));
+            listed |= !strcmp(a->pref_ports[i], a->set.dock_port);
+        }
+        if (a->set.dock_port[0] && !listed) ui_menu_add(u, a->set.dock_port, "not here now", 1);
+        break;
+    }
     case PD_QUALITY: menu_quality(a, h->x, h->y, h->w, h->h, up, 0); break;
     default: break;
     }
@@ -1095,6 +1633,11 @@ static void open_dd(app *a, const ui_hitbox *h)
 static void click(app *a, const ui_hitbox *h)
 {
     ui *u = &a->ui;
+    if (h && h->id == HIT_PREF_ACT && h->arg == PA_NAME_FIELD) {
+        name_begin(a);
+        return;
+    }
+    name_end(a, 1);                                     /* a click elsewhere keeps what was typed */
     if (a->pref_confirm && !(h && h->id == HIT_PREF_RESET)) {
         /* a click anywhere else takes the question back; outside, that is all it does */
         a->pref_confirm = 0;
@@ -1134,6 +1677,22 @@ static void menu_choice(app *a, int id, int arg, int index)
         set_section(a, index);
         return;
     }
+    if (id == MENU_PREF_PORT) {
+        char port[256] = "";
+        if (index >= 1 && index <= a->pref_n_ports && index <= 15) snprintf(port, sizeof port, "%s", a->pref_ports[index - 1]);
+        else if (index > a->pref_n_ports) snprintf(port, sizeof port, "%s", a->set.dock_port);   /* the one not here */
+        if (!strcmp(port, a->set.dock_port)) return;
+        char old[256];
+        snprintf(old, sizeof old, "%s", a->set.dock_port);
+        snprintf(a->set.dock_port, sizeof a->set.dock_port, "%s", port);
+        if (app_dock_restart(a) != 0) {
+            snprintf(a->set.dock_port, sizeof a->set.dock_port, "%s", old);   /* refused: as it was */
+            return;
+        }
+        app_save_settings(a);
+        app_notice(a, K_TEXT, 5000, "the dock's port: %s", port[0] ? port : "Auto");
+        return;
+    }
     menu_choose(a, id, arg, index);
 }
 
@@ -1157,6 +1716,14 @@ int prefs_event(app *a, SDL_Event *e)
             if (k >= 2 && id == HIT_PREF_KNOB) knob(a, arg, kv, k == 3);
             return 1;
         }
+    }
+    if (a->pref_name && (e->type == SDL_EVENT_TEXT_INPUT || e->type == SDL_EVENT_KEY_DOWN)) {
+        int r = tf_event(name_tf(a), e);
+        if (r == TF_CHANGED) name_typed(a);
+        else if (r == TF_ENTER || r == TF_TAB || r == TF_BACKTAB) name_end(a, 1);
+        else if (r == TF_ESCAPE) name_end(a, 0);
+        if (r != TF_IGNORED) return 1;
+        if (e->type == SDL_EVENT_KEY_DOWN && !(e->key.mod & UI_KMOD_CMD)) return 1;   /* keys are for the text */
     }
     switch (e->type) {
     case SDL_EVENT_MOUSE_BUTTON_DOWN:

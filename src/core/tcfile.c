@@ -117,6 +117,44 @@ int tc_dir_empty(const char *path)
     return empty;
 }
 
+int tc_dir_list(const char *path, tc_dir_fn fn, void *ud)
+{
+    size_t n = path ? strlen(path) : 0;
+    char *pat = malloc(n + 3);
+    if (!pat) return -1;
+    memcpy(pat, path, n);
+    memcpy(pat + n, "\\*", 3);
+    wchar_t *w = widen(pat);
+    free(pat);
+    if (!w) return -1;
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(w, &fd);
+    free(w);
+    if (h == INVALID_HANDLE_VALUE) return -1;
+    int rc = 0;
+    do {
+        if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
+        char name[1024];
+        if (WideCharToMultiByte(CP_UTF8, 0, fd.cFileName, -1, name, (int)sizeof name, NULL, NULL) <= 0) continue;
+        int dir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        long long size = (long long)fd.nFileSizeHigh << 32 | fd.nFileSizeLow;
+        /* 100 ns since 1601 to Unix seconds */
+        long long t = ((long long)fd.ftLastWriteTime.dwHighDateTime << 32 | fd.ftLastWriteTime.dwLowDateTime) / 10000000LL -
+                      11644473600LL;
+        if (fn(ud, name, dir, dir ? 0 : size, t)) { rc = 1; break; }
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    return rc;
+}
+
+int tc_rmdir(const char *path)
+{
+    wchar_t *w = path ? widen(path) : NULL;
+    int rc = w && _wrmdir(w) == 0 ? 0 : -1;
+    free(w);
+    return rc;
+}
+
 int tc_exe_dir(char *out, size_t cap)
 {
     wchar_t w[4096];
@@ -200,6 +238,38 @@ int tc_dir_empty(const char *path)
     closedir(d);
     return empty;
 }
+
+int tc_dir_list(const char *path, tc_dir_fn fn, void *ud)
+{
+    DIR *d = path ? opendir(path) : NULL;
+    if (!d) return -1;
+    int rc = 0;
+    struct dirent *e;
+    size_t pl = strlen(path);
+    while ((e = readdir(d))) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        size_t nl = strlen(e->d_name);
+        char *full = malloc(pl + nl + 2);
+        if (!full) continue;
+        memcpy(full, path, pl);
+        full[pl] = '/';
+        memcpy(full + pl + 1, e->d_name, nl + 1);
+        struct stat st;
+        int ok = lstat(full, &st) == 0;
+        free(full);
+        if (!ok) continue;
+        int dir = S_ISDIR(st.st_mode);
+        if (!dir && !S_ISREG(st.st_mode) && !S_ISLNK(st.st_mode)) continue;   /* devices, pipes: nothing to count */
+        if (fn(ud, e->d_name, dir, dir || S_ISLNK(st.st_mode) ? 0 : (long long)st.st_size, (long long)st.st_mtime)) {
+            rc = 1;
+            break;
+        }
+    }
+    closedir(d);
+    return rc;
+}
+
+int tc_rmdir(const char *path) { return path && rmdir(path) == 0 ? 0 : -1; }
 
 int tc_exe_dir(char *out, size_t cap)
 {

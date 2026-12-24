@@ -94,6 +94,8 @@ add_library(tapecore STATIC
   src/core/split.c
   src/core/peaks.c
   src/core/library.c
+  src/core/libcare.c
+  src/core/textout.c
   src/core/tcfile.c)
 target_include_directories(tapecore PUBLIC src/core)
 target_compile_definitions(tapecore PRIVATE _POSIX_C_SOURCE=200809L)
@@ -429,6 +431,7 @@ endforeach()
 # Everything but main(), so the UI test can drive the real app.
 add_library(tapesapp STATIC
   src/app/app.c
+  src/app/care.c
   src/app/help.c
   src/app/jobs.c
   src/app/prefs.c

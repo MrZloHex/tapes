@@ -11,6 +11,7 @@
 #include "spectro.h"
 #include "store.h"
 #include "tcfile.h"
+#include "textout.h"
 #include "theme.h"
 #include "wav.h"
 
@@ -91,7 +92,30 @@ void settings_default(settings *s)
     s->spec_cmap = SPEC_CMAP_TAPES;
     s->spec_range_db = (int)SPECTRO_RANGE_DB;
     s->ask_delete = 1;
+    s->export_format = AF_WAV;
+    for (int i = 0; i < store_count(); i++) {
+        const store_codec *c = store_codec_at(i);
+        s->export_value[c->format] = c->def;
+    }
+    s->export_txt = 1;                  /* the text beside the sound, as an export always had */
+    s->export_ask = 1;
+    snprintf(s->export_name, sizeof s->export_name, "%s", TEXTOUT_PATTERN_DEFAULT);
+    s->dock_auto = 1;
+    s->dock_hear_s = 120;               /* CT_HEAR_MS */
+    s->dock_margin_pct = 10;
+    s->dock_margin_min_s = 120;
+    s->backup_keep = 5;
 }
+
+/* "export_mp3_kbps" for a format's "save_mp3_kbps" (NULL: it has no setting). */
+static const char *export_key(const store_codec *c, char *out, size_t cap)
+{
+    if (!c->key || strncmp(c->key, "save_", 5)) return NULL;
+    snprintf(out, cap, "export_%s", c->key + 5);
+    return out;
+}
+
+static const char *const BACKUPS[] = { "off", "quit", "daily" };
 
 /* A whole number in lo..hi, else def. */
 static int whole_in(const char *v, int lo, int hi, int def);
@@ -363,6 +387,43 @@ int settings_load(settings *s, const char *path)
             s->spec_range_db = whole_in(v, SET_RANGE_MIN, SET_RANGE_MAX, (int)SPECTRO_RANGE_DB);
         } else if (!strcmp(k, "ask_delete")) {
             s->ask_delete = strcmp(v, "0") != 0;                    /* anything but 0: asks */
+        } else if (!strcmp(k, "export_format")) {
+            const store_codec *c = store_codec_by_id(v);
+            s->export_format = c ? c->format : AF_WAV;
+        } else if (!strcmp(k, "export_txt") || !strcmp(k, "export_srt") || !strcmp(k, "export_vtt") ||
+                   !strcmp(k, "export_ask")) {
+            int *t = !strcmp(k, "export_txt") ? &s->export_txt : !strcmp(k, "export_srt") ? &s->export_srt
+                   : !strcmp(k, "export_vtt") ? &s->export_vtt : &s->export_ask;
+            if (!strcmp(v, "0") || !strcmp(v, "1")) *t = v[0] == '1';     /* anything else: the default */
+        } else if (!strcmp(k, "export_name")) {
+            /* a pattern with something in it, short enough to keep whole; else the default */
+            const char *p = v;
+            while (*p == ' ') p++;
+            if (*p && strlen(v) < sizeof s->export_name) snprintf(s->export_name, sizeof s->export_name, "%s", v);
+        } else if (!strcmp(k, "export_dir")) {
+            if (strlen(v) < sizeof s->export_dir) snprintf(s->export_dir, sizeof s->export_dir, "%s", v);
+        } else if (!strncmp(k, "export_", 7)) {
+            for (int i = 0; i < store_count(); i++) {
+                const store_codec *c = store_codec_at(i);
+                char ek[64];
+                if (export_key(c, ek, sizeof ek) && !strcmp(k, ek)) s->export_value[c->format] = store_value(c, whole(v));
+            }
+        } else if (!strcmp(k, "dock_auto")) {
+            s->dock_auto = strcmp(v, "0") != 0;                    /* anything but 0: looks by itself */
+        } else if (!strcmp(k, "dock_hear_s")) {
+            s->dock_hear_s = whole_in(v, SET_HEAR_MIN, SET_HEAR_MAX, 120);
+        } else if (!strcmp(k, "dock_margin_pct")) {
+            s->dock_margin_pct = whole_in(v, 0, SET_MARGIN_MAX, 10);
+        } else if (!strcmp(k, "dock_margin_min_s")) {
+            s->dock_margin_min_s = whole_in(v, 0, SET_MARGIN_MIN_MAX, 120);
+        } else if (!strcmp(k, "backup_auto")) {
+            s->backup_auto = SET_BACKUP_OFF;
+            for (int i = 0; i < 3; i++)
+                if (!strcmp(v, BACKUPS[i])) s->backup_auto = i;
+        } else if (!strcmp(k, "backup_keep")) {
+            s->backup_keep = whole_in(v, 1, SET_KEEP_MAX, 5);
+        } else if (!strcmp(k, "backup_audio")) {
+            s->backup_audio = !strcmp(v, "1");
         } else if (!strcmp(k, "speed")) {
             /* audio:wall:model file name */
             double au, wa;
@@ -435,6 +496,25 @@ int settings_save(const settings *s, const char *path)
             s->spec_range_db >= SET_RANGE_MIN && s->spec_range_db <= SET_RANGE_MAX ? s->spec_range_db
                                                                                    : (int)SPECTRO_RANGE_DB,
             s->ask_delete ? 1 : 0);
+    {
+        const store_codec *ec = store_codec_of(s->export_format);
+        fprintf(f, "export_format=%s\nexport_txt=%d\nexport_srt=%d\nexport_vtt=%d\nexport_ask=%d\nexport_name=%s\n"
+                "export_dir=%s\n",
+                ec ? ec->id : "wav", s->export_txt ? 1 : 0, s->export_srt ? 1 : 0, s->export_vtt ? 1 : 0,
+                s->export_ask ? 1 : 0, s->export_name[0] ? s->export_name : TEXTOUT_PATTERN_DEFAULT, s->export_dir);
+        for (int i = 0; i < store_count(); i++) {
+            const store_codec *c = store_codec_at(i);
+            char ek[64];
+            if (export_key(c, ek, sizeof ek)) fprintf(f, "%s=%d\n", ek, store_value(c, s->export_value[c->format]));
+        }
+        fprintf(f, "dock_auto=%d\ndock_hear_s=%d\ndock_margin_pct=%d\ndock_margin_min_s=%d\n", s->dock_auto ? 1 : 0,
+                s->dock_hear_s >= SET_HEAR_MIN && s->dock_hear_s <= SET_HEAR_MAX ? s->dock_hear_s : 120,
+                s->dock_margin_pct >= 0 && s->dock_margin_pct <= SET_MARGIN_MAX ? s->dock_margin_pct : 10,
+                s->dock_margin_min_s >= 0 && s->dock_margin_min_s <= SET_MARGIN_MIN_MAX ? s->dock_margin_min_s : 120);
+        fprintf(f, "backup_auto=%s\nbackup_keep=%d\nbackup_audio=%d\n",
+                BACKUPS[s->backup_auto >= 0 && s->backup_auto < 3 ? s->backup_auto : 0],
+                s->backup_keep >= 1 && s->backup_keep <= SET_KEEP_MAX ? s->backup_keep : 5, s->backup_audio ? 1 : 0);
+    }
     for (int v = 0; v < LAY_VIEWS; v++) {
         char lay[16 * LAY_SLOTS * LAY_SPLITS];
         if (lay_state_format(&s->layout[v], v, lay, sizeof lay)) fprintf(f, "%s=%s\n", lay_view_key(v), lay);

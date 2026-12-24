@@ -7,6 +7,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <sys/stat.h>
 #include "copy_tape.h"
 #include "dock.h"
 #include "fakedock.h"
@@ -820,6 +821,54 @@ static void test_wrong_answer_owes_nothing(void)
     fakedock_destroy(f);
 }
 
+/* The margins of Copy whole tape, and the serial ports listed by name (in a folder of fake nodes:
+ * plain files, so nothing could be opened as a port even by mistake). */
+static void test_copy_margin_and_ports(void)
+{
+    CHECK(ct_copy_max_ms(1800, 10, 120) == (1800 + 180) * 1000LL);   /* the usual: 10 % */
+    CHECK(ct_copy_max_ms(900, 10, 120) == (900 + 120) * 1000LL);     /* at least 2 min */
+    CHECK(ct_copy_max_ms(1800, 20, 0) == (1800 + 360) * 1000LL);
+    CHECK(ct_copy_max_ms(1800, 0, 0) == 1800 * 1000LL);
+    CHECK(ct_copy_max_ms(1800, -5, -1) == 1800 * 1000LL);
+    CHECK(ct_copy_max_ms(0, 10, 120) == 0 && ct_copy_max_ms(-1, 10, 120) == 0);
+
+    const char *dir = "test_dock_ports_tmp";
+    char p[256];
+    mkdir(dir, 0777);
+    snprintf(p, sizeof p, "%s/serial", dir);
+    mkdir(p, 0777);
+    snprintf(p, sizeof p, "%s/serial/by-id", dir);
+    mkdir(p, 0777);
+    static const char *const files[] = { "ttyUSB1", "ttyACM0", "tty0", "sda", "cu.usbmodem1101", "serial/by-id/usb-Arduino_Uno-if00" };
+    for (int i = 0; i < 6; i++) {
+        snprintf(p, sizeof p, "%s/%s", dir, files[i]);
+        FILE *f = fopen(p, "w");
+        if (f) fclose(f);
+    }
+    char out[8][SERIAL_PATH];
+    size_t n = serial_list_ports(dir, out, 8);
+#if defined(__APPLE__)
+    CHECK(n == 1 && strstr(out[0], "/cu.usbmodem1101"));
+#else
+    CHECK(n == 3);
+    if (n == 3) {
+        CHECK(strstr(out[0], "/serial/by-id/usb-Arduino_Uno-if00") != NULL);     /* the names by id first */
+        CHECK(strstr(out[1], "/ttyACM0") && strstr(out[2], "/ttyUSB1"));          /* then the nodes, sorted */
+    }
+#endif
+    CHECK(serial_list_ports(dir, out, 1) == 1);                   /* never more than asked for */
+    CHECK(serial_list_ports("test_dock_no_such_dir", out, 8) == 0);
+    for (int i = 5; i >= 0; i--) {
+        snprintf(p, sizeof p, "%s/%s", dir, files[i]);
+        remove(p);
+    }
+    snprintf(p, sizeof p, "%s/serial/by-id", dir);
+    rmdir(p);
+    snprintf(p, sizeof p, "%s/serial", dir);
+    rmdir(p);
+    rmdir(dir);
+}
+
 int main(void)
 {
     test_parse();
@@ -827,6 +876,7 @@ int main(void)
     test_rewind_time();
     test_copy_happy();
     test_copy_limits();
+    test_copy_margin_and_ports();
     test_copy_long_rewind_and_hook();
     test_copy_cancel_everywhere();
     test_copy_failures();

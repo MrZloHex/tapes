@@ -50,8 +50,8 @@ static int usage(void)
           "options panel; tape, note, move:\n"
           "Library's right-click menus);\n"
           "--help-overlay and --preferences\n"
-          "open those (--preferences SECTION: general, audio, clean, speech, library, display,\n"
-          "safety, keyboard or about; --reset-asking: a Reset key of Preferences clicked once, 0 split\n"
+          "open those (--preferences SECTION: general, audio, clean, speech, export, dock, library,\n"
+          "display, safety, keyboard or about; --reset-asking: a Reset key of Preferences clicked once, 0 split\n"
           "and clean, 1 all settings); --tip shows the tooltip of the play key.\n", stderr);
     return 2;
 }
@@ -226,6 +226,11 @@ int main(int argc, char **argv)
     if (prefs && asking >= 0) {
         a.pref_confirm = asking + 1;
         a.pref_confirm_until = SDL_GetTicks() + 60000;
+    }
+    if (prefs) {
+        /* what a section looks at in the background (the library's storage, the serial ports by name) */
+        app_draw(&a);
+        while (app_busy(&a) && SDL_GetTicks() < deadline) app_step(&a, 20);
     }
     if (tip) app_show_tip(&a, HIT_TP, TP_PLAY);
     app_draw(&a);

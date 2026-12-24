@@ -70,6 +70,9 @@ void ct_init(copy_tape *m);
 /* Starts the copy (rewind_ms 0: no rewind, the tape is where it should be).
  * 0 if started, -1 if one is running. */
 int ct_start(copy_tape *m, long long now_ms, long long rewind_ms);
+/* The longest a copy of total_s seconds of tape may record: the tape and a margin for one longer than it
+ * says, margin_pct of it but at least margin_min_s (the usual: 10 %, 2 min). 0 when total_s is not > 0. */
+long long ct_copy_max_ms(double total_s, int margin_pct, int margin_min_s);
 /* The limits of copying (after ct_start): hear_ms 0 = CT_HEAR_MS, max_ms 0 = none. */
 void ct_set_limits(copy_tape *m, long long hear_ms, long long max_ms);
 /* The input had sound (a block peak above REC_SOUND_DB) once PLAY went out: the tape plays. */

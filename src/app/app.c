@@ -17,6 +17,7 @@
 #include "dock_screen.h"
 #include "help.h"
 #include "prefs.h"
+#include "care.h"
 #include "library_screen.h"
 #include "measure.h"
 #include "peaks.h"
@@ -1197,6 +1198,36 @@ static void SDLCALL library_chosen(void *ud, const char *const *list, int filter
     if (!SDL_PushEvent(&ev)) SDL_free(ev.user.data1);
 }
 
+static void SDLCALL export_dir_chosen(void *ud, const char *const *list, int filter)
+{
+    app *a = ud;
+    (void)filter;
+    if (!list || !list[0]) return;
+    SDL_Event ev;
+    SDL_zero(ev);
+    ev.type = a->ev_export_dir;
+    ev.user.data1 = SDL_strdup(list[0]);
+    if (!SDL_PushEvent(&ev)) SDL_free(ev.user.data1);
+}
+
+void app_choose_export_dir(app *a)
+{
+    if (a->win) SDL_ShowOpenFolderDialog(export_dir_chosen, a, a->win, a->set.export_dir[0] ? a->set.export_dir : NULL, false);
+}
+
+int app_set_export_dir(app *a, const char *dir)
+{
+    if (!dir || strlen(dir) >= sizeof a->set.export_dir || strpbrk(dir, "\r\n")) {
+        app_notice(a, K_RED, 8000, "the export folder stays: that path cannot be kept");
+        return -1;
+    }
+    snprintf(a->set.export_dir, sizeof a->set.export_dir, "%s", dir);
+    save_settings(a);
+    if (dir[0]) app_notice(a, K_TEXT, 6000, "export folder: %s", dir);
+    else app_notice(a, K_TEXT, 6000, "no export folder: Export asks where");
+    return 0;
+}
+
 void app_choose_library(app *a)
 {
     if (a->win) SDL_ShowOpenFolderDialog(library_chosen, a, a->win, a->root, false);
@@ -1417,31 +1448,51 @@ static void dock_changed(void *ctx)
 }
 
 /* Starts looking for the dock. A screenshot never opens a serial port (as it
- * never opens a sound input): it only says where it would look. */
-static void dock_start(app *a, const app_options *o)
+ * never opens a sound input): it only says where it would look. Nor does it look
+ * while "Connect automatically" is off, until Search or Connect asks for it (a port
+ * named on the command line or the fake dock: as asked). */
+static void dock_start(app *a)
 {
     dock_options d;
     memset(&d, 0, sizeof d);
     d.on_change = dock_changed;
     d.ctx = a;
-    const char *port[1], *only = NULL;
-    const char *extra = o->dock_port && o->dock_port[0] ? o->dock_port : a->set.dock_port[0] ? a->set.dock_port : NULL;
-    if (o->fake_dock) {
-        fakedock_options fo;
-        memset(&fo, 0, sizeof fo);
-        a->fake_dock = fakedock_create(&fo);
-        if (!a->fake_dock) fprintf(stderr, "tapes: --fake-dock needs a POSIX system\n");
-        else only = fakedock_path(a->fake_dock);
-    }
+    const char *port[1], *only = a->fake_dock ? fakedock_path(a->fake_dock) : NULL;
+    const char *extra = a->dock_cli_port[0] ? a->dock_cli_port : a->set.dock_port[0] ? a->set.dock_port : NULL;
     if (only) {
         port[0] = only;
         d.ports = port;
         d.n_ports = 1;
     } else {
         d.extra_port = extra;
-        d.offline = o->headless;                        /* a screenshot never opens a serial port */
+        a->dock_waiting = !a->set.dock_auto && !a->dock_cli_port[0] && !a->dock_asked;
+        d.offline = !a->win || a->dock_waiting;         /* a screenshot never opens a serial port */
     }
     a->dock = dock_create(&d);
+}
+
+int app_dock_restart(app *a)
+{
+    int cs = a->n_screens > TAB_RECORD ? (int)record_dock_copy_state(a) : CT_IDLE;
+    if (app_recording(a) || (cs != CT_IDLE && cs != CT_DONE && cs != CT_CANCELLED && cs != CT_FAILED)) {
+        app_notice(a, K_ORANGE, 6000, "the dock stays as it is: %s", app_recording(a) ? "a recording is running"
+                                                                                      : "a copy is running");
+        return -1;
+    }
+    dock_destroy(a->dock);
+    a->dock = NULL;
+    dock_start(a);
+    return 0;
+}
+
+int app_dock_search(app *a)
+{
+    if (a->dock_waiting) {                              /* not looking by itself: from now on it does */
+        a->dock_asked = 1;
+        return app_dock_restart(a);
+    }
+    if (a->dock) dock_rescan(a->dock);
+    return a->dock ? 0 : -1;
 }
 
 static void live_tap(void *ud, const float *x, int64_t n, int64_t frame) { live_feed(ud, x, n, frame); }
@@ -1492,12 +1543,13 @@ int app_init(app *a, const app_options *o)
     if (o->style >= 0 && o->style < STYLE_COUNT) a->set.style = o->style;
     if (choose_root(a, o) != 0) return -1;
 
-    Uint32 ev = SDL_RegisterEvents(4);
+    Uint32 ev = SDL_RegisterEvents(5);
     if (ev == 0) { fprintf(stderr, "tapes: no user events\n"); return -1; }
     a->ev_wake = ev;
     a->ev_folder = ev + 1;
     a->ev_file = ev + 2;
     a->ev_library = ev + 3;
+    a->ev_export_dir = ev + 4;
 
     if (create_target(a, o) != 0) {
         fprintf(stderr, "tapes: cannot create the %s: %s\n", o->headless ? "surface" : "window", SDL_GetError());
@@ -1526,7 +1578,14 @@ int app_init(app *a, const app_options *o)
     a->live = live_create(a->ev_wake);
     if (!a->jobs || !a->pl || !a->rec || !a->tr || !a->live) { fprintf(stderr, "tapes: out of memory\n"); return -1; }
     a->spec = sg_create(a->ren, a->ev_wake);       /* none: the views show the waveform only */
-    dock_start(a, o);
+    if (o->dock_port) snprintf(a->dock_cli_port, sizeof a->dock_cli_port, "%s", o->dock_port);
+    if (o->fake_dock) {
+        fakedock_options fo;
+        memset(&fo, 0, sizeof fo);
+        a->fake_dock = fakedock_create(&fo);
+        if (!a->fake_dock) fprintf(stderr, "tapes: --fake-dock needs a POSIX system\n");
+    }
+    dock_start(a);
     if (o->model) snprintf(a->model_cli, sizeof a->model_cli, "%s", o->model);
     beside_program(TAPES_VAD_FILE, 0, a->vad_path, sizeof a->vad_path);
     tr_set_vad(a->tr, a->vad_path);
@@ -1565,6 +1624,7 @@ void app_shutdown(app *a)
         a->set.win_h = (int)a->lh;
     }
     if (a->lib) save_settings(a);
+    a->care.stop = 1;                /* a backup or a check under way gives up */
     if (a->tr) tr_cancel_all(a->tr); /* quitting cancels the transcription; nothing is stored */
     if (a->n_screens && a->state[TAB_RECORD]) record_stop_keep(a);   /* a recording is never lost */
     dock_destroy(a->dock);           /* presses STOP: the recorder is not left running */
@@ -1577,6 +1637,8 @@ void app_shutdown(app *a)
     recorder_destroy(a->rec);
     player_destroy(a->pl);
     jobs_destroy(a->jobs);           /* before the views: jobs may point into them */
+    prefs_closed(a);
+    if (a->lib) care_quit(a);        /* "on quit": a copy of tapes.db, now nothing else uses it */
     for (int i = 0; i < a->n_screens; i++)
         if (a->state[i]) a->screens[i]->destroy(a, a->state[i]);
     sg_destroy(a->spec);             /* after the views, before the renderer: it holds textures */
@@ -1675,6 +1737,7 @@ static void open_dialog(app *a, int which)
         if (app_has_model(a)) app_library_changed(a);
     }
     a->pref_confirm = 0;
+    prefs_closed(a);
     a->dialog_notice_gen = a->notice_gen;
     a->dlg_scroll = 0;
     a->dialog = next;
@@ -1738,6 +1801,12 @@ void app_handle_event(app *a, SDL_Event *e)
     if (e->type == a->ev_file) {
         char *path = e->user.data1;
         if (path) record_import(a, path);
+        SDL_free(path);
+        return;
+    }
+    if (e->type == a->ev_export_dir) {
+        char *path = e->user.data1;
+        if (path) app_set_export_dir(a, path);
         SDL_free(path);
         return;
     }
@@ -2225,6 +2294,7 @@ void app_draw(app *a)
 
     playback_tick(a);
     jobs_poll(a->jobs, a);
+    care_tick(a);                    /* the daily backup, when it is due */
     sg_frame(a->spec);
     transcribe_poll(a);
     if (a->n_screens && a->screens[a->cur]->tick) a->screens[a->cur]->tick(a, a->state[a->cur]);
