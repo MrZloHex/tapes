@@ -217,9 +217,15 @@ and **Shortest** (the shortest note that is kept) are knobs too. Under them, **L
 of this side** shows where the hiss and the speech of the side sit and, between
 them, where a pause starts: everything left of that line counts as a pause.
 
-The **Clean** panel has three presets on top, **Off**, **Light** and **Strong**
-(a new install starts on Light); choosing one moves the knobs below to its
+The **Clean** panel has four presets on top, **Off**, **Light**, **Strong** and
+**Auto** (a new install starts on Light); choosing one moves the knobs below to its
 values. When you move a knob yourself the panel says **Custom**.
+**Auto** measures the side when it is read (how far the speech stands over the
+hiss, mains hum, rumble under 80 Hz, how much of the sound over 7 kHz is hiss,
+clicks a minute) and sets each tool to suit it: more hiss reduction on a hissy
+tape (never more than Strong), little or none on a clean one; a line under the
+presets says what it chose. Kept as the starting values, Auto measures every
+side anew.
 Under them are eight tools, always shown, all alike: a knob with a small light at
 its top right corner (click the light or the name to switch the tool on or
 off), and the value and the name under it. **Noise**, the top row: **Hiss**

@@ -414,7 +414,8 @@ static const ctl CTLS[] = {
     { VH_SCALE, 0, CG_SPLIT }, { VH_KNOB, VK_SHORTEST, CG_SPLIT }, { VH_KNOB, VK_PAUSE, CG_SPLIT },
     { VH_KNOB, VK_QUIET, CG_SPLIT }, { VH_SPLIT_OPT, 0, CG_SPLIT }, { VH_SPLIT_OPT, 1, CG_SPLIT },
     { VH_PRESET, CLEAN_PRESET_OFF, CG_CLEAN }, { VH_PRESET, CLEAN_PRESET_LIGHT, CG_CLEAN },
-    { VH_PRESET, CLEAN_PRESET_STRONG, CG_CLEAN }, { VH_KNOB, VK_FINE, CG_CLEAN }, { VH_PLAYED, 1, CG_CLEAN },
+    { VH_PRESET, CLEAN_PRESET_STRONG, CG_CLEAN }, { VH_PRESET, CLEAN_PRESET_AUTO, CG_CLEAN },
+    { VH_KNOB, VK_FINE, CG_CLEAN }, { VH_PLAYED, 1, CG_CLEAN },
     { VH_KNOB, VK_STRENGTH, CG_CLEAN }, { VH_KNOB, VK_HUM, CG_CLEAN }, { VH_KNOB, VK_CLICK, CG_CLEAN },
     { VH_KNOB, VK_GATE, CG_CLEAN }, { VH_KNOB, VK_LOWCUT, CG_CLEAN }, { VH_KNOB, VK_HIGHCUT, CG_CLEAN },
     { VH_KNOB, VK_CLARITY, CG_CLEAN }, { VH_KNOB, VK_LEVEL, CG_CLEAN },
@@ -1168,6 +1169,43 @@ int main(void)
         CHECK(wait_for(settled, WAIT_MS));
     }
 
+    /* Auto: the knobs show what it chose for this side (measured when the side was read), the
+     * line under the presets says so; a knob turned by hand is Custom, Auto again puts it back */
+    {
+        step();
+        click(VH_PRESET, CLEAN_PRESET_AUTO);
+        CHECK(wait_for(settled, WAIT_MS));
+        const clean_auto_meas *m = review_auto_meas(&A);
+        const clean_settings *c = review_clean(&A);
+        CHECK(m && review_clean_preset(&A) == CLEAN_PRESET_AUTO);
+        clean_settings want = *c;
+        if (m) clean_auto(&want, m);
+        CHECK(!memcmp(&want, c, sizeof want) && c->level_on && !c->gate_on && !c->clarity_on);
+        if (m) printf("auto on the side: %.1f dB over the hiss, rumble %.1f dB, top %.1f dB, %.1f clicks a minute -> "
+                      "hiss %d %d, hum %d, low cut %d, high cut %d, clicks %d %d\n", m->speech_db - m->hiss_db,
+                      m->rumble_db, m->top_db, m->clicks_min, c->hiss_on, c->hiss_strength, c->hum_on, c->lowcut_on,
+                      c->highcut_on, c->click_on, c->click_strength);
+        /* the synthetic side: voice 30 dB and more over hiss at -60 dBFS, no hum, no rumble, no clicks */
+        CHECK(!c->hum_on && !c->lowcut_on && !c->click_on);
+        char v[32];
+        snprintf(v, sizeof v, "%d %%\n", c->hiss_strength);           /* the Hiss knob's value */
+        A.ui.trace_on = 1;
+        step();
+        CHECK(A.ui.trace && strstr(A.ui.trace, v) && strstr(A.ui.trace, c->hiss_on ? "hiss " : "hiss off"));
+        A.ui.trace_on = 0;
+        int hiss = c->hiss_strength;
+        knob_wheel(VH_KNOB, VK_STRENGTH, hiss >= 60 ? -1 : 1);
+        CHECK(wait_for(settled, WAIT_MS));
+        CHECK(review_clean_preset(&A) < 0 && c->hiss_on && c->hiss_strength != hiss);
+        step();
+        click(VH_PRESET, CLEAN_PRESET_AUTO);
+        CHECK(review_clean_preset(&A) == CLEAN_PRESET_AUTO && c->hiss_strength == hiss);
+        step();
+        click(VH_PRESET, CLEAN_PRESET_LIGHT);                /* the starting values the later checks expect */
+        CHECK(review_clean_preset(&A) == CLEAN_PRESET_LIGHT && review_clean_is_start(&A));
+        CHECK(wait_for(settled, WAIT_MS));
+    }
+
     /* cut the first note 6 s in */
     key(SDLK_HOME, 0);
     keys(SDLK_RIGHT, 6);
@@ -1330,10 +1368,19 @@ int main(void)
         CHECK(wav_bits(old_abs) == 16);
         lib_pending op = { tape, 'B', 2.4, old_rel, REC_RATE, 0 };
         CHECK(lib_pending_set(A.lib, &op) == TC_OK);
+        A.set.clean.auto_on = 1;                                    /* Auto kept: this side is measured for it */
         app_pending_reload(&A);
         key(SDLK_3, 0);
         CHECK(wait_for(ready, WAIT_MS));
         CHECK(review_sample_rate(&A) == REC_RATE && review_side_frames(&A) == n && review_note_count(&A) == 2);
+        {
+            const clean_auto_meas *m = review_auto_meas(&A);
+            clean_settings want = *review_clean(&A);
+            if (m) clean_auto(&want, m);
+            CHECK(m && review_clean_preset(&A) == CLEAN_PRESET_AUTO && review_clean_is_start(&A) &&
+                  !memcmp(&want, review_clean(&A), sizeof want));
+        }
+        A.set.clean.auto_on = 0;
         step();
         click(VH_DISCARD, 0);
         click(VH_DISCARD, 0);

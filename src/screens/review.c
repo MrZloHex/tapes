@@ -149,6 +149,11 @@ struct review {
     int clicks_strength, clicks_state;  /* 0 none, 1 finding, 2 found, -1 could not */
     int clicks_seq;
     SDL_AtomicInt want_clicks;
+    /* what Auto judges the side by (measured with the rest when it was read), and whether Auto was
+     * chosen (the switch shows it while the knobs are as Auto set them) */
+    clean_auto_meas am;
+    int have_am, auto_on;
+    char auto_tip[400];                 /* the Auto line's tooltip, in the last frame */
     /* the volume tool's gain over the side (per frame of ms, NAN outside the notes) and what it was for */
     float *vol_db;
     int64_t vol_n;
@@ -229,9 +234,15 @@ static int cs_same(const clean_settings *x, const clean_settings *y)
 }
 
 /* Which preset the cleaning is (CLEAN_PRESET_*), or -1: Custom. The speed repair
- * is not part of a preset. */
+ * is not part of a preset. Auto, when it was chosen, before the fixed ones (what it
+ * set may be one of them). */
 static int clean_preset_now(const review *s)
 {
+    if (s->auto_on && s->have_am) {
+        clean_settings c = s->cs;
+        clean_auto(&c, &s->am);
+        if (cs_same(&c, &s->cs)) return CLEAN_PRESET_AUTO;
+    }
     for (int p = 0; p < CLEAN_PRESETS; p++) {
         clean_settings c = s->cs;
         clean_preset(&c, p, s->hum);
@@ -614,11 +625,15 @@ static void start_split(app *a, split_params *p)
 }
 
 /* The cleaning this side starts with (the hum as detected unless a frequency
- * was kept). */
+ * was kept; Auto as this side measures, once it is measured). */
 static void start_clean(app *a, const review *s, clean_settings *c)
 {
     const clean_start *st = &a->set.clean;
     clean_settings_default(c);
+    if (st->auto_on && s->have_am) {
+        clean_auto(c, &s->am);
+        return;
+    }
     c->hiss_on = st->hiss;
     c->hiss_strength = st->strength;
     c->level_on = st->even;
@@ -698,6 +713,7 @@ static void keep_clean(app *a, review *s)
     st->gate_db = s->cs.gate_db;
     if (clean_preset_now(s) >= 0) st->hum_hz = 0;       /* a preset: the hum of each side as found */
     if (clean_preset_now(s) > CLEAN_PRESET_OFF) st->hum = 1;
+    st->auto_on = clean_preset_now(s) == CLEAN_PRESET_AUTO;    /* Auto: each side measured anew */
     app_save_settings(a);
 }
 
@@ -983,41 +999,42 @@ typedef struct {
     float *hiss_pw;                     /* the hiss profile (SPEC_BINS), NULL: none */
     int click_strength;                 /* the clicks at the starting strength */
     int64_t *clicks, nclicks;
+    clean_auto_meas am;                 /* what Auto judges the side by (have_am: measured) */
+    int have_am;
     SDL_AtomicInt permille;             /* how far, 0..1000 */
     SDL_AtomicInt *stopping;            /* the app is quitting: stop reading */
 } load_job;
 
-/* The hiss: the mean spectrum of the quietest stretches of the side (read again, a few at a time). */
-static float *hiss_profile(const char *path, const meas_side *m)
+/* The mean spectrum (nfft / 2 + 1 bins) of the side's quietest (or loudest) stretches of nfft
+ * samples, read again a few at a time (meas_profile's maths); NULL: none. */
+static float *side_profile(const char *path, const meas_side *m, int nfft, int count, int loud)
 {
-    int64_t st[QUIET_STRETCHES];
-    int k = meas_quiet_starts(m, SPEC_N, QUIET_STRETCHES, st);
+    int64_t st[QUIET_STRETCHES > MEAS_LOUD_COUNT ? QUIET_STRETCHES : MEAS_LOUD_COUNT];
+    if (count > (int)(sizeof st / sizeof *st)) count = (int)(sizeof st / sizeof *st);
+    int k = loud ? meas_loud_starts(m, nfft, count, st) : meas_quiet_starts(m, nfft, count, st);
     if (k <= 0) return NULL;
-    fft_plan p;
-    if (fft_plan_init(&p, SPEC_N) != TC_OK) return NULL;
-    float *acc = calloc(SPEC_BINS, sizeof *acc), *re = malloc(SPEC_N * sizeof *re), *im = malloc(SPEC_N * sizeof *im);
-    float *pw = malloc(SPEC_BINS * sizeof *pw);
-    int used = 0;
-    for (int i = 0; acc && re && im && pw && i < k; i++) {
+    int nb = nfft / 2 + 1, used = 0;
+    float *acc = calloc((size_t)nb, sizeof *acc), *pw = malloc((size_t)nb * sizeof *pw);
+    for (int i = 0; acc && pw && i < k; i++) {
         float *x;
         int64_t n;
         int sr;
-        if (wav_read_range(path, st[i], st[i] + SPEC_N, &x, &n, &sr) != TC_OK) continue;
-        if (n == SPEC_N) {
-            fft_power(&p, x, re, im, pw);
-            for (int b = 0; b < SPEC_BINS; b++) acc[b] += pw[b];
+        if (wav_read_range(path, st[i], st[i] + nfft, &x, &n, &sr) != TC_OK) continue;
+        int64_t at = 0;
+        if (n == nfft && meas_profile(x, n, &at, 1, nfft, pw) == 1) {
+            for (int b = 0; b < nb; b++) acc[b] += pw[b];
             used++;
         }
         free(x);
     }
-    fft_plan_free(&p);
-    free(re);
-    free(im);
     free(pw);
     if (!acc || !used) { free(acc); return NULL; }
-    for (int b = 0; b < SPEC_BINS; b++) acc[b] /= (float)used;
+    for (int b = 0; b < nb; b++) acc[b] /= (float)used;
     return acc;
 }
+
+/* The hiss: the mean spectrum of the quietest stretches of the side. */
+static float *hiss_profile(const char *path, const meas_side *m) { return side_profile(path, m, SPEC_N, QUIET_STRETCHES, 0); }
 
 static void load_run(void *d)
 {
@@ -1035,8 +1052,9 @@ static void load_run(void *d)
         return;
     }
     split_levels *lv = split_levels_begin(j->sr);
-    click_scan cs;
+    click_scan cs, ca;                  /* the clicks at the starting strength, and at Auto's (if not the same) */
     int meas_ok = meas_begin(&j->ms, j->sr) == TC_OK, cs_ok = cscan_init(&cs, j->sr, j->click_strength) == TC_OK;
+    int ca_on = j->click_strength != CLEAN_CLICK_DEF, ca_ok = ca_on && cscan_init(&ca, j->sr, CLEAN_CLICK_DEF) == TC_OK;
     j->nfine = (int)(j->n < FINE ? j->n : FINE);
     j->fine = calloc((size_t)(j->nfine > 0 ? j->nfine : 1), sizeof *j->fine);
     /* up to 30 one-second blocks spread over the side, for the hum */
@@ -1049,6 +1067,7 @@ static void load_run(void *d)
         split_levels_feed(lv, buf, got);
         if (meas_ok && meas_feed(&j->ms, buf, got) != TC_OK) meas_ok = 0;
         if (cs_ok) cscan_feed(&cs, buf, got);
+        if (ca_ok) cscan_feed(&ca, buf, got);
         for (int64_t i = 0; i < got; i++) {
             int c = (int)((at + i) * j->nfine / j->n);
             float v = fabsf(buf[i]);
@@ -1078,8 +1097,16 @@ static void load_run(void *d)
     free(buf);
     if (meas_ok) meas_end(&j->ms);
     else meas_free(&j->ms);
+    int64_t auto_clicks = -1;
+    if (ca_ok) {
+        cscan_end(&ca);
+        if (ca.rc == TC_OK) auto_clicks = ca.n;
+        free(ca.pos);
+        free(ca.buf);
+    }
     if (cs_ok) {
         cscan_end(&cs);
+        if (cs.rc == TC_OK && !ca_on) auto_clicks = cs.n;
         if (cs.rc == TC_OK && j->rc == TC_OK) {
             j->clicks = cs.pos;
             j->nclicks = cs.n;
@@ -1092,7 +1119,16 @@ static void load_run(void *d)
     } else {
         j->nclicks = -1;
     }
-    if (j->rc == TC_OK && meas_ok) j->hiss_pw = hiss_profile(j->path, &j->ms);
+    if (j->rc == TC_OK && meas_ok) {
+        j->hiss_pw = hiss_profile(j->path, &j->ms);
+        /* Auto: the voice's spectrum too, fine enough to tell rumble from the mains lines */
+        int ln = meas_auto_fft(j->sr);
+        float *loud = side_profile(j->path, &j->ms, ln, MEAS_LOUD_COUNT, 1);
+        meas_spectrum q = { j->hiss_pw, SPEC_BINS, (double)j->sr / SPEC_N }, l = { loud, ln / 2 + 1, (double)j->sr / ln };
+        meas_auto(&j->ms, &q, &l, j->hum, auto_clicks, &j->am);
+        j->have_am = 1;
+        free(loud);
+    }
 }
 
 static void free_load_job(load_job *j)
@@ -1113,6 +1149,7 @@ static void free_measures(review *s)
     free(s->hiss_pw);
     s->hiss_pw = NULL;
     s->hum_lines = 0;
+    s->have_am = 0;
     free(s->clicks);
     s->clicks = NULL;
     s->nclicks = 0;
@@ -1195,6 +1232,8 @@ static void load_done(void *ctx, void *d)
     sg_source_set(&s->sg, s->orig, 0, s->n, s->sr, spectro_top_db(s->have_ms ? s->all.peak_db : MEAS_NONE));
     s->hiss_pw = j->hiss_pw;
     j->hiss_pw = NULL;
+    s->am = j->am;
+    s->have_am = j->have_am;
     if (s->hiss_pw)
         s->hum_lines = meas_hum_lines(s->hiss_pw, SPEC_BINS, (double)s->sr / SPEC_N, s->hum ? s->hum : 50, s->hum_over);
     meas_hist_db(s->lv, s->nlv, HIST_LO, HIST_HI, HIST_BINS, s->hist_lv);
@@ -1353,6 +1392,8 @@ static void load_pending(app *a, review *s)
 
     start_split(a, &s->sp);
     s->hum = 0;
+    s->have_am = 0;
+    s->auto_on = a->set.clean.auto_on;              /* Auto kept: this side is measured for it */
     start_clean(a, s, &s->cs);
     s->cleaned = 0;
     load_job *j = calloc(1, sizeof *j);
@@ -3322,32 +3363,86 @@ static void draw_tool(app *a, review *s, const tool_row *t, int kind, float x, f
     }
 }
 
-/* Off | Light | Strong | Custom: the last is lit when the knobs were set by hand, and is not a key. */
-static float draw_presets(ui *u, review *s, float x, float cy)
+/* Off | Light | Strong | Auto | Custom: the last is lit when the knobs were set by hand, and is
+ * not a key. The cells are as wide as their words and a margin, the margin narrower where
+ * room is short (maxw). Returns the width. */
+static float draw_presets(ui *u, review *s, float x, float cy, float maxw)
 {
-    static const char *const names[4] = { "Off", "Light", "Strong", "Custom" };
+    enum { NP = 5, CUSTOM = NP - 1 };
+    static const char *const names[NP] = { "Off", "Light", "Strong", "Auto", "Custom" };
+    static const int preset[CUSTOM] = { CLEAN_PRESET_OFF, CLEAN_PRESET_LIGHT, CLEAN_PRESET_STRONG, CLEAN_PRESET_AUTO };
     int now = clean_preset_now(s);
-    float wt[4];
-    for (int i = 0; i < 4; i++) wt[i] = ui_str_w(u, (ui_font){ T_SEMI, 1, 11, u->t->sg_ls }, names[i]) + 18;
-    float sw = 2 * u->t->sg_pad + 3 + wt[0] + wt[1] + wt[2] + wt[3];
+    float tw[NP], wt[NP], words = 0;
+    for (int i = 0; i < NP; i++) {
+        tw[i] = ui_str_w(u, (ui_font){ T_SEMI, 1, 11, u->t->sg_ls }, names[i]);
+        words += tw[i];
+    }
+    float frame = 2 * u->t->sg_pad + NP - 1, margin = (maxw - frame - words) / NP;
+    margin = margin > 18 ? 18 : margin < 8 ? 8 : margin;
+    for (int i = 0; i < NP; i++) wt[i] = tw[i] + margin;
+    float sw = frame + words + NP * margin;
     ui_segbox g;
     ui_seg_frame(u, x, cy - 12, sw, 24, &g);
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < NP; i++) {
         float cx, cw;
-        ui_seg_cell(u, &g, wt, 4, i, &cx, &cw);
-        int on = i < 3 ? i == now : now < 0;
-        uint32_t tc = ui_seg_cell_look(u, &g, cx, cw, on, i < 3 && ui_hover(u, cx, g.y, cw, g.h), 0);
-        ui_font f = i < 3 || on ? (ui_font){ T_SEMI, (uint8_t)u->t->sg_upper, 11, u->t->sg_ls } : ui_f(T_SANS, 11);
-        ui_str_c(u, f, cx + cw / 2, g.y + g.h / 2, names[i], i == 3 && !on ? UK(u, K_FAINT) : tc);
-        if (i < 3) {
-            ui_hit(u, cx, g.y, cw, g.h, VH_PRESET, i);
-            ui_tip(u, "Off, Light or Strong: sets every cleaning tool at once.");
+        ui_seg_cell(u, &g, wt, NP, i, &cx, &cw);
+        int key = i < CUSTOM, on = key ? preset[i] == now : now < 0;
+        uint32_t tc = ui_seg_cell_look(u, &g, cx, cw, on, key && ui_hover(u, cx, g.y, cw, g.h), 0);
+        ui_font f = key || on ? (ui_font){ T_SEMI, (uint8_t)u->t->sg_upper, 11, u->t->sg_ls } : ui_f(T_SANS, 11);
+        ui_str_c(u, f, cx + cw / 2, g.y + g.h / 2, names[i], !key && !on ? UK(u, K_FAINT) : tc);
+        if (key) {
+            ui_hit(u, cx, g.y, cw, g.h, VH_PRESET, preset[i]);
+            ui_tip(u, preset[i] == CLEAN_PRESET_AUTO
+                          ? "Auto: measures this side (hiss, hum, rumble, clicks) and sets every cleaning tool to suit it."
+                          : "Off, Light or Strong: sets every cleaning tool at once.");
         } else {
             ui_hit(u, cx, g.y, cw, g.h, VH_GRAPH, 4);
             ui_tip(u, "Custom: the knobs are set by hand (not a preset)");
         }
     }
     return sw;
+}
+
+#define RACK_AUTO 18                    /* the line under the presets that says what Auto chose */
+
+/* What Auto chose and why, in words: full (0), or short (1). */
+static void auto_text(const review *s, int brief, char *out, size_t cap)
+{
+    const clean_settings *c = &s->cs;
+    const clean_auto_meas *m = &s->am;
+    int have = m->hiss_db > CLEAN_AUTO_NONE + 1 && m->speech_db > CLEAN_AUTO_NONE + 1;
+    size_t k = 0;
+    out[0] = 0;
+#define PART(...) do { if (k < cap) k += (size_t)snprintf(out + k, cap - k, __VA_ARGS__); } while (0)
+#define SEP (k ? " \xC2\xB7 " : "")
+    if (c->hiss_on && have && !brief) PART("hiss %d %% (%.0f dB over the hiss)", c->hiss_strength, m->speech_db - m->hiss_db);
+    else if (c->hiss_on) PART("hiss %d %%", c->hiss_strength);
+    else if (have && !brief) PART("hiss off (%.0f dB over the hiss)", m->speech_db - m->hiss_db);
+    else PART("hiss off");
+    if (c->hum_on) PART("%shum %d Hz", SEP, c->hum_f0);
+    else if (!brief) PART("%sno hum", SEP);
+    if (c->lowcut_on) PART(brief ? "%slow cut" : "%slow cut %d Hz (rumble)", SEP, c->lowcut_hz);
+    if (c->highcut_on) PART(brief ? "%shigh cut" : "%shigh cut %.0f kHz (hiss above)", SEP, c->highcut_hz / 1000.0);
+    if (c->click_on && !brief) PART("%sclicks %d %% (%.0f a minute)", SEP, c->click_strength, m->clicks_min);
+    else if (c->click_on) PART("%sclicks %d %%", SEP, c->click_strength);
+    else if (!brief) PART("%sno clicks", SEP);
+#undef SEP
+#undef PART
+}
+
+/* The Auto line: its label and what it chose, as much as fits in w (the whole in the tooltip). */
+static void auto_line(ui *u, review *s, float x, float cy, float w)
+{
+    ui_font fl = f_cap(), ft = f_hint();
+    float lw = ui_str_w(u, fl, "Auto") + 8;
+    ui_str(u, fl, x, cy, "Auto", c_lit(u));
+    char t[300];
+    auto_text(s, 0, t, sizeof t);
+    snprintf(s->auto_tip, sizeof s->auto_tip, "Auto measured this side: %s", t);
+    if (ui_str_w(u, ft, t) > w - lw) auto_text(s, 1, t, sizeof t);
+    ui_str_fit(u, ft, x + lw, cy, w - lw, t, UK(u, K_TEXT));
+    ui_hit(u, x, cy - 8, w, 16, VH_GRAPH, 7);
+    ui_tip(u, s->auto_tip);
 }
 
 /* One hiss reading: the name, the meter, the value right-aligned at x + w. */
@@ -3387,15 +3482,15 @@ static void speed_row(ui *u, review *s, float x, float cy, float w)
     ui_tip(u, "The mains where the tape was recorded, for the hum: 50 Hz in Europe, 60 Hz in America");
 }
 
-/* What the rack says about the cleaned copy of the chosen note. */
-static void made_text(review *s, char *out, size_t cap)
+/* What the rack says about the cleaned copy of the chosen note (brief: in fewer words). */
+static void made_text(review *s, int brief, char *out, size_t cap)
 {
     out[0] = 0;
-    if (!clean_enabled(&s->cs)) { snprintf(out, cap, "every tool off"); return; }
+    if (!clean_enabled(&s->cs)) { snprintf(out, cap, brief ? "all off" : "every tool off"); return; }
     if (!s->n_notes) return;
     rv_prev *p = find_preview(s, s->notes[s->sel].a, s->notes[s->sel].b);
-    if (p && p->state == 2) snprintf(out, cap, "cleaned copy made in %.1f s", p->made_ms / 1000.0);
-    else if (p && p->state == 1) snprintf(out, cap, "cleaning the note" ELLIPSIS);
+    if (p && p->state == 2) snprintf(out, cap, brief ? "made in %.1f s" : "cleaned copy made in %.1f s", p->made_ms / 1000.0);
+    else if (p && p->state == 1) snprintf(out, cap, brief ? "cleaning" ELLIPSIS : "cleaning the note" ELLIPSIS);
 }
 
 static int tools_on(const clean_settings *c)
@@ -3412,23 +3507,31 @@ static void draw_rack(app *a, review *s, float x, float y, float w, float h, int
     ui_hit(u, x, y, w, h, VH_PANEL, 0);
     if (!tabbed) keep_button(a, x + w - 6, y + UI_STRIP / 2.0f, clean_is_start(a, s), VH_CLEAN_KEEP);
     int two = tabbed && w >= 700, rows = two ? 4 : 8;
+    int is_auto = clean_preset_now(s) == CLEAN_PRESET_AUTO;
+    float pre = RACK_PRESETS + (is_auto ? RACK_AUTO : 0);    /* the presets, and what Auto chose */
     float bottom = two ? 44 : RACK_SPEED + RACK_HISS, avail = y + h - 1 - top;
-    float mh = (avail - RACK_PRESETS - bottom) / rows;
+    float mh = (avail - pre - bottom) / rows;
     if (mh > MOD_H) mh = MOD_H;
     if (mh < MOD_MIN) mh = MOD_MIN;
-    s->low_need[1] = RACK_PRESETS + rows * mh + bottom;
+    s->low_need[1] = pre + rows * mh + bottom;
     memcpy(s->low_r[1], (float[4]){ x, top, w, avail }, sizeof s->low_r[1]);
     float off = low_offset(s, 1, avail);
     ui_clip(u, x + 1, top, w - 2, avail);
     int first_hit = u->n_hits;
     float cy = top + off;
-    /* the presets, and the cleaned copy */
-    draw_presets(u, s, x + 10, cy + RACK_PRESETS / 2.0f);
+    /* the presets, and the cleaned copy; under them, what Auto chose */
+    float pw = draw_presets(u, s, x + 10, cy + RACK_PRESETS / 2.0f, w - 20);
     char made[64];
-    made_text(s, made, sizeof made);
-    if (made[0]) ui_str_r(u, f_hint(), x + w - 10, cy + RACK_PRESETS / 2.0f, made, UK(u, K_DIM));
-    ui_rect(u, x + 1, cy + RACK_PRESETS - 1, w - 2, 1, c_line(u));
-    cy += RACK_PRESETS;
+    made_text(s, 0, made, sizeof made);
+    float room = w - 20 - pw - 12;
+    if (made[0] && ui_str_w(u, f_hint(), made) > room) made_text(s, 1, made, sizeof made);
+    if (made[0] && ui_str_w(u, f_hint(), made) <= room)
+        ui_str_r(u, f_hint(), x + w - 10, cy + RACK_PRESETS / 2.0f, made, UK(u, K_DIM));
+    else if (made[0] && room >= 40)
+        ui_str_fit(u, f_hint(), x + w - 10 - room, cy + RACK_PRESETS / 2.0f, room, made, UK(u, K_DIM));
+    if (is_auto) auto_line(u, s, x + 10, cy + RACK_PRESETS + RACK_AUTO / 2.0f - 6, w - 20);
+    ui_rect(u, x + 1, cy + pre - 1, w - 2, 1, c_line(u));
+    cy += pre;
     tool_row t[8];
     tool_rows(s, t);
     float cw = two ? (w - 2) / 2 : w - 2;
@@ -4179,7 +4282,9 @@ static int on_click(app *a, review *s, const SDL_MouseButtonEvent *b)
         break;
     case VH_PRESET:
         if (editable(a, s)) {
-            clean_preset(&s->cs, arg < 0 ? 0 : arg >= CLEAN_PRESETS ? CLEAN_PRESETS - 1 : arg, s->hum);
+            s->auto_on = arg == CLEAN_PRESET_AUTO;
+            if (s->auto_on && s->have_am) clean_auto(&s->cs, &s->am);
+            else if (!s->auto_on) clean_preset(&s->cs, arg < 0 ? 0 : arg >= CLEAN_PRESETS ? CLEAN_PRESETS - 1 : arg, s->hum);
             clean_changed(a, s);
         }
         break;
@@ -4534,7 +4639,7 @@ static const help_row rv_help[] = {
     { "volume", "the knob beside Original / Cleaned: how loud you hear it, here and in the library" },
     { "speed", "the knob under it: listen faster or slower (0.5 to 2 times); nothing saved changes" },
     { "split", "Fewer notes / More notes: how long a pause must be to start a new note" },
-    { "clean", "Off, Light or Strong cleaning; eight tools: click a tool's name to switch it on or off, turn its knob for how much" },
+    { "clean", "Off, Light, Strong or Auto cleaning (Auto measures the side: its hiss, hum, rumble and clicks, and sets the knobs to suit it); eight tools: click a tool's name to switch it on or off, turn its knob for how much" },
     { "jog", "drag the wheel sideways or turn it: the blue line moves along the side" },
     { "options", "Save options beside Save: format, and speech to text with its language and quality" },
     { "title", "click a title to name the note" },
@@ -4581,6 +4686,7 @@ int64_t review_side_frames(app *a) { review *s = self(a); return s ? s->n : 0; }
 int review_sample_rate(app *a) { review *s = self(a); return s ? s->sr : 0; }
 int review_hum(app *a) { review *s = self(a); return s ? s->hum : 0; }
 int review_clean_preset(app *a) { review *s = self(a); return s ? clean_preset_now(s) : -1; }
+const clean_auto_meas *review_auto_meas(app *a) { review *s = self(a); return s && s->have_am ? &s->am : NULL; }
 int review_split_scale(app *a)
 {
     review *s = self(a);
@@ -4600,6 +4706,7 @@ void review_starting_values(app *a)
     p.trim_ends = st.trim_ends;
     p.no_split = st.no_split;
     set_split(a, s, &p);
+    s->auto_on = a->set.clean.auto_on;
     if (!clean_is_start(a, s)) {
         clean_settings c;
         start_clean(a, s, &c);

@@ -657,6 +657,49 @@ static void test_clean_more(void)
     remove(path);
 }
 
+/* Auto as the Clean starting values: off by default and in files from before it (the knobs as
+ * they were), kept and read back. */
+static void test_clean_auto(void)
+{
+    const char *path = "test_settings_clean_auto_tmp.ini";
+    settings a, b, d;
+    settings_default(&d);
+    CHECK(!d.clean.auto_on && d.clean.hiss && d.clean.strength == 30);          /* new installs: Light, as before */
+    CHECK(settings_save(&d, path) == 0 && settings_load(&b, path) == 0 && !b.clean.auto_on);
+    CHECK(!memcmp(&b.clean, &d.clean, sizeof d.clean));
+    settings_default(&a);
+    a.clean.auto_on = 1;
+    a.clean.strength = 45;
+    CHECK(settings_save(&a, path) == 0 && settings_load(&b, path) == 0);
+    CHECK(b.clean.auto_on && !memcmp(&a.clean, &b.clean, sizeof a.clean));
+    FILE *f = fopen(path, "rb");
+    char txt[4096] = { 0 };
+    if (f) {
+        size_t got = fread(txt, 1, sizeof txt - 1, f);
+        txt[got] = 0;
+        fclose(f);
+    }
+    CHECK(strstr(txt, "clean_auto=1\n") && strstr(txt, "clean=1:45:1:0:1\n"));
+    settings_reset_split_clean(&b);
+    CHECK(!b.clean.auto_on);
+    /* a file from before Auto: as it was */
+    f = fopen(path, "wb");
+    if (f) {
+        fputs("# tapes settings\nclean=1:60:1:0:1\nclean_more=-20.0:100:1:80:1:7000:0:3.0:1:40:0:12.0\n", f);
+        fclose(f);
+        CHECK(settings_load(&b, path) == 0 && !b.clean.auto_on && b.clean.strength == 60 && b.clean.lowcut &&
+              b.clean.highcut && b.clean.click && b.clean.click_strength == 40);
+    }
+    /* anything but 1 is not Auto */
+    f = fopen(path, "wb");
+    if (f) {
+        fputs("clean_auto=yes\n", f);
+        fclose(f);
+        CHECK(settings_load(&b, path) == 0 && !b.clean.auto_on);
+    }
+    remove(path);
+}
+
 /* A number that is none ("nan", "inf"): the default, never a NaN that passes every clamp. */
 static void test_not_numbers(void)
 {
@@ -867,6 +910,7 @@ int main(void)
 {
     if (testdir_enter("test_settings") != 0) return 1;
     test_clean_more();
+    test_clean_auto();
     test_not_numbers();
     test_layout_settings();
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
@@ -1079,10 +1123,18 @@ int main(void)
     click(VH_CLEAN_KEEP, 0);
     CHECK(review_clean_is_start(&A) && A.set.clean.strength == 60 && A.set.clean.hum && A.set.clean.hum_hz == 0 &&
           A.set.clean.lowcut && A.set.clean.highcut && A.set.clean.click);
+    CHECK(!A.set.clean.auto_on && file_has("clean_auto=0\n"));
+    /* Auto kept: the file says so; each side is measured for it */
+    click(VH_PRESET, CLEAN_PRESET_AUTO);
+    step();
+    CHECK(review_clean_preset(&A) == CLEAN_PRESET_AUTO && review_auto_meas(&A) && drawn("Auto\n"));
+    click(VH_CLEAN_KEEP, 0);
+    CHECK(review_clean_is_start(&A) && A.set.clean.auto_on && A.set.clean.hum_hz == 0 && file_has("clean_auto=1\n"));
     click(VH_PRESET, CLEAN_PRESET_LIGHT);                /* back to the 35 % the later checks expect */
     wheel(VH_KNOB, VK_STRENGTH, 1);
     click(VH_CLEAN_KEEP, 0);
     CHECK(review_clean_is_start(&A) && A.set.clean.strength == 35 && !A.set.clean.lowcut && !A.set.clean.click);
+    CHECK(!A.set.clean.auto_on && file_has("clean_auto=0\n"));
     /* the Fewer / More notes slider sets the pause and quiet level together; a knob by hand leaves it */
     CHECK(review_split_scale(&A) < 0);                   /* 5.0 s, -20 dB: set by hand */
     click(VH_SCALE, 0);                                  /* its hit box spans the track: the middle */

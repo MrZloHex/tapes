@@ -93,8 +93,10 @@ int review_loop(app *a);
 const clean_settings *review_clean(app *a);          /* the side's cleaning as it stands */
 double review_speed(app *a);
 float review_jog(app *a);                            /* the jog wheel's turn, 0..1 */
-/* Which Clean preset the cleaning is (CLEAN_PRESET_*), or -1: Custom. */
+/* Which Clean preset the cleaning is (CLEAN_PRESET_*, Auto too), or -1: Custom. */
 int review_clean_preset(app *a);
+/* What Auto judges the side by, NULL until the side is read. */
+const clean_auto_meas *review_auto_meas(app *a);
 /* The Fewer / More notes slider position (0..SPLIT_SCALE_MAX), or -1 when the
  * split was set by hand with the knobs. */
 int review_split_scale(app *a);

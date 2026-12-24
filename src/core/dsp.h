@@ -151,8 +151,8 @@ typedef struct {
 void clean_defaults(clean_settings *s);
 void clean_settings_default(clean_settings *s);
 
-/* The Review view's Off / Light / Strong. clean_preset sets every cleaning step
- * (not the speed repair, not trim_on) at once and leaves the rest of s alone:
+/* The Review view's Off / Light / Strong / Auto. clean_preset sets every cleaning
+ * step (not the speed repair, not trim_on) at once and leaves the rest of s alone:
  *   Off     every step off, the knobs at their defaults;
  *   Light   hiss 30 % (the spectral gate sinks to -13 dB), mains hum out when the
  *           side has any, the volume evened out: gentle, safe on any tape;
@@ -160,9 +160,51 @@ void clean_settings_default(clean_settings *s);
  *           cut 7 kHz, clicks 40 %, the volume evened out: clearly less hiss.
  * Neither touches the gate (it pumps on some voices) or clarity (a taste).
  * mains_hz is the hum found on the side (50 or 60, 0 = none): the hum step is
- * on only when there is hum, at that frequency. */
-enum { CLEAN_PRESET_OFF, CLEAN_PRESET_LIGHT, CLEAN_PRESET_STRONG, CLEAN_PRESETS };
+ * on only when there is hum, at that frequency.
+ * Auto is not a fixed set: clean_auto sets the same steps from what the side
+ * measures (below). CLEAN_PRESETS counts the fixed ones, which clean_preset sets. */
+enum { CLEAN_PRESET_OFF, CLEAN_PRESET_LIGHT, CLEAN_PRESET_STRONG, CLEAN_PRESETS,
+       CLEAN_PRESET_AUTO = CLEAN_PRESETS };
 void clean_preset(clean_settings *s, int preset, int mains_hz);
+
+/* What Auto judges a recording by (meas_auto in measure.h fills it, from the frames
+ * and spectra the Review screen measures when it reads a side). */
+typedef struct {
+    double speech_db;   /* the voice: RMS dBFS of the 20 ms frame at the 95th percentile */
+    double hiss_db;     /* the hiss: RMS of the quietest tenth of the frames that have sound */
+    double rumble_db;   /* the loudest stretches' spectrum, per Hz: 20..75 Hz over 150..400 Hz
+                         * (the mains lines, 50 and 60 Hz and their multiples, left out of both),
+                         * dB; CLEAN_AUTO_NONE: not measured */
+    double top_db;      /* per Hz, 7..10 kHz (or up to 95 % of half the rate): the loudest
+                         * stretches over the quietest (the hiss), dB; CLEAN_AUTO_NONE: not measured */
+    double clicks_min;  /* clicks the click tool finds at CLEAN_CLICK_DEF a minute (a side
+                         * shorter than a minute counts as one) */
+    int mains_hz;       /* the hum found: 50, 60, 0 none (dsp_hum_detect) */
+} clean_auto_meas;
+#define CLEAN_AUTO_NONE (-200.0)
+
+/* Auto: every step from the measurements, each to the nearest step of its knob:
+ *   hiss      from the speech over the hiss (m->speech_db - m->hiss_db), straight
+ *             lines between 12 dB or less: 60 % (Strong, never more), 20 dB: 45 %,
+ *             30 dB: 30 % (Light), 40 dB: 10 %, 45 dB: 0; off under 10 %
+ *             (over about 41 dB) and with no hiss at all;
+ *   hum       on at the mains found, as Light and Strong;
+ *   low cut   80 Hz when the band under 75 Hz is within CLEAN_AUTO_RUMBLE_DB of the
+ *             voice's 150..400 Hz (speech alone puts 20 dB and more less there);
+ *   high cut  7 kHz when the loud parts stand less than CLEAN_AUTO_TOP_DB over the
+ *             hiss above 7 kHz (the band is mostly hiss) and the hiss step is on;
+ *   clicks    off under CLEAN_AUTO_CLICKS_MIN a minute; from 30 % there to 60 % at
+ *             20 times as many (40 a minute) and over, by the logarithm;
+ *   volume    evened out, as Light and Strong; gate and clarity off.
+ * The rest of s (the speed repair, trim_on) is left alone. */
+#define CLEAN_AUTO_RUMBLE_DB (-12.0)
+#define CLEAN_AUTO_TOP_DB 6.0
+#define CLEAN_AUTO_CLICKS_MIN 2.0
+void clean_auto(clean_settings *s, const clean_auto_meas *m);
+/* Its hiss strength for a distance of snr_db between the speech and the hiss (0: off),
+ * and its click strength for that many clicks a minute (0: off). */
+int clean_auto_hiss(double snr_db);
+int clean_auto_clicks(double per_min);
 
 /* Runs enabled steps in the order speed, low cut, hum, clicks, hiss, high cut,
  * clarity, gate, level (the reasons are in dsp.c). Each call judges only the
