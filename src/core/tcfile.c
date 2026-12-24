@@ -1,3 +1,10 @@
+#ifndef _WIN32
+/* flock (BSD, not POSIX): glibc and macOS show it only with their own extensions */
+#define _DEFAULT_SOURCE 1
+#ifdef __APPLE__
+#define _DARWIN_C_SOURCE 1
+#endif
+#endif
 #include "tcfile.h"
 
 #include <errno.h>
@@ -75,6 +82,67 @@ int tc_fsync(FILE *f)
 int tc_ftruncate(FILE *f, long long size)
 {
     return fflush(f) == 0 && _chsize_s(_fileno(f), size) == 0 ? 0 : -1;
+}
+
+int tc_fsync_dir(const char *dir)
+{
+    return dir ? 0 : -1;                /* NTFS: the directory's change is in its journal */
+}
+
+struct tc_hold { HANDLE h; wchar_t *path; };
+
+tc_hold *tc_hold_take(const char *path, char *prev, size_t cap)
+{
+    if (prev && cap) prev[0] = 0;
+    wchar_t *w = path ? widen(path) : NULL;
+    if (!w) return NULL;
+    /* others may read it, nobody may write or remove it while this handle is open */
+    HANDLE h = CreateFileW(w, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS,
+                           FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) { free(w); return NULL; }
+    if (prev && cap > 1) {
+        DWORD got = 0;
+        if (!ReadFile(h, prev, (DWORD)(cap - 1), &got, NULL)) got = 0;
+        prev[got] = 0;
+    }
+    tc_hold *t = malloc(sizeof *t);
+    if (!t) { CloseHandle(h); free(w); return NULL; }
+    t->h = h;
+    t->path = w;
+    return t;
+}
+
+int tc_hold_write(tc_hold *t, const char *text)
+{
+    if (!t || !text) return -1;
+    DWORD n = (DWORD)strlen(text), put = 0;
+    LARGE_INTEGER zero;
+    zero.QuadPart = 0;
+    if (!SetFilePointerEx(t->h, zero, NULL, FILE_BEGIN) || !WriteFile(t->h, text, n, &put, NULL) || put != n ||
+        !SetEndOfFile(t->h))
+        return -1;
+    return 0;
+}
+
+void tc_hold_release(tc_hold *t, int remove)
+{
+    if (!t) return;
+    CloseHandle(t->h);
+    if (remove) DeleteFileW(t->path);
+    free(t->path);
+    free(t);
+}
+
+int tc_hold_busy(const char *path)
+{
+    wchar_t *w = path ? widen(path) : NULL;
+    if (!w) return 0;
+    HANDLE h = CreateFileW(w, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    int busy = h == INVALID_HANDLE_VALUE && GetLastError() == ERROR_SHARING_VIOLATION;
+    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    free(w);
+    return busy;
 }
 
 int tc_mkdir(const char *path)
@@ -210,6 +278,73 @@ int tc_ftruncate(FILE *f, long long size)
     return fflush(f) == 0 && ftruncate(fileno(f), (off_t)size) == 0 ? 0 : -1;
 }
 
+#include <fcntl.h>
+#include <sys/file.h>
+
+int tc_fsync_dir(const char *dir)
+{
+    if (!dir) return -1;
+    int fd = open(dir, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return -1;
+    /* some file systems do not sync a directory (EINVAL): nothing more can be done there */
+    int rc = fsync(fd) == 0 || errno == EINVAL ? 0 : -1;
+    close(fd);
+    return rc;
+}
+
+struct tc_hold { int fd; char *path; };
+
+tc_hold *tc_hold_take(const char *path, char *prev, size_t cap)
+{
+    if (prev && cap) prev[0] = 0;
+    if (!path) return NULL;
+    int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+    if (fd < 0) return NULL;
+    /* a file system without locks (some network shares) holds nothing: the file is used as it is */
+    if (flock(fd, LOCK_EX | LOCK_NB) != 0 && (errno == EWOULDBLOCK || errno == EINTR)) {
+        close(fd);
+        return NULL;
+    }
+    if (prev && cap > 1) {
+        ssize_t got = pread(fd, prev, cap - 1, 0);
+        prev[got > 0 ? got : 0] = 0;
+    }
+    tc_hold *t = malloc(sizeof *t);
+    size_t n = strlen(path) + 1;
+    char *p = malloc(n);
+    if (!t || !p) { free(t); free(p); close(fd); return NULL; }
+    memcpy(p, path, n);
+    t->fd = fd;
+    t->path = p;
+    return t;
+}
+
+int tc_hold_write(tc_hold *t, const char *text)
+{
+    if (!t || !text) return -1;
+    size_t n = strlen(text);
+    if (ftruncate(t->fd, 0) != 0) return -1;
+    return pwrite(t->fd, text, n, 0) == (ssize_t)n ? 0 : -1;
+}
+
+void tc_hold_release(tc_hold *t, int remove)
+{
+    if (!t) return;
+    if (remove) unlink(t->path);        /* while still held: nobody takes it for a dead run's */
+    close(t->fd);
+    free(t->path);
+    free(t);
+}
+
+int tc_hold_busy(const char *path)
+{
+    int fd = path ? open(path, O_RDONLY | O_CLOEXEC) : -1;
+    if (fd < 0) return 0;
+    int busy = flock(fd, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK;
+    close(fd);                          /* lets go of the lock if it was taken */
+    return busy;
+}
+
 int tc_mkdir(const char *path)
 {
     if (!path) return -1;
@@ -342,4 +477,24 @@ int tc_resource(const char *base, const char *name, int want_dir, char *out, siz
     }
     snprintf(out, cap, "%s%s", base, name);
     return 0;
+}
+
+int tc_fsync_parent(const char *file)
+{
+    if (!file) return -1;
+    size_t n = strlen(file);
+    char *dir = malloc(n + 2);
+    if (!dir) return -1;
+    memcpy(dir, file, n + 1);
+    char *sl = strrchr(dir, '/');
+#ifdef _WIN32
+    char *bs = strrchr(dir, '\\');
+    if (bs && (!sl || bs > sl)) sl = bs;
+#endif
+    if (sl == dir) sl[1] = 0;
+    else if (sl) *sl = 0;
+    else { dir[0] = '.'; dir[1] = 0; }
+    int rc = tc_fsync_dir(dir);
+    free(dir);
+    return rc;
 }

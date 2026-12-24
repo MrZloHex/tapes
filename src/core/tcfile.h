@@ -12,6 +12,25 @@ FILE *tc_fopen(const char *path_utf8, const char *mode);
 /* Flushes stdio buffers and asks the OS to put the data on the disk. 0 on success. */
 int tc_fsync(FILE *f);
 
+/* Puts a directory's entries on the disk (POSIX: fsync of the directory), so a file just made or
+ * renamed in it is still there after a power cut; tc_fsync_parent does it for the folder a file is
+ * in. Windows: NTFS keeps its directories in its own journal, nothing to do. 0 on success. */
+int tc_fsync_dir(const char *dir_utf8);
+int tc_fsync_parent(const char *file_utf8);
+
+/* A file this process holds while it runs (an exclusive lock the system lets go of when the process
+ * ends, however it ends: POSIX flock, Windows a handle nobody else may open). tc_hold_take makes
+ * the file if needed and takes it; prev (cap bytes, may be NULL) gets what it held before (a dead
+ * run's text), "" if it was new. NULL: someone holds it, or it cannot be made. tc_hold_write
+ * replaces its text (not synced: what it says is a hint); tc_hold_release lets go and, with
+ * remove, removes the file first. tc_hold_busy: 1 if a running process holds path, 0 if not (or
+ * it is not there). */
+typedef struct tc_hold tc_hold;
+tc_hold *tc_hold_take(const char *path_utf8, char *prev, size_t cap);
+int tc_hold_write(tc_hold *h, const char *text);
+void tc_hold_release(tc_hold *h, int remove);
+int tc_hold_busy(const char *path_utf8);
+
 /* Cuts an open file to size bytes (flushes first). 0 on success. */
 int tc_ftruncate(FILE *f, long long size);
 

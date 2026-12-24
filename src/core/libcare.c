@@ -388,6 +388,7 @@ int libcare_backup(const char *root, int with_audio, int64_t now, const libcare_
         say(err, err_cap, "cannot name the copy %s%s", dst, NULL);
         if (with_audio) rm_tree(adir);
     }
+    if (rc == TC_OK) tc_fsync_dir(dir);            /* its name on the disk too, before it counts as made */
     if (rc != TC_OK) {
         tc_remove(part);
         if (err && err_cap && !err[0]) snprintf(err, err_cap, "%s", stopped(pr) ? "stopped" : tc_strerror(rc));
@@ -395,6 +396,49 @@ int libcare_backup(const char *root, int with_audio, int64_t now, const libcare_
     }
     if (made && made_cap) snprintf(made, made_cap, "%s", dst);
     return TC_OK;
+}
+
+/* What a backup cut short leaves in <root>/backups: its database copy still being made (.part,
+ * with SQLite's journal beside it) and the audio folder of a copy that never got its name. */
+typedef struct { char dir[1200]; int n; } clean_walk;
+
+static int clean_entry(void *ud, const char *name, int is_dir, long long size, long long mtime)
+{
+    clean_walk *c = ud;
+    (void)size;
+    (void)mtime;
+    char p[1500];
+    size_t n = strlen(name);
+    static const char *const ends[] = { ".db.part", ".db.part-journal", ".db.part-wal", ".db.part-shm" };
+    if (!is_dir && !strncmp(name, "tapes-", 6)) {
+        for (size_t i = 0; i < sizeof ends / sizeof *ends; i++) {
+            size_t e = strlen(ends[i]);
+            if (n > e && !strcmp(name + n - e, ends[i])) {
+                snprintf(p, sizeof p, "%s/%s", c->dir, name);
+                if (tc_remove(p) == 0) c->n++;
+                return 0;
+            }
+        }
+    }
+    if (is_dir && n > 12 && !strncmp(name, "tapes-", 6) && !strcmp(name + n - 6, "-audio")) {
+        snprintf(p, sizeof p, "%s/%.*s.db", c->dir, (int)(n - 6), name);
+        if (tc_path_kind(p) == TC_PATH_NONE) {
+            snprintf(p, sizeof p, "%s/%s", c->dir, name);
+            rm_tree(p);
+            c->n++;
+        }
+    }
+    return 0;
+}
+
+int libcare_clean(const char *root)
+{
+    if (!root) return -1;
+    clean_walk c;
+    c.n = 0;
+    snprintf(c.dir, sizeof c.dir, "%s/" LIBCARE_DIR, root);
+    if (tc_dir_list(c.dir, clean_entry, &c) < 0) return 0;
+    return c.n;
 }
 
 int libcare_prune(const char *root, int keep)

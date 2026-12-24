@@ -24,9 +24,11 @@
 #include "loudness.h"
 #include "measure.h"
 #include "record_screen.h"
+#include "recovery.h"
 #include "specgram.h"
 #include "split.h"
 #include "store.h"
+#include "tcfile.h"
 #include "textfield.h"
 #include "utf8.h"
 #include "wav.h"
@@ -216,6 +218,14 @@ struct review {
     float sg_cover;                     /* the share of it drawn in the last frame, -1 not shown */
     float wave_y, wave_h;
     int narrow;                         /* the last frame was laid out narrow (tabs) */
+
+    /* the work on the side not saved yet, kept in the library (lib_draft_*) so that it comes back
+     * after an unexpected stop: written when something was changed by hand (the notes at once,
+     * the knobs, a title being typed and the view JR_DELAY_MS after the first change) */
+    int jr_user;                        /* the user did something since the side was read */
+    uint64_t jr_edit, jr_view;          /* of what was written last */
+    Uint64 jr_at;                       /* a write of the view is due then (0: none) */
+    int jr_said;                        /* "restored" was said once this run */
 };
 
 static review *self(app *a) { return a->n_screens > TAB_REVIEW ? a->state[TAB_REVIEW] : NULL; }
@@ -1549,6 +1559,11 @@ static void measure_side(app *a, review *s, load_job *lj)
     }
 }
 
+static void jr_write(app *a, review *s);
+static void jr_restore(app *a, review *s);
+static uint64_t jr_edit_key(const review *s);
+static uint64_t jr_view_key(app *a, const review *s);
+
 static void load_done(void *ctx, void *d)
 {
     app *a = ctx;
@@ -1591,6 +1606,9 @@ static void load_done(void *ctx, void *d)
     measure_side(a, s, j);
     install_split(a, s, j->notes, j->nnotes);
     free_load_job(j);
+    s->jr_edit = jr_edit_key(s);                /* as read: nothing to keep until something changes */
+    s->jr_view = jr_view_key(a, s);
+    if (rcv_restore_review(a)) jr_restore(a, s);
 }
 
 typedef struct {
@@ -1688,6 +1706,9 @@ static void reset(app *a, review *s)
     s->err[0] = 0;
     s->load_gen++;
     s->split_done_gen = ++s->split_gen;
+    s->jr_user = 0;
+    s->jr_edit = s->jr_view = 0;
+    s->jr_at = 0;
     app_text_input(a, 0);
 }
 
@@ -2169,6 +2190,7 @@ static void save_part(void *d, int part)
         }
     }
     it->written = 1;
+    rcv_crash_point("save-part");       /* tests: killed while the notes are being made */
     SDL_AddAtomicInt(j->done, 1);
 }
 
@@ -2179,6 +2201,10 @@ static void save_run(void *d)
     j->cv = SDL_CreateCondition();
     if (!j->mu || !j->cv) j->rc = TC_E_NOMEM;
     if (j->rc == TC_OK) jobs_parallel(j->jq, (j->clean ? j->n : 0) + j->conv, save_part, j);
+    /* the notes and the new original are in the side's folder: their names on the disk before the
+     * library names them (each file was synced as it was closed) */
+    if (j->n && j->clean) tc_fsync_parent(j->items[0].abs);
+    else if (j->conv) tc_fsync_parent(j->conv_abs);
     /* the first note that could not be made says why */
     for (int i = 0; j->clean && j->rc == TC_OK && i < j->n; i++)
         if (j->items[i].rc != TC_OK && j->items[i].rc != SAVE_SKIPPED) j->rc = j->items[i].rc;
@@ -2237,12 +2263,16 @@ static void save_done(void *ctx, void *d)
         nn[i].recorded_text = "";
         nn[i].notes_text = "";
     }
+    rcv_crash_point("save-files");      /* tests: killed with the files made, the library not told */
+    /* one commit, on the disk before it returns: the side, its notes, the pending side gone (and its
+     * Review work). Only then can the WAV go when another format took its place */
     if (rc == TC_OK) rc = lib_side_add_pending(a->lib, &side, nn, (size_t)j->n, NULL, ids);
     if (rc != TC_OK) {
         remove_written(j);
         unmark_moving(s);
         say(a, s, K_RED, 15000, "could not save: %s (nothing was saved)", lib_errmsg(a->lib));
     } else {
+        rcv_crash_point("save-commit"); /* tests: killed between the commit and removing the WAV */
         if (conv && !j->keep) SDL_RemovePath(s->orig);     /* the library has the new file now */
         int64_t tape = s->p.tape_id, first = ids[0];
         int count = j->n, queued = 0;
@@ -2320,6 +2350,23 @@ static void save(app *a, review *s)
             p->moving = 1;
         }
     }
+    /* every file the Save makes, and the WAV it may replace, is loose until the commit names it (or
+     * not): cut off before, the next start removes whatever no row names (lib_sweep) */
+    {
+        const char **lp = calloc((size_t)k + 3, sizeof *lp);
+        char conv_part[820];
+        size_t nl = 0;
+        for (int i = 0; lp && j->clean && i < k; i++) lp[nl++] = items[i].rel;
+        if (lp && j->conv) {
+            snprintf(conv_part, sizeof conv_part, "%s.part", j->conv_rel);
+            lp[nl++] = j->conv_rel;
+            lp[nl++] = conv_part;
+            if (!j->keep) lp[nl++] = s->p.path;
+        }
+        if (lp) lib_loose_add(a->lib, lp, nl);
+        free(lp);
+    }
+    jr_write(a, s);                     /* the titles as Save takes them (rename_commit), should it be cut off */
     SDL_SetAtomicInt(&s->save_done, 0);
     s->save_total = k + j->conv;
     s->saving = 1;
@@ -5222,9 +5269,207 @@ static int on_wheel(app *a, review *s, const SDL_MouseWheelEvent *w)
     return 1;
 }
 
+
+/* ---- the work not saved yet, kept for after an unexpected stop ---- */
+
+#define JR_DELAY_MS 1500                /* the knobs, a title being typed, the view: written this long after a change */
+#define JR_HEAD "tapes-review-draft 1"
+
+static uint64_t jr_mix(uint64_t h, const void *p, size_t n)
+{
+    const unsigned char *c = p;
+    for (size_t i = 0; i < n; i++) h = (h ^ c[i]) * 1099511628211ull;
+    return h;
+}
+
+/* The title note i would get now: a title being typed on it counts as given (as rename_commit). */
+static const char *jr_title(const review *s, int i)
+{
+    if (s->renaming && s->notes[i].a == s->rename_a) {
+        const char *t = s->title.s;
+        while (*t == ' ') t++;
+        return *t ? s->title.s : "";
+    }
+    return s->notes[i].title ? s->notes[i].title : "";
+}
+
+/* The notes as they stand: written at once when they change (a cut, a join, Keep / Drop, a title). */
+static uint64_t jr_edit_key(const review *s)
+{
+    uint64_t h = 1469598103934665603ull;
+    h = jr_mix(h, &s->n_notes, sizeof s->n_notes);
+    h = jr_mix(h, &s->edited, sizeof s->edited);
+    for (int i = 0; i < s->n_notes; i++) {
+        const rv_note *n = &s->notes[i];
+        const char *t = n->title ? n->title : "";
+        h = jr_mix(h, &n->a, sizeof n->a);
+        h = jr_mix(h, &n->b, sizeof n->b);
+        h = jr_mix(h, &n->keep, sizeof n->keep);
+        h = jr_mix(h, t, strlen(t) + 1);
+    }
+    return h;
+}
+
+/* The rest: split and clean, the view (not while it plays: the line runs on by itself). */
+static int jr_rest(app *a, const review *s, char *out, size_t cap)
+{
+    const split_params *p = &s->sp;
+    const clean_settings *c = &s->cs;
+    int playing = owns_player(a) && player_state(a->pl) == PL_PLAYING;
+    return snprintf(out, cap,
+        "edited=%d\nsel=%d\nline=%lld\nzoom=%d\nview=%lld\ncleaned=%d\nauto=%d\n"
+        "split=%.17g %.17g %.17g %d %d\n"
+        "clean=%d %d %d %d %d %d %.17g %.17g %d %.17g %d %d %d %d %d %d %.17g %d %d %d %.17g\n"
+        "typing=%d %lld %s\n",
+        s->edited, s->sel, (long long)(playing ? -2 : s->playhead), s->zoom, (long long)(playing ? -2 : s->view_a),
+        s->cleaned, s->auto_on,
+        p->quieter_than_db, p->pause_longer_than_s, p->shortest_note_s, p->trim_ends, p->no_split,
+        c->hiss_on, c->hiss_strength, c->hum_on, c->hum_f0, c->level_on, c->speed_on, c->speed_coarse,
+        c->speed_fine_pct, c->trim_on, c->level_db, c->hum_strength, c->lowcut_on, c->lowcut_hz, c->highcut_on,
+        c->highcut_hz, c->clarity_on, c->clarity_db, c->click_on, c->click_strength, c->gate_on, c->gate_db,
+        s->renaming, (long long)s->rename_a, s->renaming ? s->title.s : "");
+}
+
+static uint64_t jr_view_key(app *a, const review *s)
+{
+    char rest[2048];
+    int n = jr_rest(a, s, rest, sizeof rest);
+    return jr_mix(1469598103934665603ull, rest, n > 0 ? (size_t)n : 0);
+}
+
+static void jr_write(app *a, review *s)
+{
+    if (s->state != RV_READY || !s->has_p || !s->p.path) return;
+    char rest[2048];
+    jr_rest(a, s, rest, sizeof rest);
+    size_t cap = strlen(rest) + 64, k = 0;
+    for (int i = 0; i < s->n_notes; i++) cap += 64 + 2 * strlen(jr_title(s, i));
+    char *t = malloc(cap);
+    if (!t) return;
+    k += (size_t)snprintf(t + k, cap - k, JR_HEAD "\n%s", rest);
+    for (int i = 0; i < s->n_notes; i++) {
+        const rv_note *n = &s->notes[i];
+        k += (size_t)snprintf(t + k, cap - k, "note=%lld %lld %d ", (long long)n->a, (long long)n->b, n->keep ? 1 : 0);
+        for (const char *c = jr_title(s, i); *c && k + 3 < cap; c++) {     /* one line: \ and line ends escaped */
+            if (*c == '\\') { t[k++] = '\\'; t[k++] = '\\'; }
+            else if (*c == '\n') { t[k++] = '\\'; t[k++] = 'n'; }
+            else if (*c != '\r') t[k++] = *c;
+        }
+        t[k++] = '\n';
+        t[k] = 0;
+    }
+    if (lib_draft_put(a->lib, s->p.path, s->n, t) == TC_OK) {
+        s->jr_edit = jr_edit_key(s);
+        s->jr_view = jr_view_key(a, s);
+        s->jr_at = 0;
+    }
+    free(t);
+}
+
+/* Each frame Review shows: what changed by hand since the last write goes into the library. Nothing
+ * changed, nothing is done (and no wake-up is asked for). */
+static void jr_tick(app *a, review *s, int now)
+{
+    if (!s->jr_user || s->state != RV_READY || s->saving || !s->has_p) return;
+    if (jr_edit_key(s) != s->jr_edit) { jr_write(a, s); return; }
+    if (jr_view_key(a, s) == s->jr_view) { s->jr_at = 0; return; }
+    Uint64 t = SDL_GetTicks();
+    if (now || (s->jr_at && t >= s->jr_at)) { jr_write(a, s); return; }
+    if (!s->jr_at) s->jr_at = t + JR_DELAY_MS;
+    app_wake_in(a, (Uint32)(s->jr_at - t + 1));
+}
+
+static void jr_restore(app *a, review *s)
+{
+    char *text = NULL;
+    if (lib_draft_get(a->lib, s->p.path, s->n, &text) != TC_OK) return;
+    if (strncmp(text, JR_HEAD "\n", strlen(JR_HEAD) + 1)) { free(text); return; }
+    int edited = 0, sel = 0, zoom = 1, cleaned = 0, auto_on = s->auto_on, have_notes = 0;
+    long long line = -1, view = 0;
+    split_params p = s->sp;
+    clean_settings c = s->cs;
+    rv_note *old = s->notes;
+    int n_old = s->n_notes;
+    s->notes = NULL;
+    s->n_notes = s->cap_notes = 0;
+    int ok = 1;
+    for (char *l = text + strlen(JR_HEAD) + 1; ok && *l;) {
+        char *e = strchr(l, '\n');
+        if (e) *e = 0;
+        long long na, nb;
+        int keep, used = 0;
+        if (sscanf(l, "edited=%d", &edited) == 1 || sscanf(l, "sel=%d", &sel) == 1 || sscanf(l, "line=%lld", &line) == 1
+            || sscanf(l, "zoom=%d", &zoom) == 1 || sscanf(l, "view=%lld", &view) == 1
+            || sscanf(l, "cleaned=%d", &cleaned) == 1 || sscanf(l, "auto=%d", &auto_on) == 1) {
+        } else if (!strncmp(l, "split=", 6)) {
+            ok = sscanf(l + 6, "%lg %lg %lg %d %d", &p.quieter_than_db, &p.pause_longer_than_s, &p.shortest_note_s,
+                        &p.trim_ends, &p.no_split) == 5;
+        } else if (!strncmp(l, "clean=", 6)) {
+            ok = sscanf(l + 6, "%d %d %d %d %d %d %lg %lg %d %lg %d %d %d %d %d %d %lg %d %d %d %lg", &c.hiss_on,
+                        &c.hiss_strength, &c.hum_on, &c.hum_f0, &c.level_on, &c.speed_on, &c.speed_coarse,
+                        &c.speed_fine_pct, &c.trim_on, &c.level_db, &c.hum_strength, &c.lowcut_on, &c.lowcut_hz,
+                        &c.highcut_on, &c.highcut_hz, &c.clarity_on, &c.clarity_db, &c.click_on, &c.click_strength,
+                        &c.gate_on, &c.gate_db) == 21;
+        } else if (sscanf(l, "note=%lld %lld %d %n", &na, &nb, &keep, &used) == 3 && used > 0) {
+            ok = na >= 0 && nb > na && nb <= s->n && (!s->n_notes || na >= s->notes[s->n_notes - 1].b);
+            char *title = NULL;
+            if (ok && l[used]) {                /* unescaped in place: it only gets shorter */
+                char *w = l + used;
+                for (const char *r = l + used; *r; r++) {
+                    if (*r == '\\' && r[1] == 'n') { *w++ = '\n'; r++; }
+                    else if (*r == '\\' && r[1] == '\\') { *w++ = '\\'; r++; }
+                    else *w++ = *r;
+                }
+                *w = 0;
+                title = dupstr(l + used);
+                if (title) utf8_cut(title, TITLE_MAX);
+            }
+            if (ok && insert_note(s, s->n_notes, na, nb, title, keep != 0) != 0) { free(title); ok = 0; }
+            have_notes = 1;
+        }
+        l = e ? e + 1 : l + strlen(l);
+    }
+    free(text);
+    if (!ok || !have_notes) {                   /* not this program's, or damaged: the split as it came stays */
+        free_notes(s);
+        free(s->notes);
+        s->notes = old;
+        s->n_notes = s->cap_notes = n_old;
+        s->notes_gen++;
+        return;
+    }
+    for (int k = 0; k < n_old; k++) free(old[k].title);
+    free(old);
+    s->notes_gen++;
+    s->edited = edited != 0;
+    s->sp = p;
+    s->cs = c;
+    s->auto_on = auto_on != 0;
+    s->auto_wait = 0;                           /* the knobs as they were, not Auto's anew */
+    prune_previews(s, 1);
+    s->top = 0;
+    select_note(a, s, sel);
+    set_cleaned(a, s, cleaned && clean_enabled(&s->cs));
+    set_zoom(s, zoom > 0 ? zoom : 1);
+    if (view >= 0) s->view_a = view;
+    view_clamp(s);
+    if (line >= 0 && line < s->n) s->playhead = line;
+    want_preview(a, s, s->sel);
+    s->jr_user = 1;                             /* what comes back is kept again as it changes */
+    s->jr_edit = jr_edit_key(s);
+    s->jr_view = jr_view_key(a, s);
+    if (!s->jr_said) {
+        s->jr_said = 1;
+        say(a, s, K_ORANGE, 30000, "restored after an unexpected stop: the cuts, titles and settings of this side");
+    }
+}
+
 static int rv_event(app *a, void *st, const SDL_Event *e)
 {
     review *s = st;
+    if (e->type == SDL_EVENT_KEY_DOWN || e->type == SDL_EVENT_TEXT_INPUT || e->type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
+        e->type == SDL_EVENT_MOUSE_WHEEL)
+        s->jr_user = 1;                         /* from now on its work is kept (jr_tick) */
     if (s->renaming && (e->type == SDL_EVENT_TEXT_INPUT || e->type == SDL_EVENT_KEY_DOWN)) {
         int r = on_rename(a, s, e);
         if (r) return 1;
@@ -5322,6 +5567,7 @@ static void clean_turn(app *a, review *s, int arg, float v, int reset)
 static void rv_knob(app *a, void *st, int id, int arg, float v, int reset)
 {
     review *s = st;
+    s->jr_user = 1;
     rename_commit(a, s);                        /* a knob is turned without a click on the screen first */
     if (id == VH_VOLUME) {                      /* the one volume of the app; fine while saving */
         app_set_volume(a, reset ? 67 : (int)lroundf(v * 100));
@@ -5368,6 +5614,7 @@ static void rv_knob(app *a, void *st, int id, int arg, float v, int reset)
 static void rv_transport(app *a, void *st, int action)
 {
     review *s = st;
+    s->jr_user = 1;
     if (s->state != RV_READY) return;
     switch (action) {
     case TP_PLAY: toggle_pause(a, s); break;
@@ -5383,6 +5630,7 @@ static void rv_transport(app *a, void *st, int action)
 
 static void rv_choose(app *a, void *st, int id, int arg, int index)
 {
+    ((review *)st)->jr_user = 1;
     if (id == MENU_SAVE) save_choose(a, st, index);
     else {
         menu_choose(a, id, arg, index);
@@ -5441,6 +5689,7 @@ static void rv_tick(app *a, void *st)
         app_wake_in(a, 100);
     if (s->hold_db > -200) app_wake_in(a, 200);         /* the held peak falls back */
     if (owns_player(a) && player_state(a->pl) == PL_PLAYING) app_wake_in(a, 50);
+    jr_tick(a, s, 0);
 }
 
 static void rv_shown(app *a, void *st, int on)
@@ -5457,6 +5706,7 @@ static void rv_shown(app *a, void *st, int on)
         rename_commit(a, s);
         s->confirm = 0;
         stop_play(a, s);
+        jr_tick(a, s, 1);                       /* leaving: the work as it is now */
     }
 }
 

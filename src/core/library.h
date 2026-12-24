@@ -82,6 +82,7 @@ typedef struct {
 
 int lib_pending_set(lib *l, const lib_pending *p);      /* replaces any other */
 int lib_pending_get(lib *l, lib_pending *out);          /* TC_E_NOTFOUND if none */
+int lib_pending_get_next(lib *l, lib_pending *out);     /* the side behind it; TC_E_NOTFOUND if none */
 int lib_pending_clear(lib *l);                          /* the side behind it, if any, takes its place */
 int lib_pending_set_next(lib *l, const lib_pending *p); /* the side behind the pending one (replaces any) */
 int lib_pending_clear_next(lib *l);                     /* forgets the side behind it (not its file) */
@@ -194,5 +195,46 @@ int lib_tape_delete(lib *l, int64_t id, lib_paths *paths);
  * tape gets a side that names the same original. A note already on that tape:
  * TC_OK, nothing done; no such note or tape: TC_E_NOTFOUND. All or nothing. */
 int lib_note_move(lib *l, int64_t note_id, int64_t tape_id);
+
+/* ---- after an unexpected stop (a crash, a power cut) ----
+ * Durability: most commits are only appended to tapes.db-wal (synchronous=NORMAL, a fraction of a
+ * millisecond on the UI thread) and reach the disk with the next lib_syncer_run, which the app runs
+ * on a thread of its own as soon as something was written. The commits that files are removed after
+ * (lib_side_add_pending, lib_pending_clear and _clear_next, lib_note_delete, lib_tape_delete) are on
+ * the disk before they return (one fsync), so a power cut never leaves a row naming a removed file.
+ * lib_changes counts the rows written through l so far (to see that a sync is due). */
+uint64_t lib_changes(lib *l);
+typedef struct lib_syncer lib_syncer;
+lib_syncer *lib_syncer_open(const char *root);  /* a connection of its own to <root>/tapes.db; NULL: none */
+int lib_syncer_run(lib_syncer *s);              /* every commit made before it, by anyone, on the disk */
+void lib_syncer_close(lib_syncer *s);
+int lib_sync(lib *l);                           /* the same through l (tests) */
+/* PRAGMA quick_check: 1 the database is whole, 0 damaged (msg says SQLite's first finding),
+ * -1 it could not look. */
+int lib_quick_check(lib *l, char *msg, size_t cap);
+
+/* Loose files: files on their way into or out of the library (a Save's notes before the commit that
+ * names them, an import's copy, an export's .part, what a delete left to remove). Relative paths
+ * are under the root; absolute ones (an export's) are only ever removed when they end in .part or
+ * .tmp.wav. lib_sweep removes every loose file that no row names (a side's original, a cleaned
+ * copy, the pending sides, a copy kept beside one of those) and forgets them all; *removed: how many
+ * files went. Only while no other program uses the library: its files on their way would go too. */
+int lib_loose_add(lib *l, const char *const *paths, size_t n);
+int lib_sweep(lib *l, int *removed);
+/* 1 if a row names the file at rel (as lib_sweep sees it), 0 if none, -1 could not look. */
+int lib_named(lib *l, const char *rel);
+
+/* The Review work on the pending side not saved yet (text, the Review view's own format), kept with
+ * the file it is about and that file's frames: lib_draft_get finds it only for the same file and
+ * length (TC_E_NOTFOUND otherwise; free(*text)). Saving or discarding the side forgets it. */
+int lib_draft_put(lib *l, const char *path, int64_t frames, const char *text);
+int lib_draft_get(lib *l, const char *path, int64_t frames, char **text);
+int lib_draft_clear(lib *l);
+
+/* Notes speech to text was asked for and has not done yet (on: asked, off: done or cancelled); a
+ * deleted note drops out. lib_tr_wanted: in the order asked (free(*ids)). */
+int lib_tr_want(lib *l, int64_t note_id, int on);
+int lib_tr_wanted(lib *l, int64_t **ids, size_t *n);
+int lib_tr_clear(lib *l);
 
 #endif

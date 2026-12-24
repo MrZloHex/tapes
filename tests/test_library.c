@@ -5,6 +5,7 @@
 #define MKDIR(p) _mkdir(p)
 #else
 #include <sys/stat.h>
+#include <unistd.h>
 #define MKDIR(p) mkdir(p, 0755)
 #endif
 
@@ -689,6 +690,151 @@ static void test_journal(void)
     cleanup();
 }
 
+
+/* After an unexpected stop: loose files swept unless named, Review's draft, speech to text asked
+ * for, the quick check, and the sync that puts the WAL into tapes.db. */
+static void touch(const char *path)
+{
+    FILE *f = fopen(path, "wb");
+    if (f) { fputs("x", f); fclose(f); }
+}
+
+static void test_recovery(void)
+{
+    cleanup();
+    lib *l = NULL;
+    CHECK(lib_open(ROOT, &l) == TC_OK && l);
+    if (!l) return;
+    int64_t t;
+    CHECK(lib_tape_create(l, "T", "MC-60", &t) == TC_OK);
+    MKDIR(ROOT "/audio/tape-1");
+    touch(ROOT "/audio/tape-1/s-original.wav");
+    touch(ROOT "/audio/tape-1/s-original.mp3");         /* kept beside the WAV */
+    touch(ROOT "/audio/tape-1/s-note-01.wav");
+    touch(ROOT "/audio/tape-1/s-note-02.wav");          /* a Save cut off: no row names it */
+    touch(ROOT "/audio/tape-1/s-original.flac.part");
+    touch(ROOT "/outside.part");
+    char abs_part[1200], abs_other[1200], cwd[900];
+#ifdef _WIN32
+    snprintf(cwd, sizeof cwd, ".");
+#else
+    if (!getcwd(cwd, sizeof cwd)) snprintf(cwd, sizeof cwd, ".");
+#endif
+    snprintf(abs_part, sizeof abs_part, "%s/" ROOT "/outside.part", cwd);
+    snprintf(abs_other, sizeof abs_other, "%s/" ROOT "/audio/tape-1/s-original.wav", cwd);
+    const char *loose[] = { "audio/tape-1/s-original.wav", "audio/tape-1/s-original.mp3", "audio/tape-1/s-note-01.wav",
+                            "audio/tape-1/s-note-02.wav", "audio/tape-1/s-original.flac.part", abs_part, abs_other,
+                            "audio/tape-9/gone.wav" };
+    CHECK(lib_loose_add(l, loose, sizeof loose / sizeof *loose) == TC_OK);
+    lib_note_new nn = { "n1", 0, 100, "audio/tape-1/s-note-01.wav", "", "" };
+    lib_side_new sd;
+    memset(&sd, 0, sizeof sd);
+    sd.tape_id = t;
+    sd.side = 'A';
+    sd.speed_cms = 2.4;
+    sd.sample_rate = 8000;
+    sd.frames = 100;
+    sd.original_path = "audio/tape-1/s-original.wav";
+    int64_t ids[1];
+    CHECK(lib_side_add(l, &sd, &nn, 1, NULL, ids) == TC_OK);
+    int removed = -1;
+    CHECK(lib_sweep(l, &removed) == TC_OK && removed == 3);
+    CHECK(tc_path_kind(ROOT "/audio/tape-1/s-original.wav") == TC_PATH_FILE);
+    CHECK(tc_path_kind(ROOT "/audio/tape-1/s-original.mp3") == TC_PATH_FILE);   /* beside a named one */
+    CHECK(tc_path_kind(ROOT "/audio/tape-1/s-note-01.wav") == TC_PATH_FILE);
+    CHECK(tc_path_kind(ROOT "/audio/tape-1/s-note-02.wav") == TC_PATH_NONE);
+    CHECK(tc_path_kind(ROOT "/audio/tape-1/s-original.flac.part") == TC_PATH_NONE);
+    CHECK(tc_path_kind(ROOT "/outside.part") == TC_PATH_NONE);
+    CHECK(tc_path_kind(ROOT "/audio/tape-1/s-original.wav") == TC_PATH_FILE);   /* absolute, not .part: stays */
+    CHECK(lib_sweep(l, &removed) == TC_OK && removed == 0);                    /* all forgotten */
+    /* a delete leaves its files loose until removed: the next sweep finishes it */
+    lib_paths p = { NULL, 0 };
+    CHECK(lib_note_delete(l, ids[0], &p) == TC_OK && p.n == 3);
+    lib_paths_free(&p);
+    CHECK(lib_sweep(l, &removed) == TC_OK && removed == 3);
+    CHECK(tc_path_kind(ROOT "/audio/tape-1") == TC_PATH_NONE);                 /* the empty folder too */
+
+    /* Review's draft: for the same file and length only; saving or discarding the side forgets it */
+    char *text = NULL;
+    lib_pending pd = { t, 'A', 2.4, "audio/tape-1/x.wav", 8000, 0 };
+    CHECK(lib_pending_set(l, &pd) == TC_OK);
+    CHECK(lib_draft_put(l, "audio/tape-1/x.wav", 800, "hello") == TC_OK);
+    CHECK(lib_draft_get(l, "audio/tape-1/x.wav", 801, &text) == TC_E_NOTFOUND && !text);
+    CHECK(lib_draft_get(l, "audio/tape-1/y.wav", 800, &text) == TC_E_NOTFOUND);
+    CHECK(lib_draft_get(l, "audio/tape-1/x.wav", 800, &text) == TC_OK && text && !strcmp(text, "hello"));
+    free(text);
+    CHECK(lib_pending_clear(l) == TC_OK);
+    CHECK(lib_draft_get(l, "audio/tape-1/x.wav", 800, &text) == TC_E_NOTFOUND);
+
+    /* speech to text asked for: in order, a note deleted drops out */
+    int64_t nid[2];
+    lib_note_new two[2] = { { "a", 0, 10, NULL, "", "" }, { "b", 10, 20, NULL, "", "" } };
+    sd.original_path = "audio/tape-1/z.wav";
+    CHECK(lib_side_add(l, &sd, two, 2, NULL, nid) == TC_OK);
+    CHECK(lib_tr_want(l, nid[1], 1) == TC_OK && lib_tr_want(l, nid[0], 1) == TC_OK && lib_tr_want(l, 999, 1) == TC_OK);
+    int64_t *w = NULL;
+    size_t nw = 0;
+    CHECK(lib_tr_wanted(l, &w, &nw) == TC_OK && nw == 2 && w && w[0] == nid[1] && w[1] == nid[0]);
+    free(w);
+    CHECK(lib_note_delete(l, nid[1], NULL) == TC_OK);
+    CHECK(lib_tr_wanted(l, &w, &nw) == TC_OK && nw == 1 && w && w[0] == nid[0]);
+    free(w);
+    CHECK(lib_tr_want(l, nid[0], 0) == TC_OK && lib_tr_wanted(l, &w, &nw) == TC_OK && nw == 0);
+    free(w);
+
+    char msg[200];
+    CHECK(lib_quick_check(l, msg, sizeof msg) == 1 && !strcmp(msg, "ok"));
+
+    /* the sync: a commit only in the WAL is in tapes.db itself after it (a copy of the file alone,
+     * without its -wal, as the disk would have it if the WAL were lost), from another connection */
+    CHECK(lib_tape_rename(l, t, "Renamed") == TC_OK);
+    lib_syncer *sy = lib_syncer_open(ROOT);
+    CHECK(sy != NULL);
+    uint64_t c0 = lib_changes(l);
+    CHECK(lib_syncer_run(sy) == TC_OK);
+    lib_syncer_close(sy);
+    CHECK(lib_changes(l) == c0);
+    CHECK(db_int("SELECT count(*) FROM tape WHERE name='Renamed'") == 1);
+    {
+        FILE *a = fopen(ROOT "/tapes.db", "rb"), *b = fopen(ROOT "_copy.db", "wb");
+        char buf[4096];
+        size_t k;
+        while (a && b && (k = fread(buf, 1, sizeof buf, a)) > 0) fwrite(buf, 1, k, b);
+        if (a) fclose(a);
+        if (b) fclose(b);
+        sqlite3 *db = NULL;
+        sqlite3_stmt *st = NULL;
+        int found = 0;
+        if (sqlite3_open_v2(ROOT "_copy.db", &db, SQLITE_OPEN_READONLY, NULL) == SQLITE_OK &&
+            sqlite3_prepare_v2(db, "SELECT count(*) FROM tape WHERE name='Renamed'", -1, &st, NULL) == SQLITE_OK &&
+            sqlite3_step(st) == SQLITE_ROW)
+            found = sqlite3_column_int(st, 0);
+        sqlite3_finalize(st);
+        sqlite3_close(db);
+        CHECK(found == 1);
+        remove(ROOT "_copy.db");
+        remove(ROOT "_copy.db-wal");
+        remove(ROOT "_copy.db-shm");
+    }
+    lib_close(l);
+
+    /* damaged: lib_open says so */
+    FILE *f = fopen(ROOT "/tapes.db", "r+b");
+    if (f) {
+        fseek(f, 0, SEEK_SET);
+        fputs("this is not a database at all, the header is gone................", f);
+        fclose(f);
+    }
+    char why[300];
+    l = NULL;
+    CHECK(lib_open_why(ROOT, &l, why, sizeof why) == TC_E_DB && strstr(why, "damaged"));
+    lib_close(l);
+    remove(ROOT "/audio/tape-1/z.wav");
+    remove(ROOT "/audio/tape-1/x.wav");
+    remove(ROOT "/audio/tape-1");
+    cleanup();
+}
+
 int main(void)
 {
     cleanup();
@@ -1100,5 +1246,6 @@ int main(void)
     test_migration_v4();
     test_backup();
     test_journal();
+    test_recovery();
     TEST_DONE();
 }

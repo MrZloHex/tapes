@@ -27,6 +27,7 @@ struct lib {
         int busy;               /* handed out, not given back yet */
     } cache[STMT_CACHE];
     unsigned evict;             /* the next entry to make room in when all are taken */
+    int wal;                    /* the journal is the WAL (synchronous=NORMAL; FULL for one commit) */
 };
 
 /* The cleaning knobs added in version 4 (side's clean_* columns after clean_trim_on), with
@@ -197,10 +198,20 @@ static const char *PENDING_SQL =
     " speed_cms REAL NOT NULL,"
     " path TEXT NOT NULL,"
     " sample_rate INTEGER NOT NULL,"
-    " created_at INTEGER NOT NULL);";
+    " created_at INTEGER NOT NULL);"
+    /* after an unexpected stop (lib_sweep, lib_draft_*, lib_tr_*): files on their way into or out of
+     * the library (removed unless a row names them), the Review work on the pending side not saved
+     * yet, the notes speech to text was asked for and has not done */
+    "CREATE TABLE IF NOT EXISTS loose(path TEXT PRIMARY KEY, added_at INTEGER NOT NULL);"
+    "CREATE TABLE IF NOT EXISTS review_draft("
+    " id INTEGER PRIMARY KEY CHECK(id=1),"
+    " path TEXT NOT NULL, frames INTEGER NOT NULL, data TEXT NOT NULL, saved_at INTEGER NOT NULL);"
+    "CREATE TABLE IF NOT EXISTS tr_wanted(seq INTEGER PRIMARY KEY,"
+    " note_id INTEGER NOT NULL UNIQUE REFERENCES note(id) ON DELETE CASCADE, added_at INTEGER NOT NULL);";
 
-/* The pending side is done with: the next one (if any) takes its place. */
+/* The pending side is done with: the next one (if any) takes its place; the Review work on it goes. */
 static const char *PENDING_DONE_SQL =
+    "DELETE FROM review_draft;"
     "DELETE FROM pending;"
     "INSERT INTO pending(id, tape_id, side, speed_cms, path, sample_rate, created_at)"
     " SELECT 1, tape_id, side, speed_cms, path, sample_rate, created_at FROM pending_next;"
@@ -343,6 +354,18 @@ static int execf(lib *l, const char *sql, const char *fmt, ...)
 }
 
 static int tx_begin(lib *l) { return run(l, "BEGIN IMMEDIATE"); }
+
+/* The next commit on the disk before it returns (on), or only in the WAL as usual (off): for the
+ * commits that files are removed after (Save, Discard, a delete), so a power cut never leaves a row
+ * naming a file that went. One fsync of tapes.db-wal; nothing in the rollback journal's mode, which
+ * syncs every commit anyway. */
+static void sync_full(lib *l, int on)
+{
+    if (l->wal) run(l, on ? "PRAGMA synchronous=FULL" : "PRAGMA synchronous=NORMAL");
+}
+
+/* Inside a transaction: the files in paths are on their way out (lib_sweep removes any left). */
+static int loose_paths(lib *l, const lib_paths *paths);
 
 static int tx_end(lib *l, int rc)
 {
@@ -610,8 +633,10 @@ static int journal_pragma(lib *l, const char *sql, char *mode, size_t cap)
 static int journal_open(lib *l)
 {
     char mode[16];
-    if (journal_pragma(l, "PRAGMA journal_mode=WAL", mode, sizeof mode) && !strcmp(mode, "wal"))
+    if (journal_pragma(l, "PRAGMA journal_mode=WAL", mode, sizeof mode) && !strcmp(mode, "wal")) {
+        l->wal = 1;
         return run(l, "PRAGMA synchronous=NORMAL");
+    }
     if (journal_pragma(l, "PRAGMA journal_mode=DELETE", mode, sizeof mode) && !strcmp(mode, "delete")) return TC_OK;
     if (run(l, "PRAGMA locking_mode=EXCLUSIVE") == TC_OK &&
         journal_pragma(l, "PRAGMA journal_mode=DELETE", mode, sizeof mode) && !strcmp(mode, "delete"))
@@ -676,6 +701,11 @@ int lib_open_why(const char *root, lib **out, char *why, size_t cap_why)
     }
     free(sub);
     if (rc == TC_OK) rc = run(l, PENDING_SQL);
+    if (rc == TC_E_DB && why && cap_why && !why[0] && l->db) {
+        int ec = sqlite3_extended_errcode(l->db) & 0xFF;
+        if (ec == SQLITE_CORRUPT || ec == SQLITE_NOTADB)
+            snprintf(why, cap_why, "the database tapes.db is damaged (%s)", sqlite3_errmsg(l->db));
+    }
     if (rc != TC_OK) { lib_close(l); return rc; }
     *out = l;
     return TC_OK;
@@ -809,8 +839,9 @@ static int side_add(lib *l, const lib_side_new *s, const lib_note_new *notes, si
 
     int64_t now = (int64_t)time(NULL);
     const clean_settings *c = &s->clean;
+    sync_full(l, 1);                    /* Save removes files once this is in (the WAV, a format's copy) */
     int rc = tx_begin(l);
-    if (rc != TC_OK) return rc;
+    if (rc != TC_OK) { sync_full(l, 0); return rc; }
     if (clear_pending) rc = run(l, PENDING_DONE_SQL);
     char side_str[2] = { s->side, 0 };
     if (rc == TC_OK) rc = execf(l,
@@ -843,6 +874,7 @@ static int side_add(lib *l, const lib_side_new *s, const lib_note_new *notes, si
         rc = reindex_note(l, nid);
     }
     rc = tx_end(l, rc);
+    sync_full(l, 0);
     if (rc == TC_OK && side_id) *side_id = sid;
     return rc;
 }
@@ -871,13 +903,20 @@ int lib_pending_set(lib *l, const lib_pending *p)
         (int64_t)p->sample_rate, p->created_at ? p->created_at : (int64_t)time(NULL));
 }
 
-int lib_pending_get(lib *l, lib_pending *out)
+static int pending_get(lib *l, lib_pending *out, int next);
+
+int lib_pending_get(lib *l, lib_pending *out) { return pending_get(l, out, 0); }
+int lib_pending_get_next(lib *l, lib_pending *out) { return pending_get(l, out, 1); }
+
+static int pending_get(lib *l, lib_pending *out, int next)
 {
     sqlite3_stmt *st;
     if (!l || !out) return TC_E_ARG;
     memset(out, 0, sizeof *out);
-    int rc = prepare(l, &st, "SELECT tape_id, side, speed_cms, path, sample_rate, created_at"
-                             " FROM pending WHERE id=1", "");
+    int rc = prepare(l, &st, next ? "SELECT tape_id, side, speed_cms, path, sample_rate, created_at"
+                                    " FROM pending_next WHERE id=1"
+                                  : "SELECT tape_id, side, speed_cms, path, sample_rate, created_at"
+                                    " FROM pending WHERE id=1", "");
     if (rc != TC_OK) return rc;
     int step = sqlite3_step(st);
     if (step == SQLITE_ROW) {
@@ -899,9 +938,12 @@ int lib_pending_get(lib *l, lib_pending *out)
 int lib_pending_clear(lib *l)
 {
     if (!l) return TC_E_ARG;
+    sync_full(l, 1);                    /* its file is removed next (Discard) */
     int rc = tx_begin(l);
     if (rc == TC_OK) rc = run(l, PENDING_DONE_SQL);
-    return tx_end(l, rc);
+    rc = tx_end(l, rc);
+    sync_full(l, 0);
+    return rc;
 }
 
 int lib_pending_set_next(lib *l, const lib_pending *p)
@@ -916,7 +958,11 @@ int lib_pending_set_next(lib *l, const lib_pending *p)
 
 int lib_pending_clear_next(lib *l)
 {
-    return l ? run(l, "DELETE FROM pending_next") : TC_E_ARG;
+    if (!l) return TC_E_ARG;
+    sync_full(l, 1);
+    int rc = run(l, "DELETE FROM pending_next");
+    sync_full(l, 0);
+    return rc;
 }
 
 int lib_pending_has_next(lib *l)
@@ -1580,8 +1626,9 @@ int lib_note_delete(lib *l, int64_t id, lib_paths *paths)
 {
     lib_paths got = { NULL, 0 };
     if (!l) return TC_E_ARG;
+    sync_full(l, 1);                    /* the caller removes the files next */
     int rc = tx_begin(l);
-    if (rc != TC_OK) return rc;
+    if (rc != TC_OK) { sync_full(l, 0); return rc; }
     int64_t side = 0;
     rc = note_exists(l, id);
     if (rc == TC_OK) rc = query_i64(l, "SELECT side_id FROM note WHERE id=?1", id, &side);
@@ -1591,7 +1638,9 @@ int lib_note_delete(lib *l, int64_t id, lib_paths *paths)
     if (rc == TC_OK) rc = execf(l, "DELETE FROM note WHERE id=?1", "i", id);
     if (rc == TC_OK) rc = drop_empty_side(l, side, &got);
     if (rc == TC_OK) rc = drop_orphan_tags(l);
+    if (rc == TC_OK) rc = loose_paths(l, &got);
     rc = tx_end(l, rc);
+    sync_full(l, 0);
     if (rc == TC_OK && paths) *paths = got; else lib_paths_free(&got);
     return rc;
 }
@@ -1600,8 +1649,9 @@ int lib_tape_delete(lib *l, int64_t id, lib_paths *paths)
 {
     lib_paths got = { NULL, 0 };
     if (!l) return TC_E_ARG;
+    sync_full(l, 1);                    /* the caller removes the files next */
     int rc = tx_begin(l);
-    if (rc != TC_OK) return rc;
+    if (rc != TC_OK) { sync_full(l, 0); return rc; }
     /* a file that a note moved to another tape plays from stays */
     rc = collect_paths(l, "SELECT original_path FROM side WHERE tape_id=?1 AND original_path NOT IN"
                           " (SELECT original_path FROM side WHERE tape_id<>?1)", id, &got);
@@ -1615,7 +1665,9 @@ int lib_tape_delete(lib *l, int64_t id, lib_paths *paths)
     if (rc == TC_OK) rc = execf(l, "DELETE FROM tape WHERE id=?1", "i", id);
     if (rc == TC_OK && sqlite3_changes(l->db) == 0) rc = TC_E_NOTFOUND;
     if (rc == TC_OK) rc = drop_orphan_tags(l);
+    if (rc == TC_OK) rc = loose_paths(l, &got);
     rc = tx_end(l, rc);
+    sync_full(l, 0);
     if (rc == TC_OK && paths) *paths = got; else lib_paths_free(&got);
     return rc;
 }
@@ -1667,3 +1719,241 @@ int lib_note_move(lib *l, int64_t note_id, int64_t tape_id)
     }
     return tx_end(l, rc);
 }
+
+/* ---- after an unexpected stop ---- */
+
+static int loose_paths(lib *l, const lib_paths *paths)
+{
+    int rc = TC_OK;
+    int64_t now = (int64_t)time(NULL);
+    for (size_t i = 0; rc == TC_OK && paths && i < paths->n; i++)
+        rc = execf(l, "INSERT OR IGNORE INTO loose(path, added_at) VALUES(?1,?2)", "ti", paths->v[i], now);
+    return rc;
+}
+
+uint64_t lib_changes(lib *l) { return l && l->db ? (uint64_t)sqlite3_total_changes64(l->db) : 0; }
+
+/* Every commit so far on the disk, from connection db: a passive checkpoint syncs the WAL before it
+ * copies its pages into tapes.db (and tapes.db after). It does not wait for a writer, and copies no
+ * further than a reader's snapshot: asked again until every frame is in. */
+static int checkpoint(sqlite3 *db)
+{
+    for (int i = 0; i < 50; i++) {
+        int log = -1, done = -1;
+        int r = sqlite3_wal_checkpoint_v2(db, NULL, SQLITE_CHECKPOINT_PASSIVE, &log, &done);
+        if (r == SQLITE_OK && (log <= 0 || done >= log)) return TC_OK;
+        if (r != SQLITE_OK && r != SQLITE_BUSY && r != SQLITE_LOCKED) return TC_E_DB;
+        sqlite3_sleep(i < 10 ? 2 : 20);
+    }
+    return TC_E_DB;
+}
+
+int lib_sync(lib *l) { return l ? checkpoint(l->db) : TC_E_ARG; }
+
+struct lib_syncer { sqlite3 *db; };
+
+lib_syncer *lib_syncer_open(const char *root)
+{
+    if (!root) return NULL;
+    size_t n = strlen(root) + 16;
+    char *path = malloc(n);
+    lib_syncer *s = calloc(1, sizeof *s);
+    if (!path || !s) { free(path); free(s); return NULL; }
+    snprintf(path, n, "%s/tapes.db", root);
+    int ok = sqlite3_open_v2(path, &s->db, SQLITE_OPEN_READWRITE, NULL) == SQLITE_OK;
+    free(path);
+    if (!ok) { sqlite3_close(s->db); free(s); return NULL; }
+    return s;
+}
+
+int lib_syncer_run(lib_syncer *s)
+{
+    if (!s) return TC_E_ARG;
+    /* a read first: a connection knows the database is in WAL mode only once it has looked */
+    if (sqlite3_exec(s->db, "PRAGMA schema_version", NULL, NULL, NULL) != SQLITE_OK) return TC_E_DB;
+    return checkpoint(s->db);
+}
+
+void lib_syncer_close(lib_syncer *s)
+{
+    if (!s) return;
+    sqlite3_close(s->db);
+    free(s);
+}
+
+int lib_quick_check(lib *l, char *msg, size_t cap)
+{
+    if (msg && cap) msg[0] = 0;
+    sqlite3_stmt *st;
+    if (!l || prepare(l, &st, "PRAGMA quick_check", "") != TC_OK) {
+        if (l && msg && cap) snprintf(msg, cap, "%s", sqlite3_errmsg(l->db));
+        return l && (sqlite3_extended_errcode(l->db) & 0xFF) == SQLITE_CORRUPT ? 0 : -1;
+    }
+    int s = sqlite3_step(st), ok = -1;
+    if (s == SQLITE_ROW) {
+        const char *v = nz((const char *)sqlite3_column_text(st, 0));
+        ok = !strcmp(v, "ok");
+        if (msg && cap) snprintf(msg, cap, "%s", v);
+    } else {
+        int ec = sqlite3_extended_errcode(l->db) & 0xFF;
+        if (msg && cap) snprintf(msg, cap, "%s", sqlite3_errmsg(l->db));
+        ok = ec == SQLITE_CORRUPT || ec == SQLITE_NOTADB ? 0 : -1;
+    }
+    sqlite3_finalize(st);
+    return ok;
+}
+
+int lib_loose_add(lib *l, const char *const *paths, size_t n)
+{
+    if (!l || (n && !paths)) return TC_E_ARG;
+    int rc = tx_begin(l);
+    int64_t now = (int64_t)time(NULL);
+    for (size_t i = 0; rc == TC_OK && i < n; i++)
+        if (paths[i] && paths[i][0])
+            rc = execf(l, "INSERT OR IGNORE INTO loose(path, added_at) VALUES(?1,?2)", "ti", paths[i], now);
+    return tx_end(l, rc);
+}
+
+static int is_abs(const char *p)
+{
+    return p[0] == '/' || p[0] == '\\' || (p[0] && p[1] == ':');
+}
+
+/* 1 if a row of the library names the file at rel: a side's original, a note's cleaned copy, the
+ * pending side or the one behind it, or a copy kept beside one of those (store.h). -1: could not
+ * look. */
+static int named(lib *l, const char *rel)
+{
+    static const char *const direct[] = {
+        "SELECT 1 FROM side WHERE original_path=?1", "SELECT 1 FROM note WHERE cleaned_path=?1",
+        "SELECT 1 FROM pending WHERE path=?1", "SELECT 1 FROM pending_next WHERE path=?1",
+    };
+    for (size_t i = 0; i < sizeof direct / sizeof *direct; i++) {
+        sqlite3_stmt *st;
+        if (prepare(l, &st, direct[i], "t", rel) != TC_OK) return -1;
+        int r = sqlite3_step(st);
+        sqlite3_finalize(st);
+        if (r == SQLITE_ROW) return 1;
+        if (r != SQLITE_DONE) return -1;
+    }
+    /* a copy beside an original: the same name with a lossy format's extension */
+    const char *dot = strrchr(rel, '.'), *sl = strrchr(rel, '/');
+    if (!dot || (sl && dot < sl)) return 0;
+    size_t stem = (size_t)(dot - rel);
+    char like[1300];
+    size_t k = 0;
+    for (size_t i = 0; i < stem && k + 3 < sizeof like; i++) {
+        if (rel[i] == '%' || rel[i] == '_' || rel[i] == '\\') like[k++] = '\\';
+        like[k++] = rel[i];
+    }
+    if (k + 3 >= sizeof like) return -1;
+    like[k++] = '.';
+    like[k++] = '%';
+    like[k] = 0;
+    sqlite3_stmt *st;
+    if (prepare(l, &st, "SELECT original_path FROM side WHERE original_path LIKE ?1 ESCAPE '\\'"
+                        " UNION SELECT path FROM pending WHERE path LIKE ?1 ESCAPE '\\'"
+                        " UNION SELECT path FROM pending_next WHERE path LIKE ?1 ESCAPE '\\'", "t", like) != TC_OK)
+        return -1;
+    int found = 0, r;
+    while (!found && (r = sqlite3_step(st)) == SQLITE_ROW) {
+        const char *o = nz((const char *)sqlite3_column_text(st, 0));
+        for (int c = 0; !found && c < store_count(); c++) {
+            char b[1100];
+            if (store_beside(o, store_codec_at(c)->format, b, sizeof b) && !strcmp(b, rel)) found = 1;
+        }
+    }
+    sqlite3_finalize(st);
+    return found;
+}
+
+int lib_named(lib *l, const char *rel) { return l && rel ? named(l, rel) : -1; }
+
+int lib_sweep(lib *l, int *removed)
+{
+    if (removed) *removed = 0;
+    if (!l) return TC_E_ARG;
+    lib_paths all = { NULL, 0 };
+    int rc = collect_paths(l, "SELECT path FROM loose WHERE ?1=?1 ORDER BY path", 0, &all);
+    for (size_t i = 0; rc == TC_OK && i < all.n; i++) {
+        const char *p = all.v[i];
+        int abs = is_abs(p), nm = abs ? 0 : named(l, p);
+        if (nm < 0) { rc = TC_E_DB; break; }
+        if (!nm && !strstr(p, "..")) {
+            char full[1400];
+            size_t L = strlen(p);
+            /* outside the library only what was made to be renamed: an export's .part and .tmp.wav */
+            int may = !abs || (L > 5 && !strcmp(p + L - 5, ".part")) || (L > 8 && !strcmp(p + L - 8, ".tmp.wav"));
+            if (abs) snprintf(full, sizeof full, "%s", p);
+            else snprintf(full, sizeof full, "%s/%s", l->root, p);
+            if (may && tc_path_kind(full) == TC_PATH_FILE && tc_remove(full) == 0 && removed) (*removed)++;
+            const char *sl = strrchr(p, '/');
+            if (!abs && sl && !strncmp(p, "audio/", 6) && sl > p + 5) {   /* the tape's folder, if now empty */
+                snprintf(full, sizeof full, "%s/%.*s", l->root, (int)(sl - p), p);
+                if (tc_dir_empty(full)) tc_rmdir(full);
+            }
+        }
+        if (rc == TC_OK) rc = execf(l, "DELETE FROM loose WHERE path=?1", "t", p);
+    }
+    lib_paths_free(&all);
+    return rc;
+}
+
+int lib_draft_put(lib *l, const char *path, int64_t frames, const char *text)
+{
+    if (!l || !path || !text) return TC_E_ARG;
+    return execf(l, "INSERT OR REPLACE INTO review_draft(id, path, frames, data, saved_at) VALUES(1,?1,?2,?3,?4)",
+                 "titi", path, frames, text, (int64_t)time(NULL));
+}
+
+int lib_draft_get(lib *l, const char *path, int64_t frames, char **text)
+{
+    if (!l || !path || !text) return TC_E_ARG;
+    *text = NULL;
+    sqlite3_stmt *st;
+    int rc = prepare(l, &st, "SELECT data FROM review_draft WHERE id=1 AND path=?1 AND frames=?2", "ti", path, frames);
+    if (rc != TC_OK) return rc;
+    int r = sqlite3_step(st);
+    if (r == SQLITE_ROW) rc = (*text = col_dup(st, 0)) ? TC_OK : TC_E_NOMEM;
+    else rc = r == SQLITE_DONE ? TC_E_NOTFOUND : TC_E_DB;
+    sqlite3_finalize(st);
+    return rc;
+}
+
+int lib_draft_clear(lib *l) { return l ? run(l, "DELETE FROM review_draft") : TC_E_ARG; }
+
+int lib_tr_want(lib *l, int64_t note_id, int on)
+{
+    if (!l) return TC_E_ARG;
+    if (on) return execf(l, "INSERT OR IGNORE INTO tr_wanted(note_id, added_at) SELECT id, ?2 FROM note WHERE id=?1",
+                         "ii", note_id, (int64_t)time(NULL));
+    return execf(l, "DELETE FROM tr_wanted WHERE note_id=?1", "i", note_id);
+}
+
+int lib_tr_wanted(lib *l, int64_t **ids, size_t *n)
+{
+    if (!l || !ids || !n) return TC_E_ARG;
+    *ids = NULL;
+    *n = 0;
+    sqlite3_stmt *st;
+    int rc = prepare(l, &st, "SELECT note_id FROM tr_wanted ORDER BY seq", "");
+    if (rc != TC_OK) return rc;
+    size_t cap = 0;
+    int r;
+    while ((r = sqlite3_step(st)) == SQLITE_ROW) {
+        if (*n == cap) {
+            size_t nc = cap ? cap * 2 : 16;
+            int64_t *nv = realloc(*ids, nc * sizeof *nv);
+            if (!nv) { rc = TC_E_NOMEM; break; }
+            *ids = nv;
+            cap = nc;
+        }
+        (*ids)[(*n)++] = sqlite3_column_int64(st, 0);
+    }
+    if (rc == TC_OK && r != SQLITE_DONE) rc = TC_E_DB;
+    sqlite3_finalize(st);
+    if (rc != TC_OK) { free(*ids); *ids = NULL; *n = 0; }
+    return rc;
+}
+
+int lib_tr_clear(lib *l) { return l ? run(l, "DELETE FROM tr_wanted") : TC_E_ARG; }

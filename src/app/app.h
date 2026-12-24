@@ -27,6 +27,7 @@
 #include "ui.h"
 
 typedef struct app app;
+struct rcv;
 
 /* One line of a view's Help: a key (or "click", or a step number) and what it does. */
 typedef struct { const char *key, *what; } help_row;
@@ -229,6 +230,8 @@ struct app {
     int quit_armed;             /* Ctrl+Q once while recording: the next one stops and quits */
     Uint64 quit_busy_until;     /* Ctrl+Q once while the library is being written to (a Save): the next one,
                                  * until then, quits */
+
+    struct rcv *rcv;            /* after an unexpected stop: the library's marker, the background sync (recovery.h) */
 
     /* the side waiting for review (persisted in the library) */
     lib_pending pending;

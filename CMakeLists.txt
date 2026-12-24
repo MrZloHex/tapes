@@ -435,6 +435,7 @@ add_library(tapesapp STATIC
   src/app/help.c
   src/app/jobs.c
   src/app/prefs.c
+  src/app/recovery.c
   src/app/settings.c
   src/ui/utf8.c
   src/ui/gfx.c

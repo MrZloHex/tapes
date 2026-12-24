@@ -33,6 +33,10 @@ int libcare_usage_of(const char *root, libcare_usage *u);
  * TC_E_*, with err saying why; on failure nothing half made is left. */
 int libcare_backup(const char *root, int with_audio, int64_t now, const libcare_progress *pr, char *made,
                    size_t made_cap, char *err, size_t err_cap);
+/* Removes what a backup cut short (the program or the computer stopped) left in <root>/backups: a
+ * database copy not finished (tapes-*.db.part and its journal) and an audio folder whose database
+ * copy never got its name. Only while nothing makes a backup. Returns how many went (-1: no root). */
+int libcare_clean(const char *root);
 /* Keeps the newest keep backups (database and audio folder together) and removes the others;
  * returns how many went, or -1. */
 int libcare_prune(const char *root, int keep);

@@ -802,6 +802,7 @@ dd { margin: .2rem 0 0 0; padding-left: 1rem; border-left: 2px solid var(--line)
 <li><b>A backup before every upgrade</b>A newer Tapes first copies the library's list (<code>tapes.db.vN.bak</code>) and does not upgrade if it cannot make the copy.</li>
 <li><b>Deleting asks twice</b>Unless you turn that off. A sound file that another note still uses is never deleted.</li>
 <li><b>Watches the disk</b>Warns when less than 10 minutes of room are left (you choose how much), and ends the side safely with one minute left.</li>
+<li><b>Survives a power cut</b>After a crash or a flat battery, the next start keeps the recording that was cut off, brings back unsaved work in REVIEW and finishes or undoes a half-done save (<a href="#sudden-stop">chapter 13</a>).</li>
 </ul>
 </section>
 
@@ -993,7 +994,7 @@ dd { margin: .2rem 0 0 0; padding-left: 1rem; border-left: 2px solid var(--line)
 <li><strong>Status</strong> (left of the Dock panel): connected or not, the port, the firmware, the last error and where Tapes looked for the dock.</li>
 <li><span class="ui nw">Link</span>: how quickly the dock answers, how many commands were sent, done and failed. A healthy dock answers in a few milliseconds and shows "0 failed".</li>
 <li><span class="ui nw">Input at the dock</span>: the level the dock itself measures, before the sound reaches the computer.</li>
-<li><span class="ui nw">Dock log</span>: every key Tapes sent and what the dock answered, and events such as "found the dock" and "recording started". Useful when something did not happen.</li>
+<li><span class="ui nw">Dock log</span>: every key Tapes sent and what the dock answered, and events such as "found the dock" and "recording started". Useful when something did not happen. The mouse wheel scrolls back through it.</li>
 <li><span class="ui">Level · dock and recording</span>: the dock's level and the recorded level over the last 2 minutes, on one graph.</li>
 </ul>
 
@@ -1037,7 +1038,7 @@ dd { margin: .2rem 0 0 0; padding-left: 1rem; border-left: 2px solid var(--line)
 <li><strong>Changing the notes:</strong> <strong>Cut at the line</strong> (scissors, <kbd>\</kbd>) cuts the chosen note in two at the blue line. <strong>Join</strong> (<kbd>J</kbd>) joins it with the next note. <strong>Undo my cuts</strong> (<kbd>U</kbd>) goes back to the cuts the split found. <strong>Split again</strong> (the round arrow) splits once more with the Split settings and forgets your own cuts, so it asks for a second click.</li>
 <li><strong>Moving a cut:</strong> <strong>Start here</strong> and <strong>End here</strong> (<kbd>[</kbd> and <kbd>]</kbd>) make the chosen note start or end at the blue line. <strong>Cut earlier</strong> and <strong>Cut later</strong> (<kbd>&lt;</kbd> and <kbd>&gt;</kbd>) move the nearest cut by half a second. A note always stays at least half a second long.</li>
 <li><strong>Listening:</strong> <strong>5 s back</strong> and <strong>5 s on</strong> (<kbd>,</kbd> and <kbd>.</kbd>), <strong>Loop note</strong> (<kbd>L</kbd>, plays the chosen note again and again).</li>
-<li><strong>Zoom:</strong> <strong>Zoom out</strong> and <strong>Zoom in</strong> (<kbd>−</kbd> and <kbd>+</kbd>), twice as far each time, until about a quarter of a second fills the view: close enough to see the sound's own waves and to put a cut to the millisecond. The ruler then counts in hundredths or thousandths of a second. Turn the mouse wheel over the sound to move along.</li>
+<li><strong>Zoom:</strong> <strong>Zoom out</strong> and <strong>Zoom in</strong> (<kbd>−</kbd> and <kbd>+</kbd>), twice as far each time, until about a quarter of a second fills the view: close enough to see the sound's own waves and to put a cut to the millisecond. The ruler then counts in hundredths or thousandths of a second. To zoom by any amount, pinch with two fingers on a touchpad, or hold <kbd>Ctrl</kbd> and turn the mouse wheel (a notch: 1.4 times), over the sound, the overview or the ruler: the moment under the pointer stays where it is, and the readout between the keys shows how far in (for example 3.4×). To move along: turn the mouse wheel over the sound (down: later), <kbd>Shift</kbd>+wheel, or swipe sideways with two fingers on a touchpad.</li>
 <li>A readout of the chosen note: its number, start, end and length.</li>
 <li><strong>The jog wheel</strong>: drag it sideways or turn the mouse wheel over it, and the blue line moves along the side, like scrubbing on a tape deck.</li>
 <li><span class="ui nw">SPEED</span>: listen faster or slower (0.5 to 2 times; the pitch moves with it, like a real deck). Nothing you save changes. Double-click for normal speed.</li>
@@ -1045,6 +1046,7 @@ dd { margin: .2rem 0 0 0; padding-left: 1rem; border-left: 2px solid var(--line)
 <li><span class="ui nw">Original</span> / <span class="ui nw">Cleaned</span>: hear the note as recorded or as cleaned (<kbd>O</kbd>).</li>
 </ul>
 <aside class="callout tip"><span class="co-h">Tip</span><p><b>Knobs.</b> Drag sideways or upwards, or turn the mouse wheel over them. A double-click puts a knob back to its starting value.</p></aside>
+<aside class="callout tip"><span class="co-h">Touchpad</span><p>Two fingers scroll the lists, the panels, Help and Preferences smoothly; a notch of a mouse wheel moves about three rows. Over a knob or the jog wheel, a swipe turns it a step at a time. A pinch (or <kbd>Ctrl</kbd>+wheel) zooms Review's editor only; anywhere else it does nothing, and the size of Tapes stays as it is (<kbd>Ctrl</kbd>+<kbd>+</kbd>, <kbd>−</kbd>, <kbd>0</kbd> change it).</p></aside>
 
 <h3 id="notes-panel">The notes</h3>
 <ul>
@@ -1404,6 +1406,7 @@ For a 30-minute side: WAV about 259&nbsp;MB (24 bit), FLAC about 190&nbsp;MB, MP
 <tr><td><kbd>Ctrl</kbd>+<kbd>A</kbd></td><td class="wrap">pick every note listed; <kbd>Esc</kbd>: back to one</td></tr>
 <tr><td><kbd>Home</kbd> <kbd>End</kbd></td><td class="wrap">the first or the last note (in the Browser: row; in the text: line)</td></tr>
 <tr><td><kbd>PgUp</kbd> <kbd>PgDn</kbd></td><td class="wrap">a page up or down, the same way</td></tr>
+<tr><td>wheel</td><td class="wrap">scroll the Browser, the notes, the Inspector and the text (a touchpad smoothly); over the player bar: 5 s back or on</td></tr>
 <tr><td><kbd>Tab</kbd></td><td class="wrap">the next panel: Browser, notes, Inspector, text; <kbd>Shift</kbd>+<kbd>Tab</kbd>: back</td></tr>
 <tr><td>column head</td><td class="wrap">sort by it; again: the other way; a third time: as on the tapes</td></tr>
 <tr><td><kbd>Enter</kbd></td><td class="wrap">play</td></tr>
@@ -1438,6 +1441,8 @@ For a 30-minute side: WAV about 259&nbsp;MB (24 bit), FLAC about 190&nbsp;MB, MP
 <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td class="wrap">move the line 1 s; with <kbd>Shift</kbd> 10 s</td></tr>
 <tr><td><kbd>,</kbd> <kbd>.</kbd></td><td class="wrap">5 s back, 5 s on</td></tr>
 <tr><td><kbd>+</kbd> <kbd>−</kbd></td><td class="wrap">zoom in (down to about a quarter of a second), zoom out; to move along: drag the box in the overview, or the mouse wheel over the sound</td></tr>
+<tr><td>pinch, <kbd>Ctrl</kbd>+wheel</td><td class="wrap">over the sound, the overview or the ruler: zoom in or out by any amount; the moment under the pointer stays put</td></tr>
+<tr><td>wheel, <kbd>Shift</kbd>+wheel</td><td class="wrap">zoomed in, over the sound: move along (a sideways two-finger swipe too)</td></tr>
 <tr><td><kbd>L</kbd></td><td class="wrap">play the note again and again</td></tr>
 <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td class="wrap">the note starts, ends at the line (Start here, End here)</td></tr>
 <tr><td><kbd>&lt;</kbd> <kbd>&gt;</kbd></td><td class="wrap">(<kbd>Shift</kbd> with <kbd>,</kbd> and <kbd>.</kbd>) the cut next to the line 0.5 s earlier, later</td></tr>
@@ -1461,6 +1466,22 @@ For a 30-minute side: WAV about 259&nbsp;MB (24 bit), FLAC about 190&nbsp;MB, MP
 
 <!-- ============================================================ 12 -->
 <h2 class="ch" id="trouble"><span class="num">Chapter <b>13</b></span><span class="t">Troubleshooting and questions</span></h2>
+<h3 id="sudden-stop">If the computer stops suddenly</h3>
+<p>A power cut, a flat laptop battery, a frozen computer or Tapes closing by itself costs you very little. While recording, Tapes puts the sound on the disk every two seconds, and every change you make in the library reaches the disk a moment after you make it. When Tapes starts again after such a stop, it puts right what was left half done and says what it did in one message at the bottom of the window, for example <span class="ui">Tapes closed unexpectedly while recording: Tape 03 side A: 23:41 recovered, waiting in Review</span>.</p>
+<div class="tbl"><table>
+<tr><th>What was going on</th><th>What you find when Tapes starts again</th></tr>
+<tr><td>Recording, paused, or waiting for the sound</td><td class="wrap">The side is kept up to the last two seconds or so before the stop, and waits in REVIEW as usual. If nothing had been recorded yet, it is dropped, and so is a new tape that was made just for it.</td></tr>
+<tr><td><span class="ui nw">Copy whole tape</span></td><td class="wrap">The same for the side being copied; with auto reverse, side A waits in REVIEW and side B behind it. The message says which side was cut off and how much of it was recovered. Copy the rest again.</td></tr>
+<tr><td>Working in REVIEW</td><td class="wrap">Your cuts, titles (also one you were still typing), <span class="ui nw">Keep</span> switches, Split and Clean settings and the zoom come back, and REVIEW says <span class="ui">restored after an unexpected stop</span>. Quitting Tapes the normal way keeps the side but not this work, as before: save the side first.</td></tr>
+<tr><td>Saving in REVIEW</td><td class="wrap">Either the save was finished (the notes are in the LIBRARY, each once), or none of it counts: the side still waits in REVIEW with your work, and the half-made files are removed. Save it again.</td></tr>
+<tr><td>Typing in the LIBRARY</td><td class="wrap">Everything you confirmed (<kbd>Enter</kbd>, or leaving the field) is kept, as are moves, renames and deletions. Only the text still being typed in a field can be lost.</td></tr>
+<tr><td>Speech to text</td><td class="wrap">Notes that were waiting for their text or being transcribed start again by themselves. Without a model they show that they have no text yet; <kbd>T</kbd> in the LIBRARY starts it.</td></tr>
+<tr><td>Import, export, backup</td><td class="wrap">Nothing half done is left: a file half imported is removed (import it again), a half-written exported file never gets its name, and an unfinished backup is removed. Your earlier backups stay.</td></tr>
+</table></div>
+<p>If the library's list itself (<code>tapes.db</code>) was damaged, Tapes says so and does not try to repair it. Restore the newest backup as Preferences, <a href="#pref-library">Library</a> describes, after keeping a copy of the whole library folder. With <span class="ui nw">Automatic backup</span> on there is always a recent one.</p>
+<aside class="callout tip"><span class="co-h">Tip</span><p>Two copies of Tapes open on the same library work as before. The second leaves what the first is doing alone, and only a start with no other copy running puts things right.</p></aside>
+
+<h3 id="questions">Questions</h3>
 <dl class="faq">
 <dt>Nothing is recorded, or the Input panel says NO SOUND.</dt>
 <dd>Is the tape playing, with the volume wheel up? Push both plugs in fully. The cable must come from the recorder's <span class="ui nw">EAR</span> socket. Check <span class="ui nw">From</span> in the Input panel: is it the right device? On a laptop with one combined headset socket, use a USB sound adapter (<a href="#connect">chapter 3</a>). On a Mac or Windows, allow microphone access for Tapes. On a stereo input, leave <span class="ui nw">Channel</span> on <span class="ui nw">Auto</span>. Also check that the input is not muted in the computer's sound settings.</dd>
@@ -1513,6 +1534,12 @@ Your notes are not lost. Later you can switch folders in Preferences, <a href="#
 <dt>How do I back up my library?</dt>
 <dd>For the titles, tags and texts: Preferences, <a href="#pref-library">Library</a>, <span class="ui nw">Back up now</span>, or set <span class="ui nw">Automatic backup</span> to <span class="ui nw">On quit</span>. For everything, the recordings too: close Tapes and copy the whole library folder to another disk (<a href="#files">chapter 14</a>).</dd>
 
+<dt>Tapes says "Tapes closed unexpectedly".</dt>
+<dd>Last time Tapes did not quit the normal way (a power cut, a flat battery, a crash). The rest of the message says what it found and put right: see <a href="#sudden-stop">If the computer stops suddenly</a>. Listen to the side in REVIEW before you save it.</dd>
+
+<dt>Tapes says the library database is damaged.</dt>
+<dd>Do not delete anything in the library folder. Quit Tapes, copy the whole library folder to another disk, then restore the newest backup from <code>backups</code> as Preferences, <a href="#pref-library">Library</a> describes. The message says when the newest backup was made. Your recordings in <code>audio/</code> are not in <code>tapes.db</code> and are not touched.</dd>
+
 <dt>Tapes says "cannot read the settings file".</dt>
 <dd>Tapes then runs with its default settings and does not overwrite your settings file, so your settings (and the library folder) are still there next time.</dd>
 
@@ -1535,6 +1562,7 @@ Your notes are not lost. Later you can switch folders in Preferences, <a href="#
 <tr><td><code>tapes.db</code></td><td class="wrap">The library's list: tapes, notes, titles, tags, details and texts.</td></tr>
 <tr><td><code>backups/</code></td><td class="wrap">Backups made in Preferences, Library: <code>tapes-20261224-140501.db</code> (the date and time it was made), and with the sound files a folder <code>tapes-20261224-140501-audio</code> beside it.</td></tr>
 <tr><td><code>tapes.db-wal</code>, <code>tapes.db-shm</code></td><td class="wrap">Changes not yet folded into <code>tapes.db</code>, only while Tapes is open: they go when it closes. Left after a crash, they are folded in the next time Tapes opens the library; do not delete them.</td></tr>
+<tr><td><code>.tapes-running-1234</code></td><td class="wrap">Only while Tapes is open (a hidden file, the number changes): it tells the next start whether Tapes quit normally (<a href="#sudden-stop">If the computer stops suddenly</a>). Do not delete it while Tapes runs.</td></tr>
 <tr><td><code>tapes.db.v1.bak</code> …</td><td class="wrap">Copies of the list made before an upgrade (see <a href="#trouble">chapter 13</a>).</td></tr>
 <tr><td><code>audio/</code></td><td class="wrap">The sound. One folder per tape (<code>tape-</code> and a number Tapes uses internally).</td></tr>
 <tr><td><code>audio/tape-3/side-A-20261224-101500-original.wav</code></td><td class="wrap">The original recording of a side, untouched (named by side, date and time). With FLAC, MP3, Opus or M4A chosen, a file of that kind with the same name.</td></tr>
@@ -1720,6 +1748,7 @@ Your notes are not lost. Later you can switch folders in Preferences, <a href="#
 <li><b>Резервная копия перед обновлением</b>Новая версия Tapes сначала копирует список библиотеки (<code>tapes.db.vN.bak</code>) и не обновляет его, если копию сделать не удалось.</li>
 <li><b>Удаление&nbsp;— только со второго раза</b>Если вы это не выключите. А звуковой файл, который ещё нужен другой заметке, не удаляется никогда.</li>
 <li><b>Следит за диском</b>Предупреждает, когда места остаётся меньше чем на 10&nbsp;минут (порог можно изменить), и аккуратно завершает сторону, когда остаётся минута.</li>
+<li><b>Переживёт отключение питания</b>После сбоя или севшей батареи следующий запуск сохраняет оборвавшуюся запись, возвращает несохранённую работу в REVIEW и доводит до конца или отменяет недоделанное сохранение (<a href="#ru-sudden-stop">глава 13</a>).</li>
 </ul>
 </section>
 
@@ -1911,7 +1940,7 @@ Your notes are not lost. Later you can switch folders in Preferences, <a href="#
 <li><strong>Состояние</strong> (слева на панели Dock): подключён ли док, порт, прошивка, последняя ошибка и где Tapes искал док.</li>
 <li><span class="ui nw">Link</span>: как быстро отвечает док, сколько команд отправлено, выполнено и не выполнено. Исправный док отвечает за несколько миллисекунд и показывает «0 failed».</li>
 <li><span class="ui nw">Input at the dock</span>: уровень, который измеряет сам док, ещё до того как звук дойдёт до компьютера.</li>
-<li><span class="ui nw">Dock log</span>: каждая отправленная команда и ответ дока, а также события вроде «found the dock» (док найден) и «recording started» (запись началась). Полезно, когда что-то не сработало.</li>
+<li><span class="ui nw">Dock log</span>: каждая отправленная команда и ответ дока, а также события вроде «found the dock» (док найден) и «recording started» (запись началась). Полезно, когда что-то не сработало. Колёсиком мыши журнал прокручивается назад.</li>
 <li><span class="ui">Level · dock and recording</span>: уровень на доке и уровень записи за последние 2&nbsp;минуты на одном графике.</li>
 </ul>
 
@@ -1955,7 +1984,7 @@ Your notes are not lost. Later you can switch folders in Preferences, <a href="#
 <li><strong>Изменить заметки:</strong> <strong>Cut at the line</strong> (ножницы, <kbd>\</kbd>) разрезает выбранную заметку надвое по синей линии. <strong>Join</strong> (<kbd>J</kbd>) склеивает её со следующей. <strong>Undo my cuts</strong> (<kbd>U</kbd>) возвращает разрезы, которые нашла автоматическая разбивка. <strong>Split again</strong> (круглая стрелка) заново делит сторону по настройкам Split и забывает ваши собственные разрезы, поэтому просит нажать второй раз.</li>
 <li><strong>Сдвинуть разрез:</strong> <strong>Start here</strong> и <strong>End here</strong> (<kbd>[</kbd> и <kbd>]</kbd>) делают так, чтобы выбранная заметка начиналась или заканчивалась на синей линии. <strong>Cut earlier</strong> и <strong>Cut later</strong> (<kbd>&lt;</kbd> и <kbd>&gt;</kbd>) сдвигают ближайший разрез на полсекунды. Заметка всегда остаётся длиной не меньше полсекунды.</li>
 <li><strong>Слушать:</strong> <strong>5 s back</strong> и <strong>5 s on</strong> (<kbd>,</kbd> и <kbd>.</kbd>)&nbsp;— на 5&nbsp;секунд назад и вперёд, <strong>Loop note</strong> (<kbd>L</kbd>)&nbsp;— проигрывать выбранную заметку по кругу.</li>
-<li><strong>Масштаб:</strong> <strong>Zoom out</strong> и <strong>Zoom in</strong> (<kbd>−</kbd> и <kbd>+</kbd>), каждый раз вдвое, пока на экране не останется около четверти секунды: видны сами колебания звука, и разрез можно поставить с точностью до миллисекунды. Шкала времени тогда считает сотые и тысячные доли секунды. Чтобы двигаться вдоль звука, крутите колёсико мыши над ним.</li>
+<li><strong>Масштаб:</strong> <strong>Zoom out</strong> и <strong>Zoom in</strong> (<kbd>−</kbd> и <kbd>+</kbd>), каждый раз вдвое, пока на экране не останется около четверти секунды: видны сами колебания звука, и разрез можно поставить с точностью до миллисекунды. Шкала времени тогда считает сотые и тысячные доли секунды. Чтобы изменить масштаб на любую величину, сведите или разведите два пальца на тачпаде либо крутите колёсико мыши с нажатой <kbd>Ctrl</kbd> (один щелчок колёсика&nbsp;— в 1,4 раза) над звуком, обзором или шкалой времени: место под указателем остаётся на месте, а число между кнопками показывает масштаб (например, 3.4×). Чтобы двигаться вдоль звука, крутите колёсико мыши над ним (вниз&nbsp;— дальше), колёсико с <kbd>Shift</kbd> или проведите двумя пальцами по тачпаду вбок.</li>
 <li>Сведения о выбранной заметке: номер, начало, конец и длительность.</li>
 <li><strong>Колесо прокрутки</strong> (jog wheel): тяните его вбок или крутите над ним колёсико мыши&nbsp;— синяя линия поедет по стороне, как при перемотке «на слух» на магнитофоне.</li>
 <li><span class="ui nw">SPEED</span>: слушать быстрее или медленнее (от 0,5 до 2 раз; высота голоса меняется вместе со скоростью, как на настоящем магнитофоне). На сохранённых заметках это никак не сказывается. Двойной щелчок возвращает обычную скорость.</li>
@@ -1963,6 +1992,7 @@ Your notes are not lost. Later you can switch folders in Preferences, <a href="#
 <li><span class="ui nw">Original</span> / <span class="ui nw">Cleaned</span>: слушать заметку такой, как записано, или очищенной (<kbd>O</kbd>).</li>
 </ul>
 <aside class="callout tip"><span class="co-h">Совет</span><p><b>Ручки.</b> Тяните вбок или вверх либо крутите над ними колёсико мыши. Двойной щелчок возвращает ручку к начальному значению.</p></aside>
+<aside class="callout tip"><span class="co-h">Тачпад</span><p>Два пальца плавно прокручивают списки, панели, справку и настройки; щелчок колёсика мыши сдвигает примерно на три строки. Над ручкой или колесом прокрутки движение пальцев поворачивает их по одному шагу. Щипок (или <kbd>Ctrl</kbd>+колёсико) меняет масштаб только в редакторе Review; в других местах он ничего не делает, и размер Tapes не меняется (для этого <kbd>Ctrl</kbd>+<kbd>+</kbd>, <kbd>−</kbd>, <kbd>0</kbd>).</p></aside>
 
 <h3 id="ru-notes-panel">Заметки</h3>
 <ul>
@@ -2322,6 +2352,7 @@ Your notes are not lost. Later you can switch folders in Preferences, <a href="#
 <tr><td><kbd>Ctrl</kbd>+<kbd>A</kbd></td><td class="wrap">выделить все заметки списка; <kbd>Esc</kbd>&nbsp;— снова одна</td></tr>
 <tr><td><kbd>Home</kbd> <kbd>End</kbd></td><td class="wrap">первая или последняя заметка (в Browser&nbsp;— строка; в тексте&nbsp;— строка текста)</td></tr>
 <tr><td><kbd>PgUp</kbd> <kbd>PgDn</kbd></td><td class="wrap">на страницу вверх или вниз, там же</td></tr>
+<tr><td>колёсико</td><td class="wrap">прокрутка Browser, списка заметок, Inspector и текста (на тачпаде плавно); над полосой плеера&nbsp;— на 5 с назад или вперёд</td></tr>
 <tr><td><kbd>Tab</kbd></td><td class="wrap">следующая панель: Browser, заметки, Inspector, текст; <kbd>Shift</kbd>+<kbd>Tab</kbd>&nbsp;— назад</td></tr>
 <tr><td>заголовок колонки</td><td class="wrap">упорядочить по ней; ещё раз&nbsp;— в обратном порядке; в третий раз&nbsp;— как на кассетах</td></tr>
 <tr><td><kbd>Enter</kbd></td><td class="wrap">играть</td></tr>
@@ -2356,6 +2387,8 @@ Your notes are not lost. Later you can switch folders in Preferences, <a href="#
 <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td class="wrap">сдвинуть линию на 1&nbsp;с; с <kbd>Shift</kbd>&nbsp;— на 10&nbsp;с</td></tr>
 <tr><td><kbd>,</kbd> <kbd>.</kbd></td><td class="wrap">на 5&nbsp;с назад, на 5&nbsp;с вперёд</td></tr>
 <tr><td><kbd>+</kbd> <kbd>−</kbd></td><td class="wrap">увеличить (до четверти секунды), уменьшить масштаб; двигаться вдоль&nbsp;— рамкой в обзоре или колёсиком мыши над звуком</td></tr>
+<tr><td>щипок, <kbd>Ctrl</kbd>+колёсико</td><td class="wrap">над звуком, обзором или шкалой: масштаб на любую величину; место под указателем остаётся на месте</td></tr>
+<tr><td>колёсико, <kbd>Shift</kbd>+колёсико</td><td class="wrap">при увеличенном масштабе, над звуком: двигаться вдоль (и движение двумя пальцами вбок)</td></tr>
 <tr><td><kbd>L</kbd></td><td class="wrap">играть заметку по кругу</td></tr>
 <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td class="wrap">заметка начинается / заканчивается на линии (Start here, End here)</td></tr>
 <tr><td><kbd>&lt;</kbd> <kbd>&gt;</kbd></td><td class="wrap">(<kbd>Shift</kbd> с <kbd>,</kbd> и <kbd>.</kbd>) ближайший к линии разрез на 0,5&nbsp;с раньше, позже</td></tr>
@@ -2379,6 +2412,22 @@ Your notes are not lost. Later you can switch folders in Preferences, <a href="#
 
 <!-- ============================================================ 12 -->
 <h2 class="ch" id="ru-trouble"><span class="num">Глава <b>13</b></span><span class="t">Если что-то не так: вопросы и ответы</span></h2>
+<h3 id="ru-sudden-stop">Если компьютер внезапно выключился</h3>
+<p>Отключение электричества, севшая батарея ноутбука, зависший компьютер или Tapes, закрывшийся сам, почти ничего у вас не отнимут. Во время записи Tapes сохраняет звук на диск каждые две секунды, а каждое изменение в библиотеке попадает на диск через мгновение после того, как вы его сделали. Запустившись после такого сбоя, Tapes доделывает или убирает то, что осталось недоделанным, и сообщает об этом одной строкой внизу окна, например: <span class="ui">Tapes closed unexpectedly while recording: Tape 03 side A: 23:41 recovered, waiting in Review</span>.</p>
+<div class="tbl"><table>
+<tr><th>Что происходило</th><th>Что вы найдёте при следующем запуске</th></tr>
+<tr><td>Запись, пауза или ожидание звука</td><td class="wrap">Сторона сохранена примерно до последних двух секунд перед сбоем и, как обычно, ждёт в REVIEW. Если записаться ещё ничего не успело, она убирается, а вместе с ней и новая кассета, созданная только для неё.</td></tr>
+<tr><td><span class="ui nw">Copy whole tape</span></td><td class="wrap">То же для копируемой стороны; с автореверсом сторона A ждёт в REVIEW, а сторона B за ней. В сообщении сказано, какая сторона оборвалась и сколько её восстановлено. Остальное скопируйте ещё раз.</td></tr>
+<tr><td>Работа в REVIEW</td><td class="wrap">Ваши разрезы, названия (и то, которое вы ещё набирали), переключатели <span class="ui nw">Keep</span>, настройки Split и Clean и масштаб возвращаются, а REVIEW пишет <span class="ui">restored after an unexpected stop</span>. При обычном выходе из Tapes сторона сохраняется, а эта работа, как и раньше, нет: сначала сохраните сторону.</td></tr>
+<tr><td>Сохранение в REVIEW</td><td class="wrap">Либо сохранение завершено (заметки в LIBRARY, каждая по одному разу), либо оно не считается целиком: сторона по-прежнему ждёт в REVIEW вместе с вашей работой, а недоделанные файлы удалены. Сохраните её ещё раз.</td></tr>
+<tr><td>Ввод текста в LIBRARY</td><td class="wrap">Всё подтверждённое (<kbd>Enter</kbd> или переход из поля) сохраняется, как и перемещения, переименования и удаления. Пропасть может только текст, который ещё набирался в поле.</td></tr>
+<tr><td>Распознавание речи</td><td class="wrap">Заметки, которые ждали текста или распознавались, начинают распознаваться снова сами. Без модели они показывают, что текста у них пока нет; <kbd>T</kbd> в LIBRARY запускает распознавание.</td></tr>
+<tr><td>Импорт, экспорт, резервная копия</td><td class="wrap">Ничего недоделанного не остаётся: наполовину импортированный файл удаляется (импортируйте его снова), недописанный экспортированный файл так и не получает своего имени, а незаконченная резервная копия удаляется. Прежние резервные копии остаются.</td></tr>
+</table></div>
+<p>Если повреждён сам список библиотеки (<code>tapes.db</code>), Tapes так и скажет и не станет его чинить. Восстановите самую свежую резервную копию, как описано в Preferences, <a href="#ru-pref-library">Library</a>, предварительно скопировав всю папку библиотеки. Если включено <span class="ui nw">Automatic backup</span>, свежая копия есть всегда.</p>
+<aside class="callout tip"><span class="co-h">Совет</span><p>Две копии Tapes, открытые на одной библиотеке, работают как раньше. Вторая не трогает того, что делает первая, а исправляет недоделанное только запуск, при котором другая копия не работает.</p></aside>
+
+<h3 id="ru-questions">Вопросы и ответы</h3>
 <dl class="faq">
 <dt>Ничего не записывается, или панель Input пишет NO SOUND.</dt>
 <dd>Кассета играет, колёсико громкости прибавлено? Вставьте оба штекера до упора. Кабель должен идти из гнезда <span class="ui nw">EAR</span> диктофона. Проверьте <span class="ui nw">From</span> на панели Input: то ли выбрано устройство? На ноутбуке с одним общим гнездом для гарнитуры используйте USB-звуковую карту (<a href="#ru-connect">глава 3</a>). На Mac или в Windows разрешите Tapes доступ к микрофону. На стереовходе оставьте <span class="ui nw">Channel</span> на <span class="ui nw">Auto</span>. И проверьте, не выключен ли вход в звуковых настройках компьютера.</dd>
@@ -2431,6 +2480,12 @@ Your notes are not lost. Later you can switch folders in Preferences, <a href="#
 <dt>Как сделать резервную копию библиотеки?</dt>
 <dd>Для названий, меток и текстов: Preferences, раздел <a href="#ru-pref-library">Library</a>, <span class="ui nw">Back up now</span>, или поставьте <span class="ui nw">Automatic backup</span> на <span class="ui nw">On quit</span>. Для всего, вместе с записями: закройте Tapes и скопируйте всю папку библиотеки на другой диск (<a href="#ru-files">глава 14</a>).</dd>
 
+<dt>Tapes пишет «Tapes closed unexpectedly».</dt>
+<dd>В прошлый раз Tapes завершился не обычным образом (отключилось электричество, села батарея, программа упала). Остальная часть сообщения говорит, что Tapes нашёл и исправил: см. <a href="#ru-sudden-stop">Если компьютер внезапно выключился</a>. Прослушайте сторону в REVIEW, прежде чем сохранять её.</dd>
+
+<dt>Tapes пишет, что база данных библиотеки повреждена.</dt>
+<dd>Ничего не удаляйте в папке библиотеки. Закройте Tapes, скопируйте всю папку библиотеки на другой диск, затем восстановите самую свежую резервную копию из <code>backups</code>, как описано в Preferences, <a href="#ru-pref-library">Library</a>. В сообщении сказано, когда была сделана последняя копия. Записи в <code>audio/</code> хранятся не в <code>tapes.db</code> и не пострадали.</dd>
+
 <dt>Tapes пишет «cannot read the settings file».</dt>
 <dd>Файл настроек не читается. Тогда Tapes работает с настройками по умолчанию и не перезаписывает ваш файл настроек, так что в следующий раз ваши настройки (и папка библиотеки) будут на месте.</dd>
 
@@ -2453,6 +2508,7 @@ Your notes are not lost. Later you can switch folders in Preferences, <a href="#
 <tr><td><code>tapes.db</code></td><td class="wrap">Список библиотеки: кассеты, заметки, названия, метки, подробности и тексты.</td></tr>
 <tr><td><code>backups/</code></td><td class="wrap">Резервные копии из Preferences, раздел Library: <code>tapes-20261224-140501.db</code> (дата и время копии), а со звуком&nbsp;— ещё и папка <code>tapes-20261224-140501-audio</code> рядом.</td></tr>
 <tr><td><code>tapes.db-wal</code>, <code>tapes.db-shm</code></td><td class="wrap">Изменения, ещё не перенесённые в <code>tapes.db</code>, — только пока Tapes открыт: при закрытии они исчезают. Если они остались после сбоя, Tapes перенесёт их при следующем открытии библиотеки; не удаляйте их.</td></tr>
+<tr><td><code>.tapes-running-1234</code></td><td class="wrap">Только пока Tapes открыт (скрытый файл, число меняется): по нему следующий запуск узнаёт, завершился ли Tapes как обычно (<a href="#ru-sudden-stop">Если компьютер внезапно выключился</a>). Не удаляйте его, пока Tapes работает.</td></tr>
 <tr><td><code>tapes.db.v1.bak</code> …</td><td class="wrap">Копии списка, сделанные перед обновлением (см. <a href="#ru-trouble">главу 13</a>).</td></tr>
 <tr><td><code>audio/</code></td><td class="wrap">Звук. По папке на кассету (<code>tape-</code> и номер, которым Tapes пользуется внутри себя).</td></tr>
 <tr><td><code>audio/tape-3/side-A-20261224-101500-original.wav</code></td><td class="wrap">Исходная запись стороны, нетронутая (в имени&nbsp;— сторона, дата и время). Если выбран FLAC, MP3, Opus или M4A&nbsp;— файл этого формата с тем же именем.</td></tr>

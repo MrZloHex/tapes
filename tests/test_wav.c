@@ -364,9 +364,108 @@ static void test_resource(void)
     CHECK(tc_path_kind("tres") == TC_PATH_NONE);
 }
 
+
+/* A copy of the first `bytes` bytes of from at to: what is on the disk after a power cut when only
+ * that much had been synced. */
+static void copy_head(const char *from, const char *to, long bytes)
+{
+    FILE *a = fopen(from, "rb"), *b = fopen(to, "wb");
+    char buf[4096];
+    long left = bytes;
+    while (a && b && left > 0) {
+        size_t k = fread(buf, 1, left < (long)sizeof buf ? (size_t)left : sizeof buf, a);
+        if (!k) break;
+        fwrite(buf, 1, k, b);
+        left -= (long)k;
+    }
+    if (a) fclose(a);
+    if (b) fclose(b);
+}
+
+static uint32_t rd32f(const char *path, long at)
+{
+    unsigned char p[4] = { 0 };
+    FILE *f = fopen(path, "rb");
+    if (f) {
+        fseek(f, at, SEEK_SET);
+        if (fread(p, 1, 4, f) != 4) memset(p, 0, 4);
+        fclose(f);
+    }
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+/* A recording cut off: the power gone with what was not synced (the file as of the last fsync), or
+ * the program killed with a frame half written; wav_repair makes the header say what is there. */
+static void test_repair(void)
+{
+    enum { R = 8000 };
+    const char *cut = "test_wav_cut.wav";
+    float *x = malloc(40 * R * sizeof *x);
+    for (int i = 0; i < 40 * R; i++) x[i] = (float)(0.5 * sin(2 * TPI * 300.0 * i / R));
+    wav_writer *w;
+    CHECK(wav_writer_open_bits(PATH, R, 24, &w) == TC_OK);
+    wav_writer_set_sync(w, 1);
+    CHECK(wav_writer_append(w, x, 5 * R + R / 3) == TC_OK);
+    int64_t synced = wav_writer_synced(w);
+    CHECK(synced >= 4 * R && synced <= 5 * R + R / 3);
+    /* the power cut: the file as the disk has it, the header never patched (under 30 s) */
+    copy_head(PATH, cut, 44 + (long)synced * 3);
+    CHECK(rd32f(cut, 40) == 0);
+    int64_t n = -1;
+    int was_cut = 0;
+    CHECK(wav_repair(cut, &n, &was_cut) == TC_OK && was_cut && n == synced);
+    CHECK(rd32f(cut, 40) == (uint32_t)(n * 3) && rd32f(cut, 4) == (uint32_t)(36 + n * 3 + ((n * 3) & 1)));
+    float *y = NULL;
+    int64_t m = 0;
+    int sr = 0;
+    CHECK(wav_read(cut, &y, &m, &sr) == TC_OK && m == n && sr == R);
+    if (m == n && n > R) CHECK_NEAR(y[n - 1], x[n - 1], 1e-4);
+    free(y);
+    /* whole now: nothing more to do */
+    CHECK(wav_repair(cut, &m, &was_cut) == TC_OK && !was_cut && m == n);
+    /* past 30 s the header said 30 s; killed with a frame torn in half */
+    CHECK(wav_writer_append(w, x, 30 * R) == TC_OK);
+    int64_t all = wav_writer_frames(w);
+    FILE *f = fopen(PATH, "rb");
+    fseek(f, 0, SEEK_END);
+    long have = ftell(f);               /* what the program had handed to the system when killed */
+    fclose(f);
+    CHECK(have >= 44 + (all - R) * 3 && have <= 44 + all * 3);
+    copy_head(PATH, cut, have);
+    CHECK(rd32f(cut, 40) == (uint32_t)(all * 3));     /* patched once 30 s more had come */
+    f = fopen(cut, "ab");
+    fputc(1, f);
+    fputc(2, f);                        /* and a frame half written */
+    fclose(f);
+    int64_t want = (have + 2 - 44) / 3;
+    CHECK(wav_repair(cut, &n, &was_cut) == TC_OK && was_cut && n == want);
+    long size = 0;
+    f = fopen(cut, "rb");
+    fseek(f, 0, SEEK_END);
+    size = ftell(f);
+    fclose(f);
+    CHECK(size == 44 + want * 3 + ((want * 3) & 1) && rd32f(cut, 40) == (uint32_t)(want * 3));
+    CHECK(wav_writer_close(w) == TC_OK);
+    /* a file of another program (a chunk after the data) and one that is not this header: left alone */
+    CHECK(wav_repair(PATH, &n, &was_cut) == TC_OK && !was_cut && n == all);
+    f = fopen(cut, "wb");
+    fputs("RIFF\x10\0\0\0WAVEjunk", f);
+    fclose(f);
+    CHECK(wav_repair(cut, &n, &was_cut) == TC_E_FORMAT && !was_cut);
+    /* nothing recorded: the header alone */
+    CHECK(wav_writer_open_bits(PATH, R, 16, &w) == TC_OK);
+    wav_writer_set_sync(w, 1);
+    copy_head(PATH, cut, 1000);         /* the header is in the file at once */
+    CHECK(wav_writer_close(w) == TC_OK);
+    CHECK(wav_repair(cut, &n, &was_cut) == TC_OK && n == 0);
+    remove(cut);
+    free(x);
+}
+
 int main(void)
 {
     test_resource();
+    test_repair();
     test_roundtrip();
     test_streaming_and_range();
     test_formats();

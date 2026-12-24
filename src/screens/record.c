@@ -17,10 +17,12 @@
 #include "levelhist.h"
 #include "loudness.h"
 #include "measure.h"
+#include "recovery.h"
 #include "split.h"
 #include "utf8.h"
 #include "speech.h"
 #include "store.h"
+#include "tcfile.h"
 #include "wav.h"
 
 #define ROW 24
@@ -632,6 +634,13 @@ int record_start(app *a)
     }
     if (player_state(a->pl) == PL_PLAYING) player_pause(a->pl, 1);
     a->quit_armed = 0;
+    {                                   /* for the notice after an unexpected stop (recovery.h) */
+        char act[900];
+        snprintf(act, sizeof act, "rec tape=%lld side=%c made=%lld copy=%d autorev=%d path=%s", (long long)tape,
+                 s->side, (long long)s->made_tape, ct_running(&s->ct), s->ct.turn_ms > 0 || s->next_side, s->rel);
+        rcv_activity(a, act);
+    }
+    rcv_frame(a);                       /* the pending row on the disk now, not at the next frame */
     app_pending_reload(a);
     s->ended = 0;
     s->started_at = 0;
@@ -667,6 +676,7 @@ static int64_t finish(app *a, recscreen *s)
         app_notice(a, K_RED, 10000, "the file could not be written completely; what was written is kept");
     }
     s->next_side = 0;
+    rcv_activity(a, NULL);
     app_pending_reload(a);
     live_end(a, s);
     return frames;
@@ -724,6 +734,7 @@ void record_discard(app *a)
         }
         s->made_tape = 0;
     }
+    if (gone) rcv_activity(a, NULL);
     if (a->live) live_stop(a->live);
     dock_drain(a, s);
 }
@@ -903,6 +914,7 @@ static void import_run(void *d)
         SDL_SetAtomicInt(&j->permille, info.frames > 0 ? 0 : -1);
         while (buf && (got = wav_reader_read(r, buf, 65536)) > 0 && wav_writer_append(w, buf, got) == TC_OK) {
             done += got;
+            rcv_crash_point("import-copy");     /* tests: the program killed halfway */
             if (SDL_GetAtomicInt(j->stopping)) { got = TC_E_IO; break; }
             if (info.frames > 0) SDL_SetAtomicInt(&j->permille, (int)(done >= info.frames ? 1000 : done * 1000 / info.frames));
         }
@@ -911,6 +923,7 @@ static void import_run(void *d)
         free(buf);
         int rc2 = wav_writer_close(w);
         if (j->rc == TC_OK) j->rc = rc2;
+        if (j->rc == TC_OK) tc_fsync_parent(j->dst);   /* its name on the disk before the library names it */
         if (j->rc != TC_OK) SDL_RemovePath(j->dst);
     }
     wav_reader_close(r);
@@ -931,6 +944,7 @@ static void import_done(void *ctx, void *d)
         if (s->imp == j) s->imp = NULL;
     }
     a->notice[0] = 0;                                   /* "importing ..." is over */
+    rcv_activity(a, NULL);
     int kept = 0;
     if (j->rc != TC_OK) {
         app_notice(a, K_RED, 10000, "cannot import %s: %s", j->src, tc_strerror(j->rc));
@@ -998,6 +1012,13 @@ void record_import(app *a, const char *path)
     }
     s->importing = 1;
     s->imp = j;
+    /* the copy is loose until the pending row names it: cut off halfway, the next start removes it */
+    const char *loose = j->rel;
+    lib_loose_add(a->lib, &loose, 1);
+    char act[900];
+    snprintf(act, sizeof act, "import tape=%lld made=%lld path=%s", (long long)j->tape,
+             (long long)(j->made_tape ? j->tape : 0), j->rel);
+    rcv_activity(a, act);
     app_notice(a, K_TEXT, 60000, "importing %s" ELLIPSIS, path_name(path));
     jobs_submit_lane(a->jobs, JOB_LANE_LIBRARY, import_run, import_done, j);
 }
