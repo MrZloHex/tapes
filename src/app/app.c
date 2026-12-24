@@ -2110,12 +2110,16 @@ int app_step(app *a, int timeout)
 {
     if (timeout < 0) {
         timeout = app_now_running(a) ? 100 : 1000;
-        Uint64 tip = ui_tip_due(&a->ui);
-        if (tip) app_wake_in(a, (Uint32)(tip - SDL_GetTicks() + 1));
+        /* the tip is due after the last frame began (ui_tip_due): by now it may be due already, when
+         * drawing took long (a slow or busy computer); "due - now" then went round to some 49 days,
+         * which as an int is below 0, a wait for events alone: nothing timed was drawn until the
+         * mouse moved (and a test that sends no events waited for ever) */
+        Uint64 tip = ui_tip_due(&a->ui), t = SDL_GetTicks();
+        if (tip) app_wake_in(a, tip > t ? (Uint32)(tip - t + 1) : 0);
         if (a->wake_at) {
             Uint64 now = SDL_GetTicks();
-            int left = a->wake_at > now ? (int)(a->wake_at - now) : 0;
-            if (left < timeout) timeout = left;
+            Uint64 left = a->wake_at > now ? a->wake_at - now : 0;
+            if (left < (Uint64)timeout) timeout = (int)left;
         }
     }
     SDL_Event e;
