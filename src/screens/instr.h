@@ -11,7 +11,9 @@
 
 /* the colours of the instruments, from the style */
 uint32_t in_lit(const ui *u);          /* orange, a little lighter: the main curve */
-uint32_t in_cyan(const ui *u);         /* hiss, the dock's level */
+uint32_t in_cyan(const ui *u);         /* hiss, the dock's level (the style's cursor colour: not cyan in every style) */
+/* A plain word for a colour ("blue", "yellow", "grey"...), for tooltips that name what a style draws. */
+const char *in_colour_name(uint32_t rgb);
 ui_font in_ax(void);                    /* axis numbers */
 ui_font in_cap(void);                   /* small captions over graphs */
 
@@ -47,8 +49,8 @@ float in_history(ui *u, float x, float y, float w, float h, const in_hist *g);
 #define IN_AX_H 14                      /* room of the time / Hz labels */
 
 /* A spectrum: power per bin (fft_power, linear), nb bins bin_hz apart; on a log axis from 20 Hz
- * to the top of the band, lo..hi dB. Optional: a second spectrum dashed in cyan (the hiss floor),
- * dashed yellow lines at the mains hum f0 and its harmonics (hum 0: none), the speech band
+ * to the top of the band, lo..hi dB. Optional: a second spectrum dashed in in_cyan (the hiss floor),
+ * dashed K_YELLOW lines at the mains hum f0 and its harmonics (hum 0: none), the speech band
  * 300 - 3400 Hz shaded. Axes as in_history. */
 typedef struct {
     const float *pw;

@@ -92,6 +92,9 @@ int record_input_levels(app *a, int m, float *pk, float *rms);
 typedef struct {
     dock_status st;             /* the dock as of the last tick (all 0 when none is looked for) */
     int searching;              /* a dock is looked for: Search works */
+    int looking;                /* and it is being looked for now: not while "Connect automatically" is off and no
+                                   Search was asked for (a->dock_waiting); what was looked in and "it is found by
+                                   itself" are true only then */
     int rec_armed;              /* REC was pressed once: a second press within 5 s sends it */
     int review_held;            /* the REVIEW key is held down */
     int running;                /* Copy whole tape runs: only STOP and Cancel copy act */

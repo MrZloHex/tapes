@@ -2303,8 +2303,10 @@ static void draw_toolbar(app *a, const view_info *vi)
     if (busy) {
         char c[64], mm[16];
         fmt_mmss(mm, sizeof mm, (double)rs.frames / REC_RATE);
-        snprintf(c, sizeof c, "%s %s", rs.state == REC_PAUSED ? "paused at" : "recording", mm);
-        CHIP(1, rs.state == REC_PAUSED ? UK(u, K_ORANGE) : UK(u, K_RED), c, t->tb_text,
+        /* "Start with the sound" waits: nothing is recorded yet */
+        if (rs.state == REC_ARMED) snprintf(c, sizeof c, "waiting for the sound");
+        else snprintf(c, sizeof c, "%s %s", rs.state == REC_PAUSED ? "paused at" : "recording", mm);
+        CHIP(1, rs.state == REC_RECORDING ? UK(u, K_RED) : UK(u, K_ORANGE), c, t->tb_text,
              a->cur != TAB_RECORD ? HIT_GO_RECORD : 0);
     }
 #undef CHIP
