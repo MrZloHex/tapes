@@ -88,6 +88,14 @@ int review_working(app *a);     /* loading, splitting, saving, or measuring/clea
  * first frame shown, loop on, playback speed. */
 int64_t review_line(app *a);
 int review_zoom(app *a);
+int review_max_zoom(app *a);                         /* how far in it zooms for this side and window */
+/* Screenshot mode and tests: the line at sec seconds into the side (< 0: where it is), and the view
+ * zoomed in zoom times (as far as it goes) around it. */
+void review_zoom_at(app *a, int zoom, double sec);
+int review_dragging(app *a);                         /* the line is being dragged along the waveform */
+/* Zoomed in past the peaks kept for the side: 1 when the view's own were read from it, 0 not (yet),
+ * -1 not needed. */
+int review_view_peaks(app *a);
 int64_t review_view_start(app *a);
 int review_loop(app *a);
 const clean_settings *review_clean(app *a);          /* the side's cleaning as it stands */

@@ -1027,7 +1027,7 @@ dd { margin: .2rem 0 0 0; padding-left: 1rem; border-left: 2px solid var(--line)
 <h3 id="editor">The editor</h3>
 <ul>
 <li><strong>The sound.</strong> <span class="ui nw">View</span>: <span class="ui nw">Wave</span> (the waveform), <span class="ui nw">Spectrum</span> (a spectrogram: time across, pitch upwards with low sounds at the bottom, loud parts bright) or <span class="ui nw">Both</span>. Hiss shows as a haze over everything; hum as a steady line near the bottom.</li>
-<li><strong>The blue line</strong> is where you are. Click in the sound to put it there.</li>
+<li><strong>The blue line</strong> is where you are. Click in the sound to put it there, or hold the mouse button and drag it along. While a note plays, a click jumps there and the note plays on from that place; a drag plays on from where you let go (between notes it stops). Paused or stopped, it stays so. Zoomed in, drag the line to the left or right edge and the view moves along with it.</li>
 <li><strong>The overview</strong> above the sound shows the whole side; when you zoom in, a box shows the part on screen (drag it, or click to move there).</li>
 <li><strong>The note lane</strong> shows each note over its stretch of the side with its number, name and length. The chosen note is orange; orange marks show the cuts.</li>
 </ul>
@@ -1037,7 +1037,7 @@ dd { margin: .2rem 0 0 0; padding-left: 1rem; border-left: 2px solid var(--line)
 <li><strong>Changing the notes:</strong> <strong>Cut at the line</strong> (scissors, <kbd>\</kbd>) cuts the chosen note in two at the blue line. <strong>Join</strong> (<kbd>J</kbd>) joins it with the next note. <strong>Undo my cuts</strong> (<kbd>U</kbd>) goes back to the cuts the split found. <strong>Split again</strong> (the round arrow) splits once more with the Split settings and forgets your own cuts, so it asks for a second click.</li>
 <li><strong>Moving a cut:</strong> <strong>Start here</strong> and <strong>End here</strong> (<kbd>[</kbd> and <kbd>]</kbd>) make the chosen note start or end at the blue line. <strong>Cut earlier</strong> and <strong>Cut later</strong> (<kbd>&lt;</kbd> and <kbd>&gt;</kbd>) move the nearest cut by half a second. A note always stays at least half a second long.</li>
 <li><strong>Listening:</strong> <strong>5 s back</strong> and <strong>5 s on</strong> (<kbd>,</kbd> and <kbd>.</kbd>), <strong>Loop note</strong> (<kbd>L</kbd>, plays the chosen note again and again).</li>
-<li><strong>Zoom:</strong> <strong>Zoom out</strong> and <strong>Zoom in</strong> (<kbd>−</kbd> and <kbd>+</kbd>). Turn the mouse wheel over the sound to move along.</li>
+<li><strong>Zoom:</strong> <strong>Zoom out</strong> and <strong>Zoom in</strong> (<kbd>−</kbd> and <kbd>+</kbd>), twice as far each time, until about a quarter of a second fills the view: close enough to see the sound's own waves and to put a cut to the millisecond. The ruler then counts in hundredths or thousandths of a second. Turn the mouse wheel over the sound to move along.</li>
 <li>A readout of the chosen note: its number, start, end and length.</li>
 <li><strong>The jog wheel</strong>: drag it sideways or turn the mouse wheel over it, and the blue line moves along the side, like scrubbing on a tape deck.</li>
 <li><span class="ui nw">SPEED</span>: listen faster or slower (0.5 to 2 times; the pitch moves with it, like a real deck). Nothing you save changes. Double-click for normal speed.</li>
@@ -1430,14 +1430,14 @@ For a 30-minute side: WAV about 259&nbsp;MB (24 bit), FLAC about 190&nbsp;MB, MP
 <h3 id="keys-review">REVIEW</h3>
 <div class="tbl"><table class="keys">
 <tr><th>Key</th><th>Does</th></tr>
-<tr><td>click</td><td class="wrap">in the sound: move the blue line</td></tr>
+<tr><td>click, drag</td><td class="wrap">in the sound: move the blue line (playing, it plays on from there); zoomed in, drag to an edge to move along</td></tr>
 <tr><td><kbd>Enter</kbd></td><td class="wrap">play the note</td></tr>
 <tr><td><kbd>Space</kbd></td><td class="wrap">play or pause</td></tr>
 <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td class="wrap">the note before or after</td></tr>
 <tr><td><kbd>Home</kbd> <kbd>End</kbd></td><td class="wrap">the first note, the last note</td></tr>
 <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td class="wrap">move the line 1 s; with <kbd>Shift</kbd> 10 s</td></tr>
 <tr><td><kbd>,</kbd> <kbd>.</kbd></td><td class="wrap">5 s back, 5 s on</td></tr>
-<tr><td><kbd>+</kbd> <kbd>−</kbd></td><td class="wrap">zoom in, zoom out; to move along: drag the bar under it, or the mouse wheel over it</td></tr>
+<tr><td><kbd>+</kbd> <kbd>−</kbd></td><td class="wrap">zoom in (down to about a quarter of a second), zoom out; to move along: drag the box in the overview, or the mouse wheel over the sound</td></tr>
 <tr><td><kbd>L</kbd></td><td class="wrap">play the note again and again</td></tr>
 <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td class="wrap">the note starts, ends at the line (Start here, End here)</td></tr>
 <tr><td><kbd>&lt;</kbd> <kbd>&gt;</kbd></td><td class="wrap">(<kbd>Shift</kbd> with <kbd>,</kbd> and <kbd>.</kbd>) the cut next to the line 0.5 s earlier, later</td></tr>
@@ -1945,7 +1945,7 @@ Your notes are not lost. Later you can switch folders in Preferences, <a href="#
 <h3 id="ru-editor">Редактор</h3>
 <ul>
 <li><strong>Звук.</strong> <span class="ui nw">View</span>: <span class="ui nw">Wave</span> (волна), <span class="ui nw">Spectrum</span> (спектрограмма: время идёт слева направо, высота звука&nbsp;— снизу вверх, низкие звуки внизу, громкое ярче) или <span class="ui nw">Both</span> (оба вида). Шипение выглядит как дымка поверх всего, сетевой фон&nbsp;— как ровная линия внизу.</li>
-<li><strong>Синяя линия</strong>&nbsp;— текущее место. Щёлкните в звуке, чтобы переставить её.</li>
+<li><strong>Синяя линия</strong>&nbsp;— текущее место. Щёлкните в звуке, чтобы переставить её, или зажмите кнопку мыши и тяните линию. Если заметка играет, щелчок переносит звук туда, и он играет дальше с этого места; после перетаскивания звук продолжается с того места, где вы отпустили кнопку (между заметками он останавливается). На паузе или в остановке так и остаётся. При увеличенном масштабе дотяните линию до левого или правого края, и вид поедет вместе с ней.</li>
 <li><strong>Обзор</strong> над звуком показывает всю сторону; если увеличить масштаб, рамка покажет, какая часть сейчас на экране (её можно перетащить или щёлкнуть, куда нужно).</li>
 <li><strong>Дорожка заметок</strong> показывает каждую заметку над её участком стороны, с номером, названием и длительностью. Выбранная заметка оранжевая; оранжевые отметки&nbsp;— разрезы.</li>
 </ul>
@@ -1955,7 +1955,7 @@ Your notes are not lost. Later you can switch folders in Preferences, <a href="#
 <li><strong>Изменить заметки:</strong> <strong>Cut at the line</strong> (ножницы, <kbd>\</kbd>) разрезает выбранную заметку надвое по синей линии. <strong>Join</strong> (<kbd>J</kbd>) склеивает её со следующей. <strong>Undo my cuts</strong> (<kbd>U</kbd>) возвращает разрезы, которые нашла автоматическая разбивка. <strong>Split again</strong> (круглая стрелка) заново делит сторону по настройкам Split и забывает ваши собственные разрезы, поэтому просит нажать второй раз.</li>
 <li><strong>Сдвинуть разрез:</strong> <strong>Start here</strong> и <strong>End here</strong> (<kbd>[</kbd> и <kbd>]</kbd>) делают так, чтобы выбранная заметка начиналась или заканчивалась на синей линии. <strong>Cut earlier</strong> и <strong>Cut later</strong> (<kbd>&lt;</kbd> и <kbd>&gt;</kbd>) сдвигают ближайший разрез на полсекунды. Заметка всегда остаётся длиной не меньше полсекунды.</li>
 <li><strong>Слушать:</strong> <strong>5 s back</strong> и <strong>5 s on</strong> (<kbd>,</kbd> и <kbd>.</kbd>)&nbsp;— на 5&nbsp;секунд назад и вперёд, <strong>Loop note</strong> (<kbd>L</kbd>)&nbsp;— проигрывать выбранную заметку по кругу.</li>
-<li><strong>Масштаб:</strong> <strong>Zoom out</strong> и <strong>Zoom in</strong> (<kbd>−</kbd> и <kbd>+</kbd>). Чтобы двигаться вдоль звука, крутите колёсико мыши над ним.</li>
+<li><strong>Масштаб:</strong> <strong>Zoom out</strong> и <strong>Zoom in</strong> (<kbd>−</kbd> и <kbd>+</kbd>), каждый раз вдвое, пока на экране не останется около четверти секунды: видны сами колебания звука, и разрез можно поставить с точностью до миллисекунды. Шкала времени тогда считает сотые и тысячные доли секунды. Чтобы двигаться вдоль звука, крутите колёсико мыши над ним.</li>
 <li>Сведения о выбранной заметке: номер, начало, конец и длительность.</li>
 <li><strong>Колесо прокрутки</strong> (jog wheel): тяните его вбок или крутите над ним колёсико мыши&nbsp;— синяя линия поедет по стороне, как при перемотке «на слух» на магнитофоне.</li>
 <li><span class="ui nw">SPEED</span>: слушать быстрее или медленнее (от 0,5 до 2 раз; высота голоса меняется вместе со скоростью, как на настоящем магнитофоне). На сохранённых заметках это никак не сказывается. Двойной щелчок возвращает обычную скорость.</li>
@@ -2348,14 +2348,14 @@ Your notes are not lost. Later you can switch folders in Preferences, <a href="#
 <h3 id="ru-keys-review">REVIEW</h3>
 <div class="tbl"><table class="keys">
 <tr><th>Клавиша</th><th>Что делает</th></tr>
-<tr><td>щелчок</td><td class="wrap">в звуке: переставить синюю линию</td></tr>
+<tr><td>щелчок, перетаскивание</td><td class="wrap">в звуке: переставить синюю линию (если играет&nbsp;— играет дальше оттуда); при увеличенном масштабе тяните к краю, чтобы двигаться вдоль</td></tr>
 <tr><td><kbd>Enter</kbd></td><td class="wrap">играть заметку</td></tr>
 <tr><td><kbd>Space</kbd></td><td class="wrap">играть или пауза</td></tr>
 <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td class="wrap">предыдущая или следующая заметка</td></tr>
 <tr><td><kbd>Home</kbd> <kbd>End</kbd></td><td class="wrap">первая заметка, последняя заметка</td></tr>
 <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td class="wrap">сдвинуть линию на 1&nbsp;с; с <kbd>Shift</kbd>&nbsp;— на 10&nbsp;с</td></tr>
 <tr><td><kbd>,</kbd> <kbd>.</kbd></td><td class="wrap">на 5&nbsp;с назад, на 5&nbsp;с вперёд</td></tr>
-<tr><td><kbd>+</kbd> <kbd>−</kbd></td><td class="wrap">увеличить, уменьшить масштаб; двигаться вдоль&nbsp;— полосой под звуком или колёсиком мыши над ним</td></tr>
+<tr><td><kbd>+</kbd> <kbd>−</kbd></td><td class="wrap">увеличить (до четверти секунды), уменьшить масштаб; двигаться вдоль&nbsp;— рамкой в обзоре или колёсиком мыши над звуком</td></tr>
 <tr><td><kbd>L</kbd></td><td class="wrap">играть заметку по кругу</td></tr>
 <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td class="wrap">заметка начинается / заканчивается на линии (Start here, End here)</td></tr>
 <tr><td><kbd>&lt;</kbd> <kbd>&gt;</kbd></td><td class="wrap">(<kbd>Shift</kbd> с <kbd>,</kbd> и <kbd>.</kbd>) ближайший к линии разрез на 0,5&nbsp;с раньше, позже</td></tr>

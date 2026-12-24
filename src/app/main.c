@@ -21,7 +21,7 @@ static int usage(void)
           "              [--search TEXT] [--playing-at SECONDS] [--feed-demo SECONDS [--listen]]\n"
           "              [--feed-wav FILE.wav] [--feed-end] [--dock-demo idle|copy|rec]\n"
           "             [--fake-dock] [--dock-port PATH]\n"
-          "              [--cleaned] [--transcribing-demo PERCENT] [--menu NAME] [--help-overlay]\n"
+          "              [--cleaned] [--review-zoom TIMES[@SECONDS]] [--transcribing-demo PERCENT] [--menu NAME] [--help-overlay]\n"
           "              [--preferences [SECTION] [--reset-asking 0|1]] [--dialog-scroll PX] [--tip]]\n"
           "--size is the logical window size; a screenshot is size x scale x interface\n"
           "size pixels. --style (studio, light, deck, classic, l400) and --ui-size\n"
@@ -44,6 +44,8 @@ static int usage(void)
           "records a WAV file instead, at -6 dB (repeated for --feed-demo SECONDS, else\n"
           "once) and lets the live text keep up, printing its speed; --feed-end adds\n"
           "the silence that ends a side; --cleaned shows Review with Cleaned on;\n"
+          "--review-zoom zooms Review's waveform in that many times (as far as it goes), around\n"
+          "the line put at SECONDS into the side;\n"
           "--transcribing-demo shows the selected note as being\n"
           "turned into text (no model runs); --menu opens a drop-down of the view\n"
           "(language, quality, output, input, channel; save or format: Review's Save\n"
@@ -65,7 +67,8 @@ int main(int argc, char **argv)
     o.size = -1;
     const char *shot = NULL, *search = NULL, *menu = NULL;
     int tape = -1, note = 0, pick0 = 0, pick1 = 0;
-    double playing_at = -1, feed = 0;
+    double playing_at = -1, feed = 0, rv_line = -1;
+    int rv_zoom = 0;
     const char *import = NULL, *feed_wav = NULL, *dock_demo = NULL;
     int feed_end = 0;
     float dlg_scroll = 0;
@@ -114,6 +117,12 @@ int main(int argc, char **argv)
         }
         else if (!strcmp(k, "--import") && v) { import = v; i++; }
         else if (!strcmp(k, "--cleaned")) cleaned = 1;
+        else if (!strcmp(k, "--review-zoom") && v) {
+            rv_zoom = atoi(v);
+            const char *at = strchr(v, '@');
+            if (at) rv_line = atof(at + 1);
+            i++;
+        }
         else if (!strcmp(k, "--listen")) listen = 1;
         else if (!strcmp(k, "--model") && v) { o.model = v; i++; }
         else if (!strcmp(k, "--transcribing-demo") && v) {
@@ -210,6 +219,7 @@ int main(int argc, char **argv)
     if (a.cur == TAB_REVIEW && review_ready(&a)) {
         if (note > 0) review_select(&a, note - 1);
         if (cleaned) review_set_cleaned(&a, 1);
+        if (rv_zoom > 1 || rv_line >= 0) review_zoom_at(&a, rv_zoom > 1 ? rv_zoom : 1, rv_line);
         app_draw(&a);
         while ((app_busy(&a) || review_working(&a)) && SDL_GetTicks() < deadline) app_step(&a, 20);
     }

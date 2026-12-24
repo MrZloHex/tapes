@@ -37,7 +37,11 @@
 #define SEEK_S 5.0                      /* Back and Forward */
 #define NUDGE_S 0.5                     /* Cut earlier and later */
 #define TIMES "\xC3\x97"                 /* × */
-#define MAX_ZOOM 16                     /* the peaks kept (FINE columns) show this much */
+#define MIN_VIEW_S 0.25                 /* zoomed in all the way, the view shows at least this much ... */
+#define DEEP_PER_VIEW 4096              /* deep zoom: peaks read for the view, this many to a view's length */
+#define EDGE_PX 24                      /* dragging the line this near the waveform's edge (or past it) scrolls */
+#define EDGE_VIEWS_S 0.6                /* ... this many views a second */
+#define THUMB_MIN 6                     /* the overview's box is at least this wide, px */
 
 enum { RV_NONE, RV_LOADING, RV_READY, RV_FAILED };
 enum { CF_NONE, CF_RESPLIT, CF_DISCARD, CF_AGAIN };
@@ -124,9 +128,22 @@ struct review {
     /* the deck */
     int loop;                           /* play the selected note again and again */
     double speed;                       /* playback speed, 0.5..2; nothing saved is changed */
-    int zoom;                           /* 1 = the whole side, up to MAX_ZOOM */
+    int zoom;                           /* 1 = the whole side, up to max_zoom (a power of 2) */
     int64_t view_a;                     /* first frame shown */
     int64_t seen_line;                  /* the line when the view last followed it */
+    /* the line dragged along the waveform: where the pointer is; playing when it was taken (it plays
+     * on from where it is let go); held silent while out of the note playing; the last edge scroll */
+    int wave_drag, drag_play, drag_held, drag_moved;
+    float drag_x, drag_x0;
+    Uint64 drag_ms;
+    /* deep zoom: the side's min and max read for the view (deep_q frames each, from deep_a0), and the
+     * read under way (deep_seq; what it reads) */
+    float *deep_mn, *deep_mx;
+    int64_t deep_a0, deep_q;
+    int deep_nb, deep_gen, deep_fail;     /* deep_fail: the load_gen whose read failed */
+    int deep_seq, deep_out, out_nb;
+    int64_t out_a0, out_q;
+    SDL_AtomicInt want_deep;
     int jog_drag;
     float jog_x, jog_turns;             /* where the drag took hold; the wheel's turn */
     int64_t jog_seen;                   /* the line when the wheel last turned with it, -1 none */
@@ -1633,6 +1650,8 @@ static void propose_split(app *a, review *s, const split_params *np)
     resplit(a, s);
 }
 
+static void drop_deep(review *s);
+
 static void reset(app *a, review *s)
 {
     stop_play(a, s);
@@ -1664,6 +1683,8 @@ static void reset(app *a, review *s)
     s->bar_drag = 0;
     s->scale_drag = 0;
     s->jog_drag = 0;
+    s->wave_drag = 0;
+    drop_deep(s);
     s->err[0] = 0;
     s->load_gen++;
     s->split_done_gen = ++s->split_gen;
@@ -1844,6 +1865,29 @@ static int64_t view_len(const review *s)
     return len < 1 ? 1 : len;
 }
 
+/* How far in it zooms (a power of 2): until the view shows MIN_VIEW_S, or a frame a pixel of the
+ * waveform (as wide as in the last frame) if that is more. */
+static int max_zoom(const review *s)
+{
+    double cols = s->wave_w > 2 ? s->wave_w - 2 : 1400, least = fmax(MIN_VIEW_S * s->sr, cols);
+    int z = 1;
+    while (z < (1 << 24) && (double)s->n / (2.0 * z) >= least) z *= 2;
+    return z;
+}
+
+/* Zoomed in, the overview's box is the view (THUMB_MIN wide at least): its width and its left. */
+static float thumb_w(const review *s)
+{
+    float th = s->bar_w / (float)(s->zoom > 0 ? s->zoom : 1);
+    return th < THUMB_MIN ? fminf(THUMB_MIN, s->bar_w) : th;
+}
+
+static float thumb_x(const review *s)
+{
+    int64_t room = s->n - view_len(s);
+    return s->bar_x + (s->bar_w - thumb_w(s)) * (float)(room > 0 ? (double)s->view_a / (double)room : 0);
+}
+
 static void view_clamp(review *s)
 {
     if (s->view_a > s->n - view_len(s)) s->view_a = s->n - view_len(s);
@@ -1856,7 +1900,7 @@ static void set_zoom(review *s, int z)
 {
     if (s->state != RV_READY || s->n <= 0) return;
     if (z < 1) z = 1;
-    if (z > MAX_ZOOM) z = MAX_ZOOM;
+    if (z > max_zoom(s)) z = max_zoom(s);
     if (z == s->zoom) return;
     int64_t len = view_len(s), at = line_at(s);
     double rel = at >= s->view_a && at < s->view_a + len ? (double)(at - s->view_a) / (double)len : 0.5;
@@ -1888,7 +1932,7 @@ static void bar_to(review *s, float x)
 {
     if (s->zoom <= 1 || s->bar_w <= 0) return;
     int64_t vl = view_len(s);
-    float th = s->bar_w / s->zoom, room = s->bar_w - th;
+    float th = thumb_w(s), room = s->bar_w - th;
     double f = room > 0 ? (x - s->bar_grab - s->bar_x) / room : 0;
     s->view_a = (int64_t)(f * (double)(s->n - vl));
     view_clamp(s);
@@ -2439,6 +2483,153 @@ static void side_peaks(const review *s, int64_t a, int64_t b, float *out, int m)
     }
 }
 
+/* ---- deep zoom: the view's peaks read from the side ----
+ *
+ * Zoomed in past what the FINE columns show, the view's least and greatest sample in each of
+ * DEEP_PER_VIEW steps of its length are read from the side on the pool's threads: the view and
+ * half a view either side, once when the view leaves what was read (or the zoom changes), and
+ * the kept peaks drawn until they come. */
+
+#define DEEP_SKIPPED 1                  /* a newer read was asked for (not a TC_E_*) */
+
+typedef struct {
+    char path[1100];
+    int64_t a0, q;                      /* from frame a0, nb steps of q frames */
+    int nb, seq, gen, rc;
+    float *mn, *mx;
+    SDL_AtomicInt *want, *stopping;
+} deep_job;
+
+static void deep_run(void *d)
+{
+    deep_job *j = d;
+    wav_reader *r = NULL;
+    wav_info info;
+    float *buf = malloc((size_t)LOAD_PIECE * sizeof *buf);
+    j->mn = malloc((size_t)j->nb * sizeof *j->mn);
+    j->mx = malloc((size_t)j->nb * sizeof *j->mx);
+    if (!buf || !j->mn || !j->mx) { j->rc = TC_E_NOMEM; free(buf); return; }
+    for (int k = 0; k < j->nb; k++) { j->mn[k] = 2; j->mx[k] = -2; }
+    j->rc = wav_reader_open(j->path, &r, &info);
+    if (j->rc == TC_OK) j->rc = wav_reader_seek(r, j->a0);
+    int64_t at = j->a0, end = j->a0 + (int64_t)j->nb * j->q;
+    while (j->rc == TC_OK && at < end) {
+        if (SDL_GetAtomicInt(j->want) != j->seq || SDL_GetAtomicInt(j->stopping)) { j->rc = DEEP_SKIPPED; break; }
+        int64_t got = wav_reader_read(r, buf, end - at < LOAD_PIECE ? end - at : LOAD_PIECE);
+        if (got < 0) { j->rc = (int)got; break; }
+        if (got == 0) break;                    /* the file is shorter than it says: the rest is silence */
+        for (int64_t i = 0; i < got;) {
+            int64_t k = (at + i - j->a0) / j->q, stop = j->a0 + (k + 1) * j->q - at;
+            if (stop > got) stop = got;
+            float lo = j->mn[k], hi = j->mx[k];
+            for (; i < stop; i++) {
+                float v = buf[i];
+                lo = v < lo ? v : lo;
+                hi = v > hi ? v : hi;
+            }
+            j->mn[k] = lo;
+            j->mx[k] = hi;
+        }
+        at += got;
+    }
+    for (int k = 0; k < j->nb; k++)
+        if (j->mn[k] > j->mx[k]) j->mn[k] = j->mx[k] = 0;
+    if (r) wav_reader_close(r);
+    free(buf);
+}
+
+static void deep_done(void *ctx, void *d)
+{
+    app *a = ctx;
+    deep_job *j = d;
+    review *s = a ? self(a) : NULL;
+    if (s && j->seq == s->deep_seq) s->deep_out = 0;
+    if (s && j->gen == s->load_gen && s->state == RV_READY) {
+        if (j->rc == TC_OK) {
+            free(s->deep_mn);
+            free(s->deep_mx);
+            s->deep_mn = j->mn;
+            s->deep_mx = j->mx;
+            s->deep_a0 = j->a0;
+            s->deep_q = j->q;
+            s->deep_nb = j->nb;
+            s->deep_gen = j->gen;
+            j->mn = j->mx = NULL;
+        } else if (j->rc != DEEP_SKIPPED) {
+            s->deep_fail = j->gen;              /* not asked again for this side: the kept peaks it is */
+        }
+    }
+    free(j->mn);
+    free(j->mx);
+    free(j);
+}
+
+static void drop_deep(review *s)
+{
+    free(s->deep_mn);
+    free(s->deep_mx);
+    s->deep_mn = s->deep_mx = NULL;
+    s->deep_nb = 0;
+    s->deep_out = 0;
+    SDL_SetAtomicInt(&s->want_deep, ++s->deep_seq);     /* a read under way stops */
+}
+
+/* The frames [lo, hi) are read in steps of q. */
+static int deep_has(const review *s, int64_t q, int64_t lo, int64_t hi)
+{
+    return s->deep_nb > 0 && s->deep_gen == s->load_gen && s->deep_q == q && s->deep_a0 <= lo &&
+           s->deep_a0 + (int64_t)s->deep_nb * s->deep_q >= hi;
+}
+
+/* The view [va, va + vl) drawn in cols columns: reads its peaks when the kept ones are too coarse
+ * for it and what was read does not cover it (with a quarter of a view to spare). */
+static void want_deep(app *a, review *s, int64_t va, int64_t vl, int cols)
+{
+    if (s->state != RV_READY || !s->fine || s->nfine <= 0 || cols <= 0 || vl <= 0 || s->deep_fail == s->load_gen) return;
+    if ((double)s->n / s->nfine <= (double)vl / cols) return;      /* the kept peaks are fine enough */
+    int64_t q = vl / DEEP_PER_VIEW, m = vl / 4;
+    if (q < 1) q = 1;
+    int64_t lo = va - m < 0 ? 0 : va - m, hi = va + vl + m > s->n ? s->n : va + vl + m;
+    if (deep_has(s, q, lo, hi)) return;
+    if (s->deep_out && s->out_q == q && s->out_a0 <= lo && s->out_a0 + (int64_t)s->out_nb * q >= hi) return;
+    int64_t a0 = va - vl / 2 < 0 ? 0 : va - vl / 2, b0 = va + vl + vl / 2 > s->n ? s->n : va + vl + vl / 2;
+    a0 = a0 / q * q;
+    deep_job *j = calloc(1, sizeof *j);
+    if (!j) return;
+    snprintf(j->path, sizeof j->path, "%s", s->orig);
+    j->a0 = a0;
+    j->q = q;
+    j->nb = (int)((b0 - a0 + q - 1) / q);
+    j->gen = s->load_gen;
+    j->seq = ++s->deep_seq;
+    j->want = &s->want_deep;
+    j->stopping = &a->stopping;
+    SDL_SetAtomicInt(&s->want_deep, j->seq);            /* an older read stops */
+    s->deep_out = 1;
+    s->out_a0 = j->a0;
+    s->out_q = j->q;
+    s->out_nb = j->nb;
+    if (!jobs_submit_lane(a->jobs, JOB_URGENT, deep_run, deep_done, j)) s->deep_out = 0;   /* deep_done(NULL, j) freed it */
+}
+
+/* The least and greatest sample of frames [f0, f1) from what was read, when it covers them and
+ * is finer than the kept peaks; 0: it does not. */
+static int deep_peak(const review *s, int64_t f0, int64_t f1, float *lo, float *hi)
+{
+    if (!s->deep_nb || s->deep_gen != s->load_gen || !s->nfine || (double)s->deep_q * s->nfine >= (double)s->n) return 0;
+    int64_t k0 = (f0 - s->deep_a0) / s->deep_q, k1 = (f1 - s->deep_a0 + s->deep_q - 1) / s->deep_q;
+    if (f0 < s->deep_a0 || k1 > s->deep_nb) return 0;
+    if (k1 <= k0) k1 = k0 + 1;
+    float l = s->deep_mn[k0], h = s->deep_mx[k0];
+    for (int64_t k = k0 + 1; k < k1; k++) {
+        l = s->deep_mn[k] < l ? s->deep_mn[k] : l;
+        h = s->deep_mx[k] > h ? s->deep_mx[k] : h;
+    }
+    *lo = l;
+    *hi = h;
+    return 1;
+}
+
 /* The colour of the sound at frame f: the chosen note, a kept one, one left out, between notes. */
 static uint32_t sound_rgb(const ui *u, const review *s, int64_t f)
 {
@@ -2533,14 +2724,31 @@ static float readout_draw(ui *u, const review *s, float x, float cy, int draw)
     return w;
 }
 
-/* The ruler's steps: a label every lab seconds, a tick every tick. */
-static void ruler_steps(double span_s, float w, double *lab, double *tick)
+/* The ruler's steps: a label every lab seconds, a tick every tick (zoomed far in, down to
+ * milliseconds); *dec: the decimals its labels need. */
+static void ruler_steps(double span_s, float w, double *lab, double *tick, int *dec)
 {
-    static const double st[] = { 0.5, 1, 2, 5, 10, 15, 20, 30, 60, 120, 300, 600, 900, 1200, 1800, 3600 };
+    static const double st[] = { 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 20, 30, 60,
+                                 120, 300, 600, 900, 1200, 1800, 3600 };
+    static const int parts[] = { 5, 4, 5, 5, 4, 5, 5, 4, 5, 5, 4, 5, 5, 3, 4, 3, 4, 4, 5, 5, 3, 4, 3, 4 };
     int n = (int)(sizeof st / sizeof *st), k = 0;
     while (k < n - 1 && span_s / st[k] * 70 > w) k++;
     *lab = st[k];
-    *tick = st[k] / (st[k] >= 60 && fmod(st[k], 4 * 60) == 0 ? 4 : st[k] == 15 || st[k] == 30 ? 3 : st[k] == 2 || st[k] == 20 ? 4 : 5);
+    *tick = st[k] / parts[k];
+    *dec = st[k] >= 1 ? 0 : st[k] >= 0.1 ? 1 : st[k] >= 0.01 ? 2 : 3;
+}
+
+/* A time on the ruler: "01:23", with decimals far in ("01:23.46"). */
+static void fmt_ruler(char *out, size_t cap, double t, int dec)
+{
+    if (dec <= 0) { fmt_mmss(out, cap, t); return; }
+    int64_t p = dec == 1 ? 10 : dec == 2 ? 100 : 1000, units = llround((t < 0 ? 0 : t) * (double)p);
+    char w[16];
+    fmt_mmss(w, sizeof w, (double)(units / p));
+    int f = (int)(units % p);
+    if (dec == 1) snprintf(out, cap, "%s.%01d", w, f);
+    else if (dec == 2) snprintf(out, cap, "%s.%02d", w, f);
+    else snprintf(out, cap, "%s.%03d", w, f);
 }
 
 /* The editor: its strip (title, View), the tool row (one or two lines), then the side. */
@@ -2610,11 +2818,12 @@ static void draw_editor(app *a, review *s, float x, float y, float w, float h)
     ed_sep(u, &bx, cy);
     ed_key(u, &bx, ky, ICON_ZOOM_OUT, KEY_PLAIN, s->zoom <= 1, VH_ZOOM, -1, "Zoom out: more of the side \xC2\xB7 " MINUS);
     char zt[16];
-    snprintf(zt, sizeof zt, "%d" TIMES, s->zoom);
+    if (s->zoom >= 1024) snprintf(zt, sizeof zt, "%dk" TIMES, s->zoom / 1024);
+    else snprintf(zt, sizeof zt, "%d" TIMES, s->zoom);
     ui_str_c(u, f_mono(11.5f), bx + 19, cy, zt, UK(u, K_DIM));
     bx += 38 + 2;
-    ed_key(u, &bx, ky, ICON_ZOOM_IN, KEY_PLAIN, s->zoom >= MAX_ZOOM, VH_ZOOM, 1,
-           "Zoom in: look closer; turn the wheel over the sound to move along \xC2\xB7 +");
+    ed_key(u, &bx, ky, ICON_ZOOM_IN, KEY_PLAIN, s->state != RV_READY || s->zoom >= max_zoom(s), VH_ZOOM, 1,
+           "Zoom in: look closer, down to a quarter of a second across; turn the wheel over the sound to move along \xC2\xB7 +");
 
     /* right to left on the first line (wide) or the second (narrow) */
     float rcy = two ? top + TOOLS_H + TOOLS_H / 2.0f - 0.5f : cy, right = x + w - 8;
@@ -2684,11 +2893,11 @@ static void draw_editor(app *a, review *s, float x, float y, float w, float h)
                 float cx = ex + 1 + (float)((double)cut_at(s, i) / s->n * (ew - 2));
                 ui_dashed(u, cx, oy + 1, cx, oy + OV_H - 1, 1, 3, 2, UK(u, K_ACCENT), 0.9f);
             }
-        if (s->zoom > 1) {
-            float wx0 = ex + (float)((double)va / s->n * ew), wx1 = ex + (float)((double)vb / s->n * ew);
+        if (s->zoom > 1) {                              /* the view; far in, a box of THUMB_MIN */
+            float wx0 = thumb_x(s), tw = thumb_w(s);
             int hot = s->bar_drag || ui_hover(u, ex, oy, ew, OV_H);
-            ui_rect_a(u, wx0, oy, wx1 - wx0, OV_H, c_cyan(u), hot ? 0.14f : 0.08f);
-            ui_frame(u, wx0, oy, wx1 - wx0, OV_H, 0, c_cyan(u));
+            ui_rect_a(u, wx0, oy, tw, OV_H, c_cyan(u), hot ? 0.14f : 0.08f);
+            ui_frame(u, wx0, oy, tw, OV_H, 0, c_cyan(u));
         }
     }
     ui_unclip(u);
@@ -2744,7 +2953,8 @@ static void draw_editor(app *a, review *s, float x, float y, float w, float h)
     s->wave_y = wy;
     s->wave_h = wh;
     ui_hit(u, ex, wy, ew, wh, VH_WAVE, 0);
-    ui_tip(u, tip_c(u, "Click to put the %L line there \xC2\xB7 turn the wheel to move along when zoomed in"));
+    ui_tip(u, tip_c(u, "Click or drag to put the %L line there; playing, it plays on from there \xC2\xB7 zoomed in, "
+                       "drag to the edge or turn the wheel to move along"));
     float mid = wy + wh / 2, half = wh / 2 - 3;
     ui_clip(u, ex + 1, wy + 1, ew - 2, wh - 2);
     /* the spectrogram: the side's, and with Cleaned the cleaned copies over their notes where
@@ -2766,9 +2976,11 @@ static void draw_editor(app *a, review *s, float x, float y, float w, float h)
         cover = 0;
     }
     s->sg_cover = spec ? cover : -1;
-    if (s->n_notes) {
+    if (s->n_notes && s->notes[s->sel].b > va && s->notes[s->sel].a < vb) {
         const rv_note *n = &s->notes[s->sel];
-        float x0 = ex + (float)((double)(n->a - va) / fpx), x1 = ex + (float)((double)(n->b - va) / fpx);
+        /* far in, the note's ends are far outside: kept near the view, so the floats stay exact */
+        int64_t na = n->a > va - vl ? n->a : va - vl, nb = n->b < vb + vl ? n->b : vb + vl;
+        float x0 = ex + (float)((double)(na - va) / fpx), x1 = ex + (float)((double)(nb - va) / fpx);
         ui_rect_a(u, x0, wy + 1, x1 - x0, wh - 2, c_cyan(u), 0.10f);
         ui_rect_a(u, x0, wy + 1, 1, wh - 2, c_cyan(u), 0.55f);
         ui_rect_a(u, x1 - 1, wy + 1, 1, wh - 2, c_cyan(u), 0.55f);
@@ -2781,17 +2993,52 @@ static void draw_editor(app *a, review *s, float x, float y, float w, float h)
         int cols = (int)(ew - 2), step = cols > 1400 ? 2 : 1, nc = cols / step;
         static float pk[2000];
         if (nc > 2000) nc = 2000;
-        side_peaks(s, va, vb, pk, nc);
-        static float t0[2000], t1[2000];
-        static uint32_t tc[2000];
-        for (int c = 0; c < nc; c++) {
-            int64_t f = va + (int64_t)((c + 0.5) * (double)vl / nc);
-            float hh = fmaxf(0.5f, fminf(1, pk[c]) * half);
-            t0[c] = mid - hh;
-            t1[c] = mid + hh;
-            tc[c] = over ? 0xD9D0FF : sound_rgb(u, s, f);
+        want_deep(a, s, va, vl, nc);
+        int64_t q1 = vl / DEEP_PER_VIEW < 1 ? 1 : vl / DEEP_PER_VIEW;
+        if (fpx <= 3 && vl < 4096 && deep_has(s, 1, va, vb) && q1 == 1) {
+            /* a few frames a pixel: the samples as a line, in the colour of their note */
+            static float px[4097], py[4097];
+            int np = 0;
+            uint32_t rgb = over ? 0xD9D0FF : sound_rgb(u, s, va);
+            for (int64_t f = va; f <= vb && f < s->n && f - s->deep_a0 < s->deep_nb; f++) {
+                uint32_t cf = over ? rgb : sound_rgb(u, s, f);
+                if (cf != rgb && np > 0) {
+                    ui_polyline(u, px, py, np, 1.2f, rgb, over ? 0.5f : 0.95f);
+                    px[0] = px[np - 1];
+                    py[0] = py[np - 1];
+                    np = 1;
+                    rgb = cf;
+                }
+                float v = s->deep_mn[f - s->deep_a0];
+                px[np] = ex + (float)((double)(f - va) / fpx);
+                py[np++] = mid - fmaxf(-1, fminf(1, v)) * half;
+            }
+            if (np > 1) ui_polyline(u, px, py, np, 1.2f, rgb, over ? 0.5f : 0.95f);
+        } else {
+            side_peaks(s, va, vb, pk, nc);
+            static float t0[2000], t1[2000];
+            static uint32_t tc[2000];
+            for (int c = 0; c < nc; c++) {
+                int64_t f = va + (int64_t)((c + 0.5) * (double)vl / nc);
+                int64_t f0 = va + vl * c / nc, f1 = va + vl * (c + 1) / nc;
+                float lo, hi;
+                /* with the step before: the columns join up where the sound moves fast */
+                int64_t fp = f0 - s->deep_q >= s->deep_a0 ? f0 - s->deep_q : f0;
+                if (deep_peak(s, fp, f1 > f0 ? f1 : f0 + 1, &lo, &hi)) {
+                    /* read for the view: its real lowest and highest, at least a pixel */
+                    float y0 = mid - fminf(1, fmaxf(-1, hi)) * half, y1 = mid - fminf(1, fmaxf(-1, lo)) * half;
+                    if (y1 - y0 < 1) { float cm = (y0 + y1) / 2; y0 = cm - 0.5f; y1 = cm + 0.5f; }
+                    t0[c] = y0;
+                    t1[c] = y1;
+                } else {
+                    float hh = fmaxf(0.5f, fminf(1, pk[c]) * half);
+                    t0[c] = mid - hh;
+                    t1[c] = mid + hh;
+                }
+                tc[c] = over ? 0xD9D0FF : sound_rgb(u, s, f);
+            }
+            ui_columns(u, ex + 1, (float)step, nc, t0, t1, tc, over ? 0.34f : 0.92f);
         }
-        ui_columns(u, ex + 1, (float)step, nc, t0, t1, tc, over ? 0.34f : 0.92f);
     }
     if (spec && cover < 0.999f && s->state == RV_READY) {
         const char *cm = "making the spectrogram" ELLIPSIS;
@@ -2829,28 +3076,38 @@ static void draw_editor(app *a, review *s, float x, float y, float w, float h)
     /* the ruler, and the time of the blue line on it */
     {
         double span = secs(s, vl), lab, tick, t0 = secs(s, va);
-        ruler_steps(span, ew, &lab, &tick);
+        int dec;
+        ruler_steps(span, ew, &lab, &tick, &dec);
         float last_r = -1e9f;
-        for (double t = ceil(t0 / tick - 1e-9) * tick; t <= t0 + span + 1e-9; t += tick) {
+        /* the line's time first: the labels under it are left out */
+        char ltl[32];
+        ui_font pf = f_mono(10.5f);
+        float ltw = 0, ltx = 0;
+        if (px_line >= 0) {
+            fmt_ruler(ltl, sizeof ltl, secs(s, at), s->zoom <= 1 ? 0 : dec < 1 ? 1 : 3);   /* finer than the labels */
+            ltw = ui_str_w(u, pf, ltl) + 6;
+            ltx = fminf(fmaxf(px_line + 1 - ltw / 2, ex), ex + ew - ltw);
+        }
+        /* counted in ticks (whole numbers), so far in along a long side the times stay exact */
+        int64_t per = (int64_t)llround(lab / tick);
+        for (int64_t k = (int64_t)ceil(t0 / tick - 1e-6), k1 = (int64_t)floor((t0 + span) / tick + 1e-6); k <= k1; k++) {
+            double t = (double)k * tick;
             float tx = ex + (float)((t - t0) / span * ew);
-            int big = fabs(t / lab - round(t / lab)) < 1e-6;
-            ui_rect(u, fminf(tx, ex + ew - 1), ry, 1, big ? 6 : 3, c_tick(u));
+            int big = per > 0 && k % per == 0;
+            ui_rect(u, fminf(fmaxf(tx, ex), ex + ew - 1), ry, 1, big ? 6 : 3, c_tick(u));
             if (!big) continue;
-            char tl[16];
-            fmt_mmss(tl, sizeof tl, t);
+            char tl[32];
+            fmt_ruler(tl, sizeof tl, t, dec);
             float tw = ui_str_w(u, af, tl), lx0 = tx < ex + 20 ? tx : tx > ex + ew - 24 ? tx - tw : tx - tw / 2;
+            if (ltw > 0 && lx0 < ltx + ltw + 4 && lx0 + tw > ltx - 4) continue;
             if (lx0 > last_r + 6) {
                 ui_str(u, af, lx0, ry + 12, tl, UK(u, K_FAINT));
                 last_r = lx0 + tw;
             }
         }
-        if (px_line >= 0) {
-            char tl[16];
-            fmt_mmss(tl, sizeof tl, secs(s, at));
-            ui_font pf = f_mono(10.5f);
-            float tw = ui_str_w(u, pf, tl) + 6, tx = fminf(fmaxf(px_line + 1 - tw / 2, ex), ex + ew - tw);
-            ui_rrect(u, tx, ry + 3, tw, 13, 2, c_cyan(u));
-            ui_str(u, pf, tx + 3, ry + 9.5f, tl, UK(u, K_WELL));
+        if (ltw > 0) {
+            ui_rrect(u, ltx, ry + 3, ltw, 13, 2, c_cyan(u));
+            ui_str(u, pf, ltx + 3, ry + 9.5f, ltl, UK(u, K_WELL));
         }
     }
 }
@@ -4649,17 +4906,124 @@ static int on_rename(app *a, review *s, const SDL_Event *e)
     }
 }
 
-static void line_to(app *a, review *s, float mx)
+/* ---- the line dragged along the waveform ----
+ *
+ * A press puts the line under the pointer, and it goes with the pointer while the button is
+ * held; zoomed in, held near an edge or past it the view moves along at EDGE_VIEWS_S views a
+ * second, the line with it. The note under the line is chosen (what it needs is measured and
+ * cleaned once the line is let go). Playing when it was pressed, it is heard from the line
+ * while the line stays in the note playing (silent elsewhere), and plays on from where it is
+ * let go: a click while playing jumps there; let go between notes, it stops. Paused or
+ * stopped, it stays so. */
+
+/* The frame under x, inside the view. */
+static int64_t wave_frame(const review *s, float mx)
+{
+    double f = s->wave_w > 2 ? (mx - s->wave_x - 1) / (s->wave_w - 2) : 0;
+    f = f < 0 ? 0 : f > 1 ? 1 : f;
+    int64_t vl = view_len(s), at = s->view_a + (int64_t)(f * (double)vl);
+    if (at >= s->view_a + vl) at = s->view_a + vl - 1;
+    return at >= s->n ? s->n - 1 : at < 0 ? 0 : at;
+}
+
+/* A note playing or about to (its cleaned copy being made, the player loading it). */
+static int deck_playing(app *a, const review *s)
+{
+    if (s->playing < 0 || s->playing >= s->n_notes) return 0;
+    if (s->play_wait) return 1;
+    if (!owns_player(a)) return 0;
+    pl_state st = player_state(a->pl);
+    return st == PL_PLAYING || st == PL_LOADING;
+}
+
+/* Plays on from frame at: in the note playing, from there; in another note, that one from there;
+ * between notes, nothing (it stops). */
+static void play_on_at(app *a, review *s, int64_t at)
+{
+    int i = note_at(s, at);
+    if (i < 0) { stop_play(a, s); return; }
+    const rv_note *n = &s->notes[i];
+    double frac = (double)(at - n->a) / (double)(n->b - n->a);
+    pl_state st = owns_player(a) ? player_state(a->pl) : PL_IDLE;
+    if (i == s->playing && !s->play_wait && (st == PL_PLAYING || st == PL_PAUSED || st == PL_ENDED) && player_len(a->pl) > 0) {
+        player_seek(a->pl, frac * player_len(a->pl));
+        if (player_state(a->pl) == PL_PAUSED) player_pause(a->pl, 0);
+    } else {
+        start_play(a, s, i, frac);
+    }
+}
+
+/* The pointer is at x: the line goes there. */
+static void drag_line(app *a, review *s, float mx)
+{
+    if (s->state != RV_READY) return;
+    s->drag_x = mx;
+    s->playhead = wave_frame(s, mx);
+    int i = note_at(s, s->playhead);
+    if (i >= 0 && i != s->sel) {                /* chosen; measured and cleaned when let go */
+        s->sel = i;
+        int rows = s->rows > 0 ? s->rows : 1;
+        if (s->sel < s->top) s->top = s->sel;
+        if (s->sel >= s->top + rows) s->top = s->sel - rows + 1;
+    }
+    if (!s->drag_play || !owns_player(a) || s->play_wait) return;
+    pl_state st = player_state(a->pl);
+    if (i >= 0 && i == s->playing && (st == PL_PLAYING || (st == PL_PAUSED && s->drag_held)) && player_len(a->pl) > 0) {
+        const rv_note *n = &s->notes[i];
+        player_seek(a->pl, (double)(s->playhead - n->a) / (double)(n->b - n->a) * player_len(a->pl));
+        if (s->drag_held) player_pause(a->pl, 0);
+        s->drag_held = 0;
+    } else if (i != s->playing && st == PL_PLAYING) {
+        player_pause(a->pl, 1);                 /* out of the note playing: silent until let go */
+        s->drag_held = 1;
+    }
+}
+
+static void drag_start(app *a, review *s, float mx)
 {
     if (s->state != RV_READY || s->wave_w <= 2) return;
-    if (owns_player(a)) stop_play(a, s);
-    double f = (mx - s->wave_x - 1) / (s->wave_w - 2);
-    if (f < 0) f = 0;
-    if (f > 1) f = 1;
-    s->playhead = s->view_a + (int64_t)(f * (double)view_len(s));
-    if (s->playhead >= s->n) s->playhead = s->n - 1;
-    int i = note_at(s, s->playhead);
-    if (i >= 0 && i != s->sel) select_note(a, s, i);
+    s->drag_play = deck_playing(a, s);
+    s->drag_held = 0;
+    if (!s->drag_play && owns_player(a)) stop_play(a, s);   /* paused or at its end: stopped, as before */
+    s->wave_drag = 1;
+    s->drag_ms = SDL_GetTicks();
+    s->drag_moved = 0;
+    s->drag_x0 = mx;
+    drag_line(a, s, mx);
+}
+
+static void drag_end(app *a, review *s)
+{
+    if (!s->wave_drag) return;
+    s->wave_drag = 0;
+    if (s->state == RV_READY && s->n_notes) {
+        select_note(a, s, s->sel);              /* what the chosen note needs */
+        if (s->drag_play) play_on_at(a, s, s->playhead);
+    }
+    s->drag_play = s->drag_held = 0;
+}
+
+/* Each frame while the line is dragged: zoomed in and near an edge or past it, the view moves
+ * along at a steady speed and the line with it. */
+static void drag_edge(app *a, review *s)
+{
+    if (!s->wave_drag || s->state != RV_READY) return;
+    Uint64 now = SDL_GetTicks();
+    double dt = (double)(now - s->drag_ms) / 1000;
+    s->drag_ms = now;
+    if (dt > 0.05) dt = 0.05;                   /* a slow frame does not jump */
+    int dir = s->drag_x < s->wave_x + EDGE_PX ? -1 : s->drag_x > s->wave_x + s->wave_w - EDGE_PX ? 1 : 0;
+    /* only once it is dragged (a click near the edge stays where it is), or held past the edge */
+    int past = s->drag_x < s->wave_x || s->drag_x >= s->wave_x + s->wave_w;
+    if (!dir || s->zoom <= 1 || !(s->drag_moved || past)) return;
+    int64_t by = (int64_t)(dir * EDGE_VIEWS_S * dt * (double)view_len(s)), v0 = s->view_a;
+    if (!by) by = dir;
+    s->view_a += by;
+    view_clamp(s);
+    if (s->view_a == v0) return;                /* at the side's end: nothing until the pointer moves */
+    drag_line(a, s, s->drag_x);
+    s->seen_line = line_at(s);                  /* the view moved itself: it does not go after the line */
+    app_wake_in(a, 16);
 }
 
 /* The jog wheel moved the line ds seconds; it turns to match (a turn is 10 s). */
@@ -4690,7 +5054,7 @@ static int on_click(app *a, review *s, const SDL_MouseButtonEvent *b)
     if (s->renaming && !(id == VH_TITLE && arg == s->sel)) rename_commit(a, s);
     if ((s->confirm == CF_DISCARD && id != VH_DISCARD) || (s->confirm == CF_AGAIN && id != VH_AGAIN)) s->confirm = 0;
     switch (id) {
-    case VH_WAVE: line_to(a, s, b->x); break;
+    case VH_WAVE: drag_start(a, s, b->x); break;
     case VH_MARK:
         if (s->state == RV_READY) {
             select_note(a, s, arg);
@@ -4727,9 +5091,7 @@ static int on_click(app *a, review *s, const SDL_MouseButtonEvent *b)
             break;
         }
         if (s->zoom > 1 && s->bar_w > 0) {
-            int64_t vl = view_len(s);
-            float th = s->bar_w / s->zoom;
-            float thx = s->bar_x + (s->bar_w - th) * (float)((double)s->view_a / (double)(s->n - vl > 0 ? s->n - vl : 1));
+            float th = thumb_w(s), thx = thumb_x(s);
             /* on the thumb: it keeps where it was taken; beside it: it jumps there */
             s->bar_grab = b->x >= thx && b->x < thx + th ? b->x - thx : th / 2;
             s->bar_drag = 1;
@@ -4874,6 +5236,11 @@ static int rv_event(app *a, void *st, const SDL_Event *e)
         return on_click(a, s, &e->button);
     case SDL_EVENT_MOUSE_WHEEL: return on_wheel(a, s, &e->wheel);
     case SDL_EVENT_MOUSE_MOTION:
+        if (s->wave_drag) {
+            if (fabsf(e->motion.x - s->drag_x0) >= 3) s->drag_moved = 1;
+            drag_line(a, s, e->motion.x);
+            return 1;
+        }
         if (s->bar_drag) { bar_to(s, e->motion.x); return 1; }
         if (s->scale_drag) { scale_to(a, s, e->motion.x, 0); return 1; }
         if (!s->jog_drag) return 0;
@@ -4881,6 +5248,7 @@ static int rv_event(app *a, void *st, const SDL_Event *e)
         s->jog_x = e->motion.x;
         return 1;
     case SDL_EVENT_MOUSE_BUTTON_UP:
+        if (s->wave_drag) { drag_end(a, s); return 1; }
         if (s->bar_drag) { s->bar_drag = 0; return 1; }
         if (s->scale_drag) { s->scale_drag = 0; return 1; }
         if (!s->jog_drag) return 0;
@@ -5050,7 +5418,9 @@ static void rv_tick(app *a, void *st)
     review *s = st;
     if (s->pending_gen != a->pending_gen) load_pending(a, s);
     if (s->playing >= 0 && !owns_player(a) && !s->play_wait) s->playing = -1;
-    follow_player(a, s);
+    if (!s->wave_drag) follow_player(a, s);     /* dragged, the line is where the pointer is */
+    drag_edge(a, s);
+    if (s->state == RV_READY && s->zoom > max_zoom(s)) set_zoom(s, max_zoom(s));   /* the waveform got wider */
     /* playing, the wheel turns with the line as when it is dragged (a turn is 10 s): a pause stops
      * it, a seek jumps it, double speed turns it twice as fast; a hand on it wins */
     if (s->state == RV_READY) {
@@ -5078,6 +5448,7 @@ static void rv_shown(app *a, void *st, int on)
     review *s = st;
     s->visible = on;
     s->jog_drag = 0;
+    s->wave_drag = 0;
     s->bar_drag = 0;
     s->scale_drag = 0;
     if (on) {
@@ -5118,6 +5489,8 @@ static void rv_destroy(app *a, void *st)
     free(s->notes);
     free(s->lv);
     free(s->fine);
+    free(s->deep_mn);
+    free(s->deep_mx);
     free_measures(s);
     free(s->vh_todo);
     if (s->has_p) lib_pending_free(&s->p);
@@ -5126,7 +5499,7 @@ static void rv_destroy(app *a, void *st)
 }
 
 static const help_row rv_help[] = {
-    { "click", "in the sound to move the line" },
+    { "click", "in the sound to put the line there, or hold and drag it along; while a note plays it plays on from where you let go (between notes it stops); zoomed in, drag to an edge and the view moves along" },
     { "view", "Wave, Spectrum or Both over the side: the sound, its spectrogram (low sounds at the bottom, loud ones bright, the Hz scale on the right), or the sound over it; with Cleaned, a note's cleaned copy once it is made" },
     { "panels", "Spectrum: the sound at the line as recorded and cleaned, with the hiss, the hum and the speech band; Meters: what you hear and the side's loudness; Note \xC2\xB7 measured: the chosen note in figures" },
     { "knob", "drag sideways or up, or turn the wheel; double-click: the starting value" },
@@ -5144,7 +5517,7 @@ static const help_row rv_help[] = {
     { "home end", "the first note, the last note" },
     { "\xE2\x86\x90 \xE2\x86\x92", "move the line 1 s; with shift 10 s" },
     { ", .", "5 s back, 5 s on (Back 5 s, Forward 5 s)" },
-    { "+ \xE2\x88\x92", "zoom in, zoom out on the waveform; to move along: drag the bar under it, or the wheel over it" },
+    { "+ \xE2\x88\x92", "zoom in, zoom out on the waveform, twice as far each time, until about a quarter of a second fills it (the sound's own waves show); to move along: drag the box in the whole-side strip over it, turn the wheel over it, or drag the line to an edge" },
     { "l", "play the note again and again" },
     { "[ ]", "the note starts, ends at the line (Start here, End here)" },
     { "< >", "shift with , and . : the cut next to the line 0.5 s earlier, later" },
@@ -5167,6 +5540,38 @@ const screen review_screen = {
 
 int64_t review_line(app *a) { review *s = self(a); return s ? line_at(s) : 0; }
 int review_zoom(app *a) { review *s = self(a); return s ? s->zoom : 1; }
+int review_max_zoom(app *a) { review *s = self(a); return s && s->state == RV_READY ? max_zoom(s) : 1; }
+int review_dragging(app *a) { review *s = self(a); return s && s->wave_drag; }
+
+int review_view_peaks(app *a)
+{
+    review *s = self(a);
+    if (!s || s->state != RV_READY || !s->nfine || s->wave_w <= 2) return -1;
+    int64_t vl = view_len(s);
+    int cols = (int)(s->wave_w - 2), step = cols > 1400 ? 2 : 1, nc = cols / step > 2000 ? 2000 : cols / step;
+    if ((double)s->n / s->nfine <= (double)vl / nc) return -1;
+    int64_t q = vl / DEEP_PER_VIEW < 1 ? 1 : vl / DEEP_PER_VIEW;
+    return deep_has(s, q, s->view_a, s->view_a + vl);
+}
+
+void review_zoom_at(app *a, int zoom, double sec)
+{
+    review *s = self(a);
+    if (!s || s->state != RV_READY) return;
+    if (sec >= 0) {
+        int64_t at = (int64_t)(sec * s->sr);
+        s->playhead = at < 0 ? 0 : at >= s->n ? s->n - 1 : at;
+        int i = note_at(s, s->playhead);
+        if (i >= 0) select_note(a, s, i);
+    }
+    int z = 1;
+    while (z * 2 <= zoom) z *= 2;
+    set_zoom(s, 1);
+    set_zoom(s, z);
+    s->view_a = line_at(s) - view_len(s) / 3;
+    view_clamp(s);
+    s->seen_line = line_at(s);
+}
 int64_t review_view_start(app *a) { review *s = self(a); return s ? s->view_a : 0; }
 const clean_settings *review_clean(app *a) { review *s = self(a); return s ? &s->cs : NULL; }
 int review_loop(app *a) { review *s = self(a); return s ? s->loop : 0; }
@@ -5261,6 +5666,7 @@ int review_working(app *a)
     if (!s || !s->visible) return 0;
     if (s->pending_gen != a->pending_gen || (a->has_pending && s->state == RV_NONE)) return 1;
     if (s->state == RV_LOADING || s->saving || s->play_wait) return 1;
+    if (s->state == RV_READY && s->deep_out) return 1;             /* the view's peaks being read */
     if (s->state == RV_READY && s->split_done_gen != s->split_gen) return 1;
     if (s->state == RV_READY && (s->clicks_state == 1 || s->side_state == 1)) return 1;
     if (s->state == RV_READY && (s->vh_state == 1 || s->vh_need)) return 1;
