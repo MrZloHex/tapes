@@ -953,7 +953,7 @@ void record_import(app *a, const char *path)
     s->importing = 1;
     s->imp = j;
     app_notice(a, K_TEXT, 60000, "importing %s" ELLIPSIS, path_name(path));
-    jobs_submit(a->jobs, import_run, import_done, j);
+    jobs_submit_lane(a->jobs, JOB_LANE_LIBRARY, import_run, import_done, j);
 }
 
 static void SDLCALL file_chosen(void *ud, const char *const *list, int filter)

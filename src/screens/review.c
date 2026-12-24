@@ -1,11 +1,14 @@
 /* Review: see review_screen.h. Layout after docs/mockup/v2 (demo-*.dc.html).
  *
- * The side is read once on the worker (speech levels for the split, waveform
- * peaks, mains hum); it is never held in memory. Splitting again only needs the
- * levels. Cleaned previews are WAV files next to the original (played by the
- * player, reused by Save); the hiss before/after is measured on the worker too.
- * Save can store the original (always a WAV while it waits) as FLAC, MP3 or
- * Opus instead, or put an MP3 or Opus copy beside it (Save options; store.h). */
+ * The side is read once in the background (speech levels for the split, waveform
+ * peaks, mains hum); it is never held in memory. The view is ready after the split;
+ * the clicks, the hiss profile and what Auto judges by follow ("measuring"), the
+ * side read again a few windows at a time on the pool's threads. Splitting again
+ * only needs the levels. Cleaned previews are WAV files next to the original
+ * (played by the player, reused by Save); the hiss before/after is measured in the
+ * background too. Save cleans the notes side by side, and can store the original
+ * (always a WAV while it waits) as FLAC, MP3 or Opus instead, or put an MP3 or
+ * Opus copy beside it (Save options; store.h). */
 #include "review_screen.h"
 
 #include <math.h>
@@ -59,6 +62,13 @@ typedef struct {
 #define HIST_HI (-10.0)
 #define QUIET_STRETCHES 48              /* the hiss profile: spectra of this many of the quietest stretches */
 
+typedef struct { int64_t *pos, n, cap; } clicklist;
+typedef struct {
+    int64_t *pos, n;                    /* the clicks found at a strength */
+    int state, id;                      /* 0 not yet, 1 being found (by job id; 0: the side's measuring), 2 found,
+                                         * -1 could not */
+} rv_clicks;
+
 typedef struct review review;
 
 struct review {
@@ -73,6 +83,7 @@ struct review {
     int load_gen;
     int sr, bits;                       /* the original's rate and depth (wav.h) */
     int64_t n;
+    int64_t n_read;                     /* samples read when it was loaded (n, unless the file is short) */
     double *lv;                         /* speech levels per 20 ms (split) */
     int64_t nlv;
     double hiss_db, speech_db;          /* what the split measured (valid with have_lv) */
@@ -144,11 +155,15 @@ struct review {
     int hum_lines;
     float hist_lv[HIST_BINS];           /* the split's levels (speech band), frames of 20 ms */
     float hist_ms[HIST_BINS];           /* the whole band's (what the gate judges) */
-    /* the clicks the click tool finds on the side at clicks_strength */
+    /* the clicks the click tool finds on the side at clicks_strength (one of cc), and those found at
+     * each strength so far: found once, a strength chosen again is there at once */
     int64_t *clicks, nclicks;
     int clicks_strength, clicks_state;  /* 0 none, 1 finding, 2 found, -1 could not */
-    int clicks_seq;
+    rv_clicks cc[CLEAN_CLICK_MAX + 1];
+    int clicks_seq, clicks_epoch;       /* the newest job; the side they are of */
     SDL_AtomicInt want_clicks;
+    int side_state;                     /* 1: the clicks, the hiss profile and Auto's measures are on their way */
+    int auto_wait;                      /* Auto chosen (or kept) before the side was measured: set once it is */
     /* what Auto judges the side by (measured with the rest when it was read), and whether Auto was
      * chosen (the switch shows it while the knobs are as Auto set them) */
     clean_auto_meas am;
@@ -164,6 +179,12 @@ struct review {
     struct { int64_t a, b; uint64_t key; int hiss; } *vh;
     int vh_n, vh_cap, vh_state, vh_seq, vh_need, vh_gen;
     SDL_AtomicInt want_vh;
+    /* the round under way (vh_state 1): its settings and notes, the notes to judge, the next of
+     * them to hand out, the jobs out */
+    uint64_t vh_key;
+    unsigned vh_notes_gen;
+    struct { int64_t a, b; } *vh_todo;
+    int vh_ntodo, vh_next, vh_out;
     /* the analyser at the line: original and cleaned spectra (dB), and where they were taken */
     float sp_orig[SPEC_BINS], sp_clean[SPEC_BINS];
     int sp_have_orig, sp_have_clean, sp_prev;
@@ -238,6 +259,7 @@ static int cs_same(const clean_settings *x, const clean_settings *y)
  * set may be one of them). */
 static int clean_preset_now(const review *s)
 {
+    if (s->auto_wait) return CLEAN_PRESET_AUTO;         /* it sets the knobs once the side is measured */
     if (s->auto_on && s->have_am) {
         clean_settings c = s->cs;
         clean_auto(&c, &s->am);
@@ -428,6 +450,7 @@ static void prev_done(void *ctx, void *d)
 static void want_preview(app *a, review *s, int i)
 {
     if (i < 0 || i >= s->n_notes || !clean_enabled(&s->cs) || s->state != RV_READY) return;
+    if (s->auto_wait) return;                   /* Auto is about to set the knobs */
     rv_note *n = &s->notes[i];
     rv_prev *p = find_preview(s, n->a, n->b);
     if (p && p->state != -1) {
@@ -461,7 +484,7 @@ static void want_preview(app *a, review *s, int i)
     j->b = n->b;
     j->cs = s->cs;
     SDL_SetAtomicInt(&s->want_prev, p->id);
-    jobs_submit(a->jobs, prev_run, prev_done, j);
+    jobs_submit_lane(a->jobs, JOB_URGENT, prev_run, prev_done, j);       /* the selected note's: listened to next */
 }
 
 /* ---- hiss before cleaning ---- */
@@ -504,7 +527,7 @@ static void selected_changed(app *a, review *s)
             snprintf(j->src, sizeof j->src, "%s", s->orig);
             j->a = n->a;
             j->b = n->b;
-            jobs_submit(a->jobs, measure_run, measure_done, j);
+            jobs_submit_lane(a->jobs, JOB_URGENT, measure_run, measure_done, j);
         }
     }
     want_preview(a, s, s->sel);
@@ -721,106 +744,179 @@ static void keep_clean(app *a, review *s)
 
 /* ---- clicks on the side ---- */
 
-/* The click tool's finder run along a stream in windows of CH samples plus a margin each side
- * (a click at a window's edge is found in the next one); positions are of the stream. */
+/* The click tool's finder along the side, as dsp_click_find sees it in windows of CH samples plus
+ * a margin M each side (a click at a window's edge is found in the next one): window k holds
+ * samples [k CH, (k + 1) CH + 2 M) (the last one: to the end) and keeps the clicks from M into it
+ * (the first: from 0) to M into the next (the last: to the end). The windows do not depend on each
+ * other, so they are searched a few at a time on the pool's threads and put together in order:
+ * the same clicks as one pass along the side. */
+#define CS_WIN_S 5                      /* CH, seconds */
+#define CS_CHUNK 6                      /* windows read and searched at once */
+#define CS_MAXC 4096                    /* clicks kept of a window */
+#define CS_SKIPPED 1                    /* no longer wanted (not a TC_E_*) */
+
 typedef struct {
-    int sr, strength, rc;
-    int64_t M, CH;
-    float *buf;
-    int64_t have, base;                 /* buf holds samples [base, base + have) */
-    int64_t *pos, n, cap;
-} click_scan;
+    const char *src;
+    int sr, ns;
+    const int *strength;
+    int64_t n, M, CH, K;                /* K full windows; the last one, to the end, after them */
+    int nw;
+    clicklist *out;                     /* [chunk * ns + k] */
+    int *rc;                            /* per chunk */
+    SDL_AtomicInt *want, *stopping;     /* want != id: no longer wanted (want NULL: always wanted) */
+    int id;
+} cside;
 
-static int cscan_init(click_scan *c, int sr, int strength)
+static int cl_add(clicklist *l, int64_t p)
 {
-    memset(c, 0, sizeof *c);
-    c->sr = sr;
-    c->strength = strength;
-    c->M = sr / 25;
-    c->CH = (int64_t)sr * 5;
-    c->buf = malloc((size_t)(c->CH + 2 * c->M) * sizeof *c->buf);
-    return c->buf ? TC_OK : TC_E_NOMEM;
-}
-
-static void cscan_run(click_scan *c, int64_t lo, int64_t hi)
-{
-    enum { MAXC = 4096 };
-    int64_t tmp[MAXC], cnt = 0;
-    if (c->rc != TC_OK || c->have <= 0) return;
-    c->rc = dsp_click_find(c->buf, c->have, c->sr, c->strength, tmp, MAXC, &cnt);
-    for (int64_t k = 0; k < cnt && k < MAXC; k++) {
-        int64_t p = c->base + tmp[k];
-        if (p < lo || p >= hi) continue;
-        if (c->n == c->cap) {
-            int64_t nc = c->cap ? c->cap * 2 : 256;
-            int64_t *np = realloc(c->pos, (size_t)nc * sizeof *np);
-            if (!np) { c->rc = TC_E_NOMEM; return; }
-            c->pos = np;
-            c->cap = nc;
-        }
-        c->pos[c->n++] = p;
+    if (l->n == l->cap) {
+        int64_t nc = l->cap ? l->cap * 2 : 256;
+        int64_t *np = realloc(l->pos, (size_t)nc * sizeof *np);
+        if (!np) return TC_E_NOMEM;
+        l->pos = np;
+        l->cap = nc;
     }
+    l->pos[l->n++] = p;
+    return TC_OK;
 }
 
-static void cscan_feed(click_scan *c, const float *x, int64_t n)
+static int64_t cs_end(const cside *c, int64_t k) { return k < c->K ? (k + 1) * c->CH + 2 * c->M : c->n; }
+
+static void cs_chunk(void *ctx, int ch)
 {
-    int64_t win = c->CH + 2 * c->M;
-    while (n > 0 && c->rc == TC_OK) {
-        int64_t take = win - c->have < n ? win - c->have : n;
-        memcpy(c->buf + c->have, x, (size_t)take * sizeof *x);
-        c->have += take;
-        x += take;
-        n -= take;
-        if (c->have == win) {
-            cscan_run(c, c->base ? c->base + c->M : 0, c->base + c->M + c->CH);
-            memmove(c->buf, c->buf + c->CH, (size_t)(2 * c->M) * sizeof *c->buf);
-            c->base += c->CH;
-            c->have = 2 * c->M;
+    cside *c = ctx;
+    if ((c->want && SDL_GetAtomicInt(c->want) != c->id) || SDL_GetAtomicInt(c->stopping)) {
+        c->rc[ch] = CS_SKIPPED;
+        return;
+    }
+    int64_t w0 = (int64_t)ch * CS_CHUNK, w1 = w0 + CS_CHUNK < c->nw ? w0 + CS_CHUNK : c->nw;
+    int64_t a = w0 * c->CH, got;
+    float *x;
+    int sr;
+    int rc = wav_read_range(c->src, a, cs_end(c, w1 - 1), &x, &got, &sr);
+    if (rc != TC_OK) { c->rc[ch] = rc; return; }
+    int64_t tmp[CS_MAXC];
+    for (int64_t k = w0; rc == TC_OK && k < w1; k++) {
+        int64_t ws = k * c->CH, lo = k ? ws + c->M : 0, hi = k < c->K ? ws + c->M + c->CH : INT64_MAX;
+        for (int s = 0; rc == TC_OK && s < c->ns; s++) {
+            int64_t cnt = 0;
+            if (c->strength[s] == 0) continue;          /* finds none */
+            rc = dsp_click_find(x + (ws - a), cs_end(c, k) - ws, c->sr, c->strength[s], tmp, CS_MAXC, &cnt);
+            for (int64_t q = 0; rc == TC_OK && q < cnt && q < CS_MAXC; q++) {
+                int64_t p = ws + tmp[q];
+                if (p >= lo && p < hi) rc = cl_add(&c->out[ch * c->ns + s], p);
+            }
         }
     }
+    free(x);
+    c->rc[ch] = rc;
 }
 
-static void cscan_end(click_scan *c) { cscan_run(c, c->base ? c->base + c->M : 0, INT64_MAX); }
+/* The clicks at ns strengths in the first n samples of src, into out[0..ns) (the caller frees
+ * their pos): TC_OK, CS_SKIPPED when no longer wanted or the app is closing, or TC_E_*. */
+static int side_clicks(jobs *jq, const char *src, int sr, int64_t n, int ns, const int *strength, SDL_AtomicInt *want,
+                       int id, SDL_AtomicInt *stopping, clicklist *out)
+{
+    memset(out, 0, (size_t)ns * sizeof *out);
+    if (sr <= 0 || n <= 0) return TC_OK;
+    cside c = { src, sr, ns, strength, n, sr / 25, (int64_t)sr * CS_WIN_S, 0, 0, NULL, NULL, want, stopping, id };
+    c.K = n >= c.CH + 2 * c.M ? (n - 2 * c.M) / c.CH : 0;
+    c.nw = (int)(c.K + (n > c.K * c.CH ? 1 : 0));
+    int any = 0, nch = (c.nw + CS_CHUNK - 1) / CS_CHUNK;
+    for (int s = 0; s < ns; s++) {
+        if (strength[s] < 0 || strength[s] > 100) return TC_E_ARG;
+        any |= strength[s] != 0;
+    }
+    if (!any || nch <= 0) return TC_OK;
+    c.out = calloc((size_t)nch * (size_t)ns, sizeof *c.out);
+    c.rc = calloc((size_t)nch, sizeof *c.rc);
+    int rc = c.out && c.rc ? TC_OK : TC_E_NOMEM;
+    if (rc == TC_OK) jobs_parallel(jq, nch, cs_chunk, &c);
+    for (int ch = 0; rc == TC_OK && ch < nch; ch++) rc = c.rc[ch];
+    for (int s = 0; rc == TC_OK && s < ns; s++) {
+        int64_t total = 0;
+        for (int ch = 0; ch < nch; ch++) total += c.out[ch * ns + s].n;
+        out[s].pos = malloc((size_t)(total > 0 ? total : 1) * sizeof *out[s].pos);
+        if (!out[s].pos) { rc = TC_E_NOMEM; break; }
+        for (int ch = 0; ch < nch; ch++) {
+            const clicklist *l = &c.out[ch * ns + s];
+            if (l->n) memcpy(out[s].pos + out[s].n, l->pos, (size_t)l->n * sizeof *l->pos);
+            out[s].n += l->n;
+        }
+        out[s].cap = out[s].n;
+    }
+    for (int i = 0; c.out && i < nch * ns; i++) free(c.out[i].pos);
+    free(c.out);
+    free(c.rc);
+    if (rc != TC_OK)
+        for (int s = 0; s < ns; s++) { free(out[s].pos); out[s] = (clicklist){ 0 }; }
+    return rc;
+}
+
+int review_side_clicks(jobs *jq, const char *path, int strength, int64_t **pos, int64_t *n)
+{
+    wav_reader *r;
+    wav_info info;
+    *pos = NULL;
+    *n = 0;
+    int rc = wav_reader_open(path, &r, &info);
+    if (rc != TC_OK) return rc;
+    wav_reader_close(r);
+    SDL_AtomicInt stop;
+    SDL_SetAtomicInt(&stop, 0);
+    clicklist l;
+    rc = side_clicks(jq, path, info.sample_rate, info.frames, 1, &strength, NULL, 0, &stop, &l);
+    if (rc == TC_OK) { *pos = l.pos; *n = l.n; }
+    return rc;
+}
+
+/* What is shown: the clicks at the click tool's strength when they are found (while they are
+ * being found, the last ones found stay). */
+static void clicks_show(review *s)
+{
+    int st = s->cs.click_strength;
+    s->clicks_strength = st;
+    if (st < 0 || st > CLEAN_CLICK_MAX) { s->clicks_state = -1; return; }
+    if (s->cc[st].state == 2) {
+        s->clicks = s->cc[st].pos;
+        s->nclicks = s->cc[st].n;
+    }
+    s->clicks_state = s->cc[st].state;
+}
 
 typedef struct {
     char src[1100];
-    int id, strength, rc, skipped;
+    int id, epoch, strength, sr, rc;
+    int64_t n;
+    jobs *jq;
     SDL_AtomicInt *want, *stopping;
-    int64_t *pos, n;
+    clicklist found;
 } click_job;
 
 static void clicks_run(void *d)
 {
     click_job *j = d;
-    if (SDL_GetAtomicInt(j->want) != j->id) { j->skipped = 1; return; }
-    wav_reader *r;
-    wav_info info;
-    j->rc = wav_reader_open(j->src, &r, &info);
-    if (j->rc != TC_OK) return;
-    click_scan c;
-    memset(&c, 0, sizeof c);
-    float *buf = malloc(65536 * sizeof *buf);
-    j->rc = buf ? cscan_init(&c, info.sample_rate, j->strength) : TC_E_NOMEM;
-    int64_t got;
-    while (j->rc == TC_OK && (got = wav_reader_read(r, buf, 65536)) > 0) {
-        cscan_feed(&c, buf, got);
-        j->rc = c.rc;
-        /* a newer strength asked for, or the app is closing: this one is not wanted */
-        if (SDL_GetAtomicInt(j->want) != j->id || SDL_GetAtomicInt(j->stopping)) { j->skipped = 1; break; }
+    if (SDL_GetAtomicInt(j->want) != j->id) { j->rc = CS_SKIPPED; return; }
+    j->rc = side_clicks(j->jq, j->src, j->sr, j->n, 1, &j->strength, j->want, j->id, j->stopping, &j->found);
+}
+
+/* Keeps clicks found at a strength (rc TC_OK), or marks them as not found (skipped: asked again
+ * when wanted; failed: not again at this strength). */
+static void clicks_keep(review *s, int strength, int rc, clicklist *l)
+{
+    if (strength < 0 || strength > CLEAN_CLICK_MAX) return;
+    rv_clicks *e = &s->cc[strength];
+    if (rc == TC_OK) {
+        if (s->clicks == e->pos) s->clicks = NULL, s->nclicks = 0;
+        free(e->pos);
+        e->pos = l->pos;
+        e->n = l->n;
+        e->state = 2;
+        l->pos = NULL;
+    } else if (e->state == 1) {
+        e->state = rc == CS_SKIPPED ? 0 : -1;
     }
-    wav_reader_close(r);
-    free(buf);
-    if (j->rc == TC_OK && !j->skipped) {
-        cscan_end(&c);
-        j->rc = c.rc;
-    }
-    if (j->rc == TC_OK && !j->skipped) {
-        j->pos = c.pos;
-        j->n = c.n;
-        c.pos = NULL;
-    }
-    free(c.buf);
-    free(c.pos);
+    clicks_show(s);
 }
 
 static void clicks_done(void *ctx, void *d)
@@ -828,35 +924,39 @@ static void clicks_done(void *ctx, void *d)
     app *a = ctx;
     click_job *j = d;
     review *s = a ? self(a) : NULL;
-    if (s && j->id == s->clicks_seq && !j->skipped && j->rc == TC_OK) {
-        free(s->clicks);
-        s->clicks = j->pos;
-        s->nclicks = j->n;
-        s->clicks_strength = j->strength;
-        s->clicks_state = 2;
-        j->pos = NULL;
-    } else if (s && j->id == s->clicks_seq) {
-        /* skipped: asked again when still wanted; failed: not again at this strength */
-        s->clicks_state = j->skipped ? 0 : -1;
-    }
-    free(j->pos);
+    if (s && j->epoch == s->clicks_epoch && s->cc[j->strength].id == j->id)
+        clicks_keep(s, j->strength, j->rc, &j->found);
+    free(j->found.pos);
     free(j);
 }
 
 /* The clicks at the click tool's strength, found or on their way. */
 static void want_clicks(app *a, review *s)
 {
+    if (s->state != RV_READY) return;
+    clicks_show(s);
     int st = s->cs.click_strength;
-    if (s->state != RV_READY || (s->clicks_state != 0 && s->clicks_strength == st)) return;   /* found (maybe none), on its way, or failed */
+    if (st < 0 || st > CLEAN_CLICK_MAX) return;
+    rv_clicks *e = &s->cc[st];
+    if (e->state == 2 || e->state == -1) return;       /* found (maybe none), or failed */
+    if (e->state == 1) {                                /* on its way: the others need not be */
+        SDL_SetAtomicInt(&s->want_clicks, e->id);
+        return;
+    }
     click_job *j = calloc(1, sizeof *j);
     if (!j) return;
     snprintf(j->src, sizeof j->src, "%s", s->orig);
     j->id = ++s->clicks_seq;
+    j->epoch = s->clicks_epoch;
     j->strength = st;
+    j->sr = s->sr;
+    j->n = s->n_read;
+    j->jq = a->jobs;
     j->want = &s->want_clicks;
     j->stopping = &a->stopping;
-    s->clicks_state = 1;
-    s->clicks_strength = st;
+    e->state = 1;
+    e->id = j->id;
+    clicks_show(s);
     SDL_SetAtomicInt(&s->want_clicks, j->id);
     jobs_submit(a->jobs, clicks_run, clicks_done, j);
 }
@@ -888,7 +988,7 @@ static int vh_find(const review *s, int64_t a, int64_t b, uint64_t key)
     return -1;
 }
 
-#define VH_BATCH_S 20.0                 /* seconds of notes a job judges at most, so a preview is not kept waiting */
+#define VH_BATCH 2                      /* notes a job judges at most, so a preview is not kept waiting long */
 
 typedef struct {
     char src[1100];
@@ -896,8 +996,8 @@ typedef struct {
     uint64_t key;
     clean_settings cs;
     SDL_AtomicInt *want, *stopping;
-    int64_t *a, *b;
-    int *hiss;
+    int64_t a[VH_BATCH], b[VH_BATCH];
+    int hiss[VH_BATCH];
 } vh_job;
 
 static void vh_run(void *d)
@@ -918,13 +1018,45 @@ static void vh_run(void *d)
     }
 }
 
+static void vh_done(void *ctx, void *d);
+
+/* Jobs of a round at once: all the threads but one (for a preview, the peaks), one while a
+ * preview is made (it gets the cores; the rest come back at the next frame). */
+static int vh_par(app *a)
+{
+    int n = jobs_threads(a->jobs) - 1;
+    return n < 1 || jobs_urgent(a->jobs) > 0 ? 1 : n;
+}
+
+/* The round's next notes to a job; 0 if there are none (or it could not be queued). */
+static int vh_submit(app *a, review *s)
+{
+    if (s->vh_next >= s->vh_ntodo) return 0;
+    vh_job *j = calloc(1, sizeof *j);
+    if (!j) return 0;
+    while (j->n < VH_BATCH && s->vh_next < s->vh_ntodo) {
+        j->a[j->n] = s->vh_todo[s->vh_next].a;
+        j->b[j->n] = s->vh_todo[s->vh_next].b;
+        j->n++;
+        s->vh_next++;
+    }
+    snprintf(j->src, sizeof j->src, "%s", s->orig);
+    j->id = s->vh_seq;
+    j->key = s->vh_key;
+    j->cs = s->cs;
+    j->want = &s->want_vh;
+    j->stopping = &a->stopping;
+    s->vh_out++;
+    if (!jobs_submit(a->jobs, vh_run, vh_done, j)) { s->vh_out--; return 0; }   /* vh_done(NULL, j) freed it */
+    return 1;
+}
+
 static void vh_done(void *ctx, void *d)
 {
     app *a = ctx;
     vh_job *j = d;
     review *s = a ? self(a) : NULL;
     if (s && j->id == s->vh_seq) {
-        s->vh_state = 0;
         if (s->vh_n + j->done > s->vh_cap) {
             int nc = s->vh_n + j->done + 64;
             void *nv = realloc(s->vh, (size_t)nc * sizeof *s->vh);
@@ -938,20 +1070,26 @@ static void vh_done(void *ctx, void *d)
             s->vh_n++;
         }
         s->vh_gen++;
+        s->vh_out--;
+        while (s->vh_out < vh_par(a) && vh_submit(a, s)) {}     /* the next notes now, not at the next frame */
+        if (s->vh_out == 0) s->vh_state = 0;
     }
-    free(j->a);
-    free(j->b);
-    free(j->hiss);
     free(j);
 }
 
-/* The notes the volume graph has no judgement for yet, judged in the background (a batch at a time). */
+/* The notes the volume graph has no judgement for yet, judged in the background: a round of them,
+ * a few notes a job, as many jobs at once as leave a thread for the rest. A round for other
+ * settings or notes than these is left (its jobs stop after the note they are at). */
 static void want_vol_hiss(app *a, review *s)
 {
-    if (s->state != RV_READY || !s->vh_need || s->vh_state == 1) return;
+    if (s->state != RV_READY || !s->vh_need || s->auto_wait) return;
     s->vh_need = 0;
     if (s->sr <= 0) return;
     uint64_t key = vh_key_of(&s->cs);
+    if (s->vh_state == 1 && s->vh_key == key && s->vh_notes_gen == s->notes_gen) {      /* under way */
+        while (s->vh_out < vh_par(a) && vh_submit(a, s)) {}
+        return;
+    }
     /* what is kept: the notes there are now, at any settings (a step turned off and on again) */
     int keep = 0;
     for (int i = 0; i < s->vh_n; i++) {
@@ -960,30 +1098,23 @@ static void want_vol_hiss(app *a, review *s)
         if (now) s->vh[keep++] = s->vh[i];
     }
     s->vh_n = keep;
-    vh_job *j = calloc(1, sizeof *j);
-    if (!j) return;
-    j->a = malloc((size_t)(s->n_notes > 0 ? s->n_notes : 1) * sizeof *j->a);
-    j->b = malloc((size_t)(s->n_notes > 0 ? s->n_notes : 1) * sizeof *j->b);
-    j->hiss = calloc((size_t)(s->n_notes > 0 ? s->n_notes : 1), sizeof *j->hiss);
-    if (!j->a || !j->b || !j->hiss) { free(j->a); free(j->b); free(j->hiss); free(j); return; }
-    double total = 0;
-    for (int k = 0; k < s->n_notes && (j->n == 0 || total < VH_BATCH_S); k++) {
+    void *nv = realloc(s->vh_todo, (size_t)(s->n_notes > 0 ? s->n_notes : 1) * sizeof *s->vh_todo);
+    if (!nv) return;
+    s->vh_todo = nv;
+    s->vh_ntodo = s->vh_next = s->vh_out = 0;
+    for (int k = 0; k < s->n_notes; k++) {
         if (vh_find(s, s->notes[k].a, s->notes[k].b, key) >= 0) continue;
-        j->a[j->n] = s->notes[k].a;
-        j->b[j->n] = s->notes[k].b;
-        j->n++;
-        total += secs(s, s->notes[k].b - s->notes[k].a);
+        s->vh_todo[s->vh_ntodo].a = s->notes[k].a;
+        s->vh_todo[s->vh_ntodo].b = s->notes[k].b;
+        s->vh_ntodo++;
     }
-    if (j->n == 0) { free(j->a); free(j->b); free(j->hiss); free(j); return; }
-    snprintf(j->src, sizeof j->src, "%s", s->orig);
-    j->id = ++s->vh_seq;
-    j->key = key;
-    j->cs = s->cs;
-    j->want = &s->want_vh;
-    j->stopping = &a->stopping;
-    s->vh_state = 1;
-    SDL_SetAtomicInt(&s->want_vh, j->id);
-    jobs_submit(a->jobs, vh_run, vh_done, j);
+    s->vh_seq++;                        /* the jobs of the round before are not wanted */
+    SDL_SetAtomicInt(&s->want_vh, s->vh_seq);
+    s->vh_key = key;
+    s->vh_notes_gen = s->notes_gen;
+    s->vh_state = 0;
+    while (s->vh_out < vh_par(a) && vh_submit(a, s)) {}
+    if (s->vh_out > 0) s->vh_state = 1;
 }
 
 /* ---- loading and splitting ---- */
@@ -992,144 +1123,145 @@ typedef struct {
     char path[1100];
     int gen, rc, sr, bits, hum;
     int64_t n, nlv, nnotes;
+    int64_t n_read;                     /* samples read (n, unless the file is shorter than it says) */
     double *lv;
     float *fine;
     int nfine;
     split_params sp;
     split_note *notes;
     meas_side ms;                       /* the frames of the side */
-    float *hiss_pw;                     /* the hiss profile (SPEC_BINS), NULL: none */
-    int click_strength;                 /* the clicks at the starting strength */
-    int64_t *clicks, nclicks;
-    clean_auto_meas am;                 /* what Auto judges the side by (have_am: measured) */
-    int have_am;
+    int meas_ok;
+    /* where the hiss profile and Auto's voice spectrum are taken (measured after the split) */
+    int nq, nl;
+    int64_t qst[QUIET_STRETCHES], lst[MEAS_LOUD_COUNT];
     SDL_AtomicInt permille;             /* how far, 0..1000 */
     SDL_AtomicInt *stopping;            /* the app is quitting: stop reading */
+    jobs *jq;
 } load_job;
 
-/* The mean spectrum (nfft / 2 + 1 bins) of the side's quietest (or loudest) stretches of nfft
- * samples, read again a few at a time (meas_profile's maths); NULL: none. */
-static float *side_profile(const char *path, const meas_side *m, int nfft, int count, int loud)
+/* The side is read in blocks of pieces; while one block is read, the one before goes to the
+ * split's levels (with the waveform and the hum) and to the frames' measures, on three threads.
+ * Each gets the pieces in order, as the reader gave them, as in one pass along the side. */
+#define LOAD_PIECE 65536
+#define LOAD_PIECES 16                  /* a block */
+
+typedef struct {
+    load_job *j;
+    wav_reader *r;
+    float *buf[2];
+    int64_t piece[2][LOAD_PIECES];      /* the pieces' lengths */
+    int np[2], cur, rc;                 /* pieces in each block (rc: a read failed); the block in hand */
+    int64_t at;                         /* its first sample */
+    split_levels *lv;
+    int meas_ok;
+    int64_t bl, nb;                     /* the hum's blocks */
+    float *hum;
+    int c;                              /* the fine column of sample g is g nfine / n: c, until next_c */
+    int64_t next_c;
+} load_pass;
+
+static void load_read(load_pass *p, int k)
 {
-    int64_t st[QUIET_STRETCHES > MEAS_LOUD_COUNT ? QUIET_STRETCHES : MEAS_LOUD_COUNT];
-    if (count > (int)(sizeof st / sizeof *st)) count = (int)(sizeof st / sizeof *st);
-    int k = loud ? meas_loud_starts(m, nfft, count, st) : meas_quiet_starts(m, nfft, count, st);
-    if (k <= 0) return NULL;
-    int nb = nfft / 2 + 1, used = 0;
-    float *acc = calloc((size_t)nb, sizeof *acc), *pw = malloc((size_t)nb * sizeof *pw);
-    for (int i = 0; acc && pw && i < k; i++) {
-        float *x;
-        int64_t n;
-        int sr;
-        if (wav_read_range(path, st[i], st[i] + nfft, &x, &n, &sr) != TC_OK) continue;
-        int64_t at = 0;
-        if (n == nfft && meas_profile(x, n, &at, 1, nfft, pw) == 1) {
-            for (int b = 0; b < nb; b++) acc[b] += pw[b];
-            used++;
-        }
-        free(x);
+    int64_t off = 0, got = 0;
+    p->np[k] = 0;
+    while (p->np[k] < LOAD_PIECES && (got = wav_reader_read(p->r, p->buf[k] + off, LOAD_PIECE)) > 0) {
+        p->piece[k][p->np[k]++] = got;
+        off += got;
     }
-    free(pw);
-    if (!acc || !used) { free(acc); return NULL; }
-    for (int b = 0; b < nb; b++) acc[b] /= (float)used;
-    return acc;
+    if (got < 0) p->rc = (int)got;
 }
 
-/* The hiss: the mean spectrum of the quietest stretches of the side. */
-static float *hiss_profile(const char *path, const meas_side *m) { return side_profile(path, m, SPEC_N, QUIET_STRETCHES, 0); }
+static void load_part(void *d, int part)
+{
+    load_pass *p = d;
+    load_job *j = p->j;
+    const float *x = p->buf[p->cur];
+    int64_t n = 0;
+    for (int i = 0; i < p->np[p->cur]; i++) n += p->piece[p->cur][i];
+    if (part == 0) {
+        load_read(p, !p->cur);                  /* the next block */
+    } else if (part == 1) {
+        const float *q = x;
+        for (int i = 0; i < p->np[p->cur]; q += p->piece[p->cur][i], i++)
+            split_levels_feed(p->lv, q, p->piece[p->cur][i]);
+        for (int64_t i = 0; i < n; i++) {
+            while (p->at + i >= p->next_c && p->c < j->nfine) {
+                p->c++;
+                p->next_c = ((int64_t)(p->c + 1) * j->n + j->nfine - 1) / j->nfine;
+            }
+            float v = fabsf(x[i]);
+            if (p->c < j->nfine && v > j->fine[p->c]) j->fine[p->c] = v;
+        }
+        for (int64_t k = 0; k < p->nb; k++) {
+            int64_t s0 = p->nb > 1 ? k * (j->n - p->bl) / (p->nb - 1) : 0, lo = s0 > p->at ? s0 : p->at;
+            int64_t hi = s0 + p->bl < p->at + n ? s0 + p->bl : p->at + n;
+            if (lo < hi) memcpy(p->hum + k * p->bl + (lo - s0), x + (lo - p->at), (size_t)(hi - lo) * sizeof *x);
+        }
+    } else {
+        const float *q = x;
+        for (int i = 0; p->meas_ok && i < p->np[p->cur]; q += p->piece[p->cur][i], i++)
+            if (meas_feed(&j->ms, q, p->piece[p->cur][i]) != TC_OK) p->meas_ok = 0;
+    }
+}
 
 static void load_run(void *d)
 {
     load_job *j = d;
-    wav_reader *r;
+    load_pass p;
+    memset(&p, 0, sizeof p);
+    p.j = j;
     wav_info info;
-    j->rc = wav_reader_open(j->path, &r, &info);
+    j->rc = wav_reader_open(j->path, &p.r, &info);
     if (j->rc != TC_OK) return;
     j->sr = info.sample_rate;
     j->bits = info.bits;
     j->n = info.frames;
     if (j->n <= 0 || j->sr < 8000) {
         j->rc = TC_E_FORMAT;
-        wav_reader_close(r);
+        wav_reader_close(p.r);
         return;
     }
-    split_levels *lv = split_levels_begin(j->sr);
-    click_scan cs, ca;                  /* the clicks at the starting strength, and at Auto's (if not the same) */
-    int meas_ok = meas_begin(&j->ms, j->sr) == TC_OK, cs_ok = cscan_init(&cs, j->sr, j->click_strength) == TC_OK;
-    int ca_on = j->click_strength != CLEAN_CLICK_DEF, ca_ok = ca_on && cscan_init(&ca, j->sr, CLEAN_CLICK_DEF) == TC_OK;
+    p.lv = split_levels_begin(j->sr);
+    p.meas_ok = meas_begin(&j->ms, j->sr) == TC_OK;
     j->nfine = (int)(j->n < FINE ? j->n : FINE);
     j->fine = calloc((size_t)(j->nfine > 0 ? j->nfine : 1), sizeof *j->fine);
+    p.next_c = (j->n + j->nfine - 1) / j->nfine;
     /* up to 30 one-second blocks spread over the side, for the hum */
-    int64_t bl = j->n < j->sr ? j->n : j->sr, nb = bl > 0 ? (j->n / bl < 30 ? j->n / bl : 30) : 0;
-    float *hum = malloc((size_t)(nb * bl > 0 ? nb * bl : 1) * sizeof *hum);
-    float *buf = malloc(65536 * sizeof *buf);
-    if (!lv || !j->fine || !hum || !buf) j->rc = TC_E_NOMEM;
-    int64_t at = 0, got = 0;
-    while (j->rc == TC_OK && (got = wav_reader_read(r, buf, 65536)) > 0) {
-        split_levels_feed(lv, buf, got);
-        if (meas_ok && meas_feed(&j->ms, buf, got) != TC_OK) meas_ok = 0;
-        if (cs_ok) cscan_feed(&cs, buf, got);
-        if (ca_ok) cscan_feed(&ca, buf, got);
-        for (int64_t i = 0; i < got; i++) {
-            int c = (int)((at + i) * j->nfine / j->n);
-            float v = fabsf(buf[i]);
-            if (v > j->fine[c]) j->fine[c] = v;
-        }
-        for (int64_t k = 0; k < nb; k++) {
-            int64_t s0 = nb > 1 ? k * (j->n - bl) / (nb - 1) : 0, lo = s0 > at ? s0 : at;
-            int64_t hi = s0 + bl < at + got ? s0 + bl : at + got;
-            if (lo < hi) memcpy(hum + k * bl + (lo - s0), buf + (lo - at), (size_t)(hi - lo) * sizeof *buf);
-        }
-        at += got;
+    p.bl = j->n < j->sr ? j->n : j->sr;
+    p.nb = p.bl > 0 ? (j->n / p.bl < 30 ? j->n / p.bl : 30) : 0;
+    p.hum = malloc((size_t)(p.nb * p.bl > 0 ? p.nb * p.bl : 1) * sizeof *p.hum);
+    for (int k = 0; k < 2; k++) p.buf[k] = malloc((size_t)LOAD_PIECE * LOAD_PIECES * sizeof *p.buf[k]);
+    if (!p.lv || !j->fine || !p.hum || !p.buf[0] || !p.buf[1]) j->rc = TC_E_NOMEM;
+    if (j->rc == TC_OK) load_read(&p, 0);
+    while (j->rc == TC_OK && p.rc == TC_OK && p.np[p.cur] > 0) {
+        jobs_parallel(j->jq, 3, load_part, &p);
+        for (int i = 0; i < p.np[p.cur]; i++) p.at += p.piece[p.cur][i];
+        p.cur = !p.cur;
         if (SDL_GetAtomicInt(j->stopping)) { j->rc = TC_E_IO; break; }
-        SDL_SetAtomicInt(&j->permille, (int)(at >= j->n ? 950 : at * 950 / j->n));   /* the split: the rest */
+        SDL_SetAtomicInt(&j->permille, (int)(p.at >= j->n ? 950 : p.at * 950 / j->n));   /* the split: the rest */
     }
-    if (j->rc == TC_OK && got < 0) j->rc = (int)got;
-    wav_reader_close(r);
+    if (j->rc == TC_OK && p.rc != TC_OK) j->rc = p.rc;
+    wav_reader_close(p.r);
+    j->n_read = p.at;
     int64_t fed = 0;
-    if (lv) {
-        int rc = split_levels_end(lv, &j->lv, &j->nlv, &fed);
+    if (p.lv) {
+        int rc = split_levels_end(p.lv, &j->lv, &j->nlv, &fed);
         if (j->rc == TC_OK) j->rc = rc;
     }
     if (j->rc == TC_OK) {
-        j->hum = dsp_hum_detect(hum, nb * bl, j->sr);
+        j->hum = dsp_hum_detect(p.hum, p.nb * p.bl, j->sr);
         j->rc = split_notes_levels(j->lv, j->nlv, j->n, j->sr, &j->sp, &j->notes, &j->nnotes);
     }
-    free(hum);
-    free(buf);
+    free(p.hum);
+    free(p.buf[0]);
+    free(p.buf[1]);
+    int meas_ok = p.meas_ok;
     if (meas_ok) meas_end(&j->ms);
     else meas_free(&j->ms);
-    int64_t auto_clicks = -1;
-    if (ca_ok) {
-        cscan_end(&ca);
-        if (ca.rc == TC_OK) auto_clicks = ca.n;
-        free(ca.pos);
-        free(ca.buf);
-    }
-    if (cs_ok) {
-        cscan_end(&cs);
-        if (cs.rc == TC_OK && !ca_on) auto_clicks = cs.n;
-        if (cs.rc == TC_OK && j->rc == TC_OK) {
-            j->clicks = cs.pos;
-            j->nclicks = cs.n;
-            cs.pos = NULL;
-        } else {
-            j->nclicks = -1;
-        }
-        free(cs.pos);
-        free(cs.buf);
-    } else {
-        j->nclicks = -1;
-    }
+    j->meas_ok = meas_ok;
     if (j->rc == TC_OK && meas_ok) {
-        j->hiss_pw = hiss_profile(j->path, &j->ms);
-        /* Auto: the voice's spectrum too, fine enough to tell rumble from the mains lines */
-        int ln = meas_auto_fft(j->sr);
-        float *loud = side_profile(j->path, &j->ms, ln, MEAS_LOUD_COUNT, 1);
-        meas_spectrum q = { j->hiss_pw, SPEC_BINS, (double)j->sr / SPEC_N }, l = { loud, ln / 2 + 1, (double)j->sr / ln };
-        meas_auto(&j->ms, &q, &l, j->hum, auto_clicks, &j->am);
-        j->have_am = 1;
-        free(loud);
+        j->nq = meas_quiet_starts(&j->ms, SPEC_N, QUIET_STRETCHES, j->qst);
+        j->nl = meas_loud_starts(&j->ms, meas_auto_fft(j->sr), MEAS_LOUD_COUNT, j->lst);
     }
 }
 
@@ -1139,8 +1271,87 @@ static void free_load_job(load_job *j)
     free(j->fine);
     free(j->notes);
     meas_free(&j->ms);
+    free(j);
+}
+
+/* ---- measured after the split: the clicks, the hiss profile, what Auto judges by ---- */
+
+typedef struct {
+    char path[1100];
+    int gen, sr, hum, nq, nl, meas_ok;
+    int64_t n_read;
+    int64_t qst[QUIET_STRETCHES], lst[MEAS_LOUD_COUNT];
+    meas_side ms;                       /* the frames' mean squares only (meas_auto) */
+    int ns, strength[2], crc;           /* the clicks at the starting strength, and at Auto's (if not the same) */
+    clicklist clicks[2];
+    float *hiss_pw;                     /* the hiss profile (SPEC_BINS), NULL: none */
+    float *loud;                        /* the voice's spectrum (meas_auto_fft), NULL: none */
+    clean_auto_meas am;
+    int have_am;
+    jobs *jq;
+    SDL_AtomicInt *stopping;
+} side_job;
+
+/* The mean spectrum (nfft / 2 + 1 bins) of k stretches of nfft samples from their starts
+ * (meas_profile's maths, one stretch at a time); NULL: none. */
+static float *side_profile(wav_reader *r, const int64_t *st, int k, int nfft)
+{
+    int nb = nfft / 2 + 1, used = 0;
+    float *acc = calloc((size_t)nb, sizeof *acc), *pw = malloc((size_t)nb * sizeof *pw);
+    float *x = malloc((size_t)nfft * sizeof *x);
+    for (int i = 0; r && acc && pw && x && i < k; i++) {
+        if (wav_reader_seek(r, st[i]) != TC_OK || wav_reader_read(r, x, nfft) != nfft) continue;
+        int64_t at = 0;
+        if (meas_profile(x, nfft, &at, 1, nfft, pw) == 1) {
+            for (int b = 0; b < nb; b++) acc[b] += pw[b];
+            used++;
+        }
+    }
+    free(x);
+    free(pw);
+    if (!acc || !used) { free(acc); return NULL; }
+    for (int b = 0; b < nb; b++) acc[b] /= (float)used;
+    return acc;
+}
+
+static void side_part(void *d, int part)
+{
+    side_job *j = d;
+    if (part == 0) {
+        j->crc = side_clicks(j->jq, j->path, j->sr, j->n_read, j->ns, j->strength, NULL, 0, j->stopping, j->clicks);
+        return;
+    }
+    if (!j->meas_ok) return;
+    /* the hiss: the mean spectrum of the quietest stretches of the side; Auto: the voice's spectrum
+     * too, fine enough to tell rumble from the mains lines (the file opened once for both) */
+    wav_reader *r = NULL;
+    wav_info info;
+    if (wav_reader_open(j->path, &r, &info) != TC_OK) r = NULL;
+    j->hiss_pw = side_profile(r, j->qst, j->nq, SPEC_N);
+    j->loud = side_profile(r, j->lst, j->nl, meas_auto_fft(j->sr));
+    if (r) wav_reader_close(r);
+}
+
+static void side_run(void *d)
+{
+    side_job *j = d;
+    jobs_parallel(j->jq, 2, side_part, j);
+    if (!j->meas_ok || SDL_GetAtomicInt(j->stopping)) return;
+    int64_t auto_clicks = -1;
+    for (int k = 0; k < j->ns; k++)
+        if (j->crc == TC_OK && j->strength[k] == CLEAN_CLICK_DEF) auto_clicks = j->clicks[k].n;
+    int ln = meas_auto_fft(j->sr);
+    meas_spectrum q = { j->hiss_pw, SPEC_BINS, (double)j->sr / SPEC_N }, l = { j->loud, ln / 2 + 1, (double)j->sr / ln };
+    meas_auto(&j->ms, &q, &l, j->hum, auto_clicks, &j->am);
+    j->have_am = 1;
+}
+
+static void free_side_job(side_job *j)
+{
+    for (int k = 0; k < 2; k++) free(j->clicks[k].pos);
+    free(j->ms.ms);
     free(j->hiss_pw);
-    free(j->clicks);
+    free(j->loud);
     free(j);
 }
 
@@ -1152,11 +1363,16 @@ static void free_measures(review *s)
     s->hiss_pw = NULL;
     s->hum_lines = 0;
     s->have_am = 0;
-    free(s->clicks);
+    s->side_state = 0;
+    s->auto_wait = 0;
+    for (int i = 0; i <= CLEAN_CLICK_MAX; i++) {
+        free(s->cc[i].pos);
+        s->cc[i] = (rv_clicks){ 0 };
+    }
     s->clicks = NULL;
     s->nclicks = 0;
     s->clicks_state = 0;
-    s->clicks_seq++;                    /* one on its way is not wanted */
+    s->clicks_epoch++;                  /* ones on their way are not wanted */
     SDL_SetAtomicInt(&s->want_clicks, 0);
     free(s->vol_db);
     s->vol_db = NULL;
@@ -1166,7 +1382,8 @@ static void free_measures(review *s)
     s->vh = NULL;
     s->vh_n = s->vh_cap = s->vh_need = 0;
     s->vh_state = 0;
-    s->vh_seq++;                        /* one on its way is not wanted */
+    s->vh_ntodo = s->vh_next = s->vh_out = 0;
+    s->vh_seq++;                        /* ones on their way are not wanted */
     SDL_SetAtomicInt(&s->want_vh, 0);
     s->sp_have_orig = s->sp_have_clean = 0;
     s->sp_at = -1;
@@ -1202,6 +1419,75 @@ static void install_split(app *a, review *s, const split_note *v, int64_t n)
     select_note(a, s, s->sel < s->n_notes ? s->sel : 0);
 }
 
+static void clean_changed(app *a, review *s);
+
+static void side_done(void *ctx, void *d)
+{
+    app *a = ctx;
+    side_job *j = d;
+    review *s = a ? self(a) : NULL;
+    if (!s || j->gen != s->load_gen || s->state != RV_READY) { free_side_job(j); return; }
+    s->side_state = 0;
+    /* not found (the app closing, or a failure): asked for again when wanted, as by the click tool */
+    for (int k = 0; k < j->ns; k++) clicks_keep(s, j->strength[k], j->crc == TC_OK ? TC_OK : CS_SKIPPED, &j->clicks[k]);
+    s->hiss_pw = j->hiss_pw;
+    j->hiss_pw = NULL;
+    if (s->hiss_pw)
+        s->hum_lines = meas_hum_lines(s->hiss_pw, SPEC_BINS, (double)s->sr / SPEC_N, s->hum ? s->hum : 50, s->hum_over);
+    s->am = j->am;
+    s->have_am = j->have_am;
+    int wait = s->auto_wait;
+    s->auto_wait = 0;
+    if (wait && s->auto_on && s->have_am) {     /* Auto, chosen (or kept) while the side was measured */
+        clean_auto(&s->cs, &s->am);
+        clean_changed(a, s);
+    } else {
+        want_preview(a, s, s->sel);             /* held while Auto waited */
+    }
+    free_side_job(j);
+}
+
+/* After the split: the clicks at the starting strength (and at Auto's), the hiss profile and
+ * what Auto judges the side by, in the background ("measuring" until then). */
+static void measure_side(app *a, review *s, load_job *lj)
+{
+    side_job *j = calloc(1, sizeof *j);
+    if (j && lj->meas_ok && s->ms.nf > 0) {
+        j->ms.ms = malloc((size_t)s->ms.nf * sizeof *j->ms.ms);
+        if (j->ms.ms) {
+            memcpy(j->ms.ms, s->ms.ms, (size_t)s->ms.nf * sizeof *j->ms.ms);
+            j->ms.sr = s->ms.sr;
+            j->ms.fl = s->ms.fl;
+            j->ms.nf = j->ms.cap = s->ms.nf;
+            j->ms.n = s->ms.n;
+            j->meas_ok = 1;
+        }
+    }
+    if (!j) { s->auto_wait = 0; return; }
+    snprintf(j->path, sizeof j->path, "%s", s->orig);
+    j->gen = s->load_gen;
+    j->sr = s->sr;
+    j->hum = s->hum;
+    j->n_read = s->n_read;
+    j->nq = lj->nq;
+    j->nl = lj->nl;
+    memcpy(j->qst, lj->qst, sizeof j->qst);
+    memcpy(j->lst, lj->lst, sizeof j->lst);
+    j->jq = a->jobs;
+    j->stopping = &a->stopping;
+    int st = s->cs.click_strength;
+    if (st >= 0 && st <= CLEAN_CLICK_MAX) j->strength[j->ns++] = st;
+    if (st != CLEAN_CLICK_DEF) j->strength[j->ns++] = CLEAN_CLICK_DEF;
+    for (int k = 0; k < j->ns; k++) s->cc[j->strength[k]] = (rv_clicks){ NULL, 0, 1, 0 };     /* id 0: this job's */
+    clicks_show(s);
+    s->side_state = 1;
+    if (!jobs_submit(a->jobs, side_run, side_done, j)) {   /* side_done(NULL, j) freed it */
+        s->side_state = 0;
+        s->auto_wait = 0;
+        for (int i = 0; i <= CLEAN_CLICK_MAX; i++) if (s->cc[i].state == 1) s->cc[i].state = 0;
+    }
+}
+
 static void load_done(void *ctx, void *d)
 {
     app *a = ctx;
@@ -1218,6 +1504,7 @@ static void load_done(void *ctx, void *d)
     s->sr = j->sr;
     s->bits = j->bits;
     s->n = j->n;
+    s->n_read = j->n_read;
     s->hum = j->hum;
     s->lv = j->lv;
     s->nlv = j->nlv;
@@ -1232,26 +1519,15 @@ static void load_done(void *ctx, void *d)
     s->have_ms = s->ms.nf > 0;
     if (s->have_ms) meas_all(&s->ms, &s->all);
     sg_source_set(&s->sg, s->orig, 0, s->n, s->sr, spectro_top_db(s->have_ms ? s->all.peak_db : MEAS_NONE));
-    s->hiss_pw = j->hiss_pw;
-    j->hiss_pw = NULL;
-    s->am = j->am;
-    s->have_am = j->have_am;
-    if (s->hiss_pw)
-        s->hum_lines = meas_hum_lines(s->hiss_pw, SPEC_BINS, (double)s->sr / SPEC_N, s->hum ? s->hum : 50, s->hum_over);
     meas_hist_db(s->lv, s->nlv, HIST_LO, HIST_HI, HIST_BINS, s->hist_lv);
     if (s->have_ms) meas_hist_ms(s->ms.ms, s->ms.nf, HIST_LO, HIST_HI, HIST_BINS, s->hist_ms);
-    if (j->nclicks >= 0) {
-        s->clicks = j->clicks;
-        s->nclicks = j->nclicks;
-        s->clicks_strength = j->click_strength;
-        s->clicks_state = 2;
-        j->clicks = NULL;
-    }
-    start_clean(a, s, &s->cs);
+    start_clean(a, s, &s->cs);                  /* Auto, if kept, once the side is measured */
+    s->auto_wait = s->auto_on;
     s->state = RV_READY;
     s->sel = 0;
     s->zoom = 1;
     s->view_a = 0;
+    measure_side(a, s, j);
     install_split(a, s, j->notes, j->nnotes);
     free_load_job(j);
 }
@@ -1403,8 +1679,8 @@ static void load_pending(app *a, review *s)
     snprintf(j->path, sizeof j->path, "%s", s->orig);
     j->gen = s->load_gen;
     j->sp = s->sp;
-    j->click_strength = s->cs.click_strength;
     j->stopping = &a->stopping;
+    j->jq = a->jobs;
     s->state = RV_LOADING;
     s->loading = j;
     jobs_submit(a->jobs, load_run, load_done, j);
@@ -1717,7 +1993,11 @@ typedef struct {
     int64_t a, b;
     char title[512];
     char rel[800], abs[1100], prev[1100];
+    int rc, written;                    /* how its file went; it was made */
 } save_item;
+
+#define SAVE_SKIPPED 1                  /* a note not made: another one failed first (not a TC_E_*) */
+#define SAVE_AT_ONCE_S 600              /* seconds of notes cleaned at once at most (their memory) */
 
 typedef struct {
     char src[1100];
@@ -1725,49 +2005,99 @@ typedef struct {
     int clean, n, rc;
     save_item *items;
     SDL_AtomicInt *done;
-    int written;                        /* files created so far */
     /* the original in another format (Format; store.h) */
     store_opts store;
     int conv;                           /* asked for */
     int keep;                           /* MP3, Opus with the full-quality copy kept: the WAV stays the original */
     char conv_rel[800], conv_abs[1100];
     int conv_rc;                        /* TC_OK: in place and checked; STORE_MISMATCH; TC_E_* */
+    /* the notes are made side by side (jobs_parallel), as many as their length allows */
+    jobs *jq;
+    SDL_AtomicInt *stopping, failed;
+    SDL_Mutex *mu;
+    SDL_Condition *cv;
+    int64_t busy, cap;                  /* samples of the notes being cleaned, and how many at most */
 } save_job;
 
-static int app_stopping(void *ud) { return SDL_GetAtomicInt(&((app *)ud)->stopping) != 0; }
+static int save_stop(void *ud)
+{
+    save_job *j = ud;
+    return SDL_GetAtomicInt(j->stopping) || SDL_GetAtomicInt(&j->failed);
+}
+
+/* Room to clean w samples (always, when nothing else is being cleaned). */
+static void save_room(save_job *j, int64_t w, int take)
+{
+    SDL_LockMutex(j->mu);
+    if (take) {
+        while (j->busy > 0 && j->busy + w > j->cap) SDL_WaitCondition(j->cv, j->mu);
+        j->busy += w;
+    } else {
+        j->busy -= w;
+        SDL_BroadcastCondition(j->cv);
+    }
+    SDL_UnlockMutex(j->mu);
+}
+
+/* Part 0 is the original in another format, when asked for; the rest the notes, in order. */
+static void save_part(void *d, int part)
+{
+    save_job *j = d;
+    if (j->conv && part == 0) {
+        j->conv_rc = store_original(j->src, j->conv_abs, &j->store);
+        SDL_AddAtomicInt(j->done, 1);
+        return;
+    }
+    save_item *it = &j->items[part - j->conv];
+    if (save_stop(j)) { it->rc = SDL_GetAtomicInt(j->stopping) ? TC_E_IO : SAVE_SKIPPED; return; }
+    if (it->prev[0] && SDL_RenamePath(it->prev, it->abs)) {
+        it->prev[0] = 0;                /* the preview became the note */
+    } else {
+        int64_t w = it->b - it->a;
+        save_room(j, w, 1);
+        float *x, *y = NULL;
+        int64_t n, ny;
+        int sr;
+        it->rc = save_stop(j) ? SAVE_SKIPPED : wav_read_range(j->src, it->a, it->b, &x, &n, &sr);
+        if (it->rc == TC_OK) {
+            it->rc = clean_apply(x, n, sr, &j->cs, &y, &ny);
+            free(x);
+        }
+        if (it->rc == TC_OK) it->rc = wav_write(it->abs, y, ny, sr);
+        free(y);
+        save_room(j, w, 0);
+        if (it->rc != TC_OK) {
+            if (it->rc != SAVE_SKIPPED) {
+                SDL_RemovePath(it->abs);
+                SDL_SetAtomicInt(&j->failed, 1);
+            }
+            return;
+        }
+    }
+    it->written = 1;
+    SDL_AddAtomicInt(j->done, 1);
+}
 
 static void save_run(void *d)
 {
     save_job *j = d;
-    for (int i = 0; j->clean && i < j->n && j->rc == TC_OK; i++) {
-        save_item *it = &j->items[i];
-        if (it->prev[0] && SDL_RenamePath(it->prev, it->abs)) {
-            it->prev[0] = 0;                /* the preview became the note */
-        } else {
-            float *x, *y = NULL;
-            int64_t n, ny;
-            int sr;
-            j->rc = wav_read_range(j->src, it->a, it->b, &x, &n, &sr);
-            if (j->rc == TC_OK) {
-                j->rc = clean_apply(x, n, sr, &j->cs, &y, &ny);
-                free(x);
-            }
-            if (j->rc == TC_OK) j->rc = wav_write(it->abs, y, ny, sr);
-            free(y);
-            if (j->rc != TC_OK) { SDL_RemovePath(it->abs); break; }
-        }
-        j->written = i + 1;
-        SDL_AddAtomicInt(j->done, 1);
-    }
-    if (j->conv && j->rc == TC_OK) {
-        j->conv_rc = store_original(j->src, j->conv_abs, &j->store);
-        SDL_AddAtomicInt(j->done, 1);
-    }
+    j->mu = SDL_CreateMutex();
+    j->cv = SDL_CreateCondition();
+    if (!j->mu || !j->cv) j->rc = TC_E_NOMEM;
+    if (j->rc == TC_OK) jobs_parallel(j->jq, (j->clean ? j->n : 0) + j->conv, save_part, j);
+    /* the first note that could not be made says why */
+    for (int i = 0; j->clean && j->rc == TC_OK && i < j->n; i++)
+        if (j->items[i].rc != TC_OK && j->items[i].rc != SAVE_SKIPPED) j->rc = j->items[i].rc;
+    SDL_DestroyCondition(j->cv);
+    SDL_DestroyMutex(j->mu);
+    j->cv = NULL;
+    j->mu = NULL;
 }
 
 static void remove_written(save_job *j)
 {
-    for (int i = 0; i < j->written; i++) SDL_RemovePath(j->items[i].abs);
+    for (int i = 0; i < j->n; i++)
+        if (j->items[i].written) SDL_RemovePath(j->items[i].abs);
     if (j->conv && j->conv_rc == TC_OK) SDL_RemovePath(j->conv_abs);     /* the WAV stays, alone */
 }
 
@@ -1872,7 +2202,10 @@ static void save(app *a, review *s)
     const store_codec *codec = store_codec_of(a->set.save_format);
     j->conv = codec && codec->encode;
     j->store = (store_opts){ codec ? codec->format : AF_WAV, codec ? a->set.save_value[codec->format] : 0,
-                             app_stopping, a };
+                             save_stop, j };     /* stops too when a note cannot be made */
+    j->jq = a->jobs;
+    j->stopping = &a->stopping;
+    j->cap = (int64_t)(s->sr > 0 ? s->sr : 48000) * SAVE_AT_ONCE_S;
     j->keep = j->conv && !codec->lossless && a->set.save_keep_full;
     j->conv_rc = TC_E_IO;                   /* not made yet */
     if (j->conv) {
@@ -1897,7 +2230,7 @@ static void save(app *a, review *s)
     s->save_total = k + j->conv;
     s->saving = 1;
     if (ui_menu_is_open(&a->ui, MENU_SAVE)) ui_menu_close(&a->ui);   /* Save options wait for the save */
-    jobs_submit(a->jobs, save_run, save_done, j);
+    jobs_submit_lane(a->jobs, JOB_LANE_LIBRARY, save_run, save_done, j);
 }
 
 static void discard(app *a, review *s)
@@ -3174,7 +3507,7 @@ static void tool_graph(ui *u, review *s, int kind, float gx, float gy, float gw,
     switch (kind) {
     case G_HISS: {
         if (!s->hiss_pw) {
-            snprintf(cap, ncap, DASH);
+            snprintf(cap, ncap, s->side_state == 1 ? "measuring" ELLIPSIS : DASH);
             break;
         }
         double bin_hz = (double)s->sr / SPEC_N, top = -200;
@@ -3444,6 +3777,13 @@ static void auto_line(ui *u, review *s, float x, float cy, float w)
     float lw = ui_str_w(u, fl, "Auto") + 8;
     ui_str(u, fl, x, cy, "Auto", c_lit(u));
     char t[300];
+    if (!s->have_am) {                          /* chosen while the side is measured */
+        snprintf(s->auto_tip, sizeof s->auto_tip, "Auto is measuring this side: it sets the knobs when it is done");
+        ui_str_fit(u, ft, x + lw, cy, w - lw, "measuring" ELLIPSIS, UK(u, K_DIM));
+        ui_hit(u, x, cy - 8, w, 16, VH_GRAPH, 7);
+        ui_tip(u, s->auto_tip);
+        return;
+    }
     auto_text(s, 0, t, sizeof t);
     snprintf(s->auto_tip, sizeof s->auto_tip, "Auto measured this side: %s", t);
     if (ui_str_w(u, ft, t) > w - lw) auto_text(s, 1, t, sizeof t);
@@ -4057,6 +4397,7 @@ static void scale_to(app *a, review *s, float x, int reset)
 /* Cleaning changed: previews start over. */
 static void clean_changed(app *a, review *s)
 {
+    s->auto_wait = 0;                           /* the knobs as they are now, not Auto's when it comes */
     int was = owns_player(a) && s->cleaned && player_state(a->pl) == PL_PLAYING;
     double len = was ? player_len(a->pl) : 0, f = len > 0 ? player_pos(a->pl) / len : 0;
     s->cs.speed_on = fabs(s->cs.speed_coarse - 1) > 1e-9 || fabs(s->cs.speed_fine_pct) > 1e-9;
@@ -4296,6 +4637,7 @@ static int on_click(app *a, review *s, const SDL_MouseButtonEvent *b)
             if (s->auto_on && s->have_am) clean_auto(&s->cs, &s->am);
             else if (!s->auto_on) clean_preset(&s->cs, arg < 0 ? 0 : arg >= CLEAN_PRESETS ? CLEAN_PRESETS - 1 : arg, s->hum);
             clean_changed(a, s);
+            s->auto_wait = s->auto_on && !s->have_am && s->side_state == 1;     /* set when the side is measured */
         }
         break;
     case VH_RESPLIT:
@@ -4584,7 +4926,8 @@ static void rv_tick(app *a, void *st)
     if (s->state == RV_READY) want_clicks(a, s);
     if (s->state == RV_READY) want_vol_hiss(a, s);
     if ((s->confirm == CF_DISCARD || s->confirm == CF_AGAIN) && SDL_GetTicks() >= s->confirm_until) s->confirm = 0;
-    if (s->saving || s->state == RV_LOADING || s->play_wait || s->clicks_state == 1 || record_import_progress(a, NULL, NULL))
+    if (s->saving || s->state == RV_LOADING || s->play_wait || s->clicks_state == 1 || s->side_state == 1 ||
+        record_import_progress(a, NULL, NULL))
         app_wake_in(a, 100);
     if (s->hold_db > -200) app_wake_in(a, 200);         /* the held peak falls back */
     if (owns_player(a) && player_state(a->pl) == PL_PLAYING) app_wake_in(a, 50);
@@ -4636,6 +4979,7 @@ static void rv_destroy(app *a, void *st)
     free(s->lv);
     free(s->fine);
     free_measures(s);
+    free(s->vh_todo);
     if (s->has_p) lib_pending_free(&s->p);
     tf_free(&s->title);
     free(s);
@@ -4740,6 +5084,7 @@ void review_starting_values(app *a)
         s->cs.gate_db = c.gate_db;
         clean_changed(a, s);
     }
+    if (s->auto_on && !s->have_am && s->side_state == 1) s->auto_wait = 1;
 }
 
 float review_spec_cover(app *a) { review *s = self(a); return s ? s->sg_cover : -1; }
@@ -4775,7 +5120,7 @@ int review_working(app *a)
     if (s->pending_gen != a->pending_gen || (a->has_pending && s->state == RV_NONE)) return 1;
     if (s->state == RV_LOADING || s->saving || s->play_wait) return 1;
     if (s->state == RV_READY && s->split_done_gen != s->split_gen) return 1;
-    if (s->state == RV_READY && s->clicks_state == 1) return 1;
+    if (s->state == RV_READY && (s->clicks_state == 1 || s->side_state == 1)) return 1;
     if (s->state == RV_READY && (s->vh_state == 1 || s->vh_need)) return 1;
     if (s->state != RV_READY || !s->n_notes) return 0;
     const rv_note *n = &s->notes[s->sel];

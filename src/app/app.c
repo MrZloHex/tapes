@@ -520,6 +520,21 @@ void app_wake_in(app *a, Uint32 ms)
     if (!a->wake_at || t < a->wake_at) a->wake_at = t;
 }
 
+/* ---- background jobs ---- */
+
+/* The pool's threads: a core is left to the window, the player and the recorder (the physical
+ * cores less one, 2 to 8); TAPES_JOBS=n says otherwise (1: one at a time, in order). */
+static int jobs_threads_wanted(void)
+{
+    const char *e = SDL_getenv("TAPES_JOBS");
+    if (e && *e) {
+        int n = SDL_atoi(e);
+        if (n >= 1) return n < JOBS_MAX ? n : JOBS_MAX;
+    }
+    int n = speech_physical_cores() - 1;
+    return n < 2 ? 2 : n > 8 ? 8 : n;
+}
+
 /* ---- peaks ---- */
 
 typedef struct {
@@ -584,7 +599,7 @@ const float *app_peaks(app *a, const lib_note *n, int full)
         app_path(a, n->original_path, j->path, sizeof j->path);
         j->a = n->start_frame;
         j->b = n->end_frame;
-        jobs_submit(a->jobs, peak_run, peak_done, j);
+        jobs_submit_lane(a->jobs, JOB_URGENT, peak_run, peak_done, j);     /* on the screen now */
         return NULL;
     }
     return e->ready == 1 ? (full ? e->full : e->mini) : NULL;
@@ -1667,7 +1682,7 @@ int app_init(app *a, const app_options *o)
         }
         return -1;
     }
-    a->jobs = jobs_create(a->ev_wake);
+    a->jobs = jobs_create(a->ev_wake, jobs_threads_wanted());
     a->pl = player_create(a->ev_wake);
     a->rec = recorder_create();
     a->tr = tr_create(a->ev_wake);
