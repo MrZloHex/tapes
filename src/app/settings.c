@@ -224,6 +224,7 @@ int settings_load(settings *s, const char *path)
     FILE *f = tc_fopen(path, "rb");
     if (!f) return errno == ENOENT ? 0 : -1;
     char line[2048];
+    int version = 0, old_pause = 0;
     while (fgets(line, sizeof line, f)) {
         size_t len = strlen(line);
         if (len == sizeof line - 1 && line[len - 1] != '\n') {
@@ -240,7 +241,9 @@ int settings_load(settings *s, const char *path)
         if (!eq || line[0] == '#') continue;
         *eq = 0;
         const char *k = line, *v = eq + 1;
-        if (!strcmp(k, "style")) {
+        if (!strcmp(k, "version")) {
+            version = atoi(v);
+        } else if (!strcmp(k, "style")) {
             int st = theme_find(v);
             if (st >= 0) s->style = st;
         } else if (!strcmp(k, "size")) {
@@ -263,9 +266,7 @@ int settings_load(settings *s, const char *path)
                 split_start_default(&def);
                 s->split.pause_s = isfinite(ps) ? clampd(ps, 0.5, 10) : def.pause_s;
                 s->split.quiet_db = isfinite(q) ? clampd(q, -60, -10) : def.quiet_db;
-                /* the old default (a pause of 2 s) cut notes in continuous speech: a file
-                 * that never left it takes the new one */
-                if (fabs(ps - 2.0) < 1e-6 && fabs(q + 30) < 1e-6) s->split.pause_s = 4.0;
+                old_pause = fabs(ps - 2.0) < 1e-6 && fabs(q + 30) < 1e-6;
                 s->split.trim = tr != 0;
                 s->split.one_note = one != 0;
             }
@@ -451,6 +452,10 @@ int settings_load(settings *s, const char *path)
             }
         }
     }
+    /* the old default (a pause of 2 s) cut notes in continuous speech: a file from before
+     * settings had a version (written by an older Tapes) that never left it takes the new
+     * one. A file with a version chose 2 s itself and keeps it. */
+    if (version < SETTINGS_VERSION && old_pause) s->split.pause_s = 4.0;
     /* a read error part way: what was read stays, but the caller must not write the file back */
     int rc = ferror(f) ? -1 : 0;
     fclose(f);
@@ -465,8 +470,8 @@ int settings_save(const settings *s, const char *path)
     if (snprintf(tmp, sizeof tmp, "%s.part", path) >= (int)sizeof tmp) return -1;
     FILE *f = tc_fopen(tmp, "wb");
     if (!f) return -1;
-    fprintf(f, "# tapes settings\nstyle=%s\nsize=%d\nwindow=%dx%d\nvolume=%d\nroot=%s\nrecent=",
-            theme_get(s->style)->key, s->size, s->win_w, s->win_h, s->volume, s->root);
+    fprintf(f, "# tapes settings\nversion=%d\nstyle=%s\nsize=%d\nwindow=%dx%d\nvolume=%d\nroot=%s\nrecent=",
+            SETTINGS_VERSION, theme_get(s->style)->key, s->size, s->win_w, s->win_h, s->volume, s->root);
     for (int i = 0; i < s->n_recent; i++)
         fprintf(f, "%s%lld@%lld", i ? "," : "", (long long)s->recent_id[i], (long long)s->recent_at[i]);
     fprintf(f, "\ninput=%s\noutput=%s\nrec_autostop=%d\nrec_speakers=%d\nrec_wait=%d\nrec_channel=%s\nrec_bits=%d\n"

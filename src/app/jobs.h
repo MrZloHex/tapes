@@ -30,6 +30,8 @@ void jobs_destroy(jobs *j);
 int jobs_threads(const jobs *j);        /* 1 for NULL */
 /* Urgent jobs queued or running: background work can hold back while there are. */
 int jobs_urgent(jobs *j);
+/* A job of the lane (1..30) queued or running: its result is not in yet. */
+int jobs_lane_busy(jobs *j, int lane);
 /* Returns 0 if the job could not be queued (done(NULL, data) was called). */
 int jobs_submit(jobs *j, job_run_fn run, job_done_fn done, void *data);
 int jobs_submit_lane(jobs *j, int lane, job_run_fn run, job_done_fn done, void *data);

@@ -9,6 +9,9 @@
 #include "wav.h"
 
 #define SETTINGS_RECENT 3
+/* written as version= in the file; a file without it is from before 1 and may still
+ * hold the old defaults that loading moves on (a pause of 2 s) */
+#define SETTINGS_VERSION 1
 #define SETTINGS_SPEEDS 8
 
 /* Starting values of the Review view's Split and Clean panels ("Keep as

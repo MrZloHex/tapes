@@ -222,15 +222,18 @@ struct app {
     char pref_ports[16][256];
     int pref_n_ports, pref_ports_state; /* 0 not listed, 1 listing, 2 listed */
     app_care care;
-    void *pref_name;            /* Preferences, Export: the name pattern being typed (a textfield; NULL: not) */
+    void *pref_name;            /* Preferences, Export: the name pattern being typed (prefs.c; NULL: not) */
     fakedock *fake_dock;        /* --fake-dock */
     live *live;                 /* draft speech to text while recording */
     int quit_armed;             /* Ctrl+Q once while recording: the next one stops and quits */
+    Uint64 quit_busy_until;     /* Ctrl+Q once while the library is being written to (a Save): the next one,
+                                 * until then, quits */
 
     /* the side waiting for review (persisted in the library) */
     lib_pending pending;
     int has_pending;
     int pending_gen;            /* bumps whenever it changes */
+    int n_waiting;              /* sides waiting for review, the pending one and one behind it (each frame) */
 
     /* transcription: the queue and the model it uses (model_path "" = none found) */
     transcriber *tr;
@@ -306,7 +309,10 @@ int app_recording_refuses(app *a, const char *what);
 /* Shows Help or Preferences (DLG_*), or closes the one that is open when asked for it again. */
 void app_dialog(app *a, int which);
 void app_quit_request(app *a);                /* Ctrl+Q: asks again while recording */
-int app_size_fits(app *a, int size);          /* the window fits the screen at it */
+/* The keys with Ctrl (Cmd) that work anywhere, a dialog open or not: Q, + - 0 (Size), comma.
+ * 1 = it was one of them and is done. */
+int app_cmd_key(app *a, const SDL_Event *e);
+int app_size_fits(app *a, int size);          /* the layout fits the window and the screen at it (Normal: always) */
 float app_size_factor(int size);              /* 1, 1.15, 1.3 */
 void app_text_input(app *a, int on);
 void app_wake_in(app *a, Uint32 ms);          /* redraw after ms even without events */
