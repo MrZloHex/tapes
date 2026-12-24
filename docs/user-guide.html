@@ -907,7 +907,7 @@ dd { margin: .2rem 0 0 0; padding-left: 1rem; border-left: 2px solid var(--line)
 <h3 id="start-stop">Starting, pausing and stopping</h3>
 <ul>
 <li><strong>Start:</strong> <span class="ui nw">Record (R)</span> on the Deck, the red key in the toolbar, or <kbd>R</kbd>. Then press <span class="rk">PLAY</span> on the recorder. The Deck shows <span class="ui nw">RECORDING</span>, the time, the time left on the side and when it should end.</li>
-<li><strong>Pause:</strong> <kbd>Space</kbd> or the pause key in the toolbar pauses the recording; press again to go on.</li>
+<li><strong>Pause:</strong> <kbd>Space</kbd> or the pause key in the toolbar pauses the recording; press again to go on. During <a href="#copy-whole">Copy whole tape</a> the recorder keeps playing, so Pause is refused: <kbd>S</kbd> ends the copy and keeps what was copied.</li>
 <li><strong>Stop:</strong> <span class="ui nw">Stop (S)</span> or <kbd>S</kbd> stops and opens the side in <span class="ui nw">REVIEW</span>.</li>
 <li><strong>Stop by itself:</strong> with <span class="ui nw">Stop at the end</span> on (the usual setting, under <span class="ui nw">Options</span>), Tapes ends the side after <strong>30 seconds of silence</strong>; the counter under the option shows the silence so far ("12.0 / 30 s"). If your tapes have long pauses in the middle, make it longer in Preferences, <a href="#pref-audio">Audio</a>, <span class="ui nw">Silence that ends a side</span> (10&nbsp;s to 2&nbsp;minutes). Two seconds of the silence are kept. The Deck then shows <span class="ui nw">SIDE FINISHED</span> and <span class="ui nw">Open in Review</span>.</li>
 <li><span class="ui nw">Start with the sound</span> (under <span class="ui nw">Options</span>): the recording begins only when sound arrives, so you can press <span class="ui nw">Record (R)</span> and then take your time with <span class="rk">PLAY</span>.</li>
@@ -1161,9 +1161,9 @@ For a 30-minute side: WAV about 259&nbsp;MB (24 bit), FLAC about 190&nbsp;MB, MP
 
 <h3 id="play">Playing</h3>
 <ul>
-<li>Click a note to choose it, click it again to play or pause. <kbd>Enter</kbd> plays, <kbd>Space</kbd> pauses, <kbd>S</kbd> stops, <kbd>←</kbd> <kbd>→</kbd> go 5 seconds back or forward.</li>
+<li>Click a note to choose it, click it again to play or pause. <kbd>Enter</kbd> plays, <kbd>Space</kbd> pauses whatever is playing, <kbd>S</kbd> stops, <kbd>←</kbd> <kbd>→</kbd> go 5 seconds back or forward.</li>
 <li><strong>Click a line of the text</strong> to hear the note from there.</li>
-<li>The player at the bottom: the waveform (click or drag to move in the note), <span class="ui nw">Original</span> / <span class="ui nw">Cleaned</span> (<kbd>O</kbd>), <span class="ui nw">Play through</span> (which speakers or headphones), <span class="ui nw">VOLUME</span>, and the <span class="ui nw">OUT</span> and <span class="ui nw">LUFS</span> bars.</li>
+<li>The player at the bottom: the waveform (click or drag to move in the note that is playing; clicking in the Note panel moves in the chosen note instead), <span class="ui nw">Original</span> / <span class="ui nw">Cleaned</span> (<kbd>O</kbd>), <span class="ui nw">Play through</span> (which speakers or headphones), <span class="ui nw">VOLUME</span>, and the <span class="ui nw">OUT</span> and <span class="ui nw">LUFS</span> bars.</li>
 </ul>
 
 <h3 id="details">Titles, tags and details</h3>
@@ -1251,7 +1251,7 @@ For a 30-minute side: WAV about 259&nbsp;MB (24 bit), FLAC about 190&nbsp;MB, MP
 <ul>
 <li><strong>Resizing panels.</strong> In the <span class="ui nw">LIBRARY</span> and in <span class="ui nw">REVIEW</span> the borders between panels can be dragged: the pointer turns into a resize arrow, and a line shows which border. Panels grow and shrink with the window, and never get smaller than their contents need. A double-click on a border puts that part back to its usual size. <span class="ui nw">Reset layout</span> in Preferences, <a href="#pref-safety">Safety</a>, puts back all of them. Your sizes are kept between runs.</li>
 <li><strong>Tabs in narrow windows.</strong> When a window is too narrow (or too short) for all the panels side by side, a view shows some of them as tabs. REVIEW then has the tabs <span class="ui nw">Notes</span> · <span class="ui nw">Split</span> · <span class="ui nw">Clean</span> · <span class="ui nw">Spectrum</span>. RECORD has <span class="ui nw">Recorder</span>, <span class="ui nw">Deck</span> and <span class="ui nw">Live text</span>, and DOCK has tabs in a very short window. The keys of a view bring up the tab they act on, and the tab you chose is remembered.</li>
-<li><strong>Interface size.</strong> <kbd>Ctrl</kbd>+<kbd>+</kbd> makes everything bigger, <kbd>Ctrl</kbd>+<kbd>−</kbd> smaller, <kbd>Ctrl</kbd>+<kbd>0</kbd> back to normal. There are three sizes.</li>
+<li><strong>Interface size.</strong> <kbd>Ctrl</kbd>+<kbd>+</kbd> makes everything bigger, <kbd>Ctrl</kbd>+<kbd>−</kbd> smaller, <kbd>Ctrl</kbd>+<kbd>0</kbd> back to normal. There are three sizes. A size that does not fit the window is refused; and if the window gets smaller than the chosen size needs (a narrow tile, say), Tapes draws everything a little smaller until there is room again, without changing your setting.</li>
 <li><strong>Styles.</strong> Tapes has five visual styles. The pictures in this guide show the default, Tape deck, in its dark look and Light desk in its light look (the Dark / Light switch at the top of this page). The style is chosen in Preferences, <a href="#pref-general">General</a>.</li>
 </ul>
 <figure class="wide"><span class="shot i-rv-tabs" role="img" aria-label="The tabs of REVIEW in a narrow window" style="--w:1280px;aspect-ratio:1280/30"></span><figcaption>REVIEW's tabs in a narrower window, with <strong>Keep all</strong> and <strong>Drop all</strong> at the right.</figcaption></figure>
@@ -1389,7 +1389,7 @@ For a 30-minute side: WAV about 259&nbsp;MB (24 bit), FLAC about 190&nbsp;MB, MP
 <tr><td><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd></td><td class="wrap">LIBRARY, RECORD, REVIEW, DOCK</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>,</kbd></td><td class="wrap">Preferences</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>+</kbd> <kbd>−</kbd> <kbd>0</kbd></td><td class="wrap">bigger, smaller, normal size</td></tr>
-<tr><td><kbd>Ctrl</kbd>+<kbd>Q</kbd></td><td class="wrap">quit (while recording: press it twice; the side is kept for Review)</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>Q</kbd></td><td class="wrap">quit (while recording, or while a save, import, export or backup is still writing: press it twice; a recorded side is kept for Review)</td></tr>
 <tr><td><kbd>?</kbd> <kbd>F1</kbd> &nbsp;/ <kbd>Esc</kbd></td><td class="wrap">open / close the help</td></tr>
 </table></div>
 
@@ -1402,9 +1402,12 @@ For a 30-minute side: WAV about 259&nbsp;MB (24 bit), FLAC about 190&nbsp;MB, MP
 <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td class="wrap">move in the list; with <kbd>Shift</kbd>, pick the notes on the way</td></tr>
 <tr><td><kbd>Ctrl</kbd>-click</td><td class="wrap">pick one more note, or one less; <kbd>Shift</kbd>-click: all from the last one</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>A</kbd></td><td class="wrap">pick every note listed; <kbd>Esc</kbd>: back to one</td></tr>
+<tr><td><kbd>Home</kbd> <kbd>End</kbd></td><td class="wrap">the first or the last note (in the Browser: row; in the text: line)</td></tr>
+<tr><td><kbd>PgUp</kbd> <kbd>PgDn</kbd></td><td class="wrap">a page up or down, the same way</td></tr>
+<tr><td><kbd>Tab</kbd></td><td class="wrap">the next panel: Browser, notes, Inspector, text; <kbd>Shift</kbd>+<kbd>Tab</kbd>: back</td></tr>
 <tr><td>column head</td><td class="wrap">sort by it; again: the other way; a third time: as on the tapes</td></tr>
 <tr><td><kbd>Enter</kbd></td><td class="wrap">play</td></tr>
-<tr><td><kbd>Space</kbd> &nbsp;<kbd>S</kbd></td><td class="wrap">play or pause, stop</td></tr>
+<tr><td><kbd>Space</kbd> &nbsp;<kbd>S</kbd></td><td class="wrap">play, or pause what is playing; stop</td></tr>
 <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td class="wrap">5 seconds back or forward</td></tr>
 <tr><td><kbd>E</kbd></td><td class="wrap">edit the title and details</td></tr>
 <tr><td><kbd>T</kbd></td><td class="wrap">speech to text for the note (or the picked ones); <kbd>Shift</kbd>+<kbd>T</kbd>: for every note here</td></tr>
@@ -1419,7 +1422,7 @@ For a 30-minute side: WAV about 259&nbsp;MB (24 bit), FLAC about 190&nbsp;MB, MP
 <div class="tbl"><table class="keys">
 <tr><th>Key</th><th>Does</th></tr>
 <tr><td><kbd>R</kbd></td><td class="wrap">record</td></tr>
-<tr><td><kbd>Space</kbd></td><td class="wrap">pause or go on</td></tr>
+<tr><td><kbd>Space</kbd></td><td class="wrap">pause or go on (not during a dock copy)</td></tr>
 <tr><td><kbd>S</kbd></td><td class="wrap">stop and review (during a dock copy: end the copy)</td></tr>
 <tr><td><kbd>M</kbd></td><td class="wrap">listen to the input: off, while recording, always</td></tr>
 </table></div>
@@ -1431,6 +1434,7 @@ For a 30-minute side: WAV about 259&nbsp;MB (24 bit), FLAC about 190&nbsp;MB, MP
 <tr><td><kbd>Enter</kbd></td><td class="wrap">play the note</td></tr>
 <tr><td><kbd>Space</kbd></td><td class="wrap">play or pause</td></tr>
 <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td class="wrap">the note before or after</td></tr>
+<tr><td><kbd>Home</kbd> <kbd>End</kbd></td><td class="wrap">the first note, the last note</td></tr>
 <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td class="wrap">move the line 1 s; with <kbd>Shift</kbd> 10 s</td></tr>
 <tr><td><kbd>,</kbd> <kbd>.</kbd></td><td class="wrap">5 s back, 5 s on</td></tr>
 <tr><td><kbd>+</kbd> <kbd>−</kbd></td><td class="wrap">zoom in, zoom out; to move along: drag the bar under it, or the mouse wheel over it</td></tr>
@@ -1441,7 +1445,7 @@ For a 30-minute side: WAV about 259&nbsp;MB (24 bit), FLAC about 190&nbsp;MB, MP
 <tr><td><kbd>J</kbd></td><td class="wrap">join with the next note</td></tr>
 <tr><td><kbd>U</kbd></td><td class="wrap">undo my cuts</td></tr>
 <tr><td><kbd>X</kbd></td><td class="wrap">keep or drop the note</td></tr>
-<tr><td><kbd>E</kbd></td><td class="wrap">name the note</td></tr>
+<tr><td><kbd>E</kbd></td><td class="wrap">name the note; while naming, <kbd>Tab</kbd> goes to the next note's title (<kbd>Shift</kbd>+<kbd>Tab</kbd>: the one before)</td></tr>
 <tr><td><kbd>O</kbd></td><td class="wrap">original / cleaned</td></tr>
 <tr><td><kbd>W</kbd></td><td class="wrap">save</td></tr>
 </table></div>
@@ -1451,7 +1455,8 @@ For a 30-minute side: WAV about 259&nbsp;MB (24 bit), FLAC about 190&nbsp;MB, MP
 <tr><th>Key</th><th>Does</th></tr>
 <tr><td><kbd>C</kbd></td><td class="wrap">Copy whole tape, or cancel it</td></tr>
 <tr><td><kbd>W</kbd></td><td class="wrap">rewind for the Rewind time (<span class="rk">STOP</span> ends it)</td></tr>
-<tr><td><kbd>S</kbd></td><td class="wrap"><span class="rk">STOP</span> on the recorder; during a copy: end it</td></tr>
+<tr><td><kbd>S</kbd></td><td class="wrap"><span class="rk">STOP</span> on the recorder; during a copy: end it; while Tapes records by hand: end the recording (the tape plays on)</td></tr>
+<tr><td><kbd>Space</kbd></td><td class="wrap">while Tapes records: pause or go on (not during a copy)</td></tr>
 </table></div>
 
 <!-- ============================================================ 12 -->
@@ -1820,7 +1825,7 @@ Your notes are not lost. Later you can switch folders in Preferences, <a href="#
 <h3 id="ru-start-stop">Начать, приостановить, остановить</h3>
 <ul>
 <li><strong>Начать:</strong> <span class="ui nw">Record (R)</span> на панели Deck, красная кнопка на панели инструментов или клавиша <kbd>R</kbd>. Затем <span class="rk">PLAY</span> на диктофоне. Панель Deck покажет <span class="ui nw">RECORDING</span>, время, сколько осталось до конца стороны и когда примерно она закончится.</li>
-<li><strong>Пауза:</strong> <kbd>Space</kbd> (пробел) или кнопка паузы на панели инструментов приостанавливает запись; повторное нажатие продолжает её.</li>
+<li><strong>Пауза:</strong> <kbd>Space</kbd> (пробел) или кнопка паузы на панели инструментов приостанавливает запись; повторное нажатие продолжает её. Во время <a href="#ru-copy-whole">Copy whole tape</a> диктофон продолжает играть, поэтому пауза не ставится: <kbd>S</kbd> завершает копирование и сохраняет то, что уже скопировано.</li>
 <li><strong>Стоп:</strong> <span class="ui nw">Stop (S)</span> или <kbd>S</kbd> останавливает запись и открывает сторону в <span class="ui nw">REVIEW</span>.</li>
 <li><strong>Остановка сама собой:</strong> если включено <span class="ui nw">Stop at the end</span> (обычная настройка, в блоке <span class="ui nw">Options</span>), Tapes заканчивает сторону после <strong>30&nbsp;секунд тишины</strong>; счётчик под этой настройкой показывает, сколько тишины уже набралось («12.0 / 30 s»). Если на ваших кассетах длинные паузы посередине, увеличьте это время в Preferences, раздел <a href="#ru-pref-audio">Audio</a>, <span class="ui nw">Silence that ends a side</span> (от 10&nbsp;с до 2&nbsp;минут). Две секунды тишины остаются в записи. Затем панель Deck показывает <span class="ui nw">SIDE FINISHED</span> и <span class="ui nw">Open in Review</span>.</li>
 <li><span class="ui nw">Start with the sound</span> (в блоке <span class="ui nw">Options</span>): запись начнётся, только когда придёт звук. Можно нажать <span class="ui nw">Record (R)</span> и спокойно, не торопясь, нажать <span class="rk">PLAY</span>.</li>
@@ -2074,9 +2079,9 @@ Your notes are not lost. Later you can switch folders in Preferences, <a href="#
 
 <h3 id="ru-play">Прослушивание</h3>
 <ul>
-<li>Щёлкните заметку, чтобы выбрать её, и ещё раз&nbsp;— чтобы слушать или поставить на паузу. <kbd>Enter</kbd>&nbsp;— играть, <kbd>Space</kbd>&nbsp;— пауза, <kbd>S</kbd>&nbsp;— стоп, <kbd>←</kbd> <kbd>→</kbd>&nbsp;— на 5&nbsp;секунд назад или вперёд.</li>
+<li>Щёлкните заметку, чтобы выбрать её, и ещё раз&nbsp;— чтобы слушать или поставить на паузу. <kbd>Enter</kbd>&nbsp;— играть, <kbd>Space</kbd>&nbsp;— пауза того, что сейчас играет, <kbd>S</kbd>&nbsp;— стоп, <kbd>←</kbd> <kbd>→</kbd>&nbsp;— на 5&nbsp;секунд назад или вперёд.</li>
 <li><strong>Щёлкните строку текста</strong>, чтобы послушать заметку с этого места.</li>
-<li>Проигрыватель внизу: волна (щёлкните или потяните, чтобы перейти в другое место заметки), <span class="ui nw">Original</span> / <span class="ui nw">Cleaned</span> (<kbd>O</kbd>), <span class="ui nw">Play through</span> (через какие колонки или наушники), <span class="ui nw">VOLUME</span> и полосы <span class="ui nw">OUT</span> и <span class="ui nw">LUFS</span>.</li>
+<li>Проигрыватель внизу: волна (щёлкните или потяните, чтобы перейти в другое место играющей заметки; щелчок в панели Note переходит по выбранной заметке), <span class="ui nw">Original</span> / <span class="ui nw">Cleaned</span> (<kbd>O</kbd>), <span class="ui nw">Play through</span> (через какие колонки или наушники), <span class="ui nw">VOLUME</span> и полосы <span class="ui nw">OUT</span> и <span class="ui nw">LUFS</span>.</li>
 </ul>
 
 <h3 id="ru-details">Названия, метки и подробности</h3>
@@ -2164,7 +2169,7 @@ Your notes are not lost. Later you can switch folders in Preferences, <a href="#
 <ul>
 <li><strong>Размеры панелей.</strong> В <span class="ui nw">LIBRARY</span> и <span class="ui nw">REVIEW</span> границы между панелями можно перетаскивать: указатель превращается в стрелку, а линия показывает, какая граница выбрана. Панели растут и уменьшаются вместе с окном, но не становятся меньше, чем нужно их содержимому. Двойной щелчок по границе возвращает этой части обычный размер. <span class="ui nw">Reset layout</span> в Preferences, раздел <a href="#ru-pref-safety">Safety</a>, возвращает все. Ваши размеры сохраняются между запусками.</li>
 <li><strong>Вкладки в узком окне.</strong> Если окно слишком узкое (или слишком низкое) для всех панелей рядом, раздел показывает часть из них вкладками. В REVIEW тогда появляются вкладки <span class="ui nw">Notes</span> · <span class="ui nw">Split</span> · <span class="ui nw">Clean</span> · <span class="ui nw">Spectrum</span>. В RECORD&nbsp;— <span class="ui nw">Recorder</span>, <span class="ui nw">Deck</span> и <span class="ui nw">Live text</span>, а DOCK переходит на вкладки только в очень низком окне. Клавиши раздела сами открывают ту вкладку, к которой относятся, а выбранная вкладка запоминается.</li>
-<li><strong>Размер интерфейса.</strong> <kbd>Ctrl</kbd>+<kbd>+</kbd> делает всё крупнее, <kbd>Ctrl</kbd>+<kbd>−</kbd>&nbsp;— мельче, <kbd>Ctrl</kbd>+<kbd>0</kbd> возвращает обычный размер. Размеров три.</li>
+<li><strong>Размер интерфейса.</strong> <kbd>Ctrl</kbd>+<kbd>+</kbd> делает всё крупнее, <kbd>Ctrl</kbd>+<kbd>−</kbd>&nbsp;— мельче, <kbd>Ctrl</kbd>+<kbd>0</kbd> возвращает обычный размер. Размеров три. Размер, который не помещается в окно, не включится; а если окно стало меньше, чем нужно выбранному размеру (например, узкая плитка), Tapes рисует всё чуть мельче, пока место снова не появится. Ваша настройка при этом не меняется.</li>
 <li><strong>Стили.</strong> У Tapes пять оформлений. На картинках в этом руководстве&nbsp;— стиль по умолчанию, Tape deck, в тёмном виде и Light desk в светлом (переключатель «Тёмная / Светлая» вверху страницы). Стиль выбирается в Preferences, раздел <a href="#ru-pref-general">General</a>.</li>
 </ul>
 <figure class="wide"><span class="shot i-rv-tabs" role="img" aria-label="Вкладки REVIEW в узком окне" style="--w:1280px;aspect-ratio:1280/30"></span><figcaption>Вкладки REVIEW в более узком окне; справа <strong>Keep all</strong> и <strong>Drop all</strong>.</figcaption></figure>
@@ -2302,7 +2307,7 @@ Your notes are not lost. Later you can switch folders in Preferences, <a href="#
 <tr><td><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd></td><td class="wrap">LIBRARY, RECORD, REVIEW, DOCK</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>,</kbd></td><td class="wrap">настройки (Preferences)</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>+</kbd> <kbd>−</kbd> <kbd>0</kbd></td><td class="wrap">крупнее, мельче, обычный размер</td></tr>
-<tr><td><kbd>Ctrl</kbd>+<kbd>Q</kbd></td><td class="wrap">выход (во время записи&nbsp;— нажать дважды; сторона сохранится для Review)</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>Q</kbd></td><td class="wrap">выход (во время записи или пока ещё пишутся сохранение, импорт, экспорт или резервная копия&nbsp;— нажать дважды; записанная сторона сохранится для Review)</td></tr>
 <tr><td><kbd>?</kbd> <kbd>F1</kbd> &nbsp;/ <kbd>Esc</kbd></td><td class="wrap">открыть / закрыть справку</td></tr>
 </table></div>
 
@@ -2315,9 +2320,12 @@ Your notes are not lost. Later you can switch folders in Preferences, <a href="#
 <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td class="wrap">двигаться по списку; с <kbd>Shift</kbd>&nbsp;— выделяя заметки по пути</td></tr>
 <tr><td><kbd>Ctrl</kbd> + щелчок</td><td class="wrap">добавить заметку к выделению или убрать её; <kbd>Shift</kbd> + щелчок&nbsp;— все от предыдущей</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>A</kbd></td><td class="wrap">выделить все заметки списка; <kbd>Esc</kbd>&nbsp;— снова одна</td></tr>
+<tr><td><kbd>Home</kbd> <kbd>End</kbd></td><td class="wrap">первая или последняя заметка (в Browser&nbsp;— строка; в тексте&nbsp;— строка текста)</td></tr>
+<tr><td><kbd>PgUp</kbd> <kbd>PgDn</kbd></td><td class="wrap">на страницу вверх или вниз, там же</td></tr>
+<tr><td><kbd>Tab</kbd></td><td class="wrap">следующая панель: Browser, заметки, Inspector, текст; <kbd>Shift</kbd>+<kbd>Tab</kbd>&nbsp;— назад</td></tr>
 <tr><td>заголовок колонки</td><td class="wrap">упорядочить по ней; ещё раз&nbsp;— в обратном порядке; в третий раз&nbsp;— как на кассетах</td></tr>
 <tr><td><kbd>Enter</kbd></td><td class="wrap">играть</td></tr>
-<tr><td><kbd>Space</kbd> &nbsp;<kbd>S</kbd></td><td class="wrap">играть или пауза; стоп</td></tr>
+<tr><td><kbd>Space</kbd> &nbsp;<kbd>S</kbd></td><td class="wrap">играть или пауза того, что играет; стоп</td></tr>
 <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td class="wrap">на 5&nbsp;секунд назад или вперёд</td></tr>
 <tr><td><kbd>E</kbd></td><td class="wrap">изменить название и подробности</td></tr>
 <tr><td><kbd>T</kbd></td><td class="wrap">расшифровать заметку (или выделенные); <kbd>Shift</kbd>+<kbd>T</kbd>&nbsp;— все заметки списка</td></tr>
@@ -2332,7 +2340,7 @@ Your notes are not lost. Later you can switch folders in Preferences, <a href="#
 <div class="tbl"><table class="keys">
 <tr><th>Клавиша</th><th>Что делает</th></tr>
 <tr><td><kbd>R</kbd></td><td class="wrap">запись</td></tr>
-<tr><td><kbd>Space</kbd></td><td class="wrap">пауза или продолжить</td></tr>
+<tr><td><kbd>Space</kbd></td><td class="wrap">пауза или продолжить (не во время копирования доком)</td></tr>
 <tr><td><kbd>S</kbd></td><td class="wrap">остановить и перейти к проверке (во время копирования доком&nbsp;— завершить копирование)</td></tr>
 <tr><td><kbd>M</kbd></td><td class="wrap">слушать вход: нет, во время записи, всегда</td></tr>
 </table></div>
@@ -2344,6 +2352,7 @@ Your notes are not lost. Later you can switch folders in Preferences, <a href="#
 <tr><td><kbd>Enter</kbd></td><td class="wrap">играть заметку</td></tr>
 <tr><td><kbd>Space</kbd></td><td class="wrap">играть или пауза</td></tr>
 <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td class="wrap">предыдущая или следующая заметка</td></tr>
+<tr><td><kbd>Home</kbd> <kbd>End</kbd></td><td class="wrap">первая заметка, последняя заметка</td></tr>
 <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td class="wrap">сдвинуть линию на 1&nbsp;с; с <kbd>Shift</kbd>&nbsp;— на 10&nbsp;с</td></tr>
 <tr><td><kbd>,</kbd> <kbd>.</kbd></td><td class="wrap">на 5&nbsp;с назад, на 5&nbsp;с вперёд</td></tr>
 <tr><td><kbd>+</kbd> <kbd>−</kbd></td><td class="wrap">увеличить, уменьшить масштаб; двигаться вдоль&nbsp;— полосой под звуком или колёсиком мыши над ним</td></tr>
@@ -2354,7 +2363,7 @@ Your notes are not lost. Later you can switch folders in Preferences, <a href="#
 <tr><td><kbd>J</kbd></td><td class="wrap">склеить со следующей заметкой</td></tr>
 <tr><td><kbd>U</kbd></td><td class="wrap">отменить мои разрезы</td></tr>
 <tr><td><kbd>X</kbd></td><td class="wrap">оставить или убрать заметку</td></tr>
-<tr><td><kbd>E</kbd></td><td class="wrap">дать заметке название</td></tr>
+<tr><td><kbd>E</kbd></td><td class="wrap">дать заметке название; при вводе названия <kbd>Tab</kbd> переходит к названию следующей заметки (<kbd>Shift</kbd>+<kbd>Tab</kbd>&nbsp;— предыдущей)</td></tr>
 <tr><td><kbd>O</kbd></td><td class="wrap">исходный / очищенный звук</td></tr>
 <tr><td><kbd>W</kbd></td><td class="wrap">сохранить</td></tr>
 </table></div>
@@ -2364,7 +2373,8 @@ Your notes are not lost. Later you can switch folders in Preferences, <a href="#
 <tr><th>Клавиша</th><th>Что делает</th></tr>
 <tr><td><kbd>C</kbd></td><td class="wrap">Copy whole tape&nbsp;— начать или отменить</td></tr>
 <tr><td><kbd>W</kbd></td><td class="wrap">перемотка на время Rewind (<span class="rk">STOP</span> её прерывает)</td></tr>
-<tr><td><kbd>S</kbd></td><td class="wrap"><span class="rk">STOP</span> на диктофоне; во время копирования&nbsp;— завершить его</td></tr>
+<tr><td><kbd>S</kbd></td><td class="wrap"><span class="rk">STOP</span> на диктофоне; во время копирования&nbsp;— завершить его; во время ручной записи Tapes&nbsp;— закончить запись (кассета играет дальше)</td></tr>
+<tr><td><kbd>Space</kbd></td><td class="wrap">во время записи Tapes&nbsp;— пауза или продолжить (не во время копирования)</td></tr>
 </table></div>
 
 <!-- ============================================================ 12 -->
