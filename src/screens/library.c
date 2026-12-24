@@ -1231,7 +1231,8 @@ static void start_export(app *a, libscreen *s, const char *folder)
     j->n = o;
     s->exporting = 1;
     say(a, s, 0, "exporting %u note%s" ELLIPSIS, (unsigned)j->n, j->n == 1 ? "" : "s");
-    if (!jobs_submit(a->jobs, export_run, export_done, j)) {   /* j is freed: export_done(NULL, j) ran */
+    /* in the library's lane: one at a time with saves (the MP3 encoder's setup tables are shared) */
+    if (!jobs_submit_lane(a->jobs, JOB_LANE_LIBRARY, export_run, export_done, j)) {   /* j is freed: export_done(NULL, j) ran */
         s->exporting = 0;
         say(a, s, 5000, "cannot export: %s", tc_strerror(TC_E_NOMEM));
     }
