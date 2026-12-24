@@ -1058,7 +1058,8 @@ static void draw_dock(pf *p)
         char rv[32], cm[64];
         if (ds.reply_ms >= 0 && ds.connected) snprintf(rv, sizeof rv, "%d ms", ds.reply_ms);
         else snprintf(rv, sizeof rv, DASH);
-        snprintf(cm, sizeof cm, "%ld sent" DOT "%ld failed", ds.issued_seq, ds.failed_seq ? 1L : 0L);
+        /* since the dock was found */
+        snprintf(cm, sizeof cm, "%ld sent" DOT "%ld failed", ds.issued_seq - ds.conn_seq, ds.n_failed);
         const char *k[6] = { "Firmware", "Port", "Connected for", "Reply", "Commands", "Last problem" };
         const char *v[6] = { ds.version[0] ? ds.version : DASH, ds.port[0] ? ds.port : DASH, t1, rv, cm,
                              ds.last_error[0] ? ds.last_error : "none" };

@@ -2,6 +2,7 @@
  * SDL events: Library's columns and its Notes / Text border, the weights saved in the
  * settings file and read back after a restart, the double click, Preferences' Reset
  * layout, a settings file with garbage in it, and Review's splits. */
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -754,6 +755,11 @@ static void test_narrow_dock(int w, int h)
         /* the lower row takes the rest: the log and the level side by side */
         CHECK(root && root->rect[2].y > root->rect[1].y + root->rect[1].h && root->rect[2].h >= 170);
         CHECK(root && root->rect[2].y + root->rect[2].h <= root->y + root->h + 0.5f);
+        /* the lower row divides where the middle row does, at any width (the same widths for both) */
+        {
+            const lay_split *mr = split_of(LAY_DOCK, 1), *lr = split_of(LAY_DOCK, 2);
+            CHECK(mr && lr && fabsf(mr->rect[0].w - lr->rect[0].w) < 0.5f && fabsf(mr->rect[1].x - lr->rect[1].x) < 0.5f);
+        }
         /* the border between Copy whole tape and On the recorder drags, and is kept */
         float before = panel_w(LAY_DOCK, 1, 1);
         drag_border(LAY_DOCK, 1, 0, -60, 0);

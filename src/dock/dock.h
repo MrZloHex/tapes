@@ -74,6 +74,8 @@ typedef struct {
     long issued_seq;                /* the last ticket given */
     long done_seq;                 /* every ticket up to this one has been dealt with: acknowledged, or failed */
     long failed_seq;                /* the last ticket that failed (0 none): ERR, no reply, wrong state, port lost */
+    long conn_seq;                  /* issued_seq when the dock was last found: the tickets after it are this link's */
+    long n_failed;                  /* how many of this link's tickets failed (from 0 each time the dock is found) */
     char failed_text[160];
     long stop_failed_seq;           /* the last STOP ticket that failed (0 none), whatever failed after it */
     char stop_failed_text[160];
