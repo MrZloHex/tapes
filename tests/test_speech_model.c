@@ -119,7 +119,7 @@ typedef struct {
 
 static void run(speech_model *m, const float *pcm, int64_t n, const char *lang, watch *w, run_out *o)
 {
-    speech_cb cb = { on_progress, on_segment, on_abort, w };
+    speech_cb cb = { on_progress, on_segment, on_abort, w, 0 };
     double t0 = now_s();
     o->rc = speech_run(m, pcm, n, lang, TAPES_TEST_VAD, speech_threads(), &cb, &o->segs, &o->n, o->lang,
                        sizeof o->lang, o->err, sizeof o->err);

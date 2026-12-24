@@ -15,6 +15,7 @@
 #include "speech.h"
 #include "store.h"
 #include "tcfile.h"
+#include "textout.h"
 #include "utf8.h"
 #include "wav.h"
 
@@ -998,43 +999,20 @@ static void line_edit_end(app *a, libscreen *s, int save)
 typedef struct {
     char src[1100];
     int64_t a, b;              /* b < 0: whole file (the cleaned version) */
-    char dst[1400];
-    char *txt;                 /* the text ("mm:ss  text" lines), NULL if none */
-    char dst_txt[1400];
+    int sr;                    /* of the note */
+    int format, value;         /* the sound as (AF_*): WAV, or a format store.h makes from a WAV */
+    char dst[1400];            /* the sound file */
+    char *txt[3];              /* the texts (plain, SRT, VTT), NULL: not written */
+    char dst_txt[3][1400];
 } export_item;
 
 typedef struct {
     export_item *items;
     size_t n, ok;
+    int as_wav;                /* notes written as WAV, the format not taking their sound */
     char folder[1024];
+    const volatile int *stop;
 } export_job;
-
-/* Title as a file name: no path or reserved characters, no trailing dots or spaces. */
-static void safe_name(const char *title, char *out, size_t cap)
-{
-    int n = (int)strlen(title), i = 0;
-    size_t o = 0;
-    while (i < n) {
-        int st = i;
-        uint32_t cp = utf8_decode(title, n, &i);
-        int len = i - st;
-        if (o + (size_t)len + 1 > cap) break;
-        int bad = cp < 0x20 || cp == 0x7F || (cp == 0xFFFD && len == 1) ||
-                  (cp < 0x80 && strchr("/\\:*?\"<>|", (int)cp));
-        if (bad) {
-            out[o++] = '_';
-        } else {
-            memcpy(out + o, title + st, (size_t)len);
-            o += (size_t)len;
-        }
-    }
-    out[o] = 0;
-    while (o && (out[o - 1] == ' ' || out[o - 1] == '.')) out[--o] = 0;
-    size_t lead = 0;
-    while (out[lead] == ' ' || out[lead] == '.') lead++;
-    if (lead) memmove(out, out + lead, o - lead + 1);
-    if (!out[0]) snprintf(out, cap, "untitled");
-}
 
 static int write_text(const char *path, const char *text)
 {
@@ -1046,6 +1024,12 @@ static int write_text(const char *path, const char *text)
     return rc;
 }
 
+static int stop_export(void *ud)
+{
+    const volatile int *stop = ud;
+    return stop && *stop;
+}
+
 static void export_run(void *d)
 {
     export_job *j = d;
@@ -1055,32 +1039,25 @@ static void export_run(void *d)
         int64_t m;
         int sr;
         int rc = it->b < 0 ? wav_read(it->src, &x, &m, &sr) : wav_read_range(it->src, it->a, it->b, &x, &m, &sr);
-        if (rc == TC_OK) rc = wav_write(it->dst, x, m, sr);
-        if (rc == TC_OK && it->txt) rc = write_text(it->dst_txt, it->txt);
+        if (rc == TC_OK && it->format == AF_WAV) {
+            rc = wav_write(it->dst, x, m, sr);
+        } else if (rc == TC_OK) {
+            /* the other formats are made from a WAV beside it, checked, and the WAV goes */
+            char tmp[1420];
+            snprintf(tmp, sizeof tmp, "%s.tmp.wav", it->dst);
+            rc = wav_write(tmp, x, m, sr);
+            if (rc == TC_OK) {
+                store_opts o = { it->format, it->value, stop_export, (void *)j->stop };
+                rc = store_original(tmp, it->dst, &o);
+            }
+            tc_remove(tmp);
+        }
+        for (int k = 0; k < 3 && rc == TC_OK; k++)
+            if (it->txt[k]) rc = write_text(it->dst_txt[k], it->txt[k]);
         if (rc == TC_OK) j->ok++;
         free(x);
+        if (j->stop && *j->stop) break;
     }
-}
-
-/* The text as exported: "mm:ss  text" lines, UTF-8. NULL if none. */
-static char *transcript_text(app *a, int64_t note_id)
-{
-    lib_segment *v;
-    size_t n;
-    if (lib_transcript_get(a->lib, note_id, &v, &n) != TC_OK || !n) return NULL;
-    size_t cap = 1;
-    for (size_t i = 0; i < n; i++) cap += strlen(v[i].text) + 16;
-    char *buf = malloc(cap);
-    if (buf) {
-        size_t o = 0;
-        for (size_t i = 0; i < n; i++) {
-            char t[16];
-            fmt_mmss(t, sizeof t, (double)v[i].t0_ms / 1000.0);
-            o += (size_t)snprintf(buf + o, cap - o, "%s  %s\n", t, v[i].text);
-        }
-    }
-    lib_transcript_free(v, n);
-    return buf;
 }
 
 static void export_done(void *ctx, void *d)
@@ -1090,12 +1067,28 @@ static void export_done(void *ctx, void *d)
     libscreen *s = a ? self(a) : NULL;
     if (s) {
         s->exporting = 0;
-        if (j->ok == j->n) say(a, s, 6000, "exported %u notes to %s", (unsigned)j->n, j->folder);
-        else say(a, s, 6000, "exported %u of %u notes to %s", (unsigned)j->ok, (unsigned)j->n, j->folder);
+        char wav[96] = "";
+        if (j->as_wav) snprintf(wav, sizeof wav, DOT "%d as WAV: the format does not take their sound", j->as_wav);
+        if (j->ok == j->n) say(a, s, 6000, "exported %u notes to %s%s", (unsigned)j->n, j->folder, wav);
+        else say(a, s, 6000, "exported %u of %u notes to %s%s", (unsigned)j->ok, (unsigned)j->n, j->folder, wav);
     }
-    for (size_t i = 0; i < j->n; i++) free(j->items[i].txt);
+    for (size_t i = 0; i < j->n; i++)
+        for (int k = 0; k < 3; k++) free(j->items[i].txt[k]);
     free(j->items);
     free(j);
+}
+
+/* name was used by an earlier note of the export: "name (2)", "name (3)"... */
+static void unique_name(char (*used)[160], size_t n_used, char *name, size_t cap)
+{
+    char base[160];
+    snprintf(base, sizeof base, "%s", name);
+    for (int k = 2;; k++) {
+        int dup = 0;
+        for (size_t i = 0; i < n_used && !dup; i++) dup = !strcmp(used[i], name);
+        if (!dup || k > 9999) return;
+        snprintf(name, cap, "%.140s (%d)", base, k);
+    }
 }
 
 static void start_export(app *a, libscreen *s, const char *folder)
@@ -1103,10 +1096,19 @@ static void start_export(app *a, libscreen *s, const char *folder)
     if (!s->n_notes || s->exporting || !folder) return;
     export_job *j = calloc(1, sizeof *j);
     if (j) j->items = calloc(s->n_notes, sizeof *j->items);
-    if (!j || !j->items) {
+    char (*used)[160] = calloc(s->n_notes, sizeof *used);
+    if (!j || !j->items || !used) {
+        if (j) free(j->items);
         free(j);
+        free(used);
         return;
     }
+    j->stop = &a->care.stop;                /* the app ending ends an export too */
+    const settings *st = &a->set;
+    const store_codec *codec = store_codec_of(st->export_format);
+    int format = codec ? codec->format : AF_WAV;
+    int value = codec ? store_value(codec, st->export_value[format]) : 0;
+    const char *ext = codec ? codec->ext : ".wav";
     int grp = group(s);                 /* the picked notes only, in the list's order */
     size_t count = 0;
     for (size_t i = 0; i < s->n_notes; i++) count += !grp || picked(s, s->notes[i].id);
@@ -1115,6 +1117,8 @@ static void start_export(app *a, libscreen *s, const char *folder)
     const char *sep = fl && (folder[fl - 1] == '/' || folder[fl - 1] == '\\') ? "" : "/";
     int digits = count >= 100 ? 3 : 2;
     size_t o = 0;
+    static const char *const text_ext[3] = { ".txt", ".srt", ".vtt" };
+    int want[3] = { st->export_txt, st->export_srt, st->export_vtt };
     for (size_t i = 0; i < s->n_notes; i++) {
         const lib_note *n = &s->notes[i];
         if (grp && !picked(s, n->id)) continue;
@@ -1128,13 +1132,39 @@ static void start_export(app *a, libscreen *s, const char *folder)
             it->a = n->start_frame;
             it->b = n->end_frame;
         }
-        char name[128];
-        safe_name(n->title, name, sizeof name);
-        snprintf(it->dst, sizeof it->dst, "%s%s%0*u - %s.wav", folder, sep, digits, (unsigned)o, name);
-        if (n->has_transcript && (it->txt = transcript_text(a, n->id)) != NULL)
-            snprintf(it->dst_txt, sizeof it->dst_txt, "%s%s%0*u - %s.txt", folder, sep, digits, (unsigned)o,
-                     name);
+        it->sr = n->sample_rate;
+        it->format = format;
+        it->value = value;
+        const char *e = ext;
+        if (format != AF_WAV && !store_takes(format, it->sr, 16)) {   /* an imported rate the format cannot take */
+            it->format = AF_WAV;
+            e = ".wav";
+            j->as_wav++;
+        }
+        /* the name from the pattern (Preferences, Export), each once */
+        const lib_tape *t = find_tape(s, n->tape_id);
+        textout_fields f = { (int)o, digits, n->title, t ? t->name : "", n->side, n->digitized_at ? n->digitized_at
+                                                                                            : n->created_at,
+                             note_seconds(n) };
+        char name[160];
+        textout_name(st->export_name, &f, name, sizeof name);
+        unique_name(used, o - 1, name, sizeof name);
+        snprintf(used[o - 1], sizeof used[0], "%s", name);
+        snprintf(it->dst, sizeof it->dst, "%s%s%s%s", folder, sep, name, e);
+        if (n->has_transcript && (want[0] || want[1] || want[2])) {
+            lib_segment *v = NULL;
+            size_t nv = 0;
+            if (lib_transcript_get(a->lib, n->id, &v, &nv) == TC_OK && nv) {
+                for (int k = 0; k < 3; k++) {
+                    if (!want[k]) continue;
+                    it->txt[k] = k == 0 ? textout_txt(v, nv) : k == 1 ? textout_srt(v, nv) : textout_vtt(v, nv);
+                    snprintf(it->dst_txt[k], sizeof it->dst_txt[k], "%s%s%s%s", folder, sep, name, text_ext[k]);
+                }
+            }
+            lib_transcript_free(v, nv);
+        }
     }
+    free(used);
     j->n = o;
     s->exporting = 1;
     say(a, s, 0, "exporting %u notes" ELLIPSIS, (unsigned)j->n);
@@ -1156,10 +1186,21 @@ static void SDLCALL folder_chosen(void *ud, const char *const *list, int filter)
     if (!SDL_PushEvent(&ev)) SDL_free(ev.user.data1);
 }
 
+/* Export: the folder dialog (starting in the export folder), or straight into the export folder when
+ * Preferences says not to ask. */
 static void export_ask(app *a, libscreen *s)
 {
     if (!s->n_notes || s->exporting) return;
-    if (a->win) SDL_ShowOpenFolderDialog(folder_chosen, a, a->win, NULL, false);
+    const char *dir = a->set.export_dir;
+    if (!a->set.export_ask && dir[0]) {
+        if (tc_mkdir(dir) != 0) {
+            say(a, s, 6000, "cannot export: the folder %s cannot be made", dir);
+            return;
+        }
+        start_export(a, s, dir);
+        return;
+    }
+    if (a->win) SDL_ShowOpenFolderDialog(folder_chosen, a, a->win, dir[0] ? dir : NULL, false);
 }
 
 /* ---- renaming and deleting, the right-click menus ---- */
@@ -1318,7 +1359,8 @@ static void delete_key(app *a, libscreen *s)
         last = last_of_side(a, &s->notes[s->cur]);
     }
     if (!kind) return;
-    if (s->del_kind == kind && s->del_id == id && SDL_GetTicks() < s->del_until) {
+    /* Preferences, Safety: "Ask before deleting" off deletes at the first press */
+    if (!a->set.ask_delete || (s->del_kind == kind && s->del_id == id && SDL_GetTicks() < s->del_until)) {
         del_clear(s);
         if (kind == DEL_TAPE) delete_tape(a, s, id);
         else delete_note(a, s, id);
@@ -1383,7 +1425,7 @@ static void group_text(app *a, libscreen *s)
 
 static void group_delete_ask(app *a, libscreen *s)
 {
-    if (s->del_kind == DEL_GROUP && SDL_GetTicks() < s->del_until) {
+    if (!a->set.ask_delete || (s->del_kind == DEL_GROUP && SDL_GetTicks() < s->del_until)) {
         del_clear(s);
         size_t n = s->n_picks, done = 0;
         int64_t *ids = malloc((n ? n : 1) * sizeof *ids);
@@ -1712,7 +1754,7 @@ static void ctx_choose(app *a, libscreen *s, int menu, int index)
         if (index == CT_RENAME) {
             rename_start(a, s, s->ctx_id);
         } else if (index == CT_DELETE) {
-            if (s->ctx_ask != CT_DELETE) {
+            if (s->ctx_ask != CT_DELETE && a->set.ask_delete) {
                 s->ctx_ask = CT_DELETE;
                 tape_menu(a, s);
             } else {
@@ -1734,7 +1776,7 @@ static void ctx_choose(app *a, libscreen *s, int menu, int index)
         case CG_EXPORT: export_ask(a, s); break;
         case CG_MOVE: move_menu(a, s); break;
         case CG_DELETE:
-            if (s->ctx_ask != CG_DELETE) {
+            if (s->ctx_ask != CG_DELETE && a->set.ask_delete) {
                 s->ctx_ask = CG_DELETE;
                 group_menu(a, s);
             } else {
@@ -1774,7 +1816,7 @@ static void ctx_choose(app *a, libscreen *s, int menu, int index)
     case CN_VERSION: app_set_cleaned(a, !(a->has_now ? a->now_cleaned : a->prefer_cleaned)); break;
     case CN_MOVE: move_menu(a, s); break;
     case CN_DELETE:
-        if (s->ctx_ask != CN_DELETE) {
+        if (s->ctx_ask != CN_DELETE && a->set.ask_delete) {
             s->ctx_ask = CN_DELETE;
             note_menu(a, s);
         } else {

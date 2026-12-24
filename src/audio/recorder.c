@@ -28,6 +28,7 @@ struct recorder {
 
     rec_state state;
     int autostop;
+    int autostop_s;                 /* the silence that ends it, seconds */
     int bits;                       /* of the next file: 16 or 24 */
     int64_t frames, fed, dropped;
     int64_t keep;                   /* after an auto-stop: frames to keep, else -1 */
@@ -213,7 +214,7 @@ static void end_block(recorder *r, int settled)
     } else if (r->state == REC_RECORDING && !r->frozen) {
         if (pk > REC_SOUND_DB) r->heard = 1;
         r->silent = rms < REC_SILENCE_DB ? r->silent + REC_BLOCK : 0;
-        if (r->autostop && r->heard && r->silent >= (int64_t)REC_AUTOSTOP_S * REC_RATE) {
+        if (r->autostop && r->heard && r->silent >= (int64_t)r->autostop_s * REC_RATE) {
             r->frozen = 1;
             r->autostopped = 1;
             r->keep = r->frames - r->silent + (int64_t)REC_TAIL_S * REC_RATE;
@@ -439,6 +440,7 @@ recorder *recorder_create(void)
 {
     recorder *r = calloc(1, sizeof *r);
     if (!r) return NULL;
+    r->autostop_s = REC_AUTOSTOP_S;
     r->mu = SDL_CreateMutex();
     r->ring = malloc(RING * sizeof *r->ring);
     if (!r->mu || !r->ring) {
@@ -528,6 +530,13 @@ void recorder_set_autostop(recorder *r, int on)
 {
     SDL_LockMutex(r->mu);
     r->autostop = on;
+    SDL_UnlockMutex(r->mu);
+}
+
+void recorder_set_autostop_s(recorder *r, int seconds)
+{
+    SDL_LockMutex(r->mu);
+    r->autostop_s = seconds > REC_TAIL_S ? seconds : REC_AUTOSTOP_S;
     SDL_UnlockMutex(r->mu);
 }
 

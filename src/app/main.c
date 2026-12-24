@@ -7,6 +7,7 @@
 #include <SDL3/SDL_main.h>
 
 #include "app.h"
+#include "prefs.h"
 #include "library_screen.h"
 #include "record_screen.h"
 #include "review_screen.h"
@@ -21,7 +22,7 @@ static int usage(void)
           "              [--feed-wav FILE.wav] [--feed-end] [--dock-demo idle|copy|rec]\n"
           "             [--fake-dock] [--dock-port PATH]\n"
           "              [--cleaned] [--transcribing-demo PERCENT] [--menu NAME] [--help-overlay]\n"
-          "              [--preferences [--reset-asking 0|1]] [--dialog-scroll PX] [--tip]]\n"
+          "              [--preferences [SECTION] [--reset-asking 0|1]] [--dialog-scroll PX] [--tip]]\n"
           "--size is the logical window size; a screenshot is size x scale x interface\n"
           "size pixels. --style (studio, light, deck, classic, l400) and --ui-size\n"
           "(0 normal, 1 bigger, 2 biggest) apply to this run only; without them the\n"
@@ -49,7 +50,8 @@ static int usage(void)
           "options panel; tape, note, move:\n"
           "Library's right-click menus);\n"
           "--help-overlay and --preferences\n"
-          "open those (--reset-asking: a Reset key of Preferences clicked once, 0 split\n"
+          "open those (--preferences SECTION: general, audio, clean, speech, export, dock, library,\n"
+          "display, safety, keyboard or about; --reset-asking: a Reset key of Preferences clicked once, 0 split\n"
           "and clean, 1 all settings); --tip shows the tooltip of the play key.\n", stderr);
     return 2;
 }
@@ -67,7 +69,7 @@ int main(int argc, char **argv)
     const char *import = NULL, *feed_wav = NULL, *dock_demo = NULL;
     int feed_end = 0;
     float dlg_scroll = 0;
-    int tab = -1, cleaned = 0, listen = 0, tr_demo = -1, help = 0, prefs = 0, tip = 0, asking = -1;
+    int tab = -1, cleaned = 0, listen = 0, tr_demo = -1, help = 0, prefs = 0, tip = 0, asking = -1, pref_sec = -1;
     for (int i = 1; i < argc; i++) {
         const char *k = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
         if (!strcmp(k, "--library") && v) { o.library = v; i++; }
@@ -121,7 +123,14 @@ int main(int argc, char **argv)
         }
         else if (!strcmp(k, "--menu") && v) { menu = v; i++; }
         else if (!strcmp(k, "--help-overlay")) help = 1;
-        else if (!strcmp(k, "--preferences")) prefs = 1;
+        else if (!strcmp(k, "--preferences")) {
+            prefs = 1;
+            if (v && strncmp(v, "--", 2)) {             /* a section to open it at */
+                pref_sec = prefs_section_find(v);
+                if (pref_sec < 0) return usage();
+                i++;
+            }
+        }
         else if (!strcmp(k, "--reset-asking") && v) {
             asking = atoi(v);
             if (asking < 0 || asking > 1) return usage();
@@ -212,10 +221,16 @@ int main(int argc, char **argv)
         if (!ok) fprintf(stderr, "tapes: no menu \"%s\" on this view\n", menu);
     }
     a.dialog = help ? DLG_HELP : prefs ? DLG_PREFS : DLG_NONE;
+    if (pref_sec >= 0) a.pref_section = pref_sec;
     a.dlg_scroll = dlg_scroll;            /* a dialog taller than the window, scrolled */
     if (prefs && asking >= 0) {
         a.pref_confirm = asking + 1;
         a.pref_confirm_until = SDL_GetTicks() + 60000;
+    }
+    if (prefs) {
+        /* what a section looks at in the background (the library's storage, the serial ports by name) */
+        app_draw(&a);
+        while (app_busy(&a) && SDL_GetTicks() < deadline) app_step(&a, 20);
     }
     if (tip) app_show_tip(&a, HIT_TP, TP_PLAY);
     app_draw(&a);

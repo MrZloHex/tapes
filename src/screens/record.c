@@ -289,6 +289,22 @@ static rec_state rstate(app *a)
 
 static int busy(rec_state st) { return st == REC_ARMED || st == REC_RECORDING || st == REC_PAUSED; }
 
+/* The silence that ends a side (Preferences, Audio). */
+static int autostop_s(const app *a)
+{
+    int v = a->set.rec_autostop_s;
+    return v >= SET_AUTOSTOP_MIN && v <= SET_AUTOSTOP_MAX ? v : REC_AUTOSTOP_S;
+}
+
+/* The auto reverse switch's tooltip (static: drawn after the caller returns). */
+const char *record_autorev_tip(const app *a)
+{
+    static char t[220];
+    snprintf(t, sizeof t, "The recorder's auto reverse, as you set it on the recorder. On: when side A ends the recorder "
+             "turns over and side B follows, all in one recording that ends after %d s of silence.", autostop_s(a));
+    return t;
+}
+
 /* ---- the dock: what is ticked per tape, the rewind time ---- */
 
 static int dock_here(const recscreen *s) { return s->dst.connected; }
@@ -436,6 +452,7 @@ static void monitor(app *a, recscreen *s)
         return;
     }
     recorder_set_autostop(a->rec, a->set.rec_autostop);
+    recorder_set_autostop_s(a->rec, autostop_s(a));
 }
 
 /* ---- recording ---- */
@@ -562,6 +579,7 @@ int record_start(app *a)
         return -1;
     }
     recorder_set_autostop(a->rec, a->set.rec_autostop);
+    recorder_set_autostop_s(a->rec, autostop_s(a));
     s->bits = a->set.rec_bits == 16 ? 16 : 24;      /* the Recording quality of Preferences */
     recorder_set_bits(a->rec, s->bits);
     if (recorder_start(a->rec, s->abs, a->set.rec_wait) != 0) {
@@ -752,7 +770,7 @@ void record_feed_end(app *a)
         seed = seed * 1664525u + 1013904223u;
         buf[i] = ((float)(seed >> 9) / 4194304.0f - 1.0f) * 0.002f;   /* tape hiss after the last word */
     }
-    for (int k = 0; k < REC_AUTOSTOP_S + 1; k++) feed(a, buf, CH, 0);
+    for (int k = 0; k < autostop_s(a) + 1; k++) feed(a, buf, CH, 0);
     /* the end is handled where the app handles it: in the view's tick */
     rec_tick(a, self(a));
 }
@@ -987,6 +1005,7 @@ static void toggle_option(app *a, int o)
     if (o == RO_AUTOSTOP) {
         a->set.rec_autostop = !a->set.rec_autostop;
         recorder_set_autostop(a->rec, a->set.rec_autostop);
+        recorder_set_autostop_s(a->rec, autostop_s(a));
     } else if (o == RO_SPEAKERS) {
         a->set.rec_speakers = (a->set.rec_speakers + 1) % 3;      /* the M key goes round */
     } else if (o == RO_WAIT) {
@@ -1007,6 +1026,26 @@ static void toggle_live(app *a)
         recorder_status(a->rec, &st);
         if (busy(st.state)) live_begin(a, st.frames);
     }
+}
+
+void record_set_live_text(app *a, int on)
+{
+    if ((a->set.live_text != 0) != (on != 0)) toggle_live(a);
+}
+
+int record_set_option(app *a, int which, int on)
+{
+    if (busy(rstate(a))) return -1;                         /* set before a side, as on Record */
+    int *v = which == 0 ? &a->set.rec_autostop : &a->set.rec_wait;
+    if ((*v != 0) != (on != 0)) toggle_option(a, which == 0 ? RO_AUTOSTOP : RO_WAIT);
+    return 0;
+}
+
+void record_set_autostop_s(app *a, int seconds)
+{
+    a->set.rec_autostop_s = seconds >= SET_AUTOSTOP_MIN && seconds <= SET_AUTOSTOP_MAX ? seconds : REC_AUTOSTOP_S;
+    recorder_set_autostop_s(a->rec, autostop_s(a));
+    app_save_settings(a);
 }
 
 /* ---- the input as measured ---- */
@@ -1348,7 +1387,7 @@ static void draw_recorder_panel(app *a, recscreen *s, float x, float y, float w,
     cy += 32;
     static const char *const ar[2] = { "Off", "On" };
     rec_row(u, px, pw, lw, cy, "Auto reverse", ar, 2, on[2] - 1, 0, RH_DOCK_AUTOREV,
-            "The recorder's auto reverse, as you set it on the recorder. On: when side A ends the recorder turns over and side B follows, all in one recording that ends after 30 s of silence.");
+            record_autorev_tip(a));
     cy += 32;
     ui_str_fit(u, ui_f(T_SANS, 11), px, cy + 3 + 7, pw, "Set these on the L400 itself.", UK(u, K_DIM));
     cy += 14 + 8;
@@ -1377,9 +1416,15 @@ static void draw_options(app *a, recscreen *s, float x, float y, float w, float 
     ui *u = &a->ui;
     float top = ui_panel(u, x, y, w, h, "Options", NULL);
     static const char *const title[RO_COUNT] = { "Stop at the end", "", "Start with the sound" };
-    static const char *const note[RO_COUNT] = { DOT "30 s of silence", "", "" };
-    static const char *const tip[RO_COUNT] = { "Stops by itself after 30 s of silence at the end of the side", "",
-                                               "Recording begins when the sound does" };
+    /* static: the tooltips are drawn after this returns */
+    static char stop_note[32], stop_tip[96], sil_tip[120];
+    int as = autostop_s(a);
+    snprintf(stop_note, sizeof stop_note, DOT "%d s of silence", as);
+    snprintf(stop_tip, sizeof stop_tip, "Stops by itself after %d s of silence at the end of the side", as);
+    snprintf(sil_tip, sizeof sil_tip, "The silence so far (quieter than " MINUS "50 dB); at %d s the side ends by itself",
+             as);
+    const char *const note[RO_COUNT] = { stop_note, "", "" };
+    const char *const tip[RO_COUNT] = { stop_tip, "", "Recording begins when the sound does" };
     int on[RO_COUNT] = { a->set.rec_autostop, 0, a->set.rec_wait };
     float cy = top + 8 + 11;
     for (int o = 0; o < RO_COUNT; o++) {
@@ -1396,14 +1441,14 @@ static void draw_options(app *a, recscreen *s, float x, float y, float w, float 
             int counting = st.state == REC_RECORDING && a->set.rec_autostop;
             double sil = counting ? (double)st.silent / REC_RATE : 0;
             char t[32];
-            if (counting) snprintf(t, sizeof t, "%.1f / %d s", sil, REC_AUTOSTOP_S);
-            else snprintf(t, sizeof t, DASH " / %d s", REC_AUTOSTOP_S);
+            if (counting) snprintf(t, sizeof t, "%.1f / %d s", sil, as);
+            else snprintf(t, sizeof t, DASH " / %d s", as);
             ui_font mf = ui_f(T_MONO, 12);
             float tw = ui_str_w(u, mf, t), bx = x + 32, bw = w - 10 - tw - 12 - bx;
             ui_str(u, mf, x + w - 10 - tw, cy - 5, t, counting ? UK(u, K_TEXT) : UK(u, K_DIM));
-            if (bw > 20) in_bar(u, bx, cy - 6, bw, 2, counting ? (float)(sil / REC_AUTOSTOP_S) : 0, UK(u, K_ACCENT));
+            if (bw > 20) in_bar(u, bx, cy - 6, bw, 2, counting ? (float)(sil / as) : 0, UK(u, K_ACCENT));
             ui_hit(u, x + 10, cy - 12, w - 20, 14, RH_NONE_TIP, 0);
-            ui_tip(u, "The silence so far (quieter than " MINUS "50 dB); at 30 s the side ends by itself");
+            ui_tip(u, sil_tip);
             cy += 18;
         }
     }
@@ -1446,7 +1491,7 @@ static void headline(app *a, recscreen *s, const rec_status *st, const char **he
         *k = K_RED;
         if (!a->set.rec_autostop) snprintf(sub, cap, "auto-stop off");
         else if (st->heard && st->silent >= 5 * REC_RATE)
-            snprintf(sub, cap, "silence" DOT "stops in %lld s", (long long)(REC_AUTOSTOP_S - st->silent / REC_RATE));
+            snprintf(sub, cap, "silence" DOT "stops in %lld s", (long long)(autostop_s(a) - st->silent / REC_RATE));
         else snprintf(sub, cap, "%s", format_text(s->bits));
         return;
     case REC_ARMED:
@@ -2048,18 +2093,16 @@ static const char *copy_blocked(app *a, recscreen *s)
 }
 
 /* The longest a copy records: the side (with auto reverse from A, unless it was said to be off: both
- * sides) and a margin for a tape longer than it says, 10 %, at least 2 minutes. A cassette that was
- * not said counts as the longest there is. Past it the auto-stop is not coming (hiss above its
- * silence, a recorder that does not stop at the end). */
-static long long copy_max_ms(recscreen *s)
+ * sides) and a margin for a tape longer than it says (Preferences, Dock: 10 %, at least 2 minutes). A
+ * cassette that was not said counts as the longest there is. Past it the auto-stop is not coming (hiss
+ * above its silence, a recorder that does not stop at the end). */
+static long long copy_max_ms(app *a, recscreen *s)
 {
     int on[3];
     chk_state(s, on);
     double side = cass_said(s) ? side_total(s) : cass_side_seconds(lib_cassette_minutes(CASS[2]), s->speed);
     double total = side * (on[2] != 1 && s->side == 'A' ? 2 : 1);
-    if (total <= 0) return 0;
-    double margin = total * 0.10 < 120 ? 120 : total * 0.10;
-    return (long long)((total + margin) * 1000);
+    return ct_copy_max_ms(total, a->set.dock_margin_pct, a->set.dock_margin_min_s);
 }
 
 void record_dock_copy_limits(app *a, int hear_ms, int max_ms)
@@ -2098,7 +2141,9 @@ int record_dock_copy(app *a)
     int secs = rewind_s(a, s);
     s->ct_rewind_end = now + secs * 1000LL;
     ct_start(&s->ct, now, secs * 1000LL);
-    ct_set_limits(&s->ct, s->ct_hear_ms, s->ct_max_ms > 0 ? s->ct_max_ms : copy_max_ms(s));
+    int hear_s = a->set.dock_hear_s >= SET_HEAR_MIN && a->set.dock_hear_s <= SET_HEAR_MAX ? a->set.dock_hear_s : 120;
+    ct_set_limits(&s->ct, s->ct_hear_ms > 0 ? s->ct_hear_ms : hear_s * 1000LL,
+                  s->ct_max_ms > 0 ? s->ct_max_ms : copy_max_ms(a, s));
     {
         char nm[64], rw[16], det[160];
         tape_label(s, nm, sizeof nm);
@@ -2259,10 +2304,7 @@ int record_dock_action(app *a, const char *name)
 {
     recscreen *s = self(a);
     if (!s || !name) return -1;
-    if (!strcmp(name, "scan")) {
-        if (a->dock) dock_rescan(a->dock);
-        return a->dock ? 0 : -1;
-    }
+    if (!strcmp(name, "scan")) return app_dock_search(a);
     /* the rewind time and the switches do not need the dock */
     if (!strcmp(name, "rewind-") || !strcmp(name, "rewind+")) {
         rewind_nudge(a, s, name[6] == '-' ? -10 : 10);
@@ -2392,7 +2434,9 @@ void record_dock_view_get(app *a, record_dock_view *v)
     if (s->ct.state == CT_COPYING) {
         char t[16];
         fmt_mmss(t, sizeof t, total);
-        snprintf(v->line_more, sizeof v->line_more, " of about %s%s", t, a->set.rec_autostop ? DOT "ends after 30 s of silence" : "");
+        char ends[48] = "";
+        if (a->set.rec_autostop) snprintf(ends, sizeof ends, DOT "ends after %d s of silence", autostop_s(a));
+        snprintf(v->line_more, sizeof v->line_more, " of about %s%s", t, ends);
     }
 }
 
@@ -2877,6 +2921,13 @@ static void set_channel(app *a, int mode)
     app_save_settings(a);
 }
 
+int record_set_channel(app *a, int mode)
+{
+    if (mode < 0 || mode >= REC_CH_COUNT || busy(rstate(a))) return -1;
+    set_channel(a, mode);
+    return 0;
+}
+
 static void open_dd(app *a, recscreen *s, int id)
 {
     int menu = id == RH_DD_INPUT ? MENU_INPUT : id == RH_DD_CHANNEL ? MENU_CHANNEL : MENU_LANG;
@@ -3103,9 +3154,10 @@ static void rec_tick(app *a, void *st_)
             stop_and_review(a, s);
             return;
         }
-        if (free_b >= 0 && free_b < 10 * per_min && !s->disk_warned) {
+        int warn = a->set.disk_warn_min >= 1 && a->set.disk_warn_min <= SET_DISK_WARN_MAX ? a->set.disk_warn_min : 10;
+        if (free_b >= 0 && free_b < warn * per_min && !s->disk_warned) {
             s->disk_warned = 1;
-            app_notice(a, K_ORANGE, 15000, "less than 10 minutes of room left on the disk");
+            app_notice(a, K_ORANGE, 15000, "less than %d minutes of room left on the disk", warn);
         }
     }
     if (s->ended && !a->has_pending && !busy(rs.state)) {
@@ -3119,7 +3171,7 @@ static void rec_tick(app *a, void *st_)
         recorder_close(a->rec);
         s->ended = f > 0;
         s->ended_frames = f;
-        app_notice(a, K_GREEN, 8000, "side finished: stopped after 30 s of silence");
+        app_notice(a, K_GREEN, 8000, "side finished: stopped after %d s of silence", autostop_s(a));
         ct_recording_ended(&s->ct, ms_now(), 1, NULL);  /* the copy: STOP to the dock */
         dock_drain(a, s);
         return;
@@ -3194,7 +3246,7 @@ static void rec_info(app *a, void *st_, view_info *vi)
         if (s->ended) {
             snprintf(vi->chip, sizeof vi->chip, "End of side");
             vi->chip_k = K_GREEN;
-            snprintf(vi->status, sizeof vi->status, "stopped after 30 s of silence");
+            snprintf(vi->status, sizeof vi->status, "stopped after %d s of silence", autostop_s(a));
         } else {
             snprintf(vi->chip, sizeof vi->chip, "Ready");
             vi->chip_k = K_DIM;

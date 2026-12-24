@@ -271,6 +271,31 @@ static void test_autostop(recorder *r)
     recorder_status(r, &st);
     CHECK(!st.autostopped && st.frames == SEC(45));
     CHECK(recorder_stop(r, &frames) == 0 && frames == SEC(45));
+
+    /* a shorter silence (Preferences): 10 s ends it, keeping 2 s of them */
+    recorder_set_autostop(r, 1);
+    recorder_set_autostop_s(r, 10);
+    CHECK(recorder_start(r, PATH, 0) == 0);
+    feed(r, x, SEC(5));
+    feed(r, quiet, SEC(9.9));
+    recorder_status(r, &st);
+    CHECK(st.heard && !st.autostopped);
+    feed(r, quiet, SEC(0.2));
+    recorder_status(r, &st);
+    CHECK(st.autostopped && st.frames == SEC(7));
+    CHECK(recorder_stop(r, &frames) == 0 && frames == SEC(7));
+    recorder_set_autostop_s(r, 1);                /* not more than the 2 s kept: the usual 30 s */
+    CHECK(recorder_start(r, PATH, 0) == 0);
+    feed(r, x, SEC(5));
+    feed(r, quiet, SEC(29.9));
+    recorder_status(r, &st);
+    CHECK(!st.autostopped);
+    feed(r, quiet, SEC(0.2));
+    recorder_status(r, &st);
+    CHECK(st.autostopped && st.frames == SEC(7));
+    CHECK(recorder_stop(r, &frames) == 0);
+    recorder_set_autostop_s(r, REC_AUTOSTOP_S);
+    recorder_set_autostop(r, 0);
     free(quiet);
     free(x);
     recorder_close(r);

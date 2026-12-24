@@ -8,8 +8,10 @@
 
 #include "dsp.h"
 #include "recorder.h"
+#include "spectro.h"
 #include "store.h"
 #include "tcfile.h"
+#include "textout.h"
 #include "theme.h"
 #include "wav.h"
 
@@ -19,6 +21,7 @@ void split_start_default(split_start *s)
     s->quiet_db = -30;
     s->trim = 1;
     s->one_note = 0;
+    s->shortest_s = 5;          /* split_params_default */
 }
 
 void clean_start_default(clean_start *c)
@@ -82,7 +85,40 @@ void settings_default(settings *s)
     s->save_keep_full = 1;
     s->view_review = SET_VIEW_BOTH;     /* the spectrogram with the waveform over it */
     s->view_library = SET_VIEW_BOTH;
+    s->rec_autostop_s = REC_AUTOSTOP_S;
+    s->disk_warn_min = 10;
+    s->time_fmt = SET_TIME_MMSS;
+    s->unsure_pct = 50;                 /* SPEECH_UNSURE_P */
+    s->spec_cmap = SPEC_CMAP_TAPES;
+    s->spec_range_db = (int)SPECTRO_RANGE_DB;
+    s->ask_delete = 1;
+    s->export_format = AF_WAV;
+    for (int i = 0; i < store_count(); i++) {
+        const store_codec *c = store_codec_at(i);
+        s->export_value[c->format] = c->def;
+    }
+    s->export_txt = 1;                  /* the text beside the sound, as an export always had */
+    s->export_ask = 1;
+    snprintf(s->export_name, sizeof s->export_name, "%s", TEXTOUT_PATTERN_DEFAULT);
+    s->dock_auto = 1;
+    s->dock_hear_s = 120;               /* CT_HEAR_MS */
+    s->dock_margin_pct = 10;
+    s->dock_margin_min_s = 120;
+    s->backup_keep = 5;
 }
+
+/* "export_mp3_kbps" for a format's "save_mp3_kbps" (NULL: it has no setting). */
+static const char *export_key(const store_codec *c, char *out, size_t cap)
+{
+    if (!c->key || strncmp(c->key, "save_", 5)) return NULL;
+    snprintf(out, cap, "export_%s", c->key + 5);
+    return out;
+}
+
+static const char *const BACKUPS[] = { "off", "quit", "daily" };
+
+/* A whole number in lo..hi, else def. */
+static int whole_in(const char *v, int lo, int hi, int def);
 
 /* A whole decimal number (nothing else on the line), or -1. */
 static int whole(const char *v)
@@ -91,6 +127,63 @@ static int whole(const char *v)
     errno = 0;
     long n = strtol(v, &end, 10);
     return *v >= '0' && *v <= '9' && !*end && !errno && n >= 0 && n < 100000 ? (int)n : -1;
+}
+
+static int whole_in(const char *v, int lo, int hi, int def)
+{
+    int n = whole(v);
+    return n >= lo && n <= hi ? n : def;
+}
+
+/* A fixed preset as starting values: what Review's preset sets, the hum as each side has it. */
+static void preset_start(clean_start *c, int preset)
+{
+    clean_settings cs;
+    clean_settings_default(&cs);
+    clean_preset(&cs, preset, 50);
+    c->hiss = cs.hiss_on;
+    c->strength = cs.hiss_strength;
+    c->hum = preset > CLEAN_PRESET_OFF;
+    c->even = cs.level_on;
+    c->level_db = cs.level_db;
+    c->hum_strength = cs.hum_strength;
+    c->lowcut = cs.lowcut_on;
+    c->lowcut_hz = cs.lowcut_hz;
+    c->highcut = cs.highcut_on;
+    c->highcut_hz = cs.highcut_hz;
+    c->clarity = cs.clarity_on;
+    c->clarity_db = cs.clarity_db;
+    c->click = cs.click_on;
+    c->click_strength = cs.click_strength;
+    c->gate = cs.gate_on;
+    c->gate_db = cs.gate_db;
+    c->auto_on = 0;
+}
+
+int settings_clean_preset(const clean_start *c)
+{
+    if (c->auto_on) return CLEAN_PRESET_AUTO;
+    for (int p = 0; p < CLEAN_PRESETS; p++) {
+        clean_start x = *c;
+        preset_start(&x, p);
+        /* a knob counts only where its tool is on, as Review compares them */
+        int same = x.hiss == c->hiss && (!x.hiss || x.strength == c->strength) && x.hum == c->hum &&
+                   (!x.hum || x.hum_strength == c->hum_strength) && x.even == c->even &&
+                   (!x.even || fabs(x.level_db - c->level_db) < 1e-9) && x.lowcut == c->lowcut &&
+                   (!x.lowcut || x.lowcut_hz == c->lowcut_hz) && x.highcut == c->highcut &&
+                   (!x.highcut || x.highcut_hz == c->highcut_hz) && x.clarity == c->clarity &&
+                   (!x.clarity || fabs(x.clarity_db - c->clarity_db) < 1e-9) && x.click == c->click &&
+                   (!x.click || x.click_strength == c->click_strength) && x.gate == c->gate &&
+                   (!x.gate || fabs(x.gate_db - c->gate_db) < 1e-9);
+        if (same) return p;
+    }
+    return -1;
+}
+
+void settings_set_clean_preset(clean_start *c, int preset)
+{
+    if (preset == CLEAN_PRESET_AUTO) c->auto_on = 1;
+    else if (preset >= 0 && preset < CLEAN_PRESETS) preset_start(c, preset);   /* the mains (hum_hz) stay */
 }
 
 void settings_reset_split_clean(settings *s)
@@ -270,6 +363,67 @@ int settings_load(settings *s, const char *path)
                 const store_codec *c = store_codec_at(i);
                 if (c->key && !strcmp(k, c->key)) s->save_value[c->format] = store_value(c, whole(v));
             }
+        } else if (!strcmp(k, "split_shortest")) {
+            /* the Shortest knob's starting value (files from before it: 5 s) */
+            char *end;
+            double v2 = strtod(v, &end);
+            if (end != v && !*end && isfinite(v2)) s->split.shortest_s = clampd(round(v2), 0, 30);
+        } else if (!strcmp(k, "rec_autostop_s")) {
+            s->rec_autostop_s = whole_in(v, SET_AUTOSTOP_MIN, SET_AUTOSTOP_MAX, REC_AUTOSTOP_S);
+        } else if (!strcmp(k, "disk_warn_min")) {
+            s->disk_warn_min = whole_in(v, 1, SET_DISK_WARN_MAX, 10);
+        } else if (!strcmp(k, "time_format")) {
+            s->time_fmt = !strcmp(v, "hms") ? SET_TIME_HMS : SET_TIME_MMSS;
+        } else if (!strcmp(k, "reduce_motion")) {
+            s->reduce_motion = !strcmp(v, "1");
+        } else if (!strcmp(k, "speech_threads")) {
+            s->tr_threads = whole_in(v, 0, SET_THREADS_MAX, 0);
+        } else if (!strcmp(k, "unsure_pct")) {
+            s->unsure_pct = whole_in(v, SET_UNSURE_MIN, SET_UNSURE_MAX, 50);
+        } else if (!strcmp(k, "spec_colours")) {
+            int m = spectro_cmap_find(v);
+            s->spec_cmap = m >= 0 ? m : SPEC_CMAP_TAPES;
+        } else if (!strcmp(k, "spec_range")) {
+            s->spec_range_db = whole_in(v, SET_RANGE_MIN, SET_RANGE_MAX, (int)SPECTRO_RANGE_DB);
+        } else if (!strcmp(k, "ask_delete")) {
+            s->ask_delete = strcmp(v, "0") != 0;                    /* anything but 0: asks */
+        } else if (!strcmp(k, "export_format")) {
+            const store_codec *c = store_codec_by_id(v);
+            s->export_format = c ? c->format : AF_WAV;
+        } else if (!strcmp(k, "export_txt") || !strcmp(k, "export_srt") || !strcmp(k, "export_vtt") ||
+                   !strcmp(k, "export_ask")) {
+            int *t = !strcmp(k, "export_txt") ? &s->export_txt : !strcmp(k, "export_srt") ? &s->export_srt
+                   : !strcmp(k, "export_vtt") ? &s->export_vtt : &s->export_ask;
+            if (!strcmp(v, "0") || !strcmp(v, "1")) *t = v[0] == '1';     /* anything else: the default */
+        } else if (!strcmp(k, "export_name")) {
+            /* a pattern with something in it, short enough to keep whole; else the default */
+            const char *p = v;
+            while (*p == ' ') p++;
+            if (*p && strlen(v) < sizeof s->export_name) snprintf(s->export_name, sizeof s->export_name, "%s", v);
+        } else if (!strcmp(k, "export_dir")) {
+            if (strlen(v) < sizeof s->export_dir) snprintf(s->export_dir, sizeof s->export_dir, "%s", v);
+        } else if (!strncmp(k, "export_", 7)) {
+            for (int i = 0; i < store_count(); i++) {
+                const store_codec *c = store_codec_at(i);
+                char ek[64];
+                if (export_key(c, ek, sizeof ek) && !strcmp(k, ek)) s->export_value[c->format] = store_value(c, whole(v));
+            }
+        } else if (!strcmp(k, "dock_auto")) {
+            s->dock_auto = strcmp(v, "0") != 0;                    /* anything but 0: looks by itself */
+        } else if (!strcmp(k, "dock_hear_s")) {
+            s->dock_hear_s = whole_in(v, SET_HEAR_MIN, SET_HEAR_MAX, 120);
+        } else if (!strcmp(k, "dock_margin_pct")) {
+            s->dock_margin_pct = whole_in(v, 0, SET_MARGIN_MAX, 10);
+        } else if (!strcmp(k, "dock_margin_min_s")) {
+            s->dock_margin_min_s = whole_in(v, 0, SET_MARGIN_MIN_MAX, 120);
+        } else if (!strcmp(k, "backup_auto")) {
+            s->backup_auto = SET_BACKUP_OFF;
+            for (int i = 0; i < 3; i++)
+                if (!strcmp(v, BACKUPS[i])) s->backup_auto = i;
+        } else if (!strcmp(k, "backup_keep")) {
+            s->backup_keep = whole_in(v, 1, SET_KEEP_MAX, 5);
+        } else if (!strcmp(k, "backup_audio")) {
+            s->backup_audio = !strcmp(v, "1");
         } else if (!strcmp(k, "speed")) {
             /* audio:wall:model file name */
             double au, wa;
@@ -329,6 +483,38 @@ int settings_save(const settings *s, const char *path)
             cm->lowcut_hz, cm->highcut, cm->highcut_hz, cm->clarity, cm->clarity_db, cm->click, cm->click_strength,
             cm->gate, cm->gate_db);
     fprintf(f, "clean_auto=%d\n", cm->auto_on ? 1 : 0);
+    fprintf(f, "split_shortest=%.0f\n", isfinite(s->split.shortest_s) ? clampd(s->split.shortest_s, 0, 30) : 5.0);
+    fprintf(f, "rec_autostop_s=%d\ndisk_warn_min=%d\ntime_format=%s\nreduce_motion=%d\nspeech_threads=%d\n"
+            "unsure_pct=%d\nspec_colours=%s\nspec_range=%d\nask_delete=%d\n",
+            s->rec_autostop_s >= SET_AUTOSTOP_MIN && s->rec_autostop_s <= SET_AUTOSTOP_MAX ? s->rec_autostop_s
+                                                                                           : REC_AUTOSTOP_S,
+            s->disk_warn_min >= 1 && s->disk_warn_min <= SET_DISK_WARN_MAX ? s->disk_warn_min : 10,
+            s->time_fmt == SET_TIME_HMS ? "hms" : "mmss", s->reduce_motion ? 1 : 0,
+            s->tr_threads >= 0 && s->tr_threads <= SET_THREADS_MAX ? s->tr_threads : 0,
+            s->unsure_pct >= SET_UNSURE_MIN && s->unsure_pct <= SET_UNSURE_MAX ? s->unsure_pct : 50,
+            spectro_cmap_key(s->spec_cmap),
+            s->spec_range_db >= SET_RANGE_MIN && s->spec_range_db <= SET_RANGE_MAX ? s->spec_range_db
+                                                                                   : (int)SPECTRO_RANGE_DB,
+            s->ask_delete ? 1 : 0);
+    {
+        const store_codec *ec = store_codec_of(s->export_format);
+        fprintf(f, "export_format=%s\nexport_txt=%d\nexport_srt=%d\nexport_vtt=%d\nexport_ask=%d\nexport_name=%s\n"
+                "export_dir=%s\n",
+                ec ? ec->id : "wav", s->export_txt ? 1 : 0, s->export_srt ? 1 : 0, s->export_vtt ? 1 : 0,
+                s->export_ask ? 1 : 0, s->export_name[0] ? s->export_name : TEXTOUT_PATTERN_DEFAULT, s->export_dir);
+        for (int i = 0; i < store_count(); i++) {
+            const store_codec *c = store_codec_at(i);
+            char ek[64];
+            if (export_key(c, ek, sizeof ek)) fprintf(f, "%s=%d\n", ek, store_value(c, s->export_value[c->format]));
+        }
+        fprintf(f, "dock_auto=%d\ndock_hear_s=%d\ndock_margin_pct=%d\ndock_margin_min_s=%d\n", s->dock_auto ? 1 : 0,
+                s->dock_hear_s >= SET_HEAR_MIN && s->dock_hear_s <= SET_HEAR_MAX ? s->dock_hear_s : 120,
+                s->dock_margin_pct >= 0 && s->dock_margin_pct <= SET_MARGIN_MAX ? s->dock_margin_pct : 10,
+                s->dock_margin_min_s >= 0 && s->dock_margin_min_s <= SET_MARGIN_MIN_MAX ? s->dock_margin_min_s : 120);
+        fprintf(f, "backup_auto=%s\nbackup_keep=%d\nbackup_audio=%d\n",
+                BACKUPS[s->backup_auto >= 0 && s->backup_auto < 3 ? s->backup_auto : 0],
+                s->backup_keep >= 1 && s->backup_keep <= SET_KEEP_MAX ? s->backup_keep : 5, s->backup_audio ? 1 : 0);
+    }
     for (int v = 0; v < LAY_VIEWS; v++) {
         char lay[16 * LAY_SLOTS * LAY_SPLITS];
         if (lay_state_format(&s->layout[v], v, lay, sizeof lay)) fprintf(f, "%s=%s\n", lay_view_key(v), lay);

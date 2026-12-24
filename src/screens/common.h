@@ -13,7 +13,8 @@
 
 /* menu ids the views share (views use 100 and up) */
 enum { MENU_LANG = 50, MENU_QUALITY, MENU_OUTPUT, MENU_INPUT, MENU_SAVE,
-       MENU_LIB_TAPE, MENU_LIB_NOTE, MENU_LIB_MOVE };   /* Library's right-click menus */
+       MENU_LIB_TAPE, MENU_LIB_NOTE, MENU_LIB_MOVE,     /* Library's right-click menus */
+       MENU_PREF_SECTION, MENU_PREF_PORT };             /* Preferences: the sections (narrow), the dock's port */
 
 /* Grid columns as the mockup's tables lay them out: widths > 0 are fixed, 0 takes
  * what is left; gap between columns, pad on both sides. */

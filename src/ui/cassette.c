@@ -198,9 +198,13 @@ static int arc_cw(float cx, float cy, float r, float a0, float a1, gpt *out, int
     return n;
 }
 
-void ui_cassette(ui *u, float x, float y, float w, float h, const cass_pose *pose, int rec)
+void ui_cassette(ui *u, float x, float y, float w, float h, const cass_pose *pose_in, int rec)
 {
     const ui_theme *t = u->t;
+    /* reduce motion: the packs still grow and shrink, the reels and the tape do not turn */
+    cass_pose still = *pose_in;
+    if (u->calm) still.a_left = still.a_right = still.a_pinch = still.flow = 0;
+    const cass_pose *pose = &still;
     float s = u->s, sc = w / 516.0f;
     if (h / 362.0f < sc) sc = h / 362.0f;
     float dw = 516 * sc, dh = 362 * sc;

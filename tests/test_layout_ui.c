@@ -8,6 +8,7 @@
 #include <SDL3/SDL.h>
 
 #include "app.h"
+#include "prefs.h"
 #include "common.h"
 #include "dock_screen.h"
 #include "library_screen.h"
@@ -233,6 +234,7 @@ static void test_library(void)
     CHECK(file_has("layout_library="));
     key(SDLK_COMMA, SDL_KMOD_LCTRL);
     CHECK(A.dialog == DLG_PREFS);
+    A.pref_section = PS_SAFETY;                     /* where Reset layout is */
     step();
     const ui_hitbox *h = NULL;
     for (int i = A.ui.n_hits - 1; i >= 0 && !h; i--)
@@ -499,8 +501,8 @@ static void test_narrow_chrome(void)
     step();
     check_hits_inside(APP_MIN_W, APP_MIN_H, "preferences");
     CHECK(A.dlg_max > 0);
-    const ui_hitbox *last = find_hit(HIT_PREF_RESET, 2);
-    CHECK(last == NULL);                                  /* the Reset layout key is below the fold */
+    const ui_hitbox *last = find_hit(HIT_PREF_PICK + PC_MOTION, 1);
+    CHECK(A.pref_section == PS_GENERAL && last == NULL);  /* Reduce motion is below the fold */
     SDL_Event e;
     SDL_zero(e);
     e.type = SDL_EVENT_MOUSE_WHEEL;
@@ -512,8 +514,18 @@ static void test_narrow_chrome(void)
     CHECK(A.dlg_scroll > 0);
     key(SDLK_END, 0);
     step();
-    CHECK(A.dlg_scroll >= A.dlg_max - 0.5f && find_hit(HIT_PREF_RESET, 2) != NULL);
+    CHECK(A.dlg_scroll >= A.dlg_max - 0.5f && find_hit(HIT_PREF_PICK + PC_MOTION, 1) != NULL);
     check_hits_inside(APP_MIN_W, APP_MIN_H, "preferences scrolled");
+    for (int sec = 0; sec < PS_COUNT; sec++) {          /* every section, at its end */
+        A.pref_section = sec;
+        key(SDLK_END, 0);
+        step();
+        check_hits_inside(APP_MIN_W, APP_MIN_H, "preferences, a section scrolled");
+    }
+    A.pref_section = PS_SAFETY;
+    key(SDLK_END, 0);
+    step();
+    CHECK(find_hit(HIT_PREF_RESET, 2) != NULL);
     key(SDLK_ESCAPE, 0);
     key(SDLK_QUESTION, SDL_KMOD_LSHIFT);
     CHECK(A.dialog == DLG_HELP);

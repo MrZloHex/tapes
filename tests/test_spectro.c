@@ -58,6 +58,25 @@ static void test_cmap(void)
         last = l;
     }
     CHECK(up);
+    /* the other maps: dark to light as well, each its own, known by name */
+    for (int m = 0; m < SPEC_CMAPS; m++) {
+        CHECK(spectro_cmap_find(spectro_cmap_key(m)) == m && spectro_cmap_name(m)[0]);
+        CHECK(lum(spectro_cmap_of(m, 0)) < 20 && lum(spectro_cmap_of(m, 1)) > 200);
+        CHECK(spectro_cmap_of(m, -1) == spectro_cmap_of(m, 0) && spectro_cmap_of(m, NAN) == spectro_cmap_of(m, 0));
+        float lm = -1;
+        int upm = 1;
+        for (int i = 0; i <= 100; i++) {
+            float l = lum(spectro_cmap_of(m, i / 100.0f));
+            if (l < lm - 0.5f) upm = 0;
+            lm = l;
+        }
+        CHECK(upm);
+        for (int k = 0; k < m; k++) CHECK(spectro_cmap_of(m, 0.5f) != spectro_cmap_of(k, 0.5f));
+    }
+    CHECK(spectro_cmap_of(SPEC_CMAP_TAPES, 0.82f) == spectro_cmap(0.82f) && spectro_cmap_of(99, 0.3f) == spectro_cmap(0.3f));
+    uint32_t g = spectro_cmap_of(SPEC_CMAP_GREY, 0.5f);
+    CHECK((g >> 16) == (g >> 8 & 255) && (g & 255) == (g >> 8 & 255));        /* grey is grey */
+    CHECK(spectro_cmap_find("plaid") == -1 && !strcmp(spectro_cmap_key(-3), "tapes"));
 }
 
 /* The row a frequency falls in (top row first). */
@@ -171,6 +190,20 @@ static void test_tiles(void)
         CHECK(rpos > 0);
         CHECK(spectro_tile(&s, r, &rpos, 0, n, 9, 0, -6, t2, NULL) == TC_OK);
         CHECK(memcmp(t1, t2, sz) == 0);
+        /* another map and range: the same place in other colours, quiet parts darker with less range */
+        uint8_t *t3 = malloc(sz);
+        CHECK(spectro_tile_look(&s, r, &rpos, 0, n, 9, 0, -6, SPEC_CMAP_TAPES, SPECTRO_RANGE_DB, t3, NULL) == TC_OK);
+        CHECK(memcmp(t1, t3, sz) == 0);                     /* the usual look is spectro_tile's */
+        CHECK(spectro_tile_look(&s, r, &rpos, 0, n, 9, 0, -6, SPEC_CMAP_GREY, SPECTRO_RANGE_DB, t3, NULL) == TC_OK);
+        {
+            const uint8_t *q = pix(t3, r1k, c_tone);
+            CHECK(q[0] == q[1] && q[1] == q[2] && q[0] > 150);   /* grey, and bright where the tone is */
+        }
+        CHECK(spectro_tile_look(&s, r, &rpos, 0, n, 9, 0, -6, SPEC_CMAP_TAPES, 48, t3, NULL) == TC_OK);
+        CHECK(plum(t3, r1k, c_quiet) < plum(t1, r1k, c_quiet));  /* the hiss sinks under a smaller range */
+        CHECK(spectro_tile_look(&s, r, &rpos, 0, n, 9, 0, -6, SPEC_CMAP_TAPES, NAN, t3, NULL) == TC_OK);
+        CHECK(memcmp(t1, t3, sz) == 0);                     /* no range: the usual */
+        free(t3);
         /* a stop asked for ends it */
         volatile int stop = 1;
         CHECK(spectro_tile(&s, r, &rpos, 0, n, 9, 0, -6, t2, &stop) == TC_E_IO);

@@ -17,10 +17,15 @@
 
 #include "app.h"
 #include "common.h"
+#include "dsp.h"
 #include "library_screen.h"
+#include "prefs.h"
 #include "record_screen.h"
 #include "review_screen.h"
+#include "spectro.h"
+#include "speech.h"
 #include "split.h"
+#include "libcare.h"
 #include "sqlite3.h"
 #include "store.h"
 #include "testdir.h"
@@ -253,42 +258,127 @@ static const ui_hitbox *hit_of(int id, int arg)
     return NULL;
 }
 
-/* Every control of Preferences is drawn inside the dialog, the dialog inside
- * the window, and no two controls overlap. */
+/* Opens a section of Preferences by its entry in the side bar (or, narrow, the drop-down). */
+static void pref_section(int sec)
+{
+    step();
+    if (hit_of(HIT_PREF_SECTION, sec)) {
+        click(HIT_PREF_SECTION, sec);
+    } else {
+        click(HIT_PREF_DD, PD_SECTION);
+        CHECK(A.ui.menu.open && A.ui.menu.id == MENU_PREF_SECTION);
+        A.ui.menu.hover = 0;                            /* by the keys: down to it, Enter */
+        for (int k = 0; k < sec; k++) key(SDLK_DOWN, 0);
+        key(SDLK_RETURN, 0);
+    }
+    CHECK(A.pref_section == sec && A.dialog == DLG_PREFS);
+    step();
+}
+
+/* Scrolls the section until hit (id, arg) is in view; NULL if it never is. */
+static const ui_hitbox *pref_find(int id, int arg)
+{
+    step();
+    A.dlg_scroll = 0;
+    step();
+    for (int k = 0; k < 60; k++) {
+        const ui_hitbox *h = hit_of(id, arg);
+        if (h) return h;
+        if (A.dlg_scroll >= A.dlg_max) break;
+        A.dlg_scroll += 100;                            /* less than a view: nothing is skipped */
+        step();
+    }
+    return hit_of(id, arg);
+}
+
+/* Every control of each section of Preferences is drawn inside the dialog (scrolled to where it does
+ * not fit), the dialog inside the window, and no two controls of a section overlap. */
 static void check_prefs_layout(const char *where)
 {
     step();
     const ui_hitbox *d = hit_of(HIT_DIALOG, 0);
     CHECK(d != NULL && A.dialog == DLG_PREFS);
     if (!d) return;
-    if (!(d->x >= 0 && d->y >= 0 && d->x + d->w <= A.lw && d->y + d->h <= A.lh))
-        printf("%s: the dialog %.0f,%.0f %.0f x %.0f is not inside %.0f x %.0f\n", where, d->x, d->y, d->w, d->h,
+    ui_hitbox dlg = *d;
+    if (!(dlg.x >= 0 && dlg.y >= 0 && dlg.x + dlg.w <= A.lw && dlg.y + dlg.h <= A.lh))
+        printf("%s: the dialog %.0f,%.0f %.0f x %.0f is not inside %.0f x %.0f\n", where, dlg.x, dlg.y, dlg.w, dlg.h,
                A.lw, A.lh);
-    CHECK(d->x >= 0 && d->y >= 0 && d->x + d->w <= A.lw && d->y + d->h <= A.lh);
-    static const int want[][2] = {
-        { HIT_DIALOG_CLOSE, 0 }, { HIT_PREF_STYLE, 0 }, { HIT_PREF_STYLE, 1 }, { HIT_PREF_STYLE, 2 },
-        { HIT_PREF_STYLE, 3 }, { HIT_PREF_STYLE, 4 }, { HIT_PREF_SIZE, 0 }, { HIT_PREF_SIZE, 1 },
-        { HIT_PREF_SIZE, 2 }, { HIT_PREF_LIBRARY, 0 }, { HIT_PREF_INFO, 0 }, { HIT_PREF_BITS, 0 },
-        { HIT_PREF_BITS, 1 }, { HIT_PREF_MODELS, 0 }, { HIT_PREF_INFO, 1 }, { HIT_PREF_RESET, 0 },
-        { HIT_PREF_RESET, 1 }, { HIT_PREF_RESET, 2 },
+    CHECK(dlg.x >= 0 && dlg.y >= 0 && dlg.x + dlg.w <= A.lw && dlg.y + dlg.h <= A.lh);
+    static const struct { int sec, id, arg; } want[] = {
+        { PS_GENERAL, HIT_PREF_STYLE, 0 }, { PS_GENERAL, HIT_PREF_STYLE, 1 }, { PS_GENERAL, HIT_PREF_STYLE, 2 },
+        { PS_GENERAL, HIT_PREF_STYLE, 3 }, { PS_GENERAL, HIT_PREF_STYLE, 4 }, { PS_GENERAL, HIT_PREF_SIZE, 0 },
+        { PS_GENERAL, HIT_PREF_SIZE, 1 }, { PS_GENERAL, HIT_PREF_SIZE, 2 }, { PS_GENERAL, HIT_PREF_PICK + PC_TIME, 1 },
+        { PS_GENERAL, HIT_PREF_PICK + PC_MOTION, 1 },
+        { PS_AUDIO, HIT_PREF_DD, PD_INPUT }, { PS_AUDIO, HIT_PREF_PICK + PC_CHANNEL, 3 }, { PS_AUDIO, HIT_PREF_BITS, 0 },
+        { PS_AUDIO, HIT_PREF_BITS, 1 }, { PS_AUDIO, HIT_PREF_PICK + PC_LISTEN, 2 },
+        { PS_AUDIO, HIT_PREF_PICK + PC_AUTOSTOP, 1 }, { PS_AUDIO, HIT_PREF_PICK + PC_AUTOSTOP_S, 4 },
+        { PS_AUDIO, HIT_PREF_PICK + PC_WAIT, 1 }, { PS_AUDIO, HIT_PREF_PICK + PC_DISKWARN, 4 },
+        { PS_AUDIO, HIT_PREF_OUTPUT, 0 },
+        { PS_CLEAN, HIT_PREF_PICK + PC_PRESET, 3 }, { PS_CLEAN, HIT_PREF_PICK + PC_MAINS, 2 },
+        { PS_CLEAN, HIT_PREF_KNOB, PK_PAUSE }, { PS_CLEAN, HIT_PREF_KNOB, PK_QUIET }, { PS_CLEAN, HIT_PREF_KNOB, PK_SHORTEST },
+        { PS_CLEAN, HIT_PREF_PICK + PC_TRIM, 1 }, { PS_CLEAN, HIT_PREF_PICK + PC_ONENOTE, 1 }, { PS_CLEAN, HIT_PREF_RESET, 0 },
+        { PS_SPEECH, HIT_PREF_MODELS, 0 }, { PS_SPEECH, HIT_PREF_INFO, 1 }, { PS_SPEECH, HIT_PREF_DD, PD_QUALITY },
+        { PS_SPEECH, HIT_PREF_DD, PD_LANG }, { PS_SPEECH, HIT_PREF_PICK + PC_LIVE, 1 },
+        { PS_SPEECH, HIT_PREF_PICK + PC_AFTER, 1 }, { PS_SPEECH, HIT_PREF_PICK + PC_THREADS, 1 },
+        { PS_SPEECH, HIT_PREF_PICK + PC_UNSURE, 4 },
+        { PS_LIBRARY, HIT_PREF_LIBRARY, 0 }, { PS_LIBRARY, HIT_PREF_INFO, 0 },
+        { PS_DISPLAY, HIT_PREF_PICK + PC_CMAP, 3 }, { PS_DISPLAY, HIT_PREF_PICK + PC_RANGE, 4 },
+        { PS_DISPLAY, HIT_PREF_PICK + PC_VIEW_REVIEW, 2 }, { PS_DISPLAY, HIT_PREF_PICK + PC_VIEW_LIBRARY, 2 },
+        { PS_SAFETY, HIT_PREF_PICK + PC_ASK_DELETE, 0 }, { PS_SAFETY, HIT_PREF_RESET, 1 }, { PS_SAFETY, HIT_PREF_RESET, 2 },
+        { PS_ABOUT, HIT_PREF_ACT, PA_NOTICES },
     };
     enum { N = (int)(sizeof want / sizeof *want) };
-    const ui_hitbox *hb[N];
-    for (int i = 0; i < N; i++) {
-        const ui_hitbox *h = hb[i] = hit_of(want[i][0], want[i][1]);
-        int in = h && h->w > 0 && h->h > 0 && h->x >= d->x && h->y >= d->y && h->x + h->w <= d->x + d->w &&
-                 h->y + h->h <= d->y + d->h;
-        if (!in) printf("%s: control %d/%d %s\n", where, want[i][0], want[i][1], h ? "outside the dialog" : "missing");
-        CHECK(in);
-    }
-    for (int i = 0; i < N; i++)
-        for (int j = i + 1; j < N; j++) {
-            const ui_hitbox *p = hb[i], *q = hb[j];
-            if (!p || !q) continue;
-            int over = p->x < q->x + q->w && q->x < p->x + p->w && p->y < q->y + q->h && q->y < p->y + p->h;
-            if (over) printf("%s: controls %d/%d and %d/%d overlap\n", where, want[i][0], want[i][1], want[j][0], want[j][1]);
-            CHECK(!over);
+    for (int sec = 0; sec < PS_COUNT; sec++) {
+        pref_section(sec);
+        CHECK(hit_of(HIT_DIALOG_CLOSE, 0) != NULL);
+        ui_hitbox got[N];
+        int idx[N], ng = 0, seen[N];
+        memset(seen, 0, sizeof seen);
+        /* down the section a view at a time, each control taken where it is first seen whole */
+        A.dlg_scroll = 0;
+        step();
+        for (int pass = 0; pass < 40; pass++) {
+            for (int i = 0; i < N; i++) {
+                if (want[i].sec != sec || seen[i]) continue;
+                const ui_hitbox *h = hit_of(want[i].id, want[i].arg);
+                if (!h) continue;
+                seen[i] = 1;
+                int in = h->w > 0 && h->h > 0 && h->x >= dlg.x && h->y >= dlg.y && h->x + h->w <= dlg.x + dlg.w &&
+                         h->y + h->h <= dlg.y + dlg.h;
+                if (!in) printf("%s: control %d/%d of section %d outside the dialog\n", where, want[i].id, want[i].arg, sec);
+                CHECK(in);
+                got[ng] = *h;
+                got[ng].y += A.dlg_scroll;      /* where it is in the section, scrolled or not */
+                idx[ng++] = i;
+            }
+            if (A.dlg_scroll >= A.dlg_max) break;
+            A.dlg_scroll += 100;                /* less than a view: nothing is skipped */
+            step();
         }
+        for (int i = 0; i < N; i++)
+            if (want[i].sec == sec && !seen[i]) {
+                printf("%s: control %d/%d of section %d missing\n", where, want[i].id, want[i].arg, sec);
+                CHECK(seen[i]);
+            }
+        for (int i = 0; i < ng; i++)
+            for (int j = i + 1; j < ng; j++) {
+                const ui_hitbox *p = &got[i], *q = &got[j];
+                int over = p->x < q->x + q->w && q->x < p->x + p->w && p->y < q->y + q->h && q->y < p->y + p->h;
+                if (over) printf("%s: controls %d/%d and %d/%d overlap\n", where, want[idx[i]].id, want[idx[i]].arg,
+                                 want[idx[j]].id, want[idx[j]].arg);
+                CHECK(!over);
+            }
+        /* nothing of the section is drawn over the side bar or past the dialog */
+        for (int i = 0; i < A.ui.n_hits; i++) {
+            const ui_hitbox *h = &A.ui.hits[i];
+            int mine = (h->id >= HIT_PREF_STYLE && h->id <= HIT_PREF_ACT) ||
+                       (h->id >= HIT_PREF_PICK && h->id < HIT_PREF_PICK + PC_COUNT);
+            if (!mine) continue;
+            CHECK(h->x >= dlg.x && h->x + h->w <= dlg.x + dlg.w + 0.5f);
+        }
+        A.dlg_scroll = 0;
+    }
+    pref_section(PS_GENERAL);
 }
 
 static int not_busy(void) { return !app_busy(&A); }
@@ -328,7 +418,20 @@ static void library_chosen(const char *dir)
 
 static void test_prefs(void)
 {
-    /* the smallest window, at Normal and at Biggest: everything inside, nothing overlapping */
+    /* the smallest window, a narrow one and one at 1100 x 700, at Normal and at Biggest: everything inside,
+     * nothing overlapping (narrow: the sections in a drop-down) */
+    start_app_at(PREFS, APP_MIN_W, APP_MIN_H, 0);
+    key(SDLK_COMMA, SDL_KMOD_LCTRL);
+    step();
+    CHECK(!has_hit(HIT_PREF_SECTION, 0) && has_hit(HIT_PREF_DD, PD_SECTION));
+    check_prefs_layout("640 x 480");
+    app_shutdown(&A);
+    start_app_at(PREFS, 800, 940, 0);
+    key(SDLK_COMMA, SDL_KMOD_LCTRL);
+    step();
+    CHECK(has_hit(HIT_PREF_SECTION, 0));
+    check_prefs_layout("800 x 940");
+    app_shutdown(&A);
     start_app_at(PREFS, 1100, 700, 0);
     key(SDLK_COMMA, SDL_KMOD_LCTRL);
     check_prefs_layout("1100 x 700");
@@ -349,7 +452,12 @@ static void test_prefs(void)
     CHECK(app_disk_free(&A) < 0 || drawn(" free \xC2\xB7 about "));
     click(HIT_GEAR, 0);
     check_prefs_layout("1440 x 900");
-    CHECK(drawn("Change folder\n") && drawn("Open folder\n") && drawn("30 minutes: about 259 MB\n"));
+    pref_section(PS_LIBRARY);
+    CHECK(drawn("Change folder\n"));
+    pref_section(PS_SPEECH);
+    CHECK(drawn("Open folder\n"));
+    pref_section(PS_AUDIO);
+    CHECK(drawn("30 minutes: about 259 MB\n"));
 
     /* Recording quality: kept at once; the status bar, the size per side, the
      * hours the disk holds and Record follow it */
@@ -367,8 +475,10 @@ static void test_prefs(void)
     CHECK(A.cur == TAB_RECORD && drawn("48 kHz \xC2\xB7 16 bit \xC2\xB7 mono\n"));
     key(SDLK_1, 0);
     click(HIT_GEAR, 0);
+    CHECK(A.pref_section == PS_AUDIO);                  /* it opens where it was */
     click(HIT_PREF_BITS, 0);
     CHECK(A.set.rec_bits == 24 && file_has("rec_bits=24\n"));
+    pref_section(PS_SPEECH);
 
     /* Speech to text: the three qualities; Open folder makes the folder (headless
      * it shows nothing); a file put there shows as installed, with its size, and
@@ -387,7 +497,7 @@ static void test_prefs(void)
         free(fake);
     }
     step();
-    CHECK(drawn("installed \xC2\xB7 3 MB\n"));
+    CHECK(drawn("installed \xC2\xB7 3 MB \xC2\xB7 not measured yet\n"));
     if (!had_model) CHECK(drawn_n("not installed\n") == 2);
     key(SDLK_ESCAPE, 0);
     CHECK(A.dialog == DLG_NONE && app_has_model(&A) && strstr(A.model_path, "ggml-base.bin"));
@@ -396,6 +506,7 @@ static void test_prefs(void)
      * library switches, Preferences stays open and says so */
     CHECK(wait_for(not_busy, 10000));
     click(HIT_GEAR, 0);
+    pref_section(PS_LIBRARY);
     unsigned gen = A.notice_gen;
     click(HIT_PREF_LIBRARY, 0);                         /* headless: no folder dialog */
     CHECK(A.notice_gen == gen && A.dialog == DLG_PREFS);
@@ -422,10 +533,11 @@ static void test_prefs(void)
     step();
     CHECK(drawn("5.5 s\n") && drawn("35 %\n"));
     key(SDLK_COMMA, SDL_KMOD_LCTRL);
+    pref_section(PS_CLEAN);
     click(HIT_PREF_RESET, 0);
     CHECK(A.pref_confirm == 1 && A.set.split.pause_s == 5.0);
     step();
-    CHECK(drawn("Reset? Click again\n") && drawn("Reset all settings\n"));
+    CHECK(drawn("Reset? Click again\n") && !drawn("Reset split and clean\n"));
     click(HIT_PREF_RESET, 0);
     CHECK(A.pref_confirm == 0 && A.dialog == DLG_PREFS);
     {
@@ -444,9 +556,11 @@ static void test_prefs(void)
     /* Reset all settings: asks first; then a fresh install's settings, applied at
      * once, the library folder and its recent notes kept; the dialog stays */
     key(SDLK_COMMA, SDL_KMOD_LCTRL);
+    pref_section(PS_GENERAL);
     click(HIT_PREF_STYLE, STYLE_LIGHT);
     click(HIT_PREF_SIZE, 1);
     CHECK(A.set.style == STYLE_LIGHT && A.set.size == 1 && A.scale == 1.15f);
+    pref_section(PS_AUDIO);
     click(HIT_PREF_BITS, 1);
     app_set_save_format(&A, AF_FLAC);
     CHECK(file_has("save_format=flac\n"));
@@ -468,7 +582,7 @@ static void test_prefs(void)
     snprintf(A.set.input, sizeof A.set.input, "a device not here");
     settings_add_recent(&A.set, 5, 77);
     settings_add_speed(&A.set, "ggml-base.bin", 60, 10);
-    step();
+    pref_section(PS_SAFETY);
     click(HIT_PREF_RESET, 1);
     CHECK(A.pref_confirm == 2 && A.set.style == STYLE_LIGHT && A.set.volume == 20);
     click(HIT_PREF_RESET, 1);
@@ -489,11 +603,13 @@ static void test_prefs(void)
     CHECK(file_has("save_format=wav\n") && file_has("save_keep_full=1\n") && file_has("save_opus_kbps=48\n") &&
           file_has("save_flac_level=5\n"));
     if (store_codec_of(AF_M4A)) CHECK(file_has("save_m4a_kbps=96\n"));
-    check_prefs_layout("after Reset all settings");
+    step();
     CHECK(drawn("all settings are back to the factory values"));
+    check_prefs_layout("after Reset all settings");
 
     /* the question: a click outside takes it back (the dialog stays), the next
      * closes; Esc the same; it lasts 5 s; another key asks on its own */
+    pref_section(PS_SAFETY);
     click(HIT_PREF_RESET, 1);
     CHECK(A.pref_confirm == 2);
     click_at(4, A.lh - 4, 1);
@@ -501,26 +617,32 @@ static void test_prefs(void)
     click_at(4, A.lh - 4, 1);
     CHECK(A.dialog == DLG_NONE);
     key(SDLK_COMMA, SDL_KMOD_LCTRL);
-    click(HIT_PREF_RESET, 0);
-    CHECK(A.pref_confirm == 1);
+    CHECK(A.pref_section == PS_SAFETY);
+    click(HIT_PREF_RESET, 2);
+    CHECK(A.pref_confirm == 3);
     key(SDLK_ESCAPE, 0);
     CHECK(A.pref_confirm == 0 && A.dialog == DLG_PREFS);
     key(SDLK_ESCAPE, 0);
     CHECK(A.dialog == DLG_NONE);
     key(SDLK_COMMA, SDL_KMOD_LCTRL);
-    A.set.split.pause_s = 5;
-    click(HIT_PREF_RESET, 0);
+    A.set.volume = 33;
+    click(HIT_PREF_RESET, 2);
     click(HIT_PREF_RESET, 1);
-    CHECK(A.pref_confirm == 2 && A.set.split.pause_s == 5);
-    click(HIT_PREF_RESET, 0);
-    CHECK(A.pref_confirm == 1 && A.set.split.pause_s == 5);
+    CHECK(A.pref_confirm == 2 && A.set.volume == 33);
+    click(HIT_PREF_RESET, 2);
+    CHECK(A.pref_confirm == 3 && A.set.volume == 33);
     A.pref_confirm_until = SDL_GetTicks() - 1;          /* 5 s later */
     step();
     CHECK(A.pref_confirm == 0);
-    click(HIT_PREF_RESET, 0);
-    CHECK(A.pref_confirm == 1 && A.set.split.pause_s == 5);
-    click(HIT_PREF_STYLE, STYLE_DECK);                  /* another control takes it back */
-    CHECK(A.pref_confirm == 0 && A.set.split.pause_s == 5);
+    click(HIT_PREF_RESET, 1);
+    CHECK(A.pref_confirm == 2 && A.set.volume == 33);
+    click(HIT_PREF_PICK + PC_ASK_DELETE, 1);            /* another control takes it back */
+    CHECK(A.pref_confirm == 0 && A.set.volume == 33);
+    click(HIT_PREF_RESET, 0 + 1);
+    CHECK(A.pref_confirm == 2);
+    pref_section(PS_CLEAN);                             /* so does another section */
+    CHECK(A.pref_confirm == 0 && A.set.volume == 33);
+    A.set.split.pause_s = 5;
     key(SDLK_ESCAPE, 0);
 
     /* a recording (16 bit) locks the folder, the quality and the resets */
@@ -528,6 +650,7 @@ static void test_prefs(void)
     click(VH_DISCARD, 0);
     CHECK(!A.has_pending);
     key(SDLK_COMMA, SDL_KMOD_LCTRL);
+    pref_section(PS_AUDIO);
     click(HIT_PREF_BITS, 1);
     key(SDLK_ESCAPE, 0);
     key(SDLK_2, 0);
@@ -542,15 +665,25 @@ static void test_prefs(void)
     step();
     CHECK(drawn("48 kHz \xC2\xB7 16 bit \xC2\xB7 mono \xC2\xB7 ") && pending_bits() == 16);   /* the file on disk */
     key(SDLK_COMMA, SDL_KMOD_LCTRL);
-    CHECK(A.dialog == DLG_PREFS);
+    CHECK(A.dialog == DLG_PREFS && A.pref_section == PS_AUDIO);
     click(HIT_PREF_BITS, 0);
     CHECK(A.set.rec_bits == 16 && strstr(A.notice, "the recording quality stays: a recording is running"));
+    {
+        int ch = A.set.rec_channel, as = A.set.rec_autostop_s;
+        click(HIT_PREF_PICK + PC_CHANNEL, REC_CH_RIGHT);    /* and the input's other settings */
+        CHECK(A.set.rec_channel == ch && strstr(A.notice, "the channel stays: a recording is running"));
+        click(HIT_PREF_PICK + PC_AUTOSTOP_S, 0);
+        CHECK(A.set.rec_autostop_s == as);
+    }
+    pref_section(PS_CLEAN);
     click(HIT_PREF_RESET, 0);
     click(HIT_PREF_RESET, 0);
     CHECK(A.pref_confirm == 0 && A.set.split.pause_s == 5 && strstr(A.notice, "the settings stay"));
+    pref_section(PS_SAFETY);
     click(HIT_PREF_RESET, 1);
     click(HIT_PREF_RESET, 1);
     CHECK(A.pref_confirm == 0 && A.set.split.pause_s == 5 && A.set.rec_bits == 16);
+    pref_section(PS_LIBRARY);
     click(HIT_PREF_LIBRARY, 0);
     CHECK(strstr(A.notice, "the library folder stays: a recording is running") != NULL);
     step();
@@ -906,11 +1039,467 @@ static void test_note_ids(void)
     app_shutdown(&A);
 }
 
+
+static void write_file(const char *path, const char *text)
+{
+    FILE *f = fopen(path, "wb");
+    if (f) {
+        fputs(text, f);
+        fclose(f);
+    }
+}
+
+/* The Preferences settings: their defaults are today's behaviour, they come back from the file, a file
+ * from before them loads unchanged, and anything that is not a value (or not a number) is the default. */
+static void test_pref_settings_file(void)
+{
+    const char *path = "test_settings_prefs_tmp.ini";
+    settings d, a, b;
+    settings_default(&d);
+    CHECK(d.export_format == AF_WAV && d.export_txt == 1 && !d.export_srt && !d.export_vtt && d.export_ask == 1 &&
+          !strcmp(d.export_name, "{n} - {title}") && !d.export_dir[0] && d.export_value[AF_MP3] == 128 &&
+          d.dock_auto == 1 && d.dock_hear_s == 120 && d.dock_margin_pct == 10 && d.dock_margin_min_s == 120 &&
+          d.backup_auto == SET_BACKUP_OFF && d.backup_keep == 5 && !d.backup_audio);
+    CHECK(d.time_fmt == SET_TIME_MMSS && !d.reduce_motion && d.rec_autostop_s == REC_AUTOSTOP_S &&
+          d.rec_autostop_s == 30 && d.disk_warn_min == 10 && d.split.shortest_s == 5 && d.tr_threads == 0 &&
+          d.unsure_pct == 50 && d.spec_cmap == SPEC_CMAP_TAPES && d.spec_range_db == 84 && d.ask_delete == 1);
+    {
+        split_params sp;
+        split_params_default(&sp);
+        CHECK(sp.shortest_note_s == d.split.shortest_s);               /* the split as it always was */
+    }
+    CHECK(settings_clean_preset(&d.clean) == CLEAN_PRESET_LIGHT);      /* a new install starts Light */
+    settings_default(&a);
+    a.time_fmt = SET_TIME_HMS;
+    a.reduce_motion = 1;
+    a.rec_autostop_s = 60;
+    a.disk_warn_min = 30;
+    a.split.shortest_s = 12;
+    a.tr_threads = 3;
+    a.unsure_pct = 70;
+    a.spec_cmap = SPEC_CMAP_ICE;
+    a.spec_range_db = 120;
+    a.ask_delete = 0;
+    a.export_format = AF_FLAC;
+    a.export_value[AF_FLAC] = 8;
+    a.export_value[AF_OPUS] = 24;
+    a.export_txt = 0;
+    a.export_srt = 1;
+    a.export_vtt = 1;
+    a.export_ask = 0;
+    snprintf(a.export_name, sizeof a.export_name, "{tape} {side} {n} {title}");
+    snprintf(a.export_dir, sizeof a.export_dir, "/some where/exports");
+    a.dock_auto = 0;
+    a.dock_hear_s = 300;
+    a.dock_margin_pct = 20;
+    a.dock_margin_min_s = 60;
+    a.backup_auto = SET_BACKUP_DAILY;
+    a.backup_keep = 10;
+    a.backup_audio = 1;
+    CHECK(settings_save(&a, path) == 0 && settings_load(&b, path) == 0);
+    CHECK(b.export_format == AF_FLAC && b.export_value[AF_FLAC] == 8 && b.export_value[AF_OPUS] == 24 && !b.export_txt &&
+          b.export_srt && b.export_vtt && !b.export_ask && !strcmp(b.export_name, "{tape} {side} {n} {title}") &&
+          !strcmp(b.export_dir, "/some where/exports") && !b.dock_auto && b.dock_hear_s == 300 && b.dock_margin_pct == 20 &&
+          b.dock_margin_min_s == 60 && b.backup_auto == SET_BACKUP_DAILY && b.backup_keep == 10 && b.backup_audio);
+    CHECK(b.time_fmt == SET_TIME_HMS && b.reduce_motion == 1 && b.rec_autostop_s == 60 && b.disk_warn_min == 30 &&
+          b.split.shortest_s == 12 && b.tr_threads == 3 && b.unsure_pct == 70 && b.spec_cmap == SPEC_CMAP_ICE &&
+          b.spec_range_db == 120 && b.ask_delete == 0);
+    /* a settings file of the version before: every new one at its default, the rest as it was */
+    write_file(path, "# tapes settings\nstyle=light\nsize=1\nsplit=6.00:-40.0:0:1\nrec_autostop=0\nlanguage=ru\n");
+    CHECK(settings_load(&b, path) == 0);
+    CHECK(b.style == STYLE_LIGHT && b.size == 1 && b.split.pause_s == 6 && b.split.quiet_db == -40 && !b.split.trim &&
+          b.split.one_note && !b.rec_autostop && !strcmp(b.language, "ru"));
+    CHECK(b.export_format == AF_WAV && b.export_txt && !b.export_srt && b.export_ask && !strcmp(b.export_name, d.export_name) &&
+          b.dock_auto && b.dock_hear_s == 120 && b.backup_auto == SET_BACKUP_OFF && b.backup_keep == 5);
+    CHECK(b.time_fmt == d.time_fmt && b.reduce_motion == d.reduce_motion && b.rec_autostop_s == d.rec_autostop_s &&
+          b.disk_warn_min == d.disk_warn_min && b.split.shortest_s == d.split.shortest_s &&
+          b.tr_threads == d.tr_threads && b.unsure_pct == d.unsure_pct && b.spec_cmap == d.spec_cmap &&
+          b.spec_range_db == d.spec_range_db && b.ask_delete == d.ask_delete);
+    /* values that are not: the defaults */
+    write_file(path, "time_format=12h\nreduce_motion=yes\nrec_autostop_s=nan\ndisk_warn_min=-5\nsplit_shortest=nan\n"
+                     "speech_threads=999999\nunsure_pct=0.5\nspec_colours=plaid\nspec_range=1e9\nask_delete=maybe\n");
+    CHECK(settings_load(&b, path) == 0);
+    CHECK(b.time_fmt == d.time_fmt && b.reduce_motion == 0 && b.rec_autostop_s == 30 && b.disk_warn_min == 10 &&
+          b.split.shortest_s == 5 && b.tr_threads == 0 && b.unsure_pct == 50 && b.spec_cmap == SPEC_CMAP_TAPES &&
+          b.spec_range_db == 84 && b.ask_delete == 1);
+    write_file(path, "export_format=wma\nexport_txt=yes\nexport_srt=2\nexport_mp3_kbps=100\nexport_name=   \n"
+                     "dock_auto=maybe\ndock_hear_s=1\ndock_margin_pct=-3\ndock_margin_min_s=x\nbackup_auto=hourly\n"
+                     "backup_keep=0\nbackup_audio=2\n");
+    CHECK(settings_load(&b, path) == 0);
+    CHECK(b.export_format == AF_WAV && b.export_txt == 1 && b.export_srt == 0 && b.export_value[AF_MP3] == 128 &&
+          !strcmp(b.export_name, "{n} - {title}") && b.dock_auto == 1 && b.dock_hear_s == 120 && b.dock_margin_pct == 10 &&
+          b.dock_margin_min_s == 120 && b.backup_auto == SET_BACKUP_OFF && b.backup_keep == 5 && !b.backup_audio);
+    write_file(path, "rec_autostop_s=2\nsplit_shortest=inf\nspec_range=12\nunsure_pct=99\nsplit_shortest=45\n");
+    CHECK(settings_load(&b, path) == 0);
+    CHECK(b.rec_autostop_s == 30 && b.split.shortest_s == 30 && b.spec_range_db == 84 && b.unsure_pct == 50);
+    /* out of range in memory: written as the default */
+    settings_default(&a);
+    a.split.shortest_s = NAN;
+    a.rec_autostop_s = -1;
+    a.spec_cmap = 77;
+    CHECK(settings_save(&a, path) == 0 && settings_load(&b, path) == 0);
+    CHECK(b.split.shortest_s == 5 && b.rec_autostop_s == 30 && b.spec_cmap == SPEC_CMAP_TAPES);
+    /* the starting presets */
+    for (int p = 0; p <= CLEAN_PRESET_AUTO; p++) {
+        settings_default(&a);
+        a.clean.hum_hz = 60;
+        settings_set_clean_preset(&a.clean, p);
+        CHECK(settings_clean_preset(&a.clean) == p && a.clean.hum_hz == 60);       /* the mains stay */
+    }
+    settings_default(&a);
+    a.clean.strength = 35;                                            /* kept by hand in Review */
+    CHECK(settings_clean_preset(&a.clean) == -1);
+    remove(path);
+}
+
+static int64_t note_of_tape(int64_t tape, int i)
+{
+    lib_note *v = NULL;
+    size_t n = 0;
+    int64_t id = 0;
+    if (lib_notes_of_tape(A.lib, tape, &v, &n) == TC_OK && (size_t)i < n) id = v[i].id;
+    lib_notes_free(v, n);
+    return id;
+}
+
+/* The new settings through Preferences: each reaches what it changes. */
+static void test_pref_controls(void)
+{
+    start_app_at(PREFS, 1440, 900, 0);
+    key(SDLK_COMMA, SDL_KMOD_LCTRL);
+    char t[32];
+
+    /* General: the time past an hour, and reduce motion */
+    pref_section(PS_GENERAL);
+    fmt_mmss(t, sizeof t, 3723);
+    CHECK(!strcmp(t, "62:03"));
+    click(HIT_PREF_PICK + PC_TIME, 1);
+    fmt_mmss(t, sizeof t, 3723);
+    CHECK(A.set.time_fmt == SET_TIME_HMS && !strcmp(t, "1:02:03") && file_has("time_format=hms\n"));
+    fmt_mmss(t, sizeof t, 1803);
+    CHECK(!strcmp(t, "30:03"));                                       /* under an hour as before */
+    step();
+    CHECK(drawn("62 min 3 s reads 1:02:03\n"));
+    click(HIT_PREF_PICK + PC_TIME, 0);
+    fmt_mmss(t, sizeof t, 3723);
+    CHECK(!strcmp(t, "62:03") && file_has("time_format=mmss\n"));
+    click(HIT_PREF_PICK + PC_MOTION, 1);
+    step();
+    CHECK(A.set.reduce_motion && A.ui.calm && file_has("reduce_motion=1\n"));
+    click(HIT_PREF_PICK + PC_MOTION, 0);
+    step();
+    CHECK(!A.ui.calm);
+
+    /* Audio: the channel, listening, the auto-stop and its silence, the low disk warning */
+    pref_section(PS_AUDIO);
+    click(HIT_PREF_PICK + PC_CHANNEL, REC_CH_LEFT);
+    CHECK(A.set.rec_channel == REC_CH_LEFT && file_has("rec_channel=left\n"));
+    click(HIT_PREF_PICK + PC_LISTEN, 2);
+    CHECK(A.set.rec_speakers == 2 && file_has("rec_speakers=2\n"));
+    click(HIT_PREF_PICK + PC_AUTOSTOP_S, 0);
+    CHECK(A.set.rec_autostop_s == 10 && file_has("rec_autostop_s=10\n"));
+    click(HIT_PREF_PICK + PC_AUTOSTOP, 0);
+    CHECK(!A.set.rec_autostop && file_has("rec_autostop=0\n"));
+    click(HIT_PREF_PICK + PC_AUTOSTOP, 1);
+    click(HIT_PREF_PICK + PC_WAIT, 1);
+    CHECK(A.set.rec_autostop && A.set.rec_wait && file_has("rec_wait=1\n"));
+    click(HIT_PREF_PICK + PC_WAIT, 0);
+    click(HIT_PREF_PICK + PC_DISKWARN, 3);
+    CHECK(A.set.disk_warn_min == 30 && file_has("disk_warn_min=30\n"));
+    key(SDLK_ESCAPE, 0);
+    key(SDLK_2, 0);
+    step();
+    CHECK(A.cur == TAB_RECORD && drawn(DOT "10 s of silence\n"));      /* Record says it as well */
+    key(SDLK_1, 0);
+    key(SDLK_COMMA, SDL_KMOD_LCTRL);
+
+    /* Cleaning & split: the starting preset, the mains, the knobs (wheel, double-click) */
+    pref_section(PS_CLEAN);
+    click(HIT_PREF_PICK + PC_PRESET, CLEAN_PRESET_STRONG);
+    CHECK(settings_clean_preset(&A.set.clean) == CLEAN_PRESET_STRONG && A.set.clean.lowcut && A.set.clean.highcut);
+    CHECK(file_has("clean=1:60:1:0:1\n"));
+    click(HIT_PREF_PICK + PC_PRESET, CLEAN_PRESET_AUTO);
+    CHECK(A.set.clean.auto_on && file_has("clean_auto=1\n"));
+    click(HIT_PREF_PICK + PC_PRESET, CLEAN_PRESET_LIGHT);
+    CHECK(!A.set.clean.auto_on && settings_clean_preset(&A.set.clean) == CLEAN_PRESET_LIGHT);
+    click(HIT_PREF_PICK + PC_MAINS, 2);
+    CHECK(A.set.clean.hum_hz == 60 && file_has("clean=1:30:1:60:1\n"));
+    click(HIT_PREF_PICK + PC_MAINS, 0);
+    CHECK(A.set.clean.hum_hz == 0);
+    wheel(HIT_PREF_KNOB, PK_SHORTEST, 3);
+    CHECK(A.set.split.shortest_s == 8 && file_has("split_shortest=8\n"));
+    {
+        double p0 = A.set.split.pause_s, q0 = A.set.split.quiet_db;
+        wheel(HIT_PREF_KNOB, PK_PAUSE, -2);
+        CHECK(A.set.split.pause_s == p0 - 1.0);
+        wheel(HIT_PREF_KNOB, PK_QUIET, 1);
+        CHECK(A.set.split.quiet_db == q0 + 2);
+        A.set.split.quiet_db = -30;
+        step();
+        wheel(HIT_PREF_KNOB, PK_QUIET, 1);
+        CHECK(A.set.split.quiet_db == -28);
+    }
+    click_n(HIT_PREF_KNOB, PK_PAUSE, 2);
+    CHECK(A.set.split.pause_s == 4.0 && file_has("split=4.00:-28.0:1:0\n"));
+    click(HIT_PREF_PICK + PC_TRIM, 0);
+    click(HIT_PREF_PICK + PC_ONENOTE, 1);
+    CHECK(!A.set.split.trim && A.set.split.one_note && file_has("split=4.00:-28.0:0:1\n"));
+    click(HIT_PREF_PICK + PC_TRIM, 1);
+    click(HIT_PREF_PICK + PC_ONENOTE, 0);
+    step();
+    CHECK(drawn("8 s\n") && drawn("28 dB\n") && drawn("4.0 s\n"));
+
+    /* a new side starts with them: the Shortest knob too */
+    key(SDLK_ESCAPE, 0);
+    int64_t tape = first_tape();
+    CHECK(tape > 0);
+    import_side(tape);
+    CHECK(review_split_is_start(&A));
+    step();
+    CHECK(drawn("8 s\n"));
+    wheel(VH_KNOB, VK_SHORTEST, 2);                      /* Review's own knob, kept as the start */
+    CHECK(wait_for(review_idle, 5000));
+    CHECK(!review_split_is_start(&A));
+    click(VH_SPLIT_KEEP, 0);
+    CHECK(A.set.split.shortest_s == 10 && file_has("split_shortest=10\n") && review_split_is_start(&A));
+    click(VH_DISCARD, 0);
+    click(VH_DISCARD, 0);
+    CHECK(!A.has_pending);
+    key(SDLK_1, 0);
+    key(SDLK_COMMA, SDL_KMOD_LCTRL);
+
+    /* Speech to text: threads and the unsure threshold reach the transcriber, live text and the language */
+    pref_section(PS_SPEECH);
+    {
+        int v[8], n = prefs_thread_choices(v, 8);
+        CHECK(n >= 2 && v[0] == 0 && v[1] == 1);
+        click(HIT_PREF_PICK + PC_THREADS, 1);
+        CHECK(A.set.tr_threads == 1 && tr_threads(A.tr) == 1 && file_has("speech_threads=1\n"));
+        click(HIT_PREF_PICK + PC_THREADS, n - 1);
+        CHECK(A.set.tr_threads == v[n - 1] && tr_threads(A.tr) == v[n - 1]);
+        click(HIT_PREF_PICK + PC_THREADS, 0);
+        CHECK(A.set.tr_threads == 0 && tr_threads(A.tr) == speech_threads() && file_has("speech_threads=0\n"));
+    }
+    CHECK_NEAR(tr_unsure(A.tr), 0.5, 1e-6);
+    click(HIT_PREF_PICK + PC_UNSURE, 4);
+    CHECK(A.set.unsure_pct == 70 && file_has("unsure_pct=70\n"));
+    CHECK_NEAR(tr_unsure(A.tr), 0.7, 1e-6);
+    click(HIT_PREF_PICK + PC_UNSURE, 2);
+    click(HIT_PREF_PICK + PC_LIVE, 0);
+    CHECK(!A.set.live_text && file_has("live_text=0\n"));
+    click(HIT_PREF_PICK + PC_LIVE, 1);
+    click(HIT_PREF_PICK + PC_AFTER, 0);
+    CHECK(!A.set.tr_after_save && file_has("transcribe_after_save=0\n"));
+    click(HIT_PREF_PICK + PC_AFTER, 1);
+    click(HIT_PREF_DD, PD_LANG);                         /* the language list, the same as everywhere */
+    CHECK(A.ui.menu.open && A.ui.menu.id == MENU_LANG);
+    A.ui.menu.hover = 0;
+    for (int k = 0; k < 1; k++) key(SDLK_DOWN, 0);
+    key(SDLK_RETURN, 0);
+    CHECK(!strcmp(A.set.language, "ru") && file_has("language=ru\n") && A.dialog == DLG_PREFS);
+    app_set_language(&A, "auto");
+
+    /* Display: the spectrogram's colours and range, the views */
+    pref_section(PS_DISPLAY);
+    click(HIT_PREF_PICK + PC_CMAP, SPEC_CMAP_GREY);
+    CHECK(A.set.spec_cmap == SPEC_CMAP_GREY && file_has("spec_colours=grey\n"));
+    click(HIT_PREF_PICK + PC_RANGE, 0);
+    CHECK(A.set.spec_range_db == 60 && file_has("spec_range=60\n"));
+    click(HIT_PREF_PICK + PC_VIEW_REVIEW, SET_VIEW_WAVE);
+    click(HIT_PREF_PICK + PC_VIEW_LIBRARY, SET_VIEW_SPECTRUM);
+    CHECK(A.set.view_review == SET_VIEW_WAVE && A.set.view_library == SET_VIEW_SPECTRUM &&
+          file_has("view_review=wave\n") && file_has("view_library=spectrum\n"));
+
+    /* Safety: ask before deleting, off */
+    pref_section(PS_SAFETY);
+    click(HIT_PREF_PICK + PC_ASK_DELETE, 0);
+    CHECK(!A.set.ask_delete && file_has("ask_delete=0\n"));
+
+    /* Export: the format and its setting, the texts, the folder (headless: no dialog) and the name pattern typed */
+    pref_section(PS_EXPORT);
+    {
+        int mp3 = -1;
+        for (int i = 0; i < store_count(); i++)
+            if (store_codec_at(i)->format == AF_MP3) mp3 = i;
+        click(HIT_PREF_PICK + PC_EXPORT_FORMAT, mp3);
+        CHECK(A.set.export_format == AF_MP3 && file_has("export_format=mp3\n"));
+        click(HIT_PREF_PICK + PC_EXPORT_VALUE, 3);
+        CHECK(A.set.export_value[AF_MP3] == 192 && file_has("export_mp3_kbps=192\n") && A.set.save_value[AF_MP3] == 128);
+        click(HIT_PREF_PICK + PC_EXPORT_FORMAT, 0);
+    }
+    click(HIT_PREF_PICK + PC_EXPORT_TEXT, 1);
+    click(HIT_PREF_PICK + PC_EXPORT_TEXT, 2);
+    click(HIT_PREF_PICK + PC_EXPORT_TEXT, 0);
+    CHECK(A.set.export_srt && A.set.export_vtt && !A.set.export_txt && file_has("export_srt=1\n") && file_has("export_txt=0\n"));
+    click(HIT_PREF_PICK + PC_EXPORT_TEXT, 0);
+    step();
+    CHECK(drawn("02 - Second_ draft.wav\n") && drawn("02 - Second_ draft.txt   02 - Second_ draft.srt   02 - Second_ draft.vtt\n"));
+    click(HIT_PREF_ACT, PA_EXPORT_DIR);                     /* headless: no dialog */
+    CHECK(app_set_export_dir(&A, ROOT "/exports") == 0 && file_has("export_dir=" ROOT "/exports\n"));
+    step();
+    click(HIT_PREF_PICK + PC_EXPORT_ASK, 0);
+    CHECK(!A.set.export_ask && file_has("export_ask=0\n"));
+    click(HIT_PREF_ACT, PA_NAME_FIELD);
+    CHECK(prefs_editing(&A) && A.text_input);
+    for (int k = 0; k < 7; k++) key(SDLK_BACKSPACE, 0);     /* "{n} - {title}" without "{title}" */
+    {
+        SDL_Event e;
+        SDL_zero(e);
+        e.type = SDL_EVENT_TEXT_INPUT;
+        e.text.text = "{side}{title}";
+        push(&e);
+    }
+    CHECK(!strcmp(A.set.export_name, "{n} - {side}{title}") && file_has("export_name={n} - {side}{title}\n"));
+    {
+        SDL_Event e;                                        /* keys are for the text: 2 is no view switch */
+        SDL_zero(e);
+        e.type = SDL_EVENT_TEXT_INPUT;
+        e.text.text = "2";
+        key(SDLK_2, 0);
+        push(&e);
+    }
+    CHECK(A.cur == TAB_LIBRARY && !strcmp(A.set.export_name, "{n} - {side}{title}2"));
+    key(SDLK_BACKSPACE, 0);
+    key(SDLK_RETURN, 0);
+    CHECK(!prefs_editing(&A) && !A.text_input && A.dialog == DLG_PREFS);
+    step();
+    {
+        char pv[200];
+        prefs_name_preview(&A, pv, sizeof pv);
+        CHECK(drawn(pv) && strstr(pv, "02 - A"));
+    }
+    click(HIT_PREF_ACT, PA_NAME_FIELD);                     /* everything typed away: the last good one stays */
+    for (int k = 0; k < 40; k++) key(SDLK_BACKSPACE, 0);
+    CHECK(A.set.export_name[0]);
+    key(SDLK_ESCAPE, 0);
+    CHECK(!prefs_editing(&A) && A.dialog == DLG_PREFS);
+    click(HIT_PREF_ACT, PA_NAME_DEFAULT);
+    CHECK(!strcmp(A.set.export_name, "{n} - {title}") && file_has("export_name={n} - {title}\n"));
+    click(HIT_PREF_ACT, PA_EXPORT_DIR_CLEAR);
+    CHECK(!A.set.export_dir[0] && file_has("export_dir=\n"));
+
+    /* Dock: the limits of a copy, connecting by itself (headless: never a port opened) */
+    pref_section(PS_DOCK);
+    CHECK(wait_for(not_busy, 5000) && A.pref_ports_state == 2);   /* listed by name in a job */
+    click(HIT_PREF_PICK + PC_DOCK_HEAR, 0);
+    click(HIT_PREF_PICK + PC_DOCK_MARGIN, 3);
+    click(HIT_PREF_PICK + PC_DOCK_MARGIN_MIN, 3);
+    CHECK(A.set.dock_hear_s == 30 && A.set.dock_margin_pct == 20 && A.set.dock_margin_min_s == 300 &&
+          file_has("dock_hear_s=30\n") && file_has("dock_margin_pct=20\n") && file_has("dock_margin_min_s=300\n"));
+    step();
+    CHECK(drawn("a 30 min side stops by 36:00 at the latest, a 15 min one by 20:00\n"));
+    click(HIT_PREF_PICK + PC_DOCK_AUTO, 0);
+    CHECK(!A.set.dock_auto && A.dock_waiting && file_has("dock_auto=0\n"));
+    step();
+    CHECK(drawn("not looking: Connect automatically is off\n"));
+    click(HIT_PREF_ACT, PA_DOCK_CONNECT);                   /* Connect now: it looks (headless: says where) */
+    CHECK(!A.dock_waiting && A.dock_asked && A.dock != NULL);
+    click(HIT_PREF_PICK + PC_DOCK_AUTO, 1);
+    CHECK(A.set.dock_auto && !A.dock_waiting);
+    click(HIT_PREF_DD, PD_PORT);
+    CHECK(A.ui.menu.open && A.ui.menu.id == MENU_PREF_PORT && A.ui.menu.n == 1 + A.pref_n_ports);
+    key(SDLK_ESCAPE, 0);
+    CHECK(!A.ui.menu.open && A.dialog == DLG_PREFS);
+
+    /* Library: storage, a backup made by its key (a job), its folder kept to Keep, the check */
+    pref_section(PS_LIBRARY);
+    CHECK(wait_for(not_busy, 10000) && A.care.have_use && A.care.use.db_bytes > 0);
+    click(HIT_PREF_PICK + PC_BACKUP_KEEP, 0);
+    CHECK(A.set.backup_keep == 3 && file_has("backup_keep=3\n"));
+    click(HIT_PREF_ACT, PA_BACKUP);
+    CHECK(A.care.busy == CARE_BACKUP || A.care.last == CARE_BACKUP);
+    CHECK(wait_for(not_busy, 20000) && A.care.busy == CARE_NONE && A.care.msg_k == K_GREEN && A.care.use.backups == 1);
+    CHECK(strstr(A.care.msg, "backup made: tapes-") != NULL);
+    step();
+    CHECK(drawn("backup made: tapes-"));
+    click(HIT_PREF_ACT, PA_CHECK);
+    CHECK(wait_for(not_busy, 20000) && A.care.have_rep && A.care.rep.db_ok && !A.care.rep.missing_originals);
+    step();
+    CHECK(drawn("database: ok\n"));
+    click(HIT_PREF_PICK + PC_BACKUP_AUTO, SET_BACKUP_DAILY);
+    CHECK(A.set.backup_auto == SET_BACKUP_DAILY && file_has("backup_auto=daily\n"));
+    step();                                                 /* a backup from a moment ago: none due */
+    CHECK(wait_for(not_busy, 5000) && A.care.use.backups == 1);
+    click(HIT_PREF_PICK + PC_BACKUP_AUTO, SET_BACKUP_QUIT);
+    /* the originals: Review's Format and its full-quality copy, the same settings */
+    {
+        int mp3 = -1;
+        for (int i = 0; i < store_count(); i++)
+            if (store_codec_at(i)->format == AF_MP3) mp3 = i;
+        CHECK(pref_find(HIT_PREF_PICK + PC_SAVE_FORMAT, mp3) != NULL);
+        click(HIT_PREF_PICK + PC_SAVE_FORMAT, mp3);
+        CHECK(A.set.save_format == AF_MP3 && file_has("save_format=mp3\n"));
+        CHECK(pref_find(HIT_PREF_PICK + PC_SAVE_KEEP, 0) != NULL);
+        click(HIT_PREF_PICK + PC_SAVE_KEEP, 0);
+        CHECK(!A.set.save_keep_full && file_has("save_keep_full=0\n"));
+        click(HIT_PREF_PICK + PC_SAVE_VALUE, 0);
+        CHECK(A.set.save_value[AF_MP3] == 64 && file_has("save_mp3_kbps=64\n") && A.set.export_value[AF_MP3] == 192);
+        click(HIT_PREF_PICK + PC_SAVE_KEEP, 1);
+        click(HIT_PREF_PICK + PC_SAVE_VALUE, 2);
+        CHECK(pref_find(HIT_PREF_PICK + PC_SAVE_FORMAT, 0) != NULL);
+        click(HIT_PREF_PICK + PC_SAVE_FORMAT, 0);
+        CHECK(A.set.save_format == AF_WAV && A.set.save_keep_full);
+        A.dlg_scroll = 0;
+    }
+
+    /* About and Keyboard: what they show */
+    pref_section(PS_ABOUT);
+    CHECK(drawn("Everything runs on this computer. Nothing is sent anywhere: no account, no cloud, no network "));
+    CHECK(drawn("Settings file\n") && drawn("Speech models\n"));
+    pref_section(PS_KEYS);
+    CHECK(drawn("Every view") && drawn("cut at the line (the \\ key)\n") && !drawn("Cable from EAR"));
+
+    /* Tab goes round the sections */
+    key(SDLK_TAB, 0);
+    CHECK(A.pref_section == PS_ABOUT);
+    key(SDLK_TAB, 0);
+    CHECK(A.pref_section == PS_GENERAL);
+    key(SDLK_TAB, SDL_KMOD_LSHIFT);
+    CHECK(A.pref_section == PS_ABOUT);
+
+    /* kept over a restart, and Reset all settings brings back the defaults */
+    key(SDLK_ESCAPE, 0);
+    app_shutdown(&A);
+    start_app_at(PREFS, 1440, 900, 0);
+    CHECK(A.set.rec_autostop_s == 10 && A.set.disk_warn_min == 30 && A.set.split.shortest_s == 10 &&
+          A.set.spec_cmap == SPEC_CMAP_GREY && A.set.spec_range_db == 60 && !A.set.ask_delete &&
+          tr_threads(A.tr) == speech_threads());
+    key(SDLK_COMMA, SDL_KMOD_LCTRL);
+    pref_section(PS_SAFETY);
+    click(HIT_PREF_RESET, 1);
+    click(HIT_PREF_RESET, 1);
+    {
+        settings d;
+        settings_default(&d);
+        CHECK(A.set.rec_autostop_s == d.rec_autostop_s && A.set.disk_warn_min == d.disk_warn_min &&
+              A.set.split.shortest_s == d.split.shortest_s && A.set.spec_cmap == d.spec_cmap && A.set.ask_delete &&
+              A.set.unsure_pct == 50 && A.set.rec_channel == REC_CH_AUTO);
+        CHECK_NEAR(tr_unsure(A.tr), 0.5, 1e-6);
+    }
+    (void)note_of_tape;
+    /* "on quit": a backup as it closes, the old ones beyond Keep gone */
+    pref_section(PS_LIBRARY);
+    click(HIT_PREF_PICK + PC_BACKUP_AUTO, SET_BACKUP_QUIT);
+    {
+        libcare_usage u0;
+        libcare_usage_of(ROOT, &u0);
+        app_shutdown(&A);
+        libcare_usage u1;
+        libcare_usage_of(ROOT, &u1);
+        CHECK(u1.backups == u0.backups + 1 || u1.backups == 3);
+    }
+    start_app_at(PREFS, 1440, 900, 0);
+    A.set.backup_auto = SET_BACKUP_OFF;
+    app_save_settings(&A);
+    app_shutdown(&A);
+}
+
 int main(void)
 {
     if (testdir_enter("test_settings") != 0) return 1;
     test_clean_more();
     test_clean_auto();
+    test_pref_settings_file();
     test_not_numbers();
     test_layout_settings();
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
@@ -1424,6 +2013,7 @@ int main(void)
     }
 
     test_prefs();
+    test_pref_controls();
     test_unreadable_settings();
     test_long_root();
     test_note_ids();

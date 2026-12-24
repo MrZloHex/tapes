@@ -14,6 +14,7 @@
 #include "dock.h"
 #include "fakedock.h"
 #include "jobs.h"
+#include "libcare.h"
 #include "library.h"
 #include "live.h"
 #include "player.h"
@@ -82,7 +83,12 @@ enum {
     HIT_PREF_MODELS,            /* Open folder (the speech to text files) */
     HIT_PREF_RESET,             /* arg 0 = split and clean, 1 = all settings, 2 = layout */
     HIT_PREF_OUTPUT,            /* the Play through drop-down */
-    HIT_PREF_INFO               /* a folder shown, for its tooltip: arg 0 library, 1 speech files */
+    HIT_PREF_INFO,              /* a folder shown, for its tooltip: arg 0 library, 1 speech files */
+    HIT_PREF_SECTION,           /* a section in the side bar: arg PS_* (prefs.h) */
+    HIT_PREF_DD,                /* a drop-down of Preferences: arg PD_* */
+    HIT_PREF_KNOB,              /* a knob of Preferences: arg PK_* */
+    HIT_PREF_ACT,               /* a key of Preferences: arg PA_* */
+    HIT_PREF_PICK = 5000        /* a choice of Preferences: HIT_PREF_PICK + PC_*, arg the cell */
 };
 
 #define APP_TOOLBAR 44
@@ -118,6 +124,23 @@ typedef struct {
 
 enum { DLG_NONE, DLG_HELP, DLG_PREFS };
 
+/* Library care (care.h): the one job under way, its progress, and what the last ones found. */
+enum { CARE_NONE, CARE_USAGE, CARE_BACKUP, CARE_CHECK };
+typedef struct {
+    int busy;                   /* CARE_* under way */
+    volatile int64_t done, total;   /* its progress: bytes (backup) or rows (check); the job writes them */
+    volatile int stop;          /* set as the app ends */
+    int last;                   /* CARE_* that msg is about */
+    char msg[300];              /* what the last backup or check came to */
+    int msg_k;                  /* K_* */
+    libcare_report rep;         /* the last check */
+    int have_rep;
+    libcare_usage use;          /* the last look at the disk */
+    int have_use;
+    Uint64 use_at;
+    Uint64 next_auto;           /* when to see again whether a daily backup is due */
+} app_care;
+
 struct app {
     /* platform */
     SDL_Window *win;
@@ -133,6 +156,7 @@ struct app {
     Uint32 ev_folder;           /* user event: folder chosen, data1 = SDL_strdup'd path */
     Uint32 ev_file;             /* user event: WAV file chosen, data1 = SDL_strdup'd path */
     Uint32 ev_library;          /* user event: library folder chosen, data1 = SDL_strdup'd path */
+    Uint32 ev_export_dir;       /* user event: Preferences' export folder chosen, data1 = SDL_strdup'd path */
     Uint64 wake_at;             /* views may ask for a redraw at this tick (0 = none) */
     int text_input;
     int quit;
@@ -140,6 +164,7 @@ struct app {
     int dialog;                 /* DLG_*: Help or Preferences over the view */
     int pref_confirm;           /* Preferences: a Reset key clicked once (1 + its arg), 0 none */
     Uint64 pref_confirm_until;
+    int pref_section;           /* Preferences: the section shown, PS_* (prefs.h) */
     unsigned notice_gen, dialog_notice_gen;   /* notices so far; at the dialog's opening */
     float dlg_scroll, dlg_max;  /* a dialog taller than the window: how far it is scrolled, and the most it can be */
 
@@ -183,6 +208,14 @@ struct app {
     char output_name[256];
     recorder *rec;
     dock *dock;                 /* the dock on the recorder's REMOTE jack (NULL: none looked for) */
+    char dock_cli_port[256];    /* --dock-port */
+    int dock_waiting;           /* "Connect automatically" off: not looking until asked */
+    int dock_asked;             /* Search or Connect asked: it looks from now on */
+    /* Preferences, Dock: the serial ports by name (a job lists them; none is opened) */
+    char pref_ports[16][256];
+    int pref_n_ports, pref_ports_state; /* 0 not listed, 1 listing, 2 listed */
+    app_care care;
+    void *pref_name;            /* Preferences, Export: the name pattern being typed (a textfield; NULL: not) */
     fakedock *fake_dock;        /* --fake-dock */
     live *live;                 /* draft speech to text while recording */
     int quit_armed;             /* Ctrl+Q once while recording: the next one stops and quits */
@@ -250,12 +283,22 @@ void app_set_size(app *a, int size);
 int app_set_rec_bits(app *a, int bits);
 int app_reset_split_clean(app *a);
 int app_reset_all(app *a);
+/* Hands the settings that subsystems keep a copy of to them again: the time format, the auto-stop's
+ * silence, whisper's threads and its unsure threshold, the spectrogram's look. */
+void app_apply_settings(app *a);
 /* Preferences: every view's panels back to their default sizes (not refused while
  * recording: it touches nothing of the recording). */
 void app_reset_layout(app *a);
 /* Preferences: opens the folder the speech to text files are read from in the
  * file manager, creating it if needed (not headless). 0 on success. */
 int app_open_models_folder(app *a);
+/* Shows a file or folder in the system's program for it (not headless). 0 on success. */
+int app_open_path(app *a, const char *path);
+/* Refused while recording: a notice "what: a recording is running"; 1 if refused. */
+int app_recording_refuses(app *a, const char *what);
+/* Shows Help or Preferences (DLG_*), or closes the one that is open when asked for it again. */
+void app_dialog(app *a, int which);
+void app_quit_request(app *a);                /* Ctrl+Q: asks again while recording */
 int app_size_fits(app *a, int size);          /* the window fits the screen at it */
 float app_size_factor(int size);              /* 1, 1.15, 1.3 */
 void app_text_input(app *a, int on);
@@ -307,6 +350,18 @@ void app_measure(app *a, int64_t note_id);
 void app_note_forgotten(app *a, int64_t note_id);
 int app_tape_delete(app *a, int64_t tape_id, lib_paths *paths);
 
+/* ---- the dock ---- */
+/* Looks for the dock anew with the settings of now (its port, Connect automatically); refused while a
+ * recording or a copy runs (-1, with a notice). The dock lets go of the recorder (STOP) first. */
+int app_dock_restart(app *a);
+/* Search (the Dock view) and Connect (Preferences): looks now, also when it does not by itself. */
+int app_dock_search(app *a);
+
+/* ---- export ---- */
+/* Preferences' Choose folder (not headless): the folder dialog, then app_set_export_dir. */
+void app_choose_export_dir(app *a);
+int app_set_export_dir(app *a, const char *dir);      /* "" none; kept in the settings; 0 on success */
+
 /* ---- library folder ---- */
 void app_choose_library(app *a);              /* folder dialog, then app_set_library (not headless) */
 /* Why the library folder cannot change now ("a recording is running"), NULL if it can. */
@@ -350,7 +405,8 @@ int app_transcribe(app *a, int64_t note_id);
 int app_transcribe_cancel(app *a, int64_t note_id);
 
 /* ---- formatting ---- */
-void fmt_mmss(char *out, size_t cap, double seconds);     /* "03:42" */
+void fmt_mmss(char *out, size_t cap, double seconds);     /* "03:42"; past an hour "62:03", or "1:02:03" */
+void fmt_set_time_format(int f);                          /* SET_TIME_* (settings.h), for fmt_mmss */
 void fmt_date(char *out, size_t cap, int64_t t);          /* "14 dec 2026" */
 void fmt_size(char *out, size_t cap, int64_t bytes);      /* "466 MB", "1.6 GB" */
 /* Shortens a UTF-8 string to at most cols characters with … in the middle. */

@@ -177,6 +177,28 @@ size_t serial_candidates(char (*out)[SERIAL_PATH], size_t max)
 
 const char *serial_search_text(void) { return "COM ports of USB devices VID_1209&PID_0001"; }
 
+/* Every COM port the system has (HARDWARE\DEVICEMAP\SERIALCOMM), from the registry: none is opened. */
+size_t serial_list_ports(const char *dev_dir, char (*out)[SERIAL_PATH], size_t max)
+{
+    (void)dev_dir;
+    size_t n = 0;
+    HKEY k;
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "HARDWARE\\DEVICEMAP\\SERIALCOMM", 0, KEY_READ, &k) != ERROR_SUCCESS) return 0;
+    for (DWORD i = 0; n < max; i++) {
+        char name[256], port[64];
+        DWORD nl = sizeof name, pl = sizeof port - 1, type = 0;
+        LONG r = RegEnumValueA(k, i, name, &nl, NULL, &type, (BYTE *)port, &pl);
+        if (r == ERROR_NO_MORE_ITEMS) break;
+        if (r != ERROR_SUCCESS || type != REG_SZ) continue;
+        port[pl < sizeof port ? pl : sizeof port - 1] = 0;
+        int dup = 0;
+        for (size_t j = 0; j < n; j++) dup |= !strcmp(out[j], port);
+        if (!dup && port[0]) snprintf(out[n++], SERIAL_PATH, "%s", port);
+    }
+    RegCloseKey(k);
+    return n;
+}
+
 #else
 /* ---------------------------------------------------------- Linux, macOS */
 #include <errno.h>
@@ -424,5 +446,67 @@ const char *serial_search_text(void)
 #else
     return "/dev/serial/by-id/*Tapes*, USB serial ports named Tapes";
 #endif
+}
+
+#include <dirent.h>
+
+/* The serial ports under dev_dir by their names alone: none is opened, nothing is sent. Linux:
+ * serial/by-id/<name> (USB devices by what they call themselves), ttyACM*, ttyUSB*; macOS: cu.*
+ * (the call-out side, the one to open). Sorted. */
+size_t serial_list_ports(const char *dev_dir, char (*out)[SERIAL_PATH], size_t max)
+{
+    size_t n = 0;
+    char d[SERIAL_PATH];
+    if (!dev_dir || !*dev_dir) dev_dir = "/dev";
+#if !defined(__APPLE__)
+    snprintf(d, sizeof d, "%s/serial/by-id", dev_dir);
+    DIR *bi = opendir(d);
+    if (bi) {
+        struct dirent *e;
+        while (n < max && (e = readdir(bi))) {
+            if (e->d_name[0] == '.') continue;
+            int k = snprintf(out[n], SERIAL_PATH, "%s/%s", d, e->d_name);
+            if (k > 0 && k < SERIAL_PATH) n++;                  /* a name too long for a path: left out */
+        }
+        closedir(bi);
+    }
+    static const char *const pre[] = { "ttyACM", "ttyUSB" };
+#else
+    static const char *const pre[] = { "cu." };
+#endif
+    size_t first = n;
+    DIR *dv = opendir(dev_dir);
+    if (dv) {
+        struct dirent *e;
+        while (n < max && (e = readdir(dv))) {
+            int ok = 0;
+            for (size_t i = 0; i < sizeof pre / sizeof *pre; i++) ok |= !strncmp(e->d_name, pre[i], strlen(pre[i]));
+            char p[SERIAL_PATH];
+            int k = ok ? snprintf(p, sizeof p, "%s/%s", dev_dir, e->d_name) : -1;
+            if (k <= 0 || k >= (int)sizeof p) continue;
+            /* one a by-id name already stands for (the link points to it): once is enough */
+            int dup = 0;
+            for (size_t k = 0; k < first && !dup; k++) {
+                char *r = realpath(out[k], NULL);
+                dup = r && !strcmp(r, p);
+                free(r);
+            }
+            if (!dup) snprintf(out[n++], SERIAL_PATH, "%s", p);
+        }
+        closedir(dv);
+    }
+    /* each group sorted by name */
+    for (int g = 0; g < 2; g++) {
+        size_t a = g ? first : 0, b = g ? n : first;
+        for (size_t i = a + 1; i < b; i++)
+            for (size_t j = i; j > a && strcmp(out[j - 1], out[j]) > 0; j--) {
+                char t[SERIAL_PATH];
+                memcpy(t, out[j], sizeof t);
+                memcpy(out[j], out[j - 1], sizeof t);
+                memcpy(out[j - 1], t, sizeof t);
+            }
+    }
+    (void)d;
+    return n;
 }
 #endif

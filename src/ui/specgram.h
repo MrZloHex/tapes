@@ -22,6 +22,8 @@ typedef struct {
     int sr;
     float top_db;
     uint64_t key;                       /* sg_source_set: the file (its size and time too), range, colours */
+    int map;                            /* as drawn: the look of sg_set_look (set by sg_draw) */
+    float range_db;
 } sg_source;
 
 /* Sets up a source (looks at the file once: a new file at the same path is another source). */
@@ -32,6 +34,9 @@ typedef struct specgram specgram;
 
 specgram *sg_create(SDL_Renderer *r, Uint32 wake_event);
 void sg_destroy(specgram *g);
+/* The colours (SPEC_CMAP_*) and how far under the top they reach (dB, <= 0: SPECTRO_RANGE_DB), for
+ * every source from now on; tiles in another look are other tiles (the old ones age out). */
+void sg_set_look(specgram *g, int map, float range_db);
 /* Each frame before drawing: puts the finished tiles into textures. */
 void sg_frame(specgram *g);
 /* Draws frames [f0, f1) of the source (counted from its a; fractions are fine) over x..x+w,

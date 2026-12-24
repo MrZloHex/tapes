@@ -40,6 +40,11 @@ void serial_flush_input(serial *s);
  * Returns how many were stored (at most max). */
 size_t serial_candidates(char (*out)[SERIAL_PATH], size_t max);
 
+/* Every serial port the system lists, by name only: none is opened (Preferences' list to choose
+ * the dock's port from). dev_dir: where the device nodes are ("/dev" when NULL; Windows: the
+ * registry, dev_dir unused). Returns how many were stored (at most max). */
+size_t serial_list_ports(const char *dev_dir, char (*out)[SERIAL_PATH], size_t max);
+
 /* The text for "searched": what serial_candidates looks at on this system. */
 const char *serial_search_text(void);
 

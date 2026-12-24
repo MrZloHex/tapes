@@ -16,6 +16,8 @@
 #include "common.h"
 #include "dock_screen.h"
 #include "help.h"
+#include "prefs.h"
+#include "care.h"
 #include "library_screen.h"
 #include "measure.h"
 #include "peaks.h"
@@ -31,10 +33,15 @@ static void live_model_refresh(app *a);
 
 /* ---- formatting ---- */
 
+static int time_fmt;            /* SET_TIME_* (Preferences) */
+
+void fmt_set_time_format(int f) { time_fmt = f == SET_TIME_HMS ? SET_TIME_HMS : SET_TIME_MMSS; }
+
 void fmt_mmss(char *out, size_t cap, double s)
 {
     int t = s > 0 ? (s < 359999 ? (int)s : 359999) : 0;   /* up to 5999:59 */
-    snprintf(out, cap, "%02d:%02d", t / 60 % 6000, t % 60);
+    if (time_fmt == SET_TIME_HMS && t >= 3600) snprintf(out, cap, "%d:%02d:%02d", t / 3600, t / 60 % 60, t % 60);
+    else snprintf(out, cap, "%02d:%02d", t / 60 % 6000, t % 60);
 }
 
 void fmt_date(char *out, size_t cap, int64_t t)
@@ -1191,6 +1198,36 @@ static void SDLCALL library_chosen(void *ud, const char *const *list, int filter
     if (!SDL_PushEvent(&ev)) SDL_free(ev.user.data1);
 }
 
+static void SDLCALL export_dir_chosen(void *ud, const char *const *list, int filter)
+{
+    app *a = ud;
+    (void)filter;
+    if (!list || !list[0]) return;
+    SDL_Event ev;
+    SDL_zero(ev);
+    ev.type = a->ev_export_dir;
+    ev.user.data1 = SDL_strdup(list[0]);
+    if (!SDL_PushEvent(&ev)) SDL_free(ev.user.data1);
+}
+
+void app_choose_export_dir(app *a)
+{
+    if (a->win) SDL_ShowOpenFolderDialog(export_dir_chosen, a, a->win, a->set.export_dir[0] ? a->set.export_dir : NULL, false);
+}
+
+int app_set_export_dir(app *a, const char *dir)
+{
+    if (!dir || strlen(dir) >= sizeof a->set.export_dir || strpbrk(dir, "\r\n")) {
+        app_notice(a, K_RED, 8000, "the export folder stays: that path cannot be kept");
+        return -1;
+    }
+    snprintf(a->set.export_dir, sizeof a->set.export_dir, "%s", dir);
+    save_settings(a);
+    if (dir[0]) app_notice(a, K_TEXT, 6000, "export folder: %s", dir);
+    else app_notice(a, K_TEXT, 6000, "no export folder: Export asks where");
+    return 0;
+}
+
 void app_choose_library(app *a)
 {
     if (a->win) SDL_ShowOpenFolderDialog(library_chosen, a, a->win, a->root, false);
@@ -1262,6 +1299,8 @@ static int recording_refuses(app *a, const char *what)
     return 1;
 }
 
+int app_recording_refuses(app *a, const char *what) { return recording_refuses(a, what); }
+
 void app_set_save_format(app *a, int format)
 {
     a->set.save_format = store_codec_of(format) ? format : AF_WAV;
@@ -1307,6 +1346,20 @@ void app_reset_layout(app *a)
     app_notice(a, K_TEXT, 6000, "the panels are back to their default sizes");
 }
 
+void app_apply_settings(app *a)
+{
+    fmt_set_time_format(a->set.time_fmt);
+    if (a->rec) recorder_set_autostop_s(a->rec, a->set.rec_autostop_s);
+    int n = a->set.tr_threads > 0 ? a->set.tr_threads : 0;
+    if (a->tr) {
+        tr_set_threads(a->tr, n);
+        tr_set_unsure(a->tr, (float)a->set.unsure_pct / 100.0f);
+    }
+    /* the drafts get a third of whisper's threads: recording and the rest come first */
+    if (a->live) live_set_threads(a->live, (n > 0 ? n : speech_threads()) / 3);
+    sg_set_look(a->spec, a->set.spec_cmap, (float)a->set.spec_range_db);
+}
+
 int app_reset_all(app *a)
 {
     if (recording_refuses(a, "the settings stay")) return -1;
@@ -1319,6 +1372,7 @@ int app_reset_all(app *a)
     app_set_volume(a, a->set.volume);
     recorder_set_channel(a->rec, a->set.rec_channel);
     recorder_set_autostop(a->rec, a->set.rec_autostop);
+    app_apply_settings(a);
     app_refresh_inputs(a);
     app_refresh_outputs(a);
     if (a->tr) tr_set_language(a->tr, a->set.language);
@@ -1352,6 +1406,18 @@ static void file_url(const char *path, char *out, size_t cap)
     if (o >= 0 && (size_t)o < cap) out[o] = 0;
 }
 
+int app_open_path(app *a, const char *path)
+{
+    if (!a->win) return 0;              /* headless: nothing to show it in */
+    char url[3400];
+    file_url(path, url, sizeof url);
+    if (!SDL_OpenURL(url)) {
+        app_notice(a, K_RED, 8000, "cannot open %s: %s", path_name(path), SDL_GetError());
+        return -1;
+    }
+    return 0;
+}
+
 int app_open_models_folder(app *a)
 {
     const char *dir = a->model_dirs[0];
@@ -1382,31 +1448,51 @@ static void dock_changed(void *ctx)
 }
 
 /* Starts looking for the dock. A screenshot never opens a serial port (as it
- * never opens a sound input): it only says where it would look. */
-static void dock_start(app *a, const app_options *o)
+ * never opens a sound input): it only says where it would look. Nor does it look
+ * while "Connect automatically" is off, until Search or Connect asks for it (a port
+ * named on the command line or the fake dock: as asked). */
+static void dock_start(app *a)
 {
     dock_options d;
     memset(&d, 0, sizeof d);
     d.on_change = dock_changed;
     d.ctx = a;
-    const char *port[1], *only = NULL;
-    const char *extra = o->dock_port && o->dock_port[0] ? o->dock_port : a->set.dock_port[0] ? a->set.dock_port : NULL;
-    if (o->fake_dock) {
-        fakedock_options fo;
-        memset(&fo, 0, sizeof fo);
-        a->fake_dock = fakedock_create(&fo);
-        if (!a->fake_dock) fprintf(stderr, "tapes: --fake-dock needs a POSIX system\n");
-        else only = fakedock_path(a->fake_dock);
-    }
+    const char *port[1], *only = a->fake_dock ? fakedock_path(a->fake_dock) : NULL;
+    const char *extra = a->dock_cli_port[0] ? a->dock_cli_port : a->set.dock_port[0] ? a->set.dock_port : NULL;
     if (only) {
         port[0] = only;
         d.ports = port;
         d.n_ports = 1;
     } else {
         d.extra_port = extra;
-        d.offline = o->headless;                        /* a screenshot never opens a serial port */
+        a->dock_waiting = !a->set.dock_auto && !a->dock_cli_port[0] && !a->dock_asked;
+        d.offline = !a->win || a->dock_waiting;         /* a screenshot never opens a serial port */
     }
     a->dock = dock_create(&d);
+}
+
+int app_dock_restart(app *a)
+{
+    int cs = a->n_screens > TAB_RECORD ? (int)record_dock_copy_state(a) : CT_IDLE;
+    if (app_recording(a) || (cs != CT_IDLE && cs != CT_DONE && cs != CT_CANCELLED && cs != CT_FAILED)) {
+        app_notice(a, K_ORANGE, 6000, "the dock stays as it is: %s", app_recording(a) ? "a recording is running"
+                                                                                      : "a copy is running");
+        return -1;
+    }
+    dock_destroy(a->dock);
+    a->dock = NULL;
+    dock_start(a);
+    return 0;
+}
+
+int app_dock_search(app *a)
+{
+    if (a->dock_waiting) {                              /* not looking by itself: from now on it does */
+        a->dock_asked = 1;
+        return app_dock_restart(a);
+    }
+    if (a->dock) dock_rescan(a->dock);
+    return a->dock ? 0 : -1;
 }
 
 static void live_tap(void *ud, const float *x, int64_t n, int64_t frame) { live_feed(ud, x, n, frame); }
@@ -1457,12 +1543,13 @@ int app_init(app *a, const app_options *o)
     if (o->style >= 0 && o->style < STYLE_COUNT) a->set.style = o->style;
     if (choose_root(a, o) != 0) return -1;
 
-    Uint32 ev = SDL_RegisterEvents(4);
+    Uint32 ev = SDL_RegisterEvents(5);
     if (ev == 0) { fprintf(stderr, "tapes: no user events\n"); return -1; }
     a->ev_wake = ev;
     a->ev_folder = ev + 1;
     a->ev_file = ev + 2;
     a->ev_library = ev + 3;
+    a->ev_export_dir = ev + 4;
 
     if (create_target(a, o) != 0) {
         fprintf(stderr, "tapes: cannot create the %s: %s\n", o->headless ? "surface" : "window", SDL_GetError());
@@ -1491,15 +1578,21 @@ int app_init(app *a, const app_options *o)
     a->live = live_create(a->ev_wake);
     if (!a->jobs || !a->pl || !a->rec || !a->tr || !a->live) { fprintf(stderr, "tapes: out of memory\n"); return -1; }
     a->spec = sg_create(a->ren, a->ev_wake);       /* none: the views show the waveform only */
-    dock_start(a, o);
+    if (o->dock_port) snprintf(a->dock_cli_port, sizeof a->dock_cli_port, "%s", o->dock_port);
+    if (o->fake_dock) {
+        fakedock_options fo;
+        memset(&fo, 0, sizeof fo);
+        a->fake_dock = fakedock_create(&fo);
+        if (!a->fake_dock) fprintf(stderr, "tapes: --fake-dock needs a POSIX system\n");
+    }
+    dock_start(a);
     if (o->model) snprintf(a->model_cli, sizeof a->model_cli, "%s", o->model);
     beside_program(TAPES_VAD_FILE, 0, a->vad_path, sizeof a->vad_path);
     tr_set_vad(a->tr, a->vad_path);
     tr_set_language(a->tr, a->set.language);
     live_set_vad(a->live, a->vad_path);
     live_set_language(a->live, a->set.language);
-    /* the drafts get a third of whisper's threads: recording and the rest come first */
-    live_set_threads(a->live, speech_threads() / 3);
+    app_apply_settings(a);                         /* threads, the auto-stop, the spectrogram's look ... */
     recorder_set_tap(a->rec, live_tap, a->live);
     recorder_set_channel(a->rec, a->set.rec_channel);
     app_model_refresh(a);
@@ -1531,6 +1624,7 @@ void app_shutdown(app *a)
         a->set.win_h = (int)a->lh;
     }
     if (a->lib) save_settings(a);
+    a->care.stop = 1;                /* a backup or a check under way gives up */
     if (a->tr) tr_cancel_all(a->tr); /* quitting cancels the transcription; nothing is stored */
     if (a->n_screens && a->state[TAB_RECORD]) record_stop_keep(a);   /* a recording is never lost */
     dock_destroy(a->dock);           /* presses STOP: the recorder is not left running */
@@ -1543,6 +1637,8 @@ void app_shutdown(app *a)
     recorder_destroy(a->rec);
     player_destroy(a->pl);
     jobs_destroy(a->jobs);           /* before the views: jobs may point into them */
+    prefs_closed(a);
+    if (a->lib) care_quit(a);        /* "on quit": a copy of tapes.db, now nothing else uses it */
     for (int i = 0; i < a->n_screens; i++)
         if (a->state[i]) a->screens[i]->destroy(a, a->state[i]);
     sg_destroy(a->spec);             /* after the views, before the renderer: it holds textures */
@@ -1641,6 +1737,7 @@ static void open_dialog(app *a, int which)
         if (app_has_model(a)) app_library_changed(a);
     }
     a->pref_confirm = 0;
+    prefs_closed(a);
     a->dialog_notice_gen = a->notice_gen;
     a->dlg_scroll = 0;
     a->dialog = next;
@@ -1652,60 +1749,21 @@ static void close_dialog(app *a)
     if (a->dialog) open_dialog(a, a->dialog);
 }
 
-/* Preferences: Change folder, unless the library cannot change now. */
-static void prefs_change_folder(app *a)
-{
-    const char *why = app_library_locked(a);
-    if (why) app_notice(a, K_ORANGE, 8000, "the library folder stays: %s", why);
-    else app_choose_library(a);
-}
+void app_dialog(app *a, int which) { open_dialog(a, which); }
+void app_quit_request(app *a) { request_quit(a); }
 
-/* Preferences: a Reset key asks once ("Reset? Click again"), then resets. */
-static void prefs_reset(app *a, int which)
-{
-    Uint64 now = SDL_GetTicks();
-    if (which != 2 && recording_refuses(a, "the settings stay")) {
-        a->pref_confirm = 0;
-        return;
-    }
-    if (a->pref_confirm != which + 1 || now >= a->pref_confirm_until) {
-        a->pref_confirm = which + 1;
-        a->pref_confirm_until = now + 5000;
-        app_wake_in(a, 5001);
-        return;
-    }
-    a->pref_confirm = 0;
-    if (which == 0) app_reset_split_clean(a);
-    else if (which == 1) app_reset_all(a);
-    else app_reset_layout(a);
-}
-
-/* Clicks and keys while Help or Preferences is open. 1 = used. */
+/* Clicks and keys while Help is open (Preferences: prefs_event). 1 = used. */
 static int dialog_event(app *a, SDL_Event *e)
 {
     if (!a->dialog) return 0;
+    if (a->dialog == DLG_PREFS) return prefs_event(a, e);
     switch (e->type) {
     case SDL_EVENT_MOUSE_BUTTON_DOWN: {
         const ui_hitbox *h = ui_hit_at(&a->ui, e->button.x, e->button.y);
-        if (a->pref_confirm && !(h && h->id == HIT_PREF_RESET)) {
-            /* a click anywhere else takes the question back; outside, that is all it does */
-            a->pref_confirm = 0;
-            if (!h || !h->id) return 1;
-        }
         if (!h) { close_dialog(a); return 1; }
         switch (h->id) {
         case HIT_DIALOG_CLOSE: close_dialog(a); break;
-        case HIT_PREF_STYLE: app_set_style(a, h->arg); break;
-        case HIT_PREF_SIZE: app_set_size(a, h->arg); break;
-        case HIT_PREF_LIBRARY: prefs_change_folder(a); break;
-        case HIT_PREF_BITS: app_set_rec_bits(a, h->arg ? 16 : 24); break;
-        case HIT_PREF_MODELS: app_open_models_folder(a); break;
-        case HIT_PREF_RESET: prefs_reset(a, h->arg); break;
-        case HIT_PREF_OUTPUT:
-            if (ui_menu_is_open(&a->ui, MENU_OUTPUT)) ui_menu_close(&a->ui);
-            else menu_output(a, h->x, h->y, h->w, h->h, 0, 0);
-            break;
-        case HIT_DIALOG: case HIT_PREF_INFO: break;
+        case HIT_DIALOG: break;
         case HIT_GEAR: open_dialog(a, DLG_PREFS); break;
         case HIT_HELP: open_dialog(a, DLG_HELP); break;
         default: close_dialog(a); break;
@@ -1719,16 +1777,11 @@ static int dialog_event(app *a, SDL_Event *e)
         return 1;
     case SDL_EVENT_KEY_DOWN: {
         SDL_Keycode k = e->key.key;
-        if (k == SDLK_ESCAPE && a->pref_confirm) a->pref_confirm = 0;     /* takes the question back */
-        else if (k == SDLK_ESCAPE || k == SDLK_RETURN) close_dialog(a);
-        else if (k == SDLK_PAGEDOWN || (a->dialog == DLG_HELP && k == SDLK_DOWN)) a->dlg_scroll += k == SDLK_DOWN ? 48 : a->lh * 0.6f;
-        else if (k == SDLK_PAGEUP || (a->dialog == DLG_HELP && k == SDLK_UP)) a->dlg_scroll -= k == SDLK_UP ? 48 : a->lh * 0.6f;
+        if (k == SDLK_ESCAPE || k == SDLK_RETURN) close_dialog(a);
+        else if (k == SDLK_PAGEDOWN || k == SDLK_DOWN) a->dlg_scroll += k == SDLK_DOWN ? 48 : a->lh * 0.6f;
+        else if (k == SDLK_PAGEUP || k == SDLK_UP) a->dlg_scroll -= k == SDLK_UP ? 48 : a->lh * 0.6f;
         else if (k == SDLK_HOME) a->dlg_scroll = 0;
         else if (k == SDLK_END) a->dlg_scroll = 1e6f;
-        else if (a->dialog == DLG_PREFS && (k == SDLK_UP || k == SDLK_LEFT))
-            app_set_style(a, (a->set.style + STYLE_COUNT - 1) % STYLE_COUNT);
-        else if (a->dialog == DLG_PREFS && (k == SDLK_DOWN || k == SDLK_RIGHT))
-            app_set_style(a, (a->set.style + 1) % STYLE_COUNT);
         else if (k == SDLK_F1 || k == SDLK_QUESTION || (k == SDLK_SLASH && (e->key.mod & SDL_KMOD_SHIFT)))
             open_dialog(a, DLG_HELP);
         else if (k == SDLK_COMMA && (e->key.mod & UI_KMOD_CMD))
@@ -1748,6 +1801,12 @@ void app_handle_event(app *a, SDL_Event *e)
     if (e->type == a->ev_file) {
         char *path = e->user.data1;
         if (path) record_import(a, path);
+        SDL_free(path);
+        return;
+    }
+    if (e->type == a->ev_export_dir) {
+        char *path = e->user.data1;
+        if (path) app_set_export_dir(a, path);
         SDL_free(path);
         return;
     }
@@ -1803,13 +1862,6 @@ void app_handle_event(app *a, SDL_Event *e)
     }
     default:
         break;
-    }
-    /* Preferences' Play through menu: over the dialog, so it comes first */
-    if (a->dialog == DLG_PREFS && ui_menu_is_open(u, MENU_OUTPUT)) {
-        int mid, marg, midx;
-        int mm = ui_menu_event(u, e, &mid, &marg, &midx);
-        if (mm == 2) app_choose_output(a, midx);
-        if (mm) return;
     }
     if (dialog_event(a, e)) return;
 
@@ -2233,195 +2285,6 @@ static void dim_all(app *a)
     ui_hit(u, 0, 0, a->lw, a->lh, 0, 0);       /* clicks outside close the dialog */
 }
 
-#define PF_LW 330           /* Preferences: the left column (style, size) */
-#define PF_RW 420           /* the right one (folders, recording, reset) */
-#define PF_GAP 28
-#define PF_BODY 458         /* the height of the right column */
-#define PF_LEFT_H 308       /* the left column's (style, size, the last message) when it is above the right one */
-
-/* A folder as a readout: shortened as the Library shows it, the whole path in
- * its tooltip. */
-static void folder_readout(app *a, float x, float cy, float w, const char *path, int arg)
-{
-    ui *u = &a->ui;
-    ui_font m = ui_f(T_MONO, 11);
-    char shown[1100], mid[1100];
-    fmt_folder(shown, sizeof shown, path);
-    fmt_middle(mid, sizeof mid, shown, (int)(w / fmaxf(1, ui_str_w(u, m, "M"))));
-    float tw = ui_str_fit(u, m, x, cy, w, mid, UK(u, K_TEXT));
-    ui_hit(u, x, cy - 10, fmaxf(tw, 1), 20, HIT_PREF_INFO, arg);
-    ui_tip(u, path);
-}
-
-static void draw_prefs(app *a)
-{
-    ui *u = &a->ui;
-    if (a->pref_confirm && SDL_GetTicks() >= a->pref_confirm_until) a->pref_confirm = 0;
-    int rec = app_recording(a);
-    dim_all(a);
-    /* two columns where there is room; else one under the other, and the dialog scrolls where it is too tall */
-    int stacked = 14 + PF_LW + PF_GAP + PF_RW + 14 > a->lw - 24;
-    float lwid = PF_LW, rwid = PF_RW;
-    if (stacked) {
-        rwid = fminf(PF_RW, a->lw - 24 - 28);
-        lwid = rwid;
-    }
-    const char *notice = a->notice_gen != a->dialog_notice_gen ? app_notice_text(a) : NULL;
-    float left_h = PF_LEFT_H + (notice ? 42 : 0);      /* stacked: the left column ends with the last message */
-    float bodyh = stacked ? left_h + 14 + PF_BODY : PF_BODY;
-    float w = stacked ? 14 + rwid + 14 : 14 + lwid + PF_GAP + rwid + 14, h = UI_STRIP + 1 + 14 + bodyh + 16;
-    float full = h;
-    if (h > a->lh - 40) h = a->lh - 40;
-    a->dlg_max = full - h;
-    if (a->dlg_scroll > a->dlg_max) a->dlg_scroll = a->dlg_max;
-    if (a->dlg_scroll < 0) a->dlg_scroll = 0;
-    float x = roundf((a->lw - w) / 2), y = roundf((a->lh - h) / 2);
-    ui_shade sh = { 16, 48, 0.6f, 0x000000 };
-    ui_shadow(u, x, y, w, h, u->t->r_panel, &sh);
-    float top = ui_panel(u, x, y, w, h, "Preferences", NULL);
-    ui_hit(u, x, y, w, h, HIT_DIALOG, 0);
-    ui_hb(u, x + w - 8, y + UI_STRIP / 2, "Close", UK(u, K_ACCENT), HIT_DIALOG_CLOSE, 0);
-    ui_font b = ui_body(u);
-    float body_top = top + 14 - a->dlg_scroll, body_bot = body_top + (stacked ? left_h : PF_BODY);
-    int first_hit = u->n_hits;
-    ui_clip(u, x, top, w, y + h - top);
-
-    /* left: style and size */
-    float cx = x + 14, cy = body_top;
-    ui_label(u, cx, cy + 7, "Style", UK(u, K_DIM));
-    cy += 14 + 6;
-    ui_font nf = ui_f(T_SEMI, 13);
-    for (int i = 0; i < STYLE_COUNT; i++) {
-        const ui_theme *t = theme_get(i);
-        int on = i == a->set.style;
-        float ry = cy + i * 44;
-        int hov = ui_hover(u, cx - 6, ry, lwid + 12, 40);
-        if (on || hov) ui_rrect(u, cx - 6, ry, lwid + 12, 40, u->t->r_field, on ? UK(u, K_KEY) : UK(u, K_WELLHOVER));
-        /* a small picture of the style: ground, a panel, the accent */
-        float sx = cx + 4, sy = ry + 6;
-        ui_box(u, sx, sy, 52, 28, 3, t->swatch[0], UK(u, K_EDGE));
-        ui_rrect(u, sx + 5, sy + 5, 28, 18, 2, t->swatch[1]);
-        ui_rrect(u, sx + 37, sy + 8, 10, 12, 2, t->swatch[2]);
-        ui_str(u, nf, sx + 66, ry + 20, t->name, on ? UK(u, K_ACCENT) : UK(u, K_TEXT));
-        ui_led(u, cx + lwid - 18, ry + 20, on, UK(u, K_ACCENT), 1);
-        ui_hit(u, cx - 6, ry, lwid + 12, 40, HIT_PREF_STYLE, i);
-    }
-    cy += STYLE_COUNT * 44 + 18;
-    ui_label(u, cx, cy + 7, "Size", UK(u, K_DIM));
-    cy += 14 + 6;
-    const char *sizes[3] = { "Normal", "Bigger", "Biggest" };
-    int nofit = 0;      /* a size too big for this screen is shown dimmed */
-    for (int i = 0; i < 3; i++)
-        if (!app_size_fits(a, i)) nofit |= 1 << i;
-    ui_seg(u, cx, cy, lwid, 30, sizes, 3, a->set.size, nofit, HIT_PREF_SIZE);
-
-    /* under it: what the last action here did (or why it did not), two lines at most */
-    const char *n = notice;
-    if (n) {
-        ui_span sp[2];
-        int nl = ui_wrap(u, b, n, lwid, sp, 2);
-        float ly = body_bot - 8 - (nl > 1 ? 16 : 0);
-        uint32_t c = UK(u, a->notice_k);
-        if (nl <= 1) {
-            ui_str_fit(u, b, cx, ly, lwid, n, c);
-        } else {
-            ui_strn(u, b, cx, ly, n + sp[0].start, sp[0].len, c);
-            ui_str_fit(u, b, cx, ly + 16, lwid, n + sp[1].start, c);
-        }
-    }
-    float rx = cx + lwid + PF_GAP;
-    if (stacked) {
-        rx = cx;
-        cy = body_top + left_h + 7;
-        ui_rect(u, cx, cy, rwid, 1, UK(u, K_ROWLINE));
-        cy += 7;
-    } else {
-        ui_rect(u, cx + lwid + PF_GAP / 2, body_top, 1, PF_BODY, UK(u, K_ROWLINE));
-        cy = body_top;
-    }
-
-    /* right: library folder */
-    ui_label(u, rx, cy + 7, "Library folder", UK(u, K_DIM));
-    cy += 14 + 6;
-    float kw = ui_key_w(u, "Change folder");
-    ui_key(u, rx + rwid - kw, cy, kw, 30, "Change folder", KEY_PLAIN, rec, HIT_PREF_LIBRARY, 0);
-    folder_readout(a, rx, cy + 15, rwid - kw - 12, a->root, 0);
-    cy += 30 + 2;
-    char line[160];
-    app_free_text(a, line, sizeof line);
-    ui_str_fit(u, ui_f(T_SANS, 11), rx, cy + 8, rwid, line, UK(u, K_DIM));
-    cy += 16 + 18;
-
-    /* recording quality of new originals, with what a side takes */
-    ui_label(u, rx, cy + 7, "Recording quality", UK(u, K_DIM));
-    cy += 14 + 6;
-    const char *bits[2] = { "24 bit", "16 bit" };
-    float sw = 180;
-    ui_seg(u, rx, cy, sw, 30, bits, 2, a->set.rec_bits == 16, rec ? -1 : 0, HIT_PREF_BITS);
-    char sz[32];
-    fmt_size(sz, sizeof sz, (int64_t)REC_RATE * (a->set.rec_bits == 16 ? 2 : 3) * 30 * 60);
-    snprintf(line, sizeof line, "30 minutes: about %s", sz);
-    ui_str_fit(u, b, rx + sw + 12, cy + 15, rwid - sw - 12, line, UK(u, K_DIM));
-    cy += 30 + 18;
-
-    /* where the library and Review play to (also Library's Play through) */
-    ui_label(u, rx, cy + 7, "Playback", UK(u, K_DIM));
-    cy += 14 + 6;
-    char out[256];
-    output_value(a, out, sizeof out);
-    ui_dd(u, rx, cy, rwid, 30, "Play through", out, HIT_PREF_OUTPUT, 0);
-    ui_tip(u, "The speakers or headphones the notes play on; remembered");
-    cy += 30 + 18;
-
-    /* speech to text: which qualities are installed, and where they are read from */
-    ui_label(u, rx, cy + 7, "Speech to text", UK(u, K_DIM));
-    cy += 14 + 6;
-    int64_t qs[Q_COUNT];
-    app_quality_sizes(a, qs);
-    for (int q = 0; q < Q_COUNT; q++) {
-        float ly = cy + 13;
-        int on = qs[q] >= 0;
-        ui_led(u, rx, ly, on, UK(u, K_GREEN), 1);
-        ui_str(u, b, rx + 17, ly, quality_names[q], on ? UK(u, K_TEXT) : UK(u, K_DIM));
-        if (on) {
-            fmt_size(sz, sizeof sz, qs[q]);
-            snprintf(line, sizeof line, "installed \xC2\xB7 %s", sz);
-        } else {
-            snprintf(line, sizeof line, "not installed");
-        }
-        ui_str_r(u, b, rx + rwid, ly, line, UK(u, K_DIM));
-        cy += 26;
-    }
-    cy += 4;
-    float ow = ui_key_w(u, "Open folder");
-    ui_key(u, rx + rwid - ow, cy, ow, 30, "Open folder", KEY_PLAIN, 0, HIT_PREF_MODELS, 0);
-    folder_readout(a, rx, cy + 15, rwid - ow - 12, a->model_dirs[0], 1);
-    cy += 30 + 18;
-
-    /* reset: each key asks once */
-    ui_label(u, rx, cy + 7, "Reset", UK(u, K_DIM));
-    cy += 14 + 6;
-    const char *rl[2] = { "Reset split and clean", "Reset all settings" };
-    float bw_ = (rwid - 12) / 2;
-    for (int i = 0; i < 2; i++) {
-        int asking = a->pref_confirm == i + 1;
-        ui_key(u, rx + (float)i * (bw_ + 12), cy, bw_, 30, asking ? "Reset? Click again" : rl[i],
-               asking ? KEY_REC : KEY_PLAIN, rec, HIT_PREF_RESET, i);
-    }
-    cy += 30 + 8;
-    {
-        int asking = a->pref_confirm == 3;
-        ui_key(u, rx, cy, bw_, 30, asking ? "Reset? Click again" : "Reset layout", asking ? KEY_REC : KEY_PLAIN, 0,
-               HIT_PREF_RESET, 2);
-    }
-    ui_unclip(u);
-    ui_hits_clip(u, first_hit, x, top, w, y + h - top);
-    if (a->dlg_max > 0) {
-        float vh = y + h - 4 - top, th = vh * vh / (vh + a->dlg_max);
-        ui_rrect_a(u, x + w - 6, top + (vh - th) * a->dlg_scroll / a->dlg_max, 3, th, 1.5f, UK(u, K_DIM), 0.6f);
-    }
-}
-
 void app_draw(app *a)
 {
     int pw = 0, ph = 0;
@@ -2431,6 +2294,7 @@ void app_draw(app *a)
 
     playback_tick(a);
     jobs_poll(a->jobs, a);
+    care_tick(a);                    /* the daily backup, when it is due */
     sg_frame(a->spec);
     transcribe_poll(a);
     if (a->n_screens && a->screens[a->cur]->tick) a->screens[a->cur]->tick(a, a->state[a->cur]);
@@ -2438,6 +2302,7 @@ void app_draw(app *a)
 
     ui *u = &a->ui;
     ui_begin(u, a->scale, a->lw, a->lh, SDL_GetTicks());
+    u->calm = a->set.reduce_motion;
     const ui_theme *t = u->t;
     SDL_SetRenderDrawColor(a->ren, 0, 0, 0, 255);
     SDL_RenderClear(a->ren);
@@ -2461,7 +2326,8 @@ void app_draw(app *a)
             dim_all(a);
             help_draw(a, a->screens[a->cur]);
         } else if (a->dialog == DLG_PREFS) {
-            draw_prefs(a);
+            dim_all(a);
+            prefs_draw(a);
         }
     }
     ui_end(u);

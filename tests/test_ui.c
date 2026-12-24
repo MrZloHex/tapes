@@ -1101,6 +1101,26 @@ static void test_context(void)
     app_set_size(&A, 0);
     step();
 
+    /* Preferences, Safety: with "Ask before deleting" off, one press of Delete deletes, and so does the
+     * menu's first click */
+    A.set.ask_delete = 0;
+    click(LH_TAPE, 1, 1);
+    key(SDLK_TAB, 0);
+    step();
+    {
+        size_t had = s->n_notes;
+        CHECK(s->focus == LF_CENTRE && had >= 2);
+        int64_t first = s->notes[s->cur].id;
+        key(SDLK_DELETE, 0);
+        CHECK(!note_there(first) && s->n_notes == had - 1 && s->del_kind == DEL_NONE);
+        step();
+        int64_t next = s->notes[s->cur].id;
+        CHECK(rclick(LH_ROW, s->cur) && menu_is(MENU_LIB_NOTE, 8));
+        pick(7);
+        CHECK(!note_there(next) && s->n_notes == had - 2);
+    }
+    A.set.ask_delete = 1;
+
     /* a tape whose recording waits in Review is not deleted */
     A.has_pending = 1;
     A.pending.tape_id = s->tapes[1].id;
@@ -1117,6 +1137,13 @@ static void test_context(void)
     pick(1);
     CHECK(!tape_named("Long") && s->n_tapes == 1 && !exists(ROOT "/audio/long.wav") && s->view == LV_TAPE &&
           s->view_tape == s->tapes[0].id);
+
+    /* Preferences, Safety: with "Ask before deleting" off, the menu deletes a tape at the first click */
+    A.set.ask_delete = 0;
+    CHECK(s->n_tapes == 1 && rclick(LH_TAPE, 0));
+    pick(1);
+    CHECK(s->n_tapes == 0);
+    A.set.ask_delete = 1;
 
     app_shutdown(&A);
     rm_tree(ROOT);
@@ -1292,6 +1319,47 @@ int main(void)
     push(&fe);
     A.jobs = jq;
     CHECK(!s->exporting && !strcmp(s->status, "cannot export: out of memory"));
+
+    /* Preferences, Export: FLAC, subtitles (SRT, VTT) instead of the plain text, the names from a pattern,
+     * straight into the export folder without a dialog */
+    A.set.export_format = AF_FLAC;
+    A.set.export_txt = 0;
+    A.set.export_srt = 1;
+    A.set.export_vtt = 1;
+    A.set.export_ask = 0;
+    snprintf(A.set.export_name, sizeof A.set.export_name, "{tape} {side}{n} {title}");
+    CHECK(app_set_export_dir(&A, ROOT "/export2") == 0);
+    key(SDLK_X, 0);
+    CHECK(wait_for(export_done, WAIT_MS));
+    CHECK(!strcmp(s->status, "exported 3 notes to " ROOT "/export2"));
+    CHECK(wav_frames(ROOT "/export2/Alpha A02 Second_ draft.flac") == 6 * RATE);
+    CHECK(wav_frames(ROOT "/export2/Alpha A03 Third.flac") == 8 * RATE);
+    CHECK(!exists(ROOT "/export2/Alpha A02 Second_ draft.txt") && !exists(ROOT "/export2/Alpha A02 Second_ draft.flac.tmp.wav"));
+    txt = read_file(ROOT "/export2/Alpha A02 Second_ draft.srt");
+    CHECK(txt && !strcmp(txt, "1\n00:00:00,000 --> 00:00:03,000\none\n\n2\n00:00:04,000 --> 00:00:08,000\ntwo\n\n"));
+    SDL_free(txt);
+    txt = read_file(ROOT "/export2/Alpha A02 Second_ draft.vtt");
+    CHECK(txt && !strcmp(txt, "WEBVTT\n\n00:00:00.000 --> 00:00:03.000\none\n\n00:00:04.000 --> 00:00:08.000\ntwo\n\n"));
+    SDL_free(txt);
+    /* MP3 does not take 8 kHz: those go as WAV, and it says so; a name without {n} is made unique */
+    A.set.export_format = AF_MP3;
+    A.set.export_srt = A.set.export_vtt = 0;
+    snprintf(A.set.export_name, sizeof A.set.export_name, "{tape}");
+    CHECK(app_set_export_dir(&A, ROOT "/export3") == 0);
+    key(SDLK_X, 0);
+    CHECK(wait_for(export_done, WAIT_MS));
+    CHECK(strstr(s->status, "exported 3 notes to " ROOT "/export3") && strstr(s->status, "3 as WAV"));
+    CHECK(wav_frames(ROOT "/export3/Alpha.wav") > 0 && wav_frames(ROOT "/export3/Alpha (2).wav") > 0 &&
+          wav_frames(ROOT "/export3/Alpha (3).wav") > 0);
+    {
+        settings d;
+        settings_default(&d);
+        A.set.export_format = d.export_format;
+        A.set.export_txt = d.export_txt;
+        A.set.export_ask = d.export_ask;
+        snprintf(A.set.export_name, sizeof A.set.export_name, "%s", d.export_name);
+        app_set_export_dir(&A, "");
+    }
 
     /* Esc cancels an edit */
     key(SDLK_E, 0);

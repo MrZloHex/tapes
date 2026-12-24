@@ -73,7 +73,7 @@ typedef struct {
     float trend[REC_TREND];     /* peak dBFS per 0.5 s, oldest first */
     int heard;                  /* sound since the recording began (arms the auto-stop) */
     int64_t silent;             /* frames of the current silence while recording */
-    int autostopped;            /* 30 s of silence after sound: stop and review */
+    int autostopped;            /* the auto-stop's silence after sound: stop and review */
     int failed;                 /* the file could not be written */
     int64_t dropped;            /* frames lost because the disk fell behind */
     int64_t fed;                /* frames received since monitoring began */
@@ -123,6 +123,9 @@ void recorder_feed_stereo(recorder *r, const float *lr, int64_t frames);
 void recorder_set_channel(recorder *r, int mode);
 
 void recorder_set_autostop(recorder *r, int on);
+/* The silence that ends a recording when the auto-stop is on, seconds (more than REC_TAIL_S; else
+ * REC_AUTOSTOP_S, which it is until set). */
+void recorder_set_autostop_s(recorder *r, int seconds);
 /* Also play the captured audio on the output (volume 0..100). */
 void recorder_set_playthrough(recorder *r, int on, int volume);
 /* The output for play-through: an SDL playback device, 0 = the default. */
