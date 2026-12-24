@@ -17,14 +17,15 @@
 #define ROOT "test_lib_tmp"
 #define ROOT_V1 "test_lib_v1_tmp"
 
+/* folders by tc_rmdir: on Windows remove() takes files only */
 static void cleanup(void)
 {
     remove(ROOT "/tapes.db");
     remove(ROOT "/tapes.db-journal");
     remove(ROOT "/tapes.db-wal");
     remove(ROOT "/tapes.db-shm");
-    remove(ROOT "/audio");
-    remove(ROOT);
+    tc_rmdir(ROOT "/audio");
+    tc_rmdir(ROOT);
 }
 
 /* lib_search's hits; lib_search_notes must give the same notes in the same order, and each as lib_note_get. */
@@ -236,14 +237,16 @@ static void cleanup_v1(void)
 {
     remove(ROOT_V1 "/tapes.db");
     remove(ROOT_V1 "/tapes.db-journal");
+    remove(ROOT_V1 "/tapes.db-wal");
+    remove(ROOT_V1 "/tapes.db-shm");
     remove(ROOT_V1 "/tapes.db.v1.bak");
     remove(ROOT_V1 "/tapes.db.v2.bak");
     remove(ROOT_V1 "/tapes.db.v3.bak");
     remove(ROOT_V1 "/tapes.db.v4.bak");
     remove(ROOT_V1 "/tapes.db.v4.bak.part/x");
-    remove(ROOT_V1 "/tapes.db.v4.bak.part");
-    remove(ROOT_V1 "/audio");
-    remove(ROOT_V1);
+    tc_rmdir(ROOT_V1 "/tapes.db.v4.bak.part");
+    tc_rmdir(ROOT_V1 "/audio");
+    tc_rmdir(ROOT_V1);
 }
 
 static void test_migration(void)
@@ -596,7 +599,7 @@ static void test_backup(void)
     CHECK(raw_version() == 4);
     /* and once it is free, it goes on */
     remove(ROOT_V1 "/tapes.db.v4.bak.part/x");
-    remove(ROOT_V1 "/tapes.db.v4.bak.part");
+    tc_rmdir(ROOT_V1 "/tapes.db.v4.bak.part");
     CHECK(lib_open_why(ROOT_V1, &l, why, sizeof why) == TC_OK && l && why[0] == 0);
     lib_close(l);
     l = NULL;
@@ -716,7 +719,8 @@ static void test_recovery(void)
     touch(ROOT "/outside.part");
     char abs_part[1200], abs_other[1200], cwd[900];
 #ifdef _WIN32
-    snprintf(cwd, sizeof cwd, ".");
+    /* absolute (C:\...): "." would make a path inside the library, which the sweep looks for there */
+    if (!_getcwd(cwd, sizeof cwd)) snprintf(cwd, sizeof cwd, ".");
 #else
     if (!getcwd(cwd, sizeof cwd)) snprintf(cwd, sizeof cwd, ".");
 #endif
@@ -831,7 +835,7 @@ static void test_recovery(void)
     lib_close(l);
     remove(ROOT "/audio/tape-1/z.wav");
     remove(ROOT "/audio/tape-1/x.wav");
-    remove(ROOT "/audio/tape-1");
+    tc_rmdir(ROOT "/audio/tape-1");
     cleanup();
 }
 

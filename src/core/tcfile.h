@@ -11,6 +11,9 @@ FILE *tc_fopen(const char *path_utf8, const char *mode);
 
 /* Flushes stdio buffers and asks the OS to put the data on the disk. 0 on success. */
 int tc_fsync(FILE *f);
+/* The same for a closed file by its path, without getting in the way of a rename that replaces it
+ * meanwhile (Windows: opened shared for delete). 0 on success. */
+int tc_fsync_path(const char *path_utf8);
 
 /* Puts a directory's entries on the disk (POSIX: fsync of the directory), so a file just made or
  * renamed in it is still there after a power cut; tc_fsync_parent does it for the folder a file is

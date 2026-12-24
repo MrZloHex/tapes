@@ -143,12 +143,9 @@ static int SDLCALL syncer_main(void *ud)
         while (SDL_TryWaitSemaphore(r->sem)) {}     /* the commits so far, in one go */
         if (SDL_GetAtomicInt(&r->file_due)) {
             SDL_SetAtomicInt(&r->file_due, 0);
-            FILE *f = tc_fopen(r->file, "r+b");
-            if (f) {
-                tc_fsync(f);
-                fclose(f);
-                tc_fsync_parent(r->file);
-            }
+            /* not tc_fopen: on Windows that handle would make the next settings save's rename
+             * over this file fail (ERROR_ACCESS_DENIED) while the sync runs */
+            if (tc_fsync_path(r->file) == 0) tc_fsync_parent(r->file);
         }
         if (quit) break;                            /* the library's close syncs the rest */
         if (!sy) sy = lib_syncer_open(r->root);

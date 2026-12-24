@@ -39,12 +39,17 @@ FILE *tc_fopen(const char *path, const char *mode)
     return f;
 }
 
-/* A file a virus scanner or OneDrive has open for a moment cannot be renamed or
- * removed: try again a few times before giving up. */
-static int busy_error(void)
+/* A file a virus scanner, the search indexer, OneDrive or our own background sync has open for a
+ * moment cannot be renamed or removed: try again a few times before giving up. A file open
+ * without FILE_SHARE_DELETE (as _wfopen opens) refuses with ERROR_ACCESS_DENIED, also the
+ * destination of a rename that replaces it; that error is also a folder's or a read-only file's,
+ * which no wait changes. e: GetLastError(); path: the file it may be about. */
+static int busy_error(DWORD e, const wchar_t *path)
 {
-    DWORD e = GetLastError();
-    return e == ERROR_SHARING_VIOLATION || e == ERROR_LOCK_VIOLATION;
+    if (e == ERROR_SHARING_VIOLATION || e == ERROR_LOCK_VIOLATION) return 1;
+    if (e != ERROR_ACCESS_DENIED) return 0;
+    DWORD at = GetFileAttributesW(path);
+    return at != INVALID_FILE_ATTRIBUTES && !(at & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_READONLY));
 }
 
 int tc_rename(const char *from, const char *to)
@@ -53,7 +58,8 @@ int tc_rename(const char *from, const char *to)
     int rc = -1;
     for (int i = 0; wf && wt && i < 6; i++) {
         if (MoveFileExW(wf, wt, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) { rc = 0; break; }
-        if (!busy_error()) break;
+        DWORD e = GetLastError();       /* the one being replaced is the one usually held */
+        if (!busy_error(e, wt) && !busy_error(e, wf)) break;
         Sleep(50u << (i < 3 ? i : 3));             /* 50, 100, 200, 400, 400 ms */
     }
     free(wf);
@@ -66,8 +72,8 @@ int tc_remove(const char *path)
     wchar_t *w = path ? widen(path) : NULL;
     int rc = -1;
     for (int i = 0; w && i < 6; i++) {
-        if (_wremove(w) == 0) { rc = 0; break; }   /* as before: also an empty folder */
-        if (!busy_error()) break;
+        if (DeleteFileW(w)) { rc = 0; break; }     /* a file only: a folder is tc_rmdir's */
+        if (!busy_error(GetLastError(), w)) break;
         Sleep(50u << (i < 3 ? i : 3));
     }
     free(w);
@@ -82,6 +88,20 @@ int tc_fsync(FILE *f)
 int tc_ftruncate(FILE *f, long long size)
 {
     return fflush(f) == 0 && _chsize_s(_fileno(f), size) == 0 ? 0 : -1;
+}
+
+int tc_fsync_path(const char *path)
+{
+    wchar_t *w = path ? widen(path) : NULL;
+    if (!w) return -1;
+    /* shared for delete too: a rename that replaces it meanwhile is not refused */
+    HANDLE h = CreateFileW(w, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    free(w);
+    if (h == INVALID_HANDLE_VALUE) return -1;
+    int rc = FlushFileBuffers(h) ? 0 : -1;
+    CloseHandle(h);
+    return rc;
 }
 
 int tc_fsync_dir(const char *dir)
@@ -280,6 +300,15 @@ int tc_ftruncate(FILE *f, long long size)
 
 #include <fcntl.h>
 #include <sys/file.h>
+
+int tc_fsync_path(const char *path)
+{
+    int fd = path ? open(path, O_RDONLY | O_CLOEXEC) : -1;
+    if (fd < 0) return -1;
+    int rc = fsync(fd) == 0 ? 0 : -1;
+    close(fd);
+    return rc;
+}
 
 int tc_fsync_dir(const char *dir)
 {

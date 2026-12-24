@@ -823,8 +823,16 @@ static void speech_check(void)
     start_app();
     printf("said: %s\n", rcv_message(&A));      /* the notice itself may be the fake model's failure by now */
     CHECK(strstr(rcv_message(&A), "speech to text started again for 2 notes"));
-    CHECK(tr_note_state(A.tr, g_note[0], NULL) != TR_NONE || tr_note_state(A.tr, g_note[2], NULL) != TR_NONE ||
-          strstr(notice(), "speech to text failed"));
+    /* they really run: the fake model fails each. On a busy machine both may be done before this
+     * line with their results not yet taken in by a frame (the notice still "started again"):
+     * frames until both are done and a failure is told. */
+    Uint64 t0 = SDL_GetTicks();
+    while ((!strstr(notice(), "speech to text failed") || tr_note_state(A.tr, g_note[0], NULL) != TR_NONE ||
+            tr_note_state(A.tr, g_note[2], NULL) != TR_NONE) && SDL_GetTicks() - t0 < 30000)
+        app_step(&A, 20);
+    printf("notice after %llu ms: %s\n", (unsigned long long)(SDL_GetTicks() - t0), notice());
+    CHECK(strstr(notice(), "speech to text failed"));
+    CHECK(tr_note_state(A.tr, g_note[0], NULL) == TR_NONE && tr_note_state(A.tr, g_note[2], NULL) == TR_NONE);
     app_shutdown(&A);
     g_model = NULL;
 }
@@ -928,6 +936,10 @@ static void first_records(void)
     CHECK(record_start(&A) == 0);
     record_feed_demo(&A, 4);
     pump(100);
+    /* all of it handed to the file before the kill, also on a busy machine */
+    rec_status rs;
+    for (Uint64 end = SDL_GetTicks() + 10000; recorder_status(A.rec, &rs), rs.backlog && SDL_GetTicks() < end;)
+        app_step(&A, 10);
     char c = g_failures ? 'f' : 'r';
     if (write(g_pipe[1], &c, 1) != 1) _exit(4);
     for (;;) app_step(&A, 100);         /* recording on until the test kills it */
@@ -951,7 +963,10 @@ static void two_check(void)
 {
     start_app();
     printf("notice: %s\n", notice());
-    CHECK(rcv_unclean(&A) && strstr(notice(), "Tape 03 side A: 00:04 recovered"));
+    /* at most a stdio buffer lost (the file is flushed every 2 s of sound, when exactly depends on
+     * how the writer thread took the 4 s in): 3.99 s shows as 00:03 */
+    CHECK(rcv_unclean(&A) && (strstr(notice(), "Tape 03 side A: 00:04 recovered") ||
+                              strstr(notice(), "Tape 03 side A: 00:03 recovered")));
     CHECK(markers() == 1);
     app_shutdown(&A);
 }
