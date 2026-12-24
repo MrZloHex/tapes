@@ -231,6 +231,41 @@ static void click_at(float x, float y)
     push(&e);
 }
 
+/* A mouse event at a logical point (button: down 1, up 0, a move -1). */
+static void mouse(int button, float x, float y)
+{
+    SDL_Event e;
+    SDL_zero(e);
+    if (button < 0) {
+        e.type = SDL_EVENT_MOUSE_MOTION;
+        e.motion.x = win_px(x);
+        e.motion.y = win_px(y);
+        e.motion.state = SDL_BUTTON_LMASK;
+    } else {
+        e.type = button ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+        e.button.button = SDL_BUTTON_LEFT;
+        e.button.down = button != 0;
+        e.button.clicks = 1;
+        e.button.x = win_px(x);
+        e.button.y = win_px(y);
+    }
+    push(&e);
+}
+
+static const ui_hitbox *hit_of(int id, int arg)
+{
+    for (int i = A.ui.n_hits - 1; i >= 0; i--)
+        if (A.ui.hits[i].id == id && A.ui.hits[i].arg == arg) return &A.ui.hits[i];
+    return NULL;
+}
+
+/* Where frame f of the side is in the waveform as it was last drawn (its hit box is the box). */
+static float wave_x_of(const ui_hitbox *w, int64_t f)
+{
+    int64_t side = review_side_frames(&A), vl = side / review_zoom(&A);
+    return w->x + 1 + (float)((double)(f - review_view_start(&A)) / (double)vl * (w->w - 2));
+}
+
 /* Turns a knob by the mouse wheel, one step per notch. */
 static void knob_wheel(int id, int arg, int notches)
 {
@@ -1336,10 +1371,20 @@ int main(void)
         step();
         click(VH_ZOOM, 1);
         CHECK(review_zoom(&A) == 4);
-        for (int k = 0; k < 6; k++) key(SDLK_PLUS, 0);
-        CHECK(review_zoom(&A) == 16);                           /* no more */
+        /* in as far as a quarter of a second across (52 s at 16 kHz: 128 times, 0.41 s), not 16 */
+        int mz = review_max_zoom(&A);
+        {
+            int64_t side = review_side_frames(&A);
+            CHECK(mz == 128 && side / mz >= SR / 4 && side / (2 * mz) < SR / 4);
+        }
+        for (int k = 0; k < 12; k++) key(SDLK_PLUS, 0);
+        CHECK(review_zoom(&A) == mz);                           /* no more */
         step();
         CHECK(!has_hit(VH_ZOOM, 1) && has_hit(VH_ZOOM, -1));
+        /* the view's own peaks are read from the side (past what the kept ones show) */
+        CHECK(wait_for(settled, WAIT_MS) && review_view_peaks(&A) == 1);
+        for (int z = mz; z > 16; z /= 2) key(SDLK_MINUS, 0);
+        CHECK(review_zoom(&A) == 16);
         key(SDLK_MINUS, 0);
         CHECK(review_zoom(&A) == 8);
         step();
@@ -1355,9 +1400,109 @@ int main(void)
         step();
         click(VH_WAVE, 0);                                      /* the middle of the view */
         CHECK_NEAR((double)review_line(&A), (double)(review_view_start(&A) + side / 8), (double)side / 100);
+
+        /* held and dragged, the line goes with the pointer; let go, it stays */
+        {
+            step();
+            const ui_hitbox *w = hit_of(VH_WAVE, 0);
+            CHECK(w != NULL);
+            if (w) {
+                float wx = w->x, ww = w->w, wy = w->y + w->h / 2;
+                int64_t va = review_view_start(&A), vl = side / 4;
+                mouse(1, wx + ww * 0.25f, wy);
+                CHECK(review_dragging(&A));
+                CHECK_NEAR((double)review_line(&A), (double)(va + vl / 4), (double)vl / 100);
+                for (int k = 1; k <= 10; k++) mouse(-1, wx + ww * (0.25f + 0.05f * k), wy);
+                CHECK_NEAR((double)review_line(&A), (double)(va + vl * 3 / 4), (double)vl / 100);
+                CHECK(review_view_start(&A) == va && !playing());
+                for (int i = 0; i < review_note_count(&A); i++)          /* the note under the line is chosen */
+                    if (review_note(&A, i)->a <= review_line(&A) && review_line(&A) < review_note(&A, i)->b)
+                        CHECK(review_selected(&A) == i);
+                mouse(0, wx + ww * 0.75f, wy);
+                CHECK(!review_dragging(&A) && !playing());
+                CHECK_NEAR((double)review_line(&A), (double)(va + vl * 3 / 4), (double)vl / 100);
+
+                /* dragged past the right edge and held: the view moves along at a steady speed, the
+                 * line at its edge; back inside, it stops */
+                step();
+                va = review_view_start(&A);
+                mouse(1, wx + ww * 0.5f, wy);
+                mouse(-1, wx + ww * 0.8f, wy);
+                mouse(-1, wx + ww + 30, wy);
+                Uint64 t0 = SDL_GetTicks();
+                for (Uint64 end = t0 + 500; SDL_GetTicks() < end;) app_step(&A, 10);
+                double held = (double)(SDL_GetTicks() - t0) / 1000;
+                int64_t moved = review_view_start(&A) - va;
+                CHECK(moved > 0);
+                /* 0.6 views a second (a frame's step is at most 50 ms: a slow machine moves it less) */
+                CHECK(moved <= (int64_t)(0.6 * (held + 0.1) * (double)vl) + 1);
+                CHECK(review_line(&A) >= review_view_start(&A) + vl - vl / 50 && review_line(&A) < review_view_start(&A) + vl);
+                mouse(-1, wx + ww * 0.5f, wy);
+                int64_t v1 = review_view_start(&A);
+                for (Uint64 end = SDL_GetTicks() + 100; SDL_GetTicks() < end;) app_step(&A, 10);
+                CHECK(review_view_start(&A) == v1);
+                mouse(0, wx + ww * 0.5f, wy);
+                CHECK(!review_dragging(&A));
+
+                /* a click near the edge without a drag does not move the view */
+                step();
+                v1 = review_view_start(&A);
+                mouse(1, wx + 4, wy);
+                for (Uint64 end = SDL_GetTicks() + 100; SDL_GetTicks() < end;) app_step(&A, 10);
+                mouse(0, wx + 4, wy);
+                CHECK(review_view_start(&A) == v1);
+            }
+        }
         key(SDLK_MINUS, 0);
         key(SDLK_MINUS, 0);
         CHECK(review_zoom(&A) == 1 && review_view_start(&A) == 0);
+
+        /* a click while a note plays: it plays on from there, in another note or the same one;
+         * between notes it stops; paused, a click does not start it */
+        {
+            CHECK(review_note_count(&A) == 3);
+            key(SDLK_HOME, 0);
+            key(SDLK_RETURN, 0);
+            CHECK(wait_for(playing, WAIT_MS));
+            step();
+            const ui_hitbox *w = hit_of(VH_WAVE, 0);
+            CHECK(w != NULL);
+            if (w) {
+                float y = w->y + w->h / 2;
+                const rv_note *n1 = review_note(&A, 1);
+                int64_t f = n1->a + (n1->b - n1->a) / 2;
+                click_at(wave_x_of(w, f), y);
+                CHECK(review_selected(&A) == 1 && !review_dragging(&A));
+                CHECK(wait_for(playing, WAIT_MS));
+                step();
+                CHECK(review_line(&A) >= f - SR / 10 && review_line(&A) < f + SR);
+                int64_t g = n1->a + (n1->b - n1->a) / 4;                /* back in the same note */
+                w = hit_of(VH_WAVE, 0);
+                click_at(wave_x_of(w, g), y);
+                CHECK(playing() && review_selected(&A) == 1);
+                step();
+                CHECK(review_line(&A) >= g - SR / 10 && review_line(&A) < g + SR);
+                int64_t gap = (review_note(&A, 1)->b + review_note(&A, 2)->a) / 2;
+                w = hit_of(VH_WAVE, 0);
+                click_at(wave_x_of(w, gap), y);
+                CHECK(!playing());
+                CHECK_NEAR((double)review_line(&A), (double)gap, (double)SR / 10);
+
+                key(SDLK_RETURN, 0);                                    /* note 2 (the chosen one) */
+                CHECK(wait_for(playing, WAIT_MS));
+                key(SDLK_SPACE, 0);
+                CHECK(!playing());
+                step();
+                const rv_note *n2 = review_note(&A, 2);
+                w = hit_of(VH_WAVE, 0);
+                click_at(wave_x_of(w, n2->a + (n2->b - n2->a) / 2), y);
+                CHECK(!playing() && review_selected(&A) == 2);
+                for (Uint64 end = SDL_GetTicks() + 100; SDL_GetTicks() < end;) app_step(&A, 10);
+                CHECK(!playing());
+            }
+            review_select(&A, 0);
+            step();
+        }
     }
 
     /* where a note starts and ends, the cut next to the line, Split again, Keep all and Drop all */
