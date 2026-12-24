@@ -1314,15 +1314,29 @@ void ui_bars(ui *u, float x, float y, float w, float h, const float *v, int n, f
              uint32_t on, uint32_t off)
 {
     if (n <= 0 || !v) return;
+    if (w <= 0) return;
     float mx = 0;
     for (int i = 0; i < n; i++)
         if (v[i] > mx) mx = v[i];
-    float bwid = (w - (n - 1) * gap) / n;
+    /* columns of at least a pixel: too many values for the width are taken a few at a time (the
+     * loudest of each run), so the bars always stay inside w */
+    int m = n;
+    if ((w - (n - 1) * gap) / n < 1.0f) {
+        m = (int)((w + gap) / (1.0f + gap));
+        if (m < 1) m = 1;
+        if (m > n) m = n;
+    }
+    float bwid = (w - (m - 1) * gap) / m;
     if (bwid < 0.5f) bwid = 0.5f;
-    for (int i = 0; i < n; i++) {
-        float f = mx > 0 ? v[i] / mx : 0, bh = h * f;
+    for (int c = 0; c < m; c++) {
+        int i0 = (int)((long long)c * n / m), i1 = (int)((long long)(c + 1) * n / m);
+        if (i1 <= i0) i1 = i0 + 1;
+        float pv = 0;
+        for (int i = i0; i < i1 && i < n; i++)
+            if (v[i] > pv) pv = v[i];
+        float f = mx > 0 ? pv / mx : 0, bh = h * f;
         if (bh < 1) bh = 1;
-        ui_rect(u, x + i * (bwid + gap), y + (h - bh) / 2, bwid, bh, i < played ? on : off);
+        ui_rect(u, x + c * (bwid + gap), y + (h - bh) / 2, bwid, bh, i0 < played ? on : off);
     }
 }
 

@@ -19,9 +19,7 @@
 #define REC_W 420
 #define REC_MIN_W 290
 #define REC_MAX_W 560
-#define LOG_W 1000                      /* the lower row's: Dock log | Level · dock and recording */
-#define LOG_MIN_W 360
-#define CMP_W 520
+#define LOG_MIN_W 360                   /* the lower row (divided as the middle row): Dock log | Level */
 #define CMP_MIN_W 300
 #define LOW_MIN_H 170
 #define ROW_H 32                        /* a row of On the recorder */
@@ -872,11 +870,20 @@ static void dk_draw(app *a, void *st_, float x, float y, float w, float h)
         { .weight = COPY_W, .min = COPY_MIN_W },
         { .weight = REC_W, .min = REC_MIN_W, .max = REC_MAX_W },
     }, .tabs = 1, .tab_def = TAB_COPY, .label = { "Copy whole tape", "On the recorder" } };
-    /* the lower row: Dock log | Level · dock and recording */
+    /* the lower row: Dock log | Level · dock and recording, divided where the middle row is (the
+     * same weights; a border dragged in either row moves both) */
     lay_spec low = { LAY_ROW, APP_GAP, 2, {
-        { .weight = LOG_W, .min = LOG_MIN_W },
-        { .weight = CMP_W, .min = CMP_MIN_W },
+        { .weight = COPY_W, .min = LOG_MIN_W },
+        { .weight = REC_W, .min = CMP_MIN_W, .max = REC_MAX_W },
     }, .tabs = 1, .tab_def = TAB_LOG, .label = { "Dock log", "Level" DOT "dock and recording" } };
+    {
+        static float seen[LAY_SLOTS];
+        static int synced;
+        if (synced && memcmp(ls->w[2], seen, sizeof seen)) memcpy(ls->w[1], ls->w[2], sizeof seen);
+        else memcpy(ls->w[2], ls->w[1], sizeof seen);
+        memcpy(seen, ls->w[2], sizeof seen);
+        synced = 1;
+    }
     /* the Dock panel and the middle row as high as what is in them, the lower row takes the rest */
     float size[LAY_SLOTS];
     float mid;

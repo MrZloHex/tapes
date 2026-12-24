@@ -2781,10 +2781,11 @@ static void draw_deck(app *a, recscreen *s, float x, float y, float w, float h, 
         ui_font bf = ui_body(u);
         float lr = kend - bw - 12, lwid;
         if (rw - bw < 330) {
-            /* a narrow deck: the line under the key, the room beside it for the words about the dock */
+            /* a narrow deck: the line over the key (between the side's bar and it; under the key it
+             * fell across the edge of the Deck), the room beside it for the words about the dock */
             lwid = 0;
             float lw_ = fminf(ui_str_w(u, bf, line), rw);
-            ui_str_fit(u, bf, kend - lw_, ky + kh + 12, lw_, line, UK(u, sk));
+            ui_str_fit(u, bf, kend - lw_, ky - 12, lw_, line, UK(u, sk));
         } else {
             lwid = fminf(ui_str_w(u, bf, line), fmaxf(110, (rw - bw) * 0.45f));
             int nl = ui_wrap(u, bf, line, lwid, NULL, 0);
