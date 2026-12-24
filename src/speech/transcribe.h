@@ -1,5 +1,5 @@
 /* The app's transcription queue: one worker thread of its own (separate from
- * the app's jobs worker) takes note ids first in, first out, reads each note's
+ * the app's jobs pool, at low priority) takes note ids first in, first out, reads each note's
  * audio, converts it to 16 kHz and runs whisper.cpp on it (speech.h).
  *
  * The model is loaded on the first job and freed after TR_IDLE_MS with nothing

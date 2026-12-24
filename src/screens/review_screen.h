@@ -118,5 +118,8 @@ int review_open_menu(app *a, const char *name);
 const meas_range *review_side_measure(app *a);
 int64_t review_clicks_found(app *a);
 int review_hiss_bins(app *a);
+/* The click tool's clicks on a whole side at a strength, as Review finds them (window by window,
+ * on the pool's threads; jq NULL: on this one): TC_OK and *pos (free it), *n, or TC_E_*. */
+int review_side_clicks(jobs *jq, const char *path, int strength, int64_t **pos, int64_t *n);
 
 #endif

@@ -659,6 +659,207 @@ static int64_t abs_frames_of_pending(void)
     return wav_frames(p);
 }
 
+
+/* ---- the jobs pool ---- */
+
+static SDL_AtomicInt t_in_lane, t_lane_max, t_next, t_done, t_order_bad;
+
+typedef struct { int k, sum; int item[64]; jobs *pool; } t_job;
+
+static void t_item(void *ctx, int i)
+{
+    t_job *j = ctx;
+    j->item[i] = i * i + j->k;
+    SDL_DelayNS(20000);
+}
+
+static void t_lane_run(void *d)
+{
+    t_job *j = d;
+    int now = SDL_AddAtomicInt(&t_in_lane, 1) + 1;
+    if (now > SDL_GetAtomicInt(&t_lane_max)) SDL_SetAtomicInt(&t_lane_max, now);
+    if (SDL_AddAtomicInt(&t_next, 1) != j->k) SDL_AddAtomicInt(&t_order_bad, 1);   /* in the order submitted */
+    jobs_parallel(j->pool, 64, t_item, j);                  /* the free threads help */
+    SDL_DelayNS(200000);
+    SDL_AddAtomicInt(&t_in_lane, -1);
+}
+
+static void t_free_run(void *d)
+{
+    t_job *j = d;
+    jobs_parallel(j->pool, 64, t_item, j);
+}
+
+static void t_done_fn(void *ctx, void *d)
+{
+    t_job *j = d;
+    int ok = 1;
+    for (int i = 0; i < 64; i++) ok &= j->item[i] == i * i + j->k;
+    if (ctx && ok) SDL_AddAtomicInt(&t_done, 1);
+    free(j);
+}
+
+/* Jobs of a lane run one at a time and in order; others beside them; jobs_parallel does every
+ * item once; every done() comes; urgent ones go first; a pool closed with jobs queued drops them. */
+static void test_jobs(void)
+{
+    for (int round = 0; round < 2; round++) {
+        jobs *pool = jobs_create(0, round ? 1 : 5);
+        CHECK(pool && jobs_threads(pool) == (round ? 1 : 5));
+        SDL_SetAtomicInt(&t_in_lane, 0);
+        SDL_SetAtomicInt(&t_lane_max, 0);
+        SDL_SetAtomicInt(&t_next, 0);
+        SDL_SetAtomicInt(&t_done, 0);
+        SDL_SetAtomicInt(&t_order_bad, 0);
+        for (int k = 0; k < 24; k++) {
+            t_job *j = calloc(1, sizeof *j);
+            j->pool = pool;
+            j->k = k / 2;
+            if (k % 2 == 0) CHECK(jobs_submit_lane(pool, JOB_LANE_LIBRARY, t_lane_run, t_done_fn, j));
+            else CHECK(jobs_submit_lane(pool, k % 3 ? JOB_URGENT : JOB_LANE_FREE, t_free_run, t_done_fn, j));
+        }
+        Uint64 end = SDL_GetTicks() + WAIT_MS;
+        int left = 1;
+        while ((left = jobs_poll(pool, &A)) > 0 && SDL_GetTicks() < end) SDL_Delay(1);
+        CHECK(left == 0 && SDL_GetAtomicInt(&t_done) == 24);
+        CHECK(SDL_GetAtomicInt(&t_lane_max) == 1 && SDL_GetAtomicInt(&t_order_bad) == 0 && SDL_GetAtomicInt(&t_next) == 12);
+        /* closing: the running ones end, the queued ones get done(NULL) */
+        for (int k = 0; k < 8; k++) {
+            t_job *j = calloc(1, sizeof *j);
+            j->pool = pool;
+            jobs_submit_lane(pool, JOB_LANE_LIBRARY, t_lane_run, t_done_fn, j);
+        }
+        jobs_destroy(pool);
+        CHECK(SDL_GetAtomicInt(&t_in_lane) == 0);
+    }
+}
+
+/* ---- the click tool's clicks on a side ---- */
+
+/* The finder as it ran along the side while it was read once (the reference): windows of CH
+ * samples plus a margin M each side, fed as the file streams by. */
+typedef struct {
+    int sr, strength, rc;
+    int64_t M, CH, have, base, *pos, n, cap;
+    float *buf;
+} ref_scan;
+
+static void ref_run(ref_scan *c, int64_t lo, int64_t hi)
+{
+    enum { MAXC = 4096 };
+    static int64_t tmp[MAXC];
+    int64_t cnt = 0;
+    if (c->rc != TC_OK || c->have <= 0) return;
+    c->rc = dsp_click_find(c->buf, c->have, c->sr, c->strength, tmp, MAXC, &cnt);
+    for (int64_t k = 0; k < cnt && k < MAXC; k++) {
+        int64_t p = c->base + tmp[k];
+        if (p < lo || p >= hi) continue;
+        if (c->n == c->cap) {
+            c->cap = c->cap ? c->cap * 2 : 256;
+            c->pos = realloc(c->pos, (size_t)c->cap * sizeof *c->pos);
+        }
+        c->pos[c->n++] = p;
+    }
+}
+
+static int ref_clicks(const char *path, int strength, int64_t **pos, int64_t *n)
+{
+    wav_reader *r;
+    wav_info info;
+    if (wav_reader_open(path, &r, &info) != TC_OK) return TC_E_IO;
+    ref_scan c = { info.sample_rate, strength, TC_OK, info.sample_rate / 25, (int64_t)info.sample_rate * 5, 0, 0, NULL, 0, 0, NULL };
+    int64_t win = c.CH + 2 * c.M, got;
+    c.buf = malloc((size_t)win * sizeof *c.buf);
+    float *x = malloc(65536 * sizeof *x);
+    while ((got = wav_reader_read(r, x, 65536)) > 0) {
+        const float *p = x;
+        while (got > 0) {
+            int64_t take = win - c.have < got ? win - c.have : got;
+            memcpy(c.buf + c.have, p, (size_t)take * sizeof *p);
+            c.have += take;
+            p += take;
+            got -= take;
+            if (c.have == win) {
+                ref_run(&c, c.base ? c.base + c.M : 0, c.base + c.M + c.CH);
+                memmove(c.buf, c.buf + c.CH, (size_t)(2 * c.M) * sizeof *c.buf);
+                c.base += c.CH;
+                c.have = 2 * c.M;
+            }
+        }
+    }
+    ref_run(&c, c.base ? c.base + c.M : 0, INT64_MAX);
+    wav_reader_close(r);
+    free(x);
+    free(c.buf);
+    *pos = c.pos;
+    *n = c.n;
+    return c.rc;
+}
+
+/* Clicks found window by window on a pool, put together in order, are those of one pass along
+ * the side, at every strength; sides of several lengths (shorter than a window, ending just
+ * after one, a margin after one). */
+static void test_side_clicks(void)
+{
+    const int sr = 48000;
+    const int64_t M = sr / 25, CH = (int64_t)sr * 5;
+    const int64_t lens[] = { 37 * (int64_t)sr + 1234, 3 * (int64_t)sr, 4 * CH + 2 * M, 2 * CH + 2 * M + 1, 20 };
+    jobs *pool = jobs_create(0, 4);
+    CHECK(pool && jobs_threads(pool) == 4);
+    char path[200];
+    snprintf(path, sizeof path, "%s/clicks.wav", ROOT);
+    for (size_t L = 0; L < sizeof lens / sizeof *lens; L++) {
+        int64_t n = lens[L];
+        float *x = calloc((size_t)n, sizeof *x);
+        add_noise(x, 0, n, -52);
+        if (n > 10 * sr) add_voice(x, sr, 2, 9, 0.3);
+        if (n > 30 * sr) add_voice(x, sr, 14, 29, 0.25);
+        /* clicks of all sizes and widths, some on the windows' edges */
+        uint32_t q = 777u + (uint32_t)L;
+        for (int k = 0; k < 400 && n > 100; k++) {
+            q = q * 1664525u + 1013904223u;
+            int64_t at = (int64_t)(q >> 4) % (n - 40) + 8;
+            if (k % 5 == 0) at = (k / 5 + 1) * CH + (k % 3 - 1) * M + (int64_t)(q % 7) - 3;
+            if (at < 8 || at >= n - 40) continue;
+            int w = 1 + (int)(q >> 28) % (k % 7 == 0 ? 90 : 4);
+            float amp = (float)(0.005 + 0.4 * ((q >> 12) & 1023) / 1023.0) * ((q & 1) ? 1 : -1);
+            for (int i = 0; i < w; i++) x[at + i] += amp * (i == 0 || i == w - 1 ? 0.6f : 1.0f);
+        }
+        wav_writer *wr;
+        CHECK(wav_writer_open_bits(path, sr, 24, &wr) == TC_OK && wav_writer_append(wr, x, n) == TC_OK &&
+              wav_writer_close(wr) == TC_OK);
+        free(x);
+        int64_t total = 0, differ = 0;
+        for (int st = 0; st <= 100; st++) {
+            int64_t *rp = NULL, rn = 0, *pp = NULL, pn = 0, *sp = NULL, sn = 0;
+            CHECK(ref_clicks(path, st, &rp, &rn) == TC_OK);
+            CHECK(review_side_clicks(pool, path, st, &pp, &pn) == TC_OK);
+            CHECK(review_side_clicks(NULL, path, st, &sp, &sn) == TC_OK);
+            if (rn != pn || rn != sn || (rn && (memcmp(rp, pp, (size_t)rn * sizeof *rp) || memcmp(rp, sp, (size_t)rn * sizeof *rp))))
+            {
+                if (!differ) {
+                    int64_t k = 0;
+                    while (k < rn && k < pn && rp[k] == pp[k]) k++;
+                    printf("  strength %d: %lld clicks in one pass, %lld on the pool, %lld on one thread; first apart at %lld (%lld, %lld)\n",
+                           st, (long long)rn, (long long)pn, (long long)sn, (long long)k, k < rn ? (long long)rp[k] : -1LL,
+                           k < pn ? (long long)pp[k] : -1LL);
+                }
+                differ++;
+            }
+            total += rn;
+            free(rp);
+            free(pp);
+            free(sp);
+        }
+        printf("clicks on a side of %lld samples, strengths 0..100: %lld found, %lld strengths differ\n", (long long)n,
+               (long long)total, (long long)differ);
+        CHECK(differ == 0);
+        CHECK(n < 10 * sr || total > 1000);
+    }
+    jobs_destroy(pool);
+    SDL_RemovePath(path);
+}
+
 int main(void)
 {
     if (testdir_enter("test_review") != 0) return 1;
@@ -669,6 +870,8 @@ int main(void)
     CHECK(lib_tape_create(l, "Alpha", "MC-60", &tape) == TC_OK);
     lib_close(l);
     make_side();
+    test_jobs();
+    test_side_clicks();
 
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");

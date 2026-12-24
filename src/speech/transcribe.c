@@ -209,6 +209,9 @@ static void push_done(transcriber *t, tr_result *r)
 static int SDLCALL worker(void *ud)
 {
     transcriber *t = ud;
+    /* low, as live text: a long batch keeps its cores, but the window, the player and the recorder
+     * come first (whisper's threads, made from this one, start low too where the system passes it on) */
+    SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_LOW);
     Uint64 idle_since = SDL_GetTicks();
     SDL_LockMutex(t->mu);
     while (!t->quit) {

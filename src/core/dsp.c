@@ -330,10 +330,12 @@ static int click_scan(float *x, int64_t n, int sr, int strength, int64_t *repair
     double sum = 0;
     int64_t last = -1, count = 0;                      /* last repaired index */
     for (int64_t k = 0; k < W && k < n; k++) { ring[k % RS] = click_d2(x, k, n); sum += ring[k % RS]; }
-    for (int64_t i = 0; i < n; i++) {
-        if (i - W - 1 >= 0) sum -= ring[(i - W - 1) % RS];      /* before the slot is reused */
-        if (i + W < n) { ring[(i + W) % RS] = click_d2(x, i + W, n); sum += ring[(i + W) % RS]; }
-        float a = ring[i % RS];
+    /* the slots of i and i + W (that of i - W - 1 too: RS apart), counted along instead of divided */
+    int64_t qi = 0, qw = W % RS;
+    for (int64_t i = 0; i < n; i++, qi = qi + 1 == RS ? 0 : qi + 1, qw = qw + 1 == RS ? 0 : qw + 1) {
+        if (i - W - 1 >= 0) sum -= ring[qw];                    /* before the slot is reused */
+        if (i + W < n) { ring[qw] = click_d2(x, i + W, n); sum += ring[qw]; }
+        float a = ring[qi];
         if (i <= last || a <= CLICK_FLOOR) continue;
         int64_t lo = i - W < 0 ? 0 : i - W, hi = i + W >= n ? n - 1 : i + W;
         double m = sum / (double)(hi - lo + 1);

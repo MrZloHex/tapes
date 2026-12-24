@@ -111,7 +111,7 @@ static int start(app *a, int kind, int with_audio, int automatic)
     j->pr.total = &c->total;
     j->pr.stop = &c->stop;
     c->busy = kind;
-    if (!jobs_submit(a->jobs, care_run, care_done, j)) {   /* care_done(NULL, j) ran */
+    if (!jobs_submit_lane(a->jobs, JOB_LANE_LIBRARY, care_run, care_done, j)) {   /* care_done(NULL, j) ran */
         c->busy = CARE_NONE;
         return -1;
     }
