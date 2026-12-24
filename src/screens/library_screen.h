@@ -106,6 +106,15 @@ typedef struct libscreen {
     int64_t live_id;
     unsigned live_gen;
     int live_dirty;
+    unsigned tr_ver;                /* bumped whenever segs or live are read again */
+    /* the shown lines wrapped at the text's width (seg_rows): the rows each takes, and what they
+     * were wrapped for (the lines, their version, the width, the font) */
+    int *tr_rows;
+    size_t tr_rows_n, tr_rows_cap;
+    const lib_segment *tr_rows_of;
+    unsigned tr_rows_ver;
+    float tr_rows_w;
+    ui_text_key tr_rows_key;
     textfield line;                 /* text line being edited (LE_LINE) */
     int64_t confirm_id;             /* "Redo" clicked once for this note */
     Uint64 confirm_until;

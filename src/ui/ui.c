@@ -429,14 +429,44 @@ float ui_str_fit(ui *u, ui_font f, float x, float cy, float maxw, const char *s,
     return dw + ui_str(u, f, x + dw, cy, ell, rgb);
 }
 
+ui_text_key ui_text_key_of(ui *u, ui_font f)
+{
+    float px = f.px * u->s;
+    return (ui_text_key){ face_of(u, f), f.upper, px, f.ls * px, u->s };
+}
+
+int ui_text_key_eq(ui_text_key a, ui_text_key b)
+{
+    return a.face == b.face && a.upper == b.upper && a.px == b.px && a.ls == b.ls && a.s == b.s;
+}
+
+/* One pass per line: the width of the line so far grows a character at a time (fonts_run), which
+ * is what measuring it again from its start would give, so the breaks are where they always were:
+ * before the first character that takes the line past maxw (never before its first), back at the
+ * last space when there is one. */
 int ui_wrap(ui *u, ui_font f, const char *s, float maxw, ui_span *lines, int max)
 {
     int count = 0, n = s ? (int)strlen(s) : 0, i = 0;
+    int face = face_of(u, f);
+    float px = f.px * u->s, ls = f.ls * px;
     while (i < n) {
         int start = i, last_space = -1, j = i;
+        fonts_run run;
+        fonts_run_init(&run);
         while (j < n && s[j] != '\n') {
             int nx = utf8_next(s, n, j);
-            if (ui_strn_w(u, f, s + start, nx - start) > maxw && j > start) break;
+            float w;
+            if (f.upper && nx - start >= 512) {
+                w = ui_strn_w(u, f, s + start, nx - start);     /* as it measures: its buffer's length */
+            } else if (f.upper) {
+                char up[8];
+                int k = nx - j;
+                for (int b = 0; b < k; b++) up[b] = (s[j + b] >= 'a' && s[j + b] <= 'z') ? (char)(s[j + b] - 32) : s[j + b];
+                w = fonts_run_add(u->f, face, px, ls, &run, up, k) / u->s;
+            } else {
+                w = fonts_run_add(u->f, face, px, ls, &run, s + j, nx - j) / u->s;
+            }
+            if (w > maxw && j > start) break;
             if (s[j] == ' ') last_space = j;
             j = nx;
         }

@@ -1,5 +1,6 @@
-/* The spectrogram view's engine: tiles of spectro.h made on a thread of its own
- * (never the UI's, the player's or the recorder's), uploaded to textures on the
+/* The spectrogram view's engine: tiles of spectro.h made on two or three threads of its
+ * own (never the UI's, the player's or the recorder's; each with its own reader and FFT,
+ * taking the next tile wanted, the middle of the view first), uploaded to textures on the
  * UI thread only, kept while they are used and dropped least recently used first
  * (at most SG_SLOTS tiles: SG_SLOTS x 256 KiB of textures). A view asks for what it
  * shows each frame; what is not ready yet is left to the view (it draws the

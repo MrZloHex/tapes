@@ -1424,6 +1424,36 @@ int main(void)
     CHECK(s->edit == LE_NONE && s->n_segs == 2 &&
           !strcmp(s->segs[1].text, "\xD0\xB4\xD0\xB2\xD0\xB0\xD0\xB6\xD0\xB4\xD1\x8B"));
 
+    /* the text's layout (its lines' rows are kept from frame to frame) follows an edited line at
+     * once: a long one takes more rows, and back */
+    {
+        float h0 = s->tr_content_h;
+        CHECK(h0 > 0 && s->r_text.w > 100);
+        const char *longline = "a much longer line now, which goes on and on past the width of the text pane so that "
+                               "it has to wrap onto a second row and very likely a third one as well, and then some";
+        key(SDLK_E, 0);
+        keys(SDLK_BACKSPACE, 6);
+        text(longline);
+        key(SDLK_RETURN, 0);
+        step();
+        CHECK(s->edit == LE_NONE && s->n_segs == 2 && !strcmp(s->segs[1].text, longline));
+        /* every line wrapped afresh, as the pane does it */
+        float lw = s->r_text.w - 46 - (s->r_text.w > 420 ? 70 : 0), want = 0;
+        for (size_t i = 0; i < s->n_segs; i++) {
+            int rows = ui_wrap(&A.ui, ui_body(&A.ui), s->segs[i].text, lw, NULL, 0);
+            want += (float)(rows < 1 ? 1 : rows) * 16 + (i ? 6 : 0);
+        }
+        CHECK(ui_wrap(&A.ui, ui_body(&A.ui), longline, lw, NULL, 0) >= 2);
+        CHECK(s->tr_content_h > h0 + 15 && fabsf(s->tr_content_h - want) < 0.01f);
+        key(SDLK_E, 0);
+        keys(SDLK_BACKSPACE, (int)strlen(longline));
+        text("\xD0\xB4\xD0\xB2\xD0\xB0\xD0\xB6\xD0\xB4\xD1\x8B");
+        key(SDLK_RETURN, 0);
+        step();
+        CHECK(s->edit == LE_NONE && !strcmp(s->segs[1].text, "\xD0\xB4\xD0\xB2\xD0\xB0\xD0\xB6\xD0\xB4\xD1\x8B"));
+        CHECK(fabsf(s->tr_content_h - h0) < 0.01f);
+    }
+
     /* Quality drop-down: a "model" file that is not one is the Quick one; the
      * runs fail with a readable message and leave the text alone */
     CHECK(SDL_CreateDirectory(ROOT "/models"));

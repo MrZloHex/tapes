@@ -7,8 +7,9 @@
 
 #include "wav.h"
 
-#define SG_SRCS 32                      /* sources the worker can be asked about */
+#define SG_SRCS 32                      /* sources the workers can be asked about */
 #define SG_FALLBACK 6                   /* coarser levels looked at for a tile not made yet */
+#define SG_THREADS 3                    /* tile makers at most (each with its own reader and FFT) */
 
 typedef struct {
     sg_source s;
@@ -18,7 +19,8 @@ typedef struct {
 struct specgram {
     SDL_Renderer *r;
     Uint32 wake;
-    SDL_Thread *thread;
+    SDL_Thread *thread[SG_THREADS];     /* tiles are independent: each takes the next one wanted */
+    int n_threads;
     SDL_Mutex *mu;
     SDL_Condition *cv;
     volatile int quit;
@@ -54,7 +56,7 @@ void sg_source_set(sg_source *s, const char *path, int64_t a, int64_t b, int sr,
     s->key = h ? h : 1;
 }
 
-/* ---- the worker ---- */
+/* ---- the workers ---- */
 
 static const sg_source *find_src(const specgram *g, uint64_t key)
 {
@@ -173,8 +175,15 @@ specgram *sg_create(SDL_Renderer *r, Uint32 wake_event)
         sg_destroy(g);
         return NULL;
     }
-    g->thread = SDL_CreateThread(worker, "spectrogram", g);
-    if (!g->thread) {
+    /* two or three, leaving a core to the UI, the player and the jobs */
+    int n = SDL_GetNumLogicalCPUCores() - 1;
+    n = n < 2 ? 2 : n > SG_THREADS ? SG_THREADS : n;
+    for (int i = 0; i < n; i++) {
+        g->thread[i] = SDL_CreateThread(worker, "spectrogram", g);
+        if (!g->thread[i]) break;
+        g->n_threads++;
+    }
+    if (!g->n_threads) {
         sg_destroy(g);
         return NULL;
     }
@@ -192,12 +201,12 @@ static void free_payload(spectro_slot *sl)
 void sg_destroy(specgram *g)
 {
     if (!g) return;
-    if (g->thread) {
+    if (g->n_threads) {
         SDL_LockMutex(g->mu);
         g->quit = 1;
-        SDL_SignalCondition(g->cv);
+        SDL_BroadcastCondition(g->cv);
         SDL_UnlockMutex(g->mu);
-        SDL_WaitThread(g->thread, NULL);
+        for (int i = 0; i < g->n_threads; i++) SDL_WaitThread(g->thread[i], NULL);
     }
     for (int i = 0; i < g->t.cap; i++) free_payload(&g->t.slot[i]);
     spectro_table_free(&g->t);

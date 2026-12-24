@@ -28,6 +28,20 @@ void fonts_metrics(fonts *f, int face, float px, float *ascent, float *descent);
 /* Advance width of n bytes of UTF-8 (n < 0: to the NUL); ls is added after every
  * character. */
 float fonts_width(fonts *f, int face, float px, float ls, const char *s, int n);
+/* A width measured a piece at a time: after fonts_run_init, each fonts_run_add of the next bytes
+ * returns what fonts_width of all of them so far would (kerning across the pieces included),
+ * without walking the earlier ones again. Pieces must end on character boundaries. */
+typedef struct {
+    float pen;
+    int prev_face, prev_glyph;          /* the last glyph (prev_face < 0: none yet) */
+} fonts_run;
+static inline void fonts_run_init(fonts_run *r)
+{
+    r->pen = 0;
+    r->prev_face = -1;
+    r->prev_glyph = 0;
+}
+float fonts_run_add(fonts *f, int face, float px, float ls, fonts_run *run, const char *s, int n);
 /* Draws with the baseline at y; returns the advance. */
 float fonts_draw(fonts *f, int face, float px, float ls, float x, float y, const char *s, int n,
                  SDL_FColor c);

@@ -175,6 +175,15 @@ void ui_str_c(ui *u, ui_font f, float cx, float cy, const char *s, uint32_t rgb)
 float ui_str_fit(ui *u, ui_font f, float x, float cy, float maxw, const char *s, uint32_t rgb);
 /* Lines of at most maxw at spaces ('\n' forces one); returns the total count. */
 int ui_wrap(ui *u, ui_font f, const char *s, float maxw, ui_span *lines, int max);
+/* What measuring and wrapping in f depends on besides the text (the face the style gives it, its
+ * size and spacing in device pixels, the scale): text measured under equal keys measures alike,
+ * so a key kept with a wrap tells whether it still holds. */
+typedef struct {
+    int face, upper;
+    float px, ls, s;
+} ui_text_key;
+ui_text_key ui_text_key_of(ui *u, ui_font f);
+int ui_text_key_eq(ui_text_key a, ui_text_key b);
 int ui_str_hit(ui *u, ui_font f, const char *s, int n, float dx);
 float ui_label(ui *u, float x, float cy, const char *s, uint32_t rgb);   /* .lb */
 float ui_label_w(ui *u, const char *s);

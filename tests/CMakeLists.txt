@@ -22,6 +22,13 @@ endif()
 project_warnings(test_layout)
 add_test(NAME layout COMMAND test_layout)
 
+# Text wrapping and measuring (a software renderer, no window): the same breaks as measuring
+# each line again from its start, in every style; the kerning cache.
+add_executable(test_wrap test_wrap.c)
+target_link_libraries(test_wrap PRIVATE tapesapp)
+project_warnings(test_wrap)
+add_test(NAME wrap COMMAND test_wrap)
+
 # Library driven headless through synthetic SDL events (dummy video and audio).
 add_executable(test_ui test_ui.c)
 target_link_libraries(test_ui PRIVATE tapesapp)

@@ -50,6 +50,7 @@ static const struct {
 #define MAX_PAGES 6
 #define MAX_SIZES 96
 #define PAD 1
+#define KERN_SETS 4096        /* the kerning cache: 4096 sets of 2 pairs (64 KiB) */
 
 typedef struct {
     uint32_t key;             /* codepoint + 1; 0 = empty */
@@ -77,6 +78,11 @@ struct fonts {
     int sx, sy, shelf_h;      /* shelf packer on the last page */
     size_cache sizes[MAX_SIZES];
     int n_sizes;
+    int last_size;            /* get_size's last answer (an index into sizes), -1 none */
+    /* kerning of glyph pairs in font units, which do not change with the size: per entry the
+     * face + 1, the two glyphs (16 bits each) and the kerning (16 bits); 0 empty. Two ways per
+     * set, the newer first */
+    uint64_t kern[KERN_SETS][2];
     unsigned char gamma[256];
     unsigned char *bm;        /* scratch bitmap */
     int bm_cap;
@@ -87,6 +93,7 @@ fonts *fonts_create(SDL_Renderer *r)
     fonts *f = calloc(1, sizeof *f);
     if (!f) return NULL;
     f->r = r;
+    f->last_size = -1;
     for (int i = 0; i < FACE_COUNT; i++) {
         const unsigned char *d = FACES[i].data;
         if (*FACES[i].size < 12 || !stbtt_InitFont(&f->info[i], d, stbtt_GetFontOffsetForIndex(d, 0))) {
@@ -103,6 +110,7 @@ static void clear_sizes(fonts *f)
 {
     for (int i = 0; i < f->n_sizes; i++) free(f->sizes[i].tab);
     f->n_sizes = 0;
+    f->last_size = -1;
 }
 
 void fonts_destroy(fonts *f)
@@ -163,8 +171,14 @@ static size_cache *get_size(fonts *f, int face, float px)
 {
     px = roundf(px * 2) / 2;
     if (px < 4) px = 4;
+    /* text is mostly measured and drawn a run at a time in one size: the last answer first */
+    if (f->last_size >= 0 && f->sizes[f->last_size].face == face && f->sizes[f->last_size].px == px)
+        return &f->sizes[f->last_size];
     for (int i = 0; i < f->n_sizes; i++)
-        if (f->sizes[i].face == face && f->sizes[i].px == px) return &f->sizes[i];
+        if (f->sizes[i].face == face && f->sizes[i].px == px) {
+            f->last_size = i;
+            return &f->sizes[i];
+        }
     if (f->n_sizes == MAX_SIZES) reset_atlas(f);
     size_cache *c = &f->sizes[f->n_sizes];
     memset(c, 0, sizeof *c);
@@ -179,7 +193,7 @@ static size_cache *get_size(fonts *f, int face, float px)
     float sc = stbtt_ScaleForMappingEmToPixels(in, px);
     c->asc = asc * sc;
     c->desc = -desc * sc;
-    f->n_sizes++;
+    f->last_size = f->n_sizes++;
     return c;
 }
 
@@ -324,23 +338,41 @@ void fonts_metrics(fonts *f, int face, float px, float *ascent, float *descent)
     if (descent) *descent = c ? c->desc : px * 0.2f;
 }
 
-static float kern(fonts *f, const glyph *a, const glyph *b, float px)
+/* The kerning of glyphs a, b of a face in font units (stb_truetype looks it up in the GPOS or
+ * kern table each time, which costs more than the rest of measuring the pair). */
+static int kern_units(fonts *f, int face, int a, int b)
 {
-    if (!a || a->face != b->face || !a->glyph || !b->glyph) return 0;
+    if (a < 0 || a > 0xFFFF || b < 0 || b > 0xFFFF) return stbtt_GetGlyphKernAdvance(&f->info[face], a, b);
+    uint64_t key = (uint64_t)(face + 1) << 32 | (uint64_t)a << 16 | (uint64_t)b;
+    uint64_t *set = f->kern[(uint32_t)((key * 0x9E3779B97F4A7C15ull) >> 52) & (KERN_SETS - 1)];
+    for (int w = 0; w < 2; w++)
+        if (set[w] && set[w] >> 16 == key) return (int16_t)(uint16_t)(set[w] & 0xFFFF);
+    int k = stbtt_GetGlyphKernAdvance(&f->info[face], a, b);
+    if (k < INT16_MIN || k > INT16_MAX) return k;          /* not kept (no font has such) */
+    set[1] = set[0];
+    set[0] = key << 16 | (uint16_t)(int16_t)k;
+    return k;
+}
+
+/* The kerning between the glyph before (prev_face < 0: none) and b. */
+static float kern(fonts *f, int prev_face, int prev_glyph, const glyph *b, float px)
+{
+    if (prev_face < 0 || prev_face != b->face || !prev_glyph || !b->glyph) return 0;
     const stbtt_fontinfo *in = &f->info[b->face];
-    int k = stbtt_GetGlyphKernAdvance(in, a->glyph, b->glyph);
+    int k = kern_units(f, b->face, prev_glyph, b->glyph);
     return k ? k * stbtt_ScaleForMappingEmToPixels(in, px) : 0;
 }
 
-/* Walks s: calls back per glyph with its pen x. Returns the total advance. */
+/* Walks s from where run left off (its pen and the glyph before): calls back per glyph with its
+ * pen x. Returns the total advance, which run keeps with the last glyph. */
 static float walk(fonts *f, int face, float px, float ls, const char *s, int n, float x, float y,
-                  SDL_FColor col, int draw, float hit_dx, int *hit)
+                  SDL_FColor col, int draw, float hit_dx, int *hit, fonts_run *run)
 {
     size_cache *c = get_size(f, face, px);
-    if (!c || !s) return 0;
+    if (!c || !s) return run->pen;
     if (n < 0) n = (int)strlen(s);
-    float pen = 0;
-    const glyph *prev = NULL;
+    float pen = run->pen;
+    int prev_face = run->prev_face, prev_glyph = run->prev_glyph;
     int cur_page = -1, i = 0;
     while (i < n) {
         int start = i;
@@ -349,13 +381,17 @@ static float walk(fonts *f, int face, float px, float ls, const char *s, int n, 
         if (!g) {
             /* the atlas was reset under us: the cache pointer is stale */
             c = get_size(f, face, px);
-            if (!c) return pen;
-            prev = NULL;
+            if (!c) {
+                run->pen = pen;
+                run->prev_face = -1;
+                return pen;
+            }
+            prev_face = -1;
             cur_page = -1;
             g = get_glyph(f, c, cp);
             if (!g) continue;
         }
-        pen += kern(f, prev, g, c->px);
+        pen += kern(f, prev_face, prev_glyph, g, c->px);
         float adv = g->adv + ls;
         if (hit && hit_dx < pen + adv / 2) {
             *hit = start;
@@ -372,26 +408,41 @@ static float walk(fonts *f, int face, float px, float ls, const char *s, int n, 
             SDL_RenderTexture(f->r, t, &(SDL_FRect){ g->x, g->y, g->w, g->h }, &(SDL_FRect){ gx, gy, g->w, g->h });
         }
         pen += adv;
-        prev = g;
+        prev_face = g->face;
+        prev_glyph = g->glyph;
     }
     if (hit) *hit = n;
+    run->pen = pen;
+    run->prev_face = prev_face;
+    run->prev_glyph = prev_glyph;
     return pen;
 }
 
 float fonts_width(fonts *f, int face, float px, float ls, const char *s, int n)
 {
-    return walk(f, face, px, ls, s, n, 0, 0, (SDL_FColor){ 0 }, 0, 0, NULL);
+    fonts_run run;
+    fonts_run_init(&run);
+    return walk(f, face, px, ls, s, n, 0, 0, (SDL_FColor){ 0 }, 0, 0, NULL, &run);
+}
+
+float fonts_run_add(fonts *f, int face, float px, float ls, fonts_run *run, const char *s, int n)
+{
+    return walk(f, face, px, ls, s, n, 0, 0, (SDL_FColor){ 0 }, 0, 0, NULL, run);
 }
 
 float fonts_draw(fonts *f, int face, float px, float ls, float x, float y, const char *s, int n, SDL_FColor c)
 {
-    return walk(f, face, px, ls, s, n, x, y, c, 1, 0, NULL);
+    fonts_run run;
+    fonts_run_init(&run);
+    return walk(f, face, px, ls, s, n, x, y, c, 1, 0, NULL, &run);
 }
 
 int fonts_hit(fonts *f, int face, float px, float ls, const char *s, int n, float dx)
 {
     int at = 0;
-    walk(f, face, px, ls, s, n, 0, 0, (SDL_FColor){ 0 }, 0, dx, &at);
+    fonts_run run;
+    fonts_run_init(&run);
+    walk(f, face, px, ls, s, n, 0, 0, (SDL_FColor){ 0 }, 0, dx, &at, &run);
     return at;
 }
 

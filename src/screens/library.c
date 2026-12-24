@@ -160,6 +160,7 @@ static void load_detail(app *a, libscreen *s)
     lib_transcript_free(s->segs, s->n_segs);
     s->segs = NULL;
     s->n_segs = 0;
+    s->tr_ver++;
     s->side_k = s->side_n = 0;
     s->orig_ok = 0;
     s->orig_kind[0] = 0;
@@ -477,6 +478,7 @@ static void reload_view(app *a, libscreen *s, int64_t keep_id)
     lib_transcript_free(s->segs, s->n_segs);
     s->segs = NULL;
     s->n_segs = 0;
+    s->tr_ver++;
     select_note(a, s, cur);
 }
 
@@ -844,18 +846,54 @@ static float line_w(const libscreen *s)
     return s->r_text.w > 100 ? s->r_text.w - 46 - (words_col(s) ? WORDS_COL : 0) : 250;
 }
 
-/* Top of line k and its height, laid out at the inspector's width. */
-static float seg_layout(app *a, const libscreen *s, size_t k, float *h)
+/* The rows each shown line wraps to at the text's width, kept from frame to frame and wrapped again
+ * only when the lines, their version (tr_ver), the width or the font change. NULL: no memory (the
+ * caller wraps them itself). */
+static const int *seg_rows(app *a, libscreen *s, const lib_segment *v, size_t n)
 {
     ui *u = &a->ui;
     ui_font b = ui_body(u);
+    float lw = line_w(s);
+    ui_text_key key = ui_text_key_of(u, b);
+    if (s->tr_rows && s->tr_rows_of == v && s->tr_rows_n == n && s->tr_rows_ver == s->tr_ver &&
+        s->tr_rows_w == lw && ui_text_key_eq(s->tr_rows_key, key))
+        return s->tr_rows;
+    if (n > s->tr_rows_cap || !s->tr_rows) {
+        size_t cap = n > 16 ? n : 16;
+        int *r = realloc(s->tr_rows, cap * sizeof *r);
+        if (!r) {
+            s->tr_rows_of = NULL;
+            return NULL;
+        }
+        s->tr_rows = r;
+        s->tr_rows_cap = cap;
+    }
+    for (size_t i = 0; i < n; i++) s->tr_rows[i] = ui_wrap(u, b, v[i].text, lw, NULL, 0);
+    s->tr_rows_of = v;
+    s->tr_rows_n = n;
+    s->tr_rows_ver = s->tr_ver;
+    s->tr_rows_w = lw;
+    s->tr_rows_key = key;
+    return s->tr_rows;
+}
+
+/* The rows of shown line i (rows: seg_rows, or NULL), the one being edited taking one. */
+static int seg_nrows(app *a, const libscreen *s, const int *rows, const lib_segment *v, size_t i)
+{
+    int lines = s->edit == LE_LINE && (int)i == s->tr_cur ? 1
+              : rows ? rows[i] : ui_wrap(&a->ui, ui_body(&a->ui), v[i].text, line_w(s), NULL, 0);
+    return lines < 1 ? 1 : lines;
+}
+
+/* Top of line k and its height, laid out at the inspector's width. */
+static float seg_layout(app *a, libscreen *s, size_t k, float *h)
+{
     float y = 0;
     size_t n;
     const lib_segment *v = shown_segs(s, &n);
+    const int *rows = seg_rows(a, s, v, n);
     for (size_t i = 0; i < n; i++) {
-        int lines = s->edit == LE_LINE && (int)i == s->tr_cur ? 1 : ui_wrap(u, b, v[i].text, line_w(s), NULL, 0);
-        if (lines < 1) lines = 1;
-        float sh = (float)lines * LINE_H;
+        float sh = (float)seg_nrows(a, s, rows, v, i) * LINE_H;
         if (i == k) {
             if (h) *h = sh;
             return y;
@@ -2746,14 +2784,20 @@ static void draw_text(app *a, libscreen *s, const lib_note *n, float x, float w,
     ui_clip(u, x + 1, cy, w - 2, vh);
     float sy = cy - s->tr_scroll, tw = line_w(s);
     ui_font m = ui_f(T_MONO, 12);
+    const int *rows = seg_rows(a, s, segs, ns);
     for (size_t k = 0; k < ns; k++) {
         ui_span lines[64];
         int editing = s->edit == LE_LINE && (int)k == s->tr_cur;
-        int nl = editing ? 1 : ui_wrap(u, b, segs[k].text, tw, lines, 64);
-        if (nl < 1) nl = 1;
+        int nl = seg_nrows(a, s, rows, segs, k);
         if (nl > 64) nl = 64;
         float sh = (float)nl * LINE_H;
-        if (sy + sh >= cy && sy < bottom) {
+        if (sy >= bottom) break;                /* the rest are under the panel */
+        if (sy + sh >= cy) {
+            /* only the lines in view are wrapped here (to the same rows as seg_rows) */
+            if (!editing) {
+                int got = ui_wrap(u, b, segs[k].text, tw, lines, 64);
+                if (got < nl) nl = got < 1 ? 1 : got;
+            }
             int lit = (int)k == playing_seg;
             if (s->focus == LF_RIGHT && (int)k == s->tr_cur && s->edit == LE_NONE)
                 ui_rect(u, x + 1, sy - 3, w - 2, sh + 6, UK(u, K_KEY));
@@ -4062,6 +4106,7 @@ static void refresh_live(app *a, libscreen *s)
     s->live = NULL;
     s->n_live = 0;
     s->live_id = 0;
+    s->tr_ver++;
     if (!s->n_notes) return;
     int64_t id = s->notes[s->cur].id;
     if (tr_live(a->tr, id, &s->live, &s->n_live)) s->live_id = id;
@@ -4261,6 +4306,7 @@ static void lib_destroy(app *a, void *st)
     free(s->prev_tag);
     lib_transcript_free(s->segs, s->n_segs);
     lib_transcript_free(s->live, s->n_live);
+    free(s->tr_rows);
     tf_free(&s->line);
     tf_free(&s->search);
     tf_free(&s->newtape);
