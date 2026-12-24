@@ -59,20 +59,25 @@ static void draw_tabs(ui *u, const lay_split *s, int allowed)
         }
         return;
     }
-    ui_segbox g;
-    ui_seg_frame(u, s->strip.x, s->strip.y, s->strip.w, s->strip.h, &g);
-    ui_font nf = { T_SEMI, (uint8_t)u->t->sg_upper, 11, u->t->sg_ls };
+    /* the cells where lay_tab_rect puts the tabs (where a click lands): tabs of their own widths
+     * from the left, and the view's room at the right end left to the view */
+    float wt[LAY_SLOTS], right = s->strip.x;
+    int nv = 0;
     for (int k = 0; k < s->sp.n; k++) {
         lay_rect r;
         if (!lay_tab_rect(s, k, &r)) continue;
-        int nv = 0, at = 0;
-        for (int j = 0; j < s->sp.n; j++) {
-            if (s->sp.item[j].hidden) continue;
-            if (j < k) at++;
-            nv++;
-        }
+        wt[nv++] = r.w;
+        if (r.x + r.w > right) right = r.x + r.w;
+    }
+    if (nv == 0) return;
+    ui_segbox g;
+    ui_seg_frame(u, s->strip.x, s->strip.y, right - s->strip.x, s->strip.h, &g);
+    ui_font nf = { T_SEMI, (uint8_t)u->t->sg_upper, 11, u->t->sg_ls };
+    for (int k = 0, at = 0; k < s->sp.n; k++) {
+        lay_rect r;
+        if (!lay_tab_rect(s, k, &r)) continue;
         float bx, cw;
-        ui_seg_cell(u, &g, NULL, nv, at, &bx, &cw);
+        ui_seg_cell(u, &g, wt, nv, at++, &bx, &cw);
         int on = k == s->sel;
         uint32_t tc = ui_seg_cell_look(u, &g, bx, cw, on, allowed && ui_hover(u, bx, g.y, cw, g.h), 0);
         ui_clip(u, bx, g.y, cw, g.h);
