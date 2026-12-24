@@ -37,6 +37,7 @@ jobs:
           - os: ubuntu-22.04
           - os: windows-2022
           - os: macos-15        # Apple silicon (arm64)
+          - os: macos-15-intel  # Intel (x86_64); also runs on Apple silicon under Rosetta (macOS 15 on)
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -96,7 +97,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         with:
-          name: tapes-${{ runner.os }}
+          name: tapes-${{ matrix.os }}
           path: |
             build/tapes-*.tar.gz
             build/tapes-*.zip
