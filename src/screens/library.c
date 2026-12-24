@@ -4480,7 +4480,7 @@ static void lib_destroy(app *a, void *st)
 static const help_row lib_help[] = {
     { "click", "pick a note; click it again to play or pause" },
     { "text line", "click to hear from there; double click to correct it" },
-    { "note", "the Note panel: the chosen note as its sound, its spectrogram or both (View), with its text's lines over their times" },
+    { "note", "the Note panel: the chosen note as its sound, its spectrogram or both (View), with its text's lines over their times; click or drag in it to move in the note" },
     { "readings", "the tape maps under each tape, In the library, Measured in the Inspector, and the OUT and LUFS bars by the player" },
     { "/", "search titles, tags and text; esc clears it" },
     { "tab", "the next panel: browser, notes, inspector and text; shift tab: back" },
