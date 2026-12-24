@@ -80,17 +80,21 @@ jobs:
                 -DTAPES_PORTABLE_CPU=ON -DTAPES_VENDOR_SDL=ON $BUNDLE
 
       - name: Build
+        id: build
         run: cmake --build build --config Release --parallel
 
       - name: Test (the tests that need a speech model report Skipped)
         working-directory: build
         run: ctest -C Release --output-on-failure --parallel 4
 
+      # packaged even when a test failed, so the program can still be tried (the job stays failed)
       - name: Package
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         working-directory: build
         run: cpack -C Release
 
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         with:
           name: tapes-${{ runner.os }}
           path: |
@@ -98,3 +102,27 @@ jobs:
             build/tapes-*.zip
             build/tapes-*.dmg
           if-no-files-found: error
+
+  # A tag v* (e.g. v1.0.0-beta.1) publishes a release with the packages that were made;
+  # a tag with a dash in it is marked as a pre-release.
+  release:
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') }}
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l dist
+          pre=
+          case "$GITHUB_REF_NAME" in *-*) pre=--prerelease ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
+            --title "Tapes $GITHUB_REF_NAME" --generate-notes $pre
