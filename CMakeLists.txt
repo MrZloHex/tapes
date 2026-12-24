@@ -33,6 +33,11 @@ endif()
 if(NOT WIN32)
   add_compile_definitions(_FILE_OFFSET_BITS=64)        # 64-bit file offsets on 32-bit systems too
 endif()
+if(APPLE)
+  # macOS hides its own extensions under _POSIX_C_SOURCE (which several targets define):
+  # pthread_cond_timedwait_relative_np, the termios speeds (B115200), flock, ...
+  add_compile_definitions(_DARWIN_C_SOURCE)
+endif()
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)

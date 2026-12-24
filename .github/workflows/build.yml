@@ -86,7 +86,9 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          cmake --build build --config Release --parallel 2>&1 | tee "$RUNNER_TEMP/step.log"
+          keep=()
+          if [ "$RUNNER_OS" = macOS ]; then keep=(-- -k); fi   # make: every error in one run
+          cmake --build build --config Release --parallel "${keep[@]}" 2>&1 | tee "$RUNNER_TEMP/step.log"
 
       - name: Test (the tests that need a speech model report Skipped)
         working-directory: build
