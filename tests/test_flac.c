@@ -325,6 +325,7 @@ static void test_unfinished(void)
     CHECK(wav_writer_open_format(FPATH, SR, 24, AF_FLAC, &w) == TC_OK);
     CHECK(wav_writer_append(w, x, SR) == TC_OK);
     CHECK(wav_writer_append(w, x + SR, SR + 100) == TC_OK);     /* past 2 s: flushed */
+    CHECK(wav_writer_syncs(w) == 0);                            /* flushed, not synced (until close) */
     unsigned char *p = slurp(FPATH, &len);
     CHECK(p && len > 0);
     spit(CPATH, p, len);
@@ -370,6 +371,13 @@ static void test_unfinished(void)
     y = NULL;
     CHECK(wav_read(FPATH, &y, &n, &sr) == TC_OK && n == 0);
     free(y);
+
+    /* asked for (a live recording): on the disk every ~2 s of audio */
+    CHECK(wav_writer_open_format(FPATH, SR, 24, AF_FLAC, &w) == TC_OK);
+    wav_writer_set_sync(w, 1);
+    for (int k = 0; k < 5; k++) CHECK(wav_writer_append(w, x + k * SR, SR) == TC_OK);
+    CHECK(wav_writer_syncs(w) == 2);
+    CHECK(wav_writer_close(w) == TC_OK);
     free(x);
 }
 

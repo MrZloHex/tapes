@@ -44,14 +44,21 @@ int wav_read_range(const char *path, int64_t a, int64_t b,
 
 /* Streaming mono writer. WAV: header sizes stay 0 until close patches them
  * (the reader then takes the real file size); FLAC: see flac.h. Either way,
- * every ~2 s of audio the data is flushed to the disk, so a crash loses at
- * most that much. Samples are rounded to the nearest step and clipped to full
- * scale (wav_sample). */
+ * every ~2 s of audio the data is handed to the file (readable by others) and,
+ * with wav_writer_set_sync, put on the disk, so a crash loses at most that
+ * much. Close always puts the whole file on the disk. Samples are rounded to
+ * the nearest step and clipped to full scale (wav_sample). */
 typedef struct wav_writer wav_writer;
 int wav_writer_open(const char *path, int sample_rate, wav_writer **w);         /* WAV, 16 bit */
 int wav_writer_open_bits(const char *path, int sample_rate, int bits, wav_writer **w);   /* WAV, 16 or 24 */
 /* AF_WAV or AF_FLAC, 16 or 24 bit. */
 int wav_writer_open_format(const char *path, int sample_rate, int bits, int format, wav_writer **w);
+/* on: every ~2 s of audio goes to the disk (fsync), for a live recording that a crash must
+ * not take. Off (the default) for files made from others (import, save, export, conversion):
+ * they are synced once, at close. */
+void wav_writer_set_sync(wav_writer *w, int on);
+/* How many times the writer has put the file on the disk before its close. */
+int64_t wav_writer_syncs(const wav_writer *w);
 int wav_writer_append(wav_writer *w, const float *x, int64_t n);
 int64_t wav_writer_frames(const wav_writer *w);
 /* Bytes handed to the file so far (WAV: before close adds a pad byte). */

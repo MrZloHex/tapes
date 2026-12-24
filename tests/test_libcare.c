@@ -43,6 +43,22 @@ static void rm_tree(const char *dir)
     tc_rmdir(dir);
 }
 
+/* Byte at of a file's start, -1 if it is not there. */
+static int file_byte(const char *path, long at)
+{
+    FILE *f = tc_fopen(path, "rb");
+    int c = f && fseek(f, at, SEEK_SET) == 0 ? fgetc(f) : -1;
+    if (f) fclose(f);
+    return c == EOF ? -1 : c;
+}
+
+static int beside(const char *path, const char *ext)
+{
+    char p[1400];
+    snprintf(p, sizeof p, "%s%s", path, ext);
+    return tc_path_kind(p) != TC_PATH_NONE;
+}
+
 static int64_t count_rows(const char *db_path, const char *sql)
 {
     sqlite3 *db = NULL;
@@ -93,6 +109,10 @@ int main(void)
     CHECK(libcare_backup(ROOT, 1, (int64_t)now, &pr, made, sizeof made, err, sizeof err) == TC_OK);
     CHECK(strstr(made, ROOT "/" LIBCARE_DIR "/tapes-") && tc_path_kind(made) == TC_PATH_FILE && done > 0 && done <= total);
     CHECK(count_rows(made, "SELECT count(*) FROM note") == 2 && count_rows(made, "SELECT count(*) FROM tape") == 1);
+    /* the library writes ahead (WAL) while open, the notes still in tapes.db-wal: the copy has them, and
+     * is one file in the rollback journal's mode (header byte 18 is 1), read without a -wal beside it */
+    CHECK(beside(ROOT "/tapes.db", "-wal") && file_byte(ROOT "/tapes.db", 18) == 2);
+    CHECK(file_byte(made, 18) == 1 && !beside(made, "-wal") && !beside(made, "-shm") && !beside(made, "-journal"));
     char first[1300], first_audio[1300];
     snprintf(first, sizeof first, "%s", made);
     snprintf(first_audio, sizeof first_audio, "%.*s-audio", (int)(strlen(made) - 3), made);
@@ -135,6 +155,15 @@ int main(void)
     CHECK(libcare_backup(ROOT, 1, (int64_t)now + 30, &ps, NULL, 0, err, sizeof err) != TC_OK);
     CHECK(libcare_usage_of(ROOT, &u) == TC_OK && u.backups == 2);       /* nothing half made is left */
     lib_close(l);
+    /* closed: the WAL went into tapes.db, the folder is whole as it is */
+    CHECK(!beside(ROOT "/tapes.db", "-wal") && !beside(ROOT "/tapes.db", "-shm"));
+    {
+        lib_note n = { 0 };
+        CHECK(lib_open(ROOT, &l) == TC_OK && l && lib_note_get(l, ids[1], &n) == TC_OK && !strcmp(n.title, "Two"));
+        lib_note_clear(&n);
+        lib_close(l);
+        CHECK(!beside(ROOT "/tapes.db", "-wal") && !beside(ROOT "/tapes.db", "-shm"));
+    }
 
     /* a damaged database: the check says so; no library at all: an error */
     {

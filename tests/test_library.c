@@ -20,10 +20,13 @@ static void cleanup(void)
 {
     remove(ROOT "/tapes.db");
     remove(ROOT "/tapes.db-journal");
+    remove(ROOT "/tapes.db-wal");
+    remove(ROOT "/tapes.db-shm");
     remove(ROOT "/audio");
     remove(ROOT);
 }
 
+/* lib_search's hits; lib_search_notes must give the same notes in the same order, and each as lib_note_get. */
 static size_t search_count(lib *l, const char *q, int64_t *first)
 {
     int64_t *ids;
@@ -31,8 +34,39 @@ static size_t search_count(lib *l, const char *q, int64_t *first)
     int rc = lib_search(l, q, &ids, &n);
     if (rc != TC_OK) { printf("search \"%s\" failed: %s\n", q, tc_strerror(rc)); g_failures++; return 0; }
     if (n && first) *first = ids[0];
+    lib_note *v = NULL;
+    size_t nv = 0;
+    CHECK(lib_search_notes(l, q, &v, &nv) == TC_OK && nv == n);
+    for (size_t i = 0; i < nv && i < n; i++) {
+        lib_note one = { 0 };
+        CHECK(v[i].id == ids[i] && lib_note_get(l, ids[i], &one) == TC_OK);
+        CHECK(!strcmp(v[i].title, one.title) && v[i].tape_id == one.tape_id && v[i].side == one.side &&
+              v[i].idx == one.idx && !strcmp(v[i].original_path, one.original_path) &&
+              !strcmp(v[i].notes_text, one.notes_text) && v[i].words == one.words);
+        lib_note_clear(&one);
+    }
+    lib_notes_free(v, nv);
     free(ids);
     return n;
+}
+
+/* lib_notes_tags of every note as lib_note_get_tags of each. */
+static void check_all_tags(lib *l)
+{
+    lib_note *v = NULL;
+    size_t n = 0;
+    CHECK(lib_notes_all(l, &v, &n) == TC_OK && n > 0);
+    char **csv = calloc(n + 1, sizeof *csv);
+    CHECK(csv && lib_notes_tags(l, v, n, csv) == TC_OK);
+    for (size_t i = 0; csv && i < n; i++) {
+        char *one = NULL;
+        CHECK(lib_note_get_tags(l, v[i].id, &one) == TC_OK && csv[i] && !strcmp(csv[i], one));
+        free(one);
+        free(csv[i]);
+    }
+    free(csv);
+    CHECK(lib_notes_tags(l, v, 0, NULL) == TC_OK);
+    lib_notes_free(v, n);
 }
 
 static int contains(const lib_paths *p, const char *s)
@@ -579,6 +613,82 @@ static void test_backup(void)
     cleanup_v1();
 }
 
+/* Header byte 18 of tapes.db: 2 in WAL mode, 1 with the rollback journal; -1 no file. */
+static int db_mode_byte(const char *root)
+{
+    char p[300];
+    snprintf(p, sizeof p, "%s/tapes.db", root);
+    FILE *f = fopen(p, "rb");
+    int c = f && fseek(f, 18, SEEK_SET) == 0 ? fgetc(f) : EOF;
+    if (f) fclose(f);
+    return c == EOF ? -1 : c;
+}
+
+static int db_file_there(const char *root, const char *ext)
+{
+    char p[300];
+    snprintf(p, sizeof p, "%s/tapes.db%s", root, ext);
+    return tc_path_kind(p) != TC_PATH_NONE;
+}
+
+static int64_t add_one_tape(lib *l)
+{
+    int64_t t = 0;
+    CHECK(lib_tape_create(l, "Journal", "MC-60", &t) == TC_OK);
+    return t;
+}
+
+/* The journal: WAL while open, nothing beside tapes.db once closed; where WAL cannot be had (here
+ * SQLite's dot-file VFS, without the shared memory WAL needs) the rollback journal, also for a
+ * library left in WAL mode. */
+static void test_journal(void)
+{
+    cleanup();
+    lib *l = NULL;
+    CHECK(lib_open(ROOT, &l) == TC_OK && l);
+    if (!l) return;
+    add_one_tape(l);
+    CHECK(db_mode_byte(ROOT) == 2 && db_file_there(ROOT, "-wal") && db_file_there(ROOT, "-shm"));
+    lib_close(l);
+    CHECK(db_mode_byte(ROOT) == 2 && !db_file_there(ROOT, "-wal") && !db_file_there(ROOT, "-shm") &&
+          !db_file_there(ROOT, "-journal"));
+    CHECK(db_int("SELECT count(*) FROM tape") == 1);         /* all in tapes.db, read by another */
+#ifndef _WIN32
+    sqlite3_vfs *def = sqlite3_vfs_find(NULL), *dot = sqlite3_vfs_find("unix-dotfile");
+    CHECK(def && dot);
+    if (def && dot) {
+        sqlite3_vfs_register(dot, 1);
+        /* left in WAL mode: opened alone once, it goes back to the rollback journal */
+        l = NULL;
+        CHECK(lib_open(ROOT, &l) == TC_OK && l);
+        if (l) {
+            add_one_tape(l);
+            CHECK(tape_count_of(l) == 2);
+            lib_close(l);
+        }
+        CHECK(db_mode_byte(ROOT) == 1 && !db_file_there(ROOT, "-wal"));
+        /* and a new library there */
+        cleanup();
+        l = NULL;
+        CHECK(lib_open(ROOT, &l) == TC_OK && l);
+        if (l) {
+            add_one_tape(l);
+            CHECK(db_mode_byte(ROOT) == 1 && !db_file_there(ROOT, "-wal") && tape_count_of(l) == 1);
+            lib_close(l);
+        }
+        sqlite3_vfs_register(def, 1);
+        /* back where WAL works: it is used again */
+        l = NULL;
+        CHECK(lib_open(ROOT, &l) == TC_OK && l);
+        if (l) {
+            CHECK(db_mode_byte(ROOT) == 2 && tape_count_of(l) == 1);
+            lib_close(l);
+        }
+    }
+#endif
+    cleanup();
+}
+
 int main(void)
 {
     cleanup();
@@ -717,6 +827,7 @@ int main(void)
     char *csv;
     CHECK(lib_note_get_tags(l, ids[0], &csv) == TC_OK && !strcmp(csv, "family, Food, recipes"));
     free(csv);
+    check_all_tags(l);
     CHECK(lib_note_set_tags(l, ids[0], "") == TC_OK);               /* replace with nothing */
     CHECK(lib_tags_list(l, &tags, &ntag, &untagged) == TC_OK && ntag == 2 && untagged == 2);
     lib_tags_free(tags, ntag);                                       /* orphan tags are gone */
@@ -802,6 +913,7 @@ int main(void)
         size_t rn;
         CHECK(lib_search(l, weird[i], &r, &rn) == TC_OK);
         free(r);
+        CHECK(search_count(l, weird[i], NULL) == rn);
     }
     CHECK(search_count(l, "roses AND", NULL) == 1);                         /* AND is just a word here */
 
@@ -987,5 +1099,6 @@ int main(void)
     test_migration_v2();
     test_migration_v4();
     test_backup();
+    test_journal();
     TEST_DONE();
 }

@@ -192,6 +192,8 @@ static void test_crash_safety(void)
     CHECK(n >= 2 * R && n <= 3 * R);
     if (n >= 2 * R) { CHECK_NEAR(y[R], x[R], 1e-4); CHECK_NEAR(y[2 * R - 1], x[2 * R - 1], 1e-4); }
     free(y);
+    /* flushed, not synced: a file made from others (import, save) goes to the disk at close */
+    CHECK(wav_writer_syncs(w) == 0);
 
     /* truncation drops the tail (used to cut auto-stop silence) and close patches sizes */
     CHECK(wav_writer_append(w, x + 3 * R, 2 * R) == TC_OK);
@@ -206,6 +208,16 @@ static void test_crash_safety(void)
     fseek(f, 0, SEEK_END);
     CHECK(ftell(f) == 44 + 2 * (4 * R + 27));
     fclose(f);
+
+    /* a live recording asks for the sync: on the disk every ~2 s of audio */
+    CHECK(wav_writer_open_bits(PATH, R, 24, &w) == TC_OK);
+    wav_writer_set_sync(w, 1);
+    CHECK(wav_writer_append(w, x, R) == TC_OK && wav_writer_syncs(w) == 0);
+    for (int k = 1; k < 5; k++) CHECK(wav_writer_append(w, x + k * R, R) == TC_OK);
+    CHECK(wav_writer_syncs(w) == 2);
+    CHECK(wav_read(PATH, &y, &n, &sr) == TC_OK && n >= 4 * R && n <= 5 * R);
+    free(y);
+    CHECK(wav_writer_close(w) == TC_OK);
 
     /* sizes past the end of the file (garbage after a crash), plus a torn last frame */
     CHECK(wav_write(PATH, x, R, R) == TC_OK);

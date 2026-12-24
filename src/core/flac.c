@@ -117,7 +117,9 @@ struct flac_writer {
     FLAC__StreamEncoder *enc;       /* NULL after a cut: only the close is left */
     int rate, bits;
     int64_t frames;                 /* samples handed in (after a cut: kept) */
-    int64_t synced;                 /* frames when the file was last put on the disk */
+    int64_t synced;                 /* frames when the file was last flushed (with sync: put on the disk) */
+    int64_t syncs;                  /* fsyncs before the close */
+    int sync;                       /* fsync every ~2 s, not only flush (flac_writer_set_sync) */
     int64_t bytes;                  /* written to f */
     int64_t audio;                  /* where the first frame starts */
     int64_t *ends;                  /* where each frame written ends */
@@ -251,14 +253,22 @@ int flac_writer_append(flac_writer *w, const float *x, int64_t n)
         if (w->frames % FLAC_BLOCK == 0) w->snap[(w->frames / FLAC_BLOCK) % FL_SNAPS] = w->md5;
     }
     if (w->frames - w->synced >= 2 * (int64_t)w->rate) {
-        if (tc_fsync(w->f) != 0) {
+        if ((w->sync ? tc_fsync(w->f) : fflush(w->f)) != 0) {
             w->failed = 1;
             return TC_E_IO;
         }
+        if (w->sync) w->syncs++;
         w->synced = w->frames;
     }
     return TC_OK;
 }
+
+void flac_writer_set_sync(flac_writer *w, int on)
+{
+    if (w) w->sync = on != 0;
+}
+
+int64_t flac_writer_syncs(const flac_writer *w) { return w ? w->syncs : 0; }
 
 int64_t flac_writer_frames(const flac_writer *w) { return w ? w->frames : 0; }
 int64_t flac_writer_bytes(const flac_writer *w) { return w ? w->bytes : 0; }

@@ -27,6 +27,9 @@ int flac_writer_open(const char *path, int sample_rate, int bits, flac_writer **
 int flac_writer_open_level(const char *path, int sample_rate, int bits, int level, flac_writer **w);
 /* Samples become integers exactly as the WAV writer makes them (wav_sample). */
 int flac_writer_append(flac_writer *w, const float *x, int64_t n);
+/* As wav_writer_set_sync: off by default, the file is flushed every ~2 s and synced at close. */
+void flac_writer_set_sync(flac_writer *w, int on);
+int64_t flac_writer_syncs(const flac_writer *w);
 int64_t flac_writer_frames(const flac_writer *w);
 int64_t flac_writer_bytes(const flac_writer *w);   /* handed to the file so far */
 /* Keeps the first `frames` frames rounded up to whole blocks (at most all);

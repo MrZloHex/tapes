@@ -356,6 +356,9 @@ int libcare_backup(const char *root, int with_audio, int64_t now, const libcare_
         if (sqlite3_backup_finish(bk) != SQLITE_OK && rc == TC_OK) rc = TC_E_DB;
     }
     if (rc == TC_OK && stopped(pr)) rc = TC_E_IO;
+    /* the pages came with the library's header, in WAL mode: the copy is one file with the rollback
+     * journal, opened (and checked) without a -wal and -shm beside it */
+    if (rc == TC_OK && sqlite3_exec(to, "PRAGMA journal_mode=DELETE", NULL, NULL, NULL) != SQLITE_OK) rc = TC_E_DB;
     if (rc == TC_E_DB && from) say(err, err_cap, "the database could not be copied: %s%s", sqlite3_errmsg(to ? to : from), NULL);
     sqlite3_close(to);
     sqlite3_close(from);
