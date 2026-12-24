@@ -96,6 +96,7 @@ enum {
 #define APP_STATUS 22
 #define APP_MIN_W 640           /* the smallest window everything is laid out for */
 #define APP_MIN_H 480
+#define APP_MIN_SCALE 0.5f      /* a window smaller than that is drawn smaller, down to this scale */
 
 typedef struct {
     const char *library;        /* --library, NULL = settings or <Documents>/Tapes */

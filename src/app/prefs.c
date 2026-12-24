@@ -367,6 +367,15 @@ static const notice_list *notices(const char *path)
         int open = 0;
         for (const char *c = line; *c; c++) open += *c == '(' ? 1 : *c == ')' ? -1 : 0;
         snprintf(l.what[l.n], sizeof l.what[0], "%s%s", line, open > 0 ? ")" : "");
+        if (!strncmp(l.what[l.n], "SDL ", 4) && l.what[l.n][4] >= '0' && l.what[l.n][4] <= '9') {
+            /* the SDL the program runs with (a system one may be another than the one in the file) */
+            int v = SDL_GetVersion();
+            const char *rest = strchr(l.what[l.n] + 4, ' ');
+            char was[96];
+            snprintf(was, sizeof was, "%s", rest ? rest : "");
+            snprintf(l.what[l.n], sizeof l.what[0], "SDL %d.%d.%d%.60s", SDL_VERSIONNUM_MAJOR(v), SDL_VERSIONNUM_MINOR(v),
+                     SDL_VERSIONNUM_MICRO(v), was);
+        }
         const char *lic = semi ? semi + 1 : "";
         while (*lic == ' ') lic++;
         snprintf(l.lic[l.n], sizeof l.lic[0], "%s", lic);

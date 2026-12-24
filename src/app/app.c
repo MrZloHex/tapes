@@ -387,22 +387,41 @@ static float display_scale(SDL_Window *w, SDL_DisplayID d)
     return s < 1 ? 1 : s > 4 ? 4 : s;
 }
 
+/* The size of what is drawn into, in device pixels (the window, or the screenshot's surface). */
+static void output_px(app *a, int *pw, int *ph)
+{
+    *pw = *ph = 0;
+    if (a->ren) SDL_GetCurrentRenderOutputSize(a->ren, pw, ph);
+    if ((*pw <= 0 || *ph <= 0) && a->win) SDL_GetWindowSizeInPixels(a->win, pw, ph);
+}
+
 int app_size_fits(app *a, int size)
 {
     if (size < 0 || size > 2) return 0;
+    if (size == 0) return 1;                            /* Normal is always there: it draws smaller if it must */
+    float s = a->base_scale * app_size_factor(size);
+    int pw, ph;
+    output_px(a, &pw, &ph);                             /* the window as it is (a tile, say) */
+    if (pw > 0 && ph > 0 && ((float)pw < APP_MIN_W * s || (float)ph < APP_MIN_H * s)) return 0;
     if (!a->win) return 1;
     int upw, uph;
     display_px(SDL_GetDisplayForWindow(a->win), &upw, &uph);
-    float s = a->base_scale * app_size_factor(size);
     return (float)upw >= APP_MIN_W * s && (float)uph >= APP_MIN_H * s;
 }
 
-static void apply_min_size(app *a)
+/* The scale things are drawn at in an output of pw x ph pixels: the one the chosen Size asks for,
+ * or less when the window is smaller than the layout needs at it (a tile smaller than the Size's
+ * minimum, two windows stacked, a floating window resized small). Then everything is drawn smaller,
+ * down to below Normal if it must, so that nothing is ever cut off; the chosen Size stays as it is
+ * and comes back as the window grows. The window is never asked to change size: a tiling window
+ * manager (sway) does not take that, and SDL would draw at the asked size anyway. */
+static float fit_scale(app *a, int pw, int ph)
 {
-    if (!a->win) return;
-    float dens = SDL_GetWindowPixelDensity(a->win);
-    if (dens <= 0) dens = 1;
-    SDL_SetWindowMinimumSize(a->win, (int)(APP_MIN_W * a->scale / dens), (int)(APP_MIN_H * a->scale / dens));
+    float want = a->base_scale * app_size_factor(a->set.size);
+    if (pw <= 0 || ph <= 0) return want;
+    float fit = fminf((float)pw / APP_MIN_W, (float)ph / APP_MIN_H);
+    float s = fminf(want, fit);
+    return s < APP_MIN_SCALE ? APP_MIN_SCALE : s;
 }
 
 void app_set_size(app *a, int size)
@@ -410,16 +429,17 @@ void app_set_size(app *a, int size)
     if (size < 0) size = 0;
     if (size > 2) size = 2;
     if (!app_size_fits(a, size)) {
-        app_notice(a, K_ORANGE, 5000, "that size does not fit this screen");
+        app_notice(a, K_ORANGE, 5000, "that size does not fit this window");
         return;
     }
-    float old = a->scale;
     a->set.size = size;
-    a->scale = a->base_scale * app_size_factor(size);
     /* The window keeps its size and the layout fits itself into it. Asking for a new window size
-     * broke tiling window managers (sway): a tiled window cannot change size, no configure came back,
-     * and the drawing went on at the asked size, cut off at the bottom or short of the tile. */
-    if (a->win && old != a->scale) apply_min_size(a);
+     * (or a minimum size: SDL then asks for the size it remembers) broke tiling window managers
+     * (sway): a tiled window cannot change size, and the drawing went on at the asked size, cut
+     * off at the bottom or short of the tile. */
+    int pw, ph;
+    output_px(a, &pw, &ph);
+    a->scale = fit_scale(a, pw, ph);
     save_settings(a);
 }
 
@@ -451,10 +471,7 @@ static int create_target(app *a, const app_options *o)
     int upw, uph;
     display_px(d, &upw, &uph);
     a->base_scale = display_scale(NULL, d);
-    /* the chosen size if it fits, else the biggest that does */
-    while (size > 0 && ((float)upw < APP_MIN_W * a->base_scale * app_size_factor(size) ||
-                        (float)uph < APP_MIN_H * a->base_scale * app_size_factor(size)))
-        size--;
+    /* the chosen size stays chosen: on a screen too small for it, it is drawn smaller (fit_scale) */
     a->set.size = size;
     a->scale = a->base_scale * app_size_factor(size);
     if (lw * a->scale > upw) lw = (int)(upw / a->scale);
@@ -466,13 +483,14 @@ static int create_target(app *a, const app_options *o)
     if (!a->win) return -1;
     set_window_icon(a->win);
     float ws = display_scale(a->win, d);
-    if (fabsf(ws - a->base_scale) > 0.01f) {
-        a->base_scale = ws;
-        a->scale = ws * app_size_factor(size);
-    }
-    apply_min_size(a);
+    if (fabsf(ws - a->base_scale) > 0.01f) a->base_scale = ws;
+    /* no minimum size either: sway ignores it, and SDL's Wayland backend would then lay out for a
+     * bigger window than the tile it has (cut off); below the minimum it is drawn smaller instead */
     a->ren = SDL_CreateRenderer(a->win, NULL);
     if (!a->ren) return -1;
+    int pw, ph;
+    output_px(a, &pw, &ph);
+    a->scale = fit_scale(a, pw, ph);
     SDL_SetRenderVSync(a->ren, 1);
     return 0;
 }
@@ -484,11 +502,9 @@ static void display_changed(app *a)
     float ws = display_scale(a->win, SDL_GetDisplayForWindow(a->win));
     if (fabsf(ws - a->base_scale) < 0.01f) return;
     a->base_scale = ws;
-    int size = a->set.size;
-    while (size > 0 && !app_size_fits(a, size)) size--;
-    a->set.size = size;
-    a->scale = ws * app_size_factor(size);
-    apply_min_size(a);
+    int pw, ph;
+    output_px(a, &pw, &ph);
+    a->scale = fit_scale(a, pw, ph);                    /* the chosen size stays; drawn smaller if it must */
 }
 
 void app_text_input(app *a, int on)
@@ -2421,6 +2437,7 @@ void app_draw(app *a)
 {
     int pw = 0, ph = 0;
     SDL_GetCurrentRenderOutputSize(a->ren, &pw, &ph);
+    a->scale = fit_scale(a, pw, ph);                    /* the window as it is now */
     a->lw = (float)pw / a->scale;
     a->lh = (float)ph / a->scale;
 
