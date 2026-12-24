@@ -1101,6 +1101,26 @@ static void test_context(void)
     app_set_size(&A, 0);
     step();
 
+    /* Preferences, Safety: with "Ask before deleting" off, one press of Delete deletes, and so does the
+     * menu's first click */
+    A.set.ask_delete = 0;
+    click(LH_TAPE, 1, 1);
+    key(SDLK_TAB, 0);
+    step();
+    {
+        size_t had = s->n_notes;
+        CHECK(s->focus == LF_CENTRE && had >= 2);
+        int64_t first = s->notes[s->cur].id;
+        key(SDLK_DELETE, 0);
+        CHECK(!note_there(first) && s->n_notes == had - 1 && s->del_kind == DEL_NONE);
+        step();
+        int64_t next = s->notes[s->cur].id;
+        CHECK(rclick(LH_ROW, s->cur) && menu_is(MENU_LIB_NOTE, 8));
+        pick(7);
+        CHECK(!note_there(next) && s->n_notes == had - 2);
+    }
+    A.set.ask_delete = 1;
+
     /* a tape whose recording waits in Review is not deleted */
     A.has_pending = 1;
     A.pending.tape_id = s->tapes[1].id;
@@ -1117,6 +1137,13 @@ static void test_context(void)
     pick(1);
     CHECK(!tape_named("Long") && s->n_tapes == 1 && !exists(ROOT "/audio/long.wav") && s->view == LV_TAPE &&
           s->view_tape == s->tapes[0].id);
+
+    /* Preferences, Safety: with "Ask before deleting" off, the menu deletes a tape at the first click */
+    A.set.ask_delete = 0;
+    CHECK(s->n_tapes == 1 && rclick(LH_TAPE, 0));
+    pick(1);
+    CHECK(s->n_tapes == 0);
+    A.set.ask_delete = 1;
 
     app_shutdown(&A);
     rm_tree(ROOT);

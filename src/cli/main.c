@@ -183,7 +183,7 @@ static int cmd_transcribe(int argc, char **argv, const char *argv0)
         return 1;
     }
     double t_load = now_s() - t0 - t_read;
-    speech_cb cb = { NULL, print_segment, NULL, NULL };
+    speech_cb cb = { NULL, print_segment, NULL, NULL, 0 };
     speech_seg *segs;
     size_t ns;
     char used[16];

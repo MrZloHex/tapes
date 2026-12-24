@@ -36,6 +36,7 @@ struct transcriber {
 
     char model_path[1100], lang[16], vad[1100];
     int threads;
+    float unsure_p;
 
     /* worker only */
     speech_model *m;
@@ -125,7 +126,7 @@ static const char *base_name(const char *path)
 }
 
 static void run_one(transcriber *t, const tr_item *it, const char *model, const char *lang,
-                    const char *vad, int threads, tr_result *r)
+                    const char *vad, int threads, float unsure_p, tr_result *r)
 {
     Uint64 start = SDL_GetTicks();
     memset(r, 0, sizeof *r);
@@ -159,7 +160,7 @@ static void run_one(transcriber *t, const tr_item *it, const char *model, const 
         snprintf(r->msg, sizeof r->msg, "cannot read %.300s: %s", base_name(it->path), tc_strerror(rc));
         return;
     }
-    speech_cb cb = { on_progress, on_segment, aborted, t };
+    speech_cb cb = { on_progress, on_segment, aborted, t, unsure_p };
     speech_seg *segs = NULL;
     size_t ns = 0;
     r->status = speech_run(t->m, pcm, n, lang, vad[0] ? vad : NULL, threads, &cb, &segs, &ns,
@@ -245,11 +246,12 @@ static int SDLCALL worker(void *ud)
         memcpy(lang, t->lang, sizeof lang);
         memcpy(vad, t->vad, sizeof vad);
         int threads = t->threads;
+        float unsure_p = t->unsure_p;
         SDL_UnlockMutex(t->mu);
         wake(t);
 
         tr_result r;
-        run_one(t, &it, model, lang, vad, threads, &r);
+        run_one(t, &it, model, lang, vad, threads, unsure_p, &r);
 
         SDL_LockMutex(t->mu);
         if (t->run_cancelled && r.status != SPEECH_CANCELLED) {
@@ -281,6 +283,7 @@ transcriber *tr_create(Uint32 wake_event)
     if (!t) return NULL;
     t->wake = wake_event;
     t->threads = speech_threads();
+    t->unsure_p = SPEECH_UNSURE_P;
     snprintf(t->lang, sizeof t->lang, "auto");
     t->mu = SDL_CreateMutex();
     t->cv = SDL_CreateCondition();
@@ -357,7 +360,35 @@ void tr_set_vad(transcriber *t, const char *path)
     SDL_UnlockMutex(t->mu);
 }
 
-int tr_threads(transcriber *t) { return t->threads; }
+int tr_threads(transcriber *t)
+{
+    SDL_LockMutex(t->mu);
+    int n = t->threads;
+    SDL_UnlockMutex(t->mu);
+    return n;
+}
+
+void tr_set_threads(transcriber *t, int n)
+{
+    SDL_LockMutex(t->mu);
+    t->threads = n > 0 ? n : speech_threads();
+    SDL_UnlockMutex(t->mu);
+}
+
+void tr_set_unsure(transcriber *t, float p)
+{
+    SDL_LockMutex(t->mu);
+    t->unsure_p = p > 0 && p < 1 ? p : SPEECH_UNSURE_P;
+    SDL_UnlockMutex(t->mu);
+}
+
+float tr_unsure(transcriber *t)
+{
+    SDL_LockMutex(t->mu);
+    float p = t->unsure_p;
+    SDL_UnlockMutex(t->mu);
+    return p;
+}
 
 /* mu held */
 static long find_queued(const transcriber *t, int64_t id)

@@ -699,8 +699,7 @@ static void draw_recorder(app *a, const record_dock_view *v, float x, float y, f
            v->locked ? 0 : DH_SPEED, "The recorder's speed switch, chosen once for the tape: Copy whole tape needs it");
     cy += ROW_H;
     static const char *const ar[2] = { "Off", "On" };
-    sw_row(u, px, pw, lw, cy, "Auto reverse", ar, 2, v->autorev - 1, 0, DH_AUTOREV,
-           "The recorder's auto reverse, as you set it on the recorder. On: when side A ends the recorder turns over and side B follows, all in one recording that ends after 30 s of silence.");
+    sw_row(u, px, pw, lw, cy, "Auto reverse", ar, 2, v->autorev - 1, 0, DH_AUTOREV, record_autorev_tip(a));
     cy += ROW_H;
     static const char *const rm[2] = { "MAN", "REMOTE" };
     sw_row(u, px, pw, lw, cy, "MAN " DOT " REMOTE", rm, 2, v->remote, 0, DH_REMOTE,

@@ -18,6 +18,7 @@ typedef struct {
     double quiet_db;            /* quiet below: this far under the speech level, -60..-10 dB */
     int trim;                   /* trim silence at both ends */
     int one_note;               /* do not cut: the side stays one note */
+    double shortest_s;          /* a stretch of sound shorter than this joins its neighbour, 0..30 s */
 } split_start;
 
 typedef struct {
@@ -51,7 +52,9 @@ typedef struct {
     char input[256];            /* chosen recording device by name, "" = the default */
     char output[256];           /* chosen playback device by name, "" = the default */
     int live_text;              /* Record: draft speech to text while recording */
-    int rec_autostop;           /* stop after 30 s of silence */
+    int rec_autostop;           /* stop after rec_autostop_s of silence */
+    int rec_autostop_s;         /* that silence, SET_AUTOSTOP_MIN..SET_AUTOSTOP_MAX seconds (30) */
+    int disk_warn_min;          /* recording: warn when the disk holds less than this many minutes (10) */
     int rec_speakers;           /* listen to the input: 0 off, 1 while recording, 2 always */
     int rec_wait;               /* start when the sound begins */
     int rec_channel;            /* side of a stereo input: REC_CH_* (0 auto, 1 left, 2 right, 3 both) */
@@ -71,6 +74,14 @@ typedef struct {
     lay_state layout[LAY_VIEWS];    /* where the borders between panels were dragged, per view */
     /* what Review's editor and the Library's Note panel show: SET_VIEW_* (WAVE, SPECTRUM, BOTH) */
     int view_review, view_library;
+    /* Preferences */
+    int time_fmt;               /* SET_TIME_*: how lengths and positions read past an hour */
+    int reduce_motion;          /* no turning jog wheel or reels, no running bars */
+    int tr_threads;             /* whisper's threads for speech to text, 0 = as many as the cores (at most 8) */
+    int unsure_pct;             /* a word whose least sure piece whisper gives under this % is marked (50) */
+    int spec_cmap;              /* the spectrogram's colours: SPEC_CMAP_* (spectro.h) */
+    int spec_range_db;          /* how far under the top the colours reach, dB (84) */
+    int ask_delete;             /* the Library asks once before deleting a note or a tape */
     /* measured transcription speed per model file name: audio and wall seconds
      * of the notes done, older runs counting half each time a new one is added */
     int n_speed;
@@ -78,6 +89,15 @@ typedef struct {
 } settings;
 
 enum { SET_VIEW_WAVE, SET_VIEW_SPECTRUM, SET_VIEW_BOTH };
+enum { SET_TIME_MMSS, SET_TIME_HMS };          /* "62:03" or "1:02:03" */
+#define SET_AUTOSTOP_MIN 5
+#define SET_AUTOSTOP_MAX 600
+#define SET_DISK_WARN_MAX 240
+#define SET_THREADS_MAX 64
+#define SET_UNSURE_MIN 5
+#define SET_UNSURE_MAX 95
+#define SET_RANGE_MIN 36
+#define SET_RANGE_MAX 144
 
 void settings_default(settings *s);
 void split_start_default(split_start *s);
@@ -86,6 +106,10 @@ void clean_start_default(clean_start *c);
  * back to what a fresh install has; the library folder and its recent notes
  * stay. */
 void settings_reset_split_clean(settings *s);
+/* The Clean starting values as a preset of Review: CLEAN_PRESET_OFF, _LIGHT, _STRONG or _AUTO (dsp.h),
+ * or -1 (Custom: kept from Review by hand); and set to one (the mains frequency, hum_hz, stays). */
+int settings_clean_preset(const clean_start *c);
+void settings_set_clean_preset(clean_start *c, int preset);
 void settings_reset_all(settings *s);
 /* Preferences' Reset layout: every view's panels back to their default sizes. */
 void settings_reset_layout(settings *s);

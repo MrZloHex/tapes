@@ -25,6 +25,8 @@ struct specgram {
     spectro_table t;                    /* under mu */
     sg_src_entry src[SG_SRCS];          /* under mu */
     uint64_t now;                       /* the frame (UI thread writes, under mu) */
+    int map;                            /* sg_set_look (UI thread) */
+    float range_db;
     uint32_t order;                     /* tiles asked so far in this frame */
     int64_t made;
     double made_ms, last_ms;
@@ -119,7 +121,8 @@ static int SDLCALL worker(void *ud)
             if (!px) rc = TC_E_NOMEM;
         }
         if (rc == TC_OK)
-            rc = spectro_tile(&sp, rd, &rpos, job.a, job.b, k.level, k.index, job.top_db, px, &g->quit);
+            rc = spectro_tile_look(&sp, rd, &rpos, job.a, job.b, k.level, k.index, job.top_db, job.map, job.range_db, px,
+                                   &g->quit);
         if (rc != TC_OK) {
             free(px);
             px = NULL;
@@ -153,10 +156,14 @@ static int SDLCALL worker(void *ud)
     return 0;
 }
 
+static void sg_forget_key(specgram *g, uint64_t key);
+
 specgram *sg_create(SDL_Renderer *r, Uint32 wake_event)
 {
     specgram *g = calloc(1, sizeof *g);
     if (!g) return NULL;
+    g->map = SPEC_CMAP_TAPES;
+    g->range_db = SPECTRO_RANGE_DB;
     g->r = r;
     g->wake = wake_event;
     g->now = 2;
@@ -282,10 +289,34 @@ static void blit(ui *u, const spectro_slot *sl, int level, double fa, double fb,
     SDL_RenderTexture(u->r, sl->tex, &sr, &dr);
 }
 
-float sg_draw(specgram *g, ui *u, const sg_source *src, double f0, double f1, float x, float y, float w, float h)
+void sg_set_look(specgram *g, int map, float range_db)
+{
+    if (!g) return;
+    g->map = map >= 0 && map < SPEC_CMAPS ? map : SPEC_CMAP_TAPES;
+    g->range_db = range_db > 0 && range_db < 1000 ? range_db : SPECTRO_RANGE_DB;
+}
+
+/* The source as it is drawn now: its key mixed with the look, so tiles in other colours are other tiles. */
+static sg_source looked(const specgram *g, const sg_source *src)
+{
+    sg_source s = *src;
+    s.map = g->map;
+    s.range_db = g->range_db > 0 ? g->range_db : SPECTRO_RANGE_DB;
+    if (s.map != SPEC_CMAP_TAPES || s.range_db != SPECTRO_RANGE_DB) {
+        int r = (int)lroundf(s.range_db * 4);
+        uint64_t h = spectro_hash(src->key, &s.map, sizeof s.map);
+        h = spectro_hash(h, &r, sizeof r);
+        s.key = h ? h : 1;
+    }
+    return s;
+}
+
+float sg_draw(specgram *g, ui *u, const sg_source *src_in, double f0, double f1, float x, float y, float w, float h)
 {
     /* (the share returned is of the part of the source in view) */
-    if (!g || !src || !src->key || w < 1 || h < 1 || f1 <= f0) return 0;
+    if (!g || !src_in || !src_in->key || w < 1 || h < 1 || f1 <= f0) return 0;
+    sg_source look = looked(g, src_in);
+    const sg_source *src = &look;
     int64_t len = sg_source_len(src);
     if (len <= 0) return 0;
     double fpx = (f1 - f0) / (w * u->s);
@@ -332,6 +363,18 @@ float sg_draw(specgram *g, ui *u, const sg_source *src, double f0, double f1, fl
 void sg_forget(specgram *g, uint64_t key)
 {
     if (!g || !key) return;
+    if (g->map != SPEC_CMAP_TAPES || (g->range_db > 0 && g->range_db != SPECTRO_RANGE_DB)) {
+        sg_source s;
+        memset(&s, 0, sizeof s);
+        s.key = key;
+        uint64_t k2 = looked(g, &s).key;            /* the tiles in the colours of now go as well */
+        if (k2 != key) sg_forget_key(g, k2);
+    }
+    sg_forget_key(g, key);
+}
+
+static void sg_forget_key(specgram *g, uint64_t key)
+{
     SDL_LockMutex(g->mu);
     for (int i = 0; i < g->t.cap; i++) {
         spectro_slot *sl = &g->t.slot[i];

@@ -52,6 +52,11 @@ void tr_set_model(transcriber *t, const char *path);    /* "" or NULL: none */
 void tr_set_language(transcriber *t, const char *code); /* "auto" or a code */
 void tr_set_vad(transcriber *t, const char *path);      /* the Silero VAD file */
 int tr_threads(transcriber *t);
+/* whisper's threads for the next note: n, or (n <= 0) speech_threads(). */
+void tr_set_threads(transcriber *t, int n);
+/* A word is marked unsure under this probability (0..1; anything else: SPEECH_UNSURE_P), from the next note on. */
+void tr_set_unsure(transcriber *t, float p);
+float tr_unsure(transcriber *t);
 
 /* 0 if queued; -1 if the note is already queued or running. */
 int tr_queue(transcriber *t, const tr_item *it);

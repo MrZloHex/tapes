@@ -31,6 +31,7 @@ typedef struct {
     void (*segment)(void *ud, const speech_seg *seg);    /* each kept segment, as it comes */
     int (*abort)(void *ud);                              /* nonzero: stop soon */
     void *ud;
+    float unsure_p;     /* a word is unsure under this probability (speech_unsure_at); 0: SPEECH_UNSURE_P */
 } speech_cb;
 
 /* Threads for whisper: the physical cores, at most 8. More (the hyperthreads)
@@ -69,6 +70,10 @@ char *speech_clean_text(const char *text);
  * n tokens with their texts and probabilities spell raw from its start. Public for the tests. */
 #define SPEECH_UNSURE_P 0.5f
 char *speech_unsure(const char *raw, const char *text, size_t lead, const char *const *tok, const float *p, int n);
+/* The same with another threshold (Preferences: how unsure a word must be to be marked); one not
+ * in (0, 1) is SPEECH_UNSURE_P. */
+char *speech_unsure_at(const char *raw, const char *text, size_t lead, const char *const *tok, const float *p,
+                       int n, float threshold);
 /* Whether a codepoint counts as part of a word (a letter or digit of any script). */
 int speech_word_char(uint32_t c);
 

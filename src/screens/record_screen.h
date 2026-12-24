@@ -147,6 +147,15 @@ void record_dock_switch(app *a, int which, int value);
 unsigned record_dock_checks(app *a);
 /* Why the last copy ended (cancelled / failed), "" if it did not. */
 const char *record_dock_copy_why(app *a);
+/* Preferences, Audio: the same settings as Record's. Live text on or off (starts or stops the drafts
+ * of a recording that runs); Stop at the end (which 0) or Start with the sound (1), and the input's
+ * channel (REC_CH_*), refused while a side records (-1); the auto-stop's silence in seconds. */
+void record_set_live_text(app *a, int on);
+int record_set_option(app *a, int which, int on);
+int record_set_channel(app *a, int mode);
+void record_set_autostop_s(app *a, int seconds);
+/* The tooltip of the Auto reverse switch, with the auto-stop's silence (static text). */
+const char *record_autorev_tip(const app *a);
 /* The copy-a-tape machine's state (CT_IDLE if none). */
 ct_state record_dock_copy_state(app *a);
 /* Tests: the copy's limits instead of the usual (0 keeps it): nothing heard for hear_ms after PLAY,

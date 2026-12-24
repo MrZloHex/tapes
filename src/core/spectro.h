@@ -35,6 +35,13 @@ float spectro_top_db(float peak_db);
 
 /* ---- the colour map: dark, purple, red, Tapes' orange, pale yellow ---- */
 uint32_t spectro_cmap(float t);                     /* t 0..1 (clamped): 0xRRGGBB */
+/* The maps Preferences offers, the first being spectro_cmap: Tapes, Grey (black to white), Ice (navy,
+ * blue, cyan, white), Green (a phosphor screen). Their names in the settings file and on screen. */
+enum { SPEC_CMAP_TAPES, SPEC_CMAP_GREY, SPEC_CMAP_ICE, SPEC_CMAP_GREEN, SPEC_CMAPS };
+uint32_t spectro_cmap_of(int map, float t);         /* an unknown map: Tapes */
+const char *spectro_cmap_key(int map);              /* "tapes"; an unknown map: "tapes" */
+const char *spectro_cmap_name(int map);             /* "Tapes" */
+int spectro_cmap_find(const char *key);             /* -1: none */
 
 /* ---- columns ---- */
 typedef struct {
@@ -59,6 +66,9 @@ void spectro_rows_db(const spectro *s, int count, float *out_db);
  * is kept up to date. stop (may be NULL) ends it early: TC_E_IO. */
 int spectro_tile(spectro *s, wav_reader *r, int64_t *rpos, int64_t a, int64_t b, int level, int64_t index,
                  float top_db, uint8_t *rgba, const volatile int *stop);
+/* The same in map's colours (SPEC_CMAP_*), spanning range_db under top_db (<= 0: SPECTRO_RANGE_DB). */
+int spectro_tile_look(spectro *s, wav_reader *r, int64_t *rpos, int64_t a, int64_t b, int level, int64_t index,
+                      float top_db, int map, float range_db, uint8_t *rgba, const volatile int *stop);
 
 /* The level whose columns come nearest to one per pixel at fpx frames per pixel. */
 int spectro_level_for(double frames_per_px);

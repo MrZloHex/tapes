@@ -56,6 +56,54 @@ uint32_t spectro_cmap(float t)
     return (uint32_t)r << 16 | (uint32_t)g << 8 | (uint32_t)b;
 }
 
+/* stops of the other maps (t, then 0xRRGGBB) */
+typedef struct { float t; uint32_t rgb; } cstop;
+static const cstop GREY[] = { { 0, 0x050505 }, { 0.5f, 0x5A5A5A }, { 0.8f, 0xB4B4B4 }, { 1, 0xFFFFFF } };
+static const cstop ICE[] = { { 0, 0x03060E }, { 0.25f, 0x0B1E4A }, { 0.5f, 0x1F5FA8 }, { 0.72f, 0x2FA8D8 },
+                             { 0.88f, 0x8FE3F2 }, { 1, 0xF4FCFF } };
+static const cstop GREEN[] = { { 0, 0x020502 }, { 0.3f, 0x08280C }, { 0.55f, 0x16681E }, { 0.78f, 0x3FBF3A },
+                               { 0.92f, 0xA8EE6A }, { 1, 0xF0FFD0 } };
+
+static uint32_t stops(const cstop *st, int n, float t)
+{
+    if (!(t > 0)) t = 0;
+    if (t > 1) t = 1;
+    int i = 0;
+    while (i < n - 2 && t > st[i + 1].t) i++;
+    float f = (t - st[i].t) / (st[i + 1].t - st[i].t);
+    if (f < 0) f = 0;
+    if (f > 1) f = 1;
+    uint32_t c = 0;
+    for (int k = 16; k >= 0; k -= 8) {
+        float a = (float)(st[i].rgb >> k & 0xFF), b = (float)(st[i + 1].rgb >> k & 0xFF);
+        c |= (uint32_t)lroundf(a + (b - a) * f) << k;
+    }
+    return c;
+}
+
+uint32_t spectro_cmap_of(int map, float t)
+{
+    switch (map) {
+    case SPEC_CMAP_GREY: return stops(GREY, (int)(sizeof GREY / sizeof *GREY), t);
+    case SPEC_CMAP_ICE: return stops(ICE, (int)(sizeof ICE / sizeof *ICE), t);
+    case SPEC_CMAP_GREEN: return stops(GREEN, (int)(sizeof GREEN / sizeof *GREEN), t);
+    default: return spectro_cmap(t);
+    }
+}
+
+static const char *const CMAP_KEY[SPEC_CMAPS] = { "tapes", "grey", "ice", "green" };
+static const char *const CMAP_NAME[SPEC_CMAPS] = { "Tapes", "Grey", "Ice", "Green" };
+
+const char *spectro_cmap_key(int map) { return CMAP_KEY[map >= 0 && map < SPEC_CMAPS ? map : 0]; }
+const char *spectro_cmap_name(int map) { return CMAP_NAME[map >= 0 && map < SPEC_CMAPS ? map : 0]; }
+
+int spectro_cmap_find(const char *key)
+{
+    for (int i = 0; key && i < SPEC_CMAPS; i++)
+        if (!strcmp(key, CMAP_KEY[i])) return i;
+    return -1;
+}
+
 /* ---- columns ---- */
 
 int spectro_init(spectro *s, int sr)
@@ -192,13 +240,20 @@ static int fetch(spectro *s, wav_reader *r, int64_t *rpos, int64_t a, int64_t b,
 int spectro_tile(spectro *s, wav_reader *r, int64_t *rpos, int64_t a, int64_t b, int level, int64_t index,
                  float top_db, uint8_t *rgba, const volatile int *stop)
 {
+    return spectro_tile_look(s, r, rpos, a, b, level, index, top_db, SPEC_CMAP_TAPES, SPECTRO_RANGE_DB, rgba, stop);
+}
+
+int spectro_tile_look(spectro *s, wav_reader *r, int64_t *rpos, int64_t a, int64_t b, int level, int64_t index,
+                      float top_db, int map, float range_db, uint8_t *rgba, const volatile int *stop)
+{
+    if (!(range_db > 0) || range_db > 1000) range_db = SPECTRO_RANGE_DB;
     if (!s->n || level < 0 || level > 40 || index < 0 || b < a) return TC_E_ARG;
     int n = s->n, nb = n / 2 + 1;
     int64_t hop = (int64_t)1 << level;
     float *skip = s->re;                /* re is free while reading */
-    float lut_lo = top_db - SPECTRO_RANGE_DB;
+    float lut_lo = top_db - range_db;
     uint32_t lut[512];
-    for (int i = 0; i < 512; i++) lut[i] = spectro_cmap(i / 511.0f);
+    for (int i = 0; i < 512; i++) lut[i] = spectro_cmap_of(map, i / 511.0f);
     float db[SPECTRO_ROWS];
     int64_t xa = INT64_MIN;             /* s->x holds frames [xa, xa + n) */
     int rc = TC_OK;
@@ -230,7 +285,7 @@ int spectro_tile(spectro *s, wav_reader *r, int64_t *rpos, int64_t a, int64_t b,
         if (rc != TC_OK) break;
         spectro_rows_db(s, m, db);
         for (int y = 0; y < SPECTRO_ROWS; y++) {
-            float t = (db[y] - lut_lo) / SPECTRO_RANGE_DB;
+            float t = (db[y] - lut_lo) / range_db;
             int q = t <= 0 ? 0 : t >= 1 ? 511 : (int)(t * 511 + 0.5f);
             uint32_t c3 = lut[q];
             uint8_t *p = rgba + ((size_t)y * SPECTRO_COLS + c) * 4;

@@ -3,6 +3,7 @@
 #ifndef _WIN32
 #define _POSIX_C_SOURCE 200809L        /* mkfifo, open */
 #endif
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #ifndef _WIN32
@@ -451,6 +452,34 @@ static void test_unsure(void)
     u = speech_unsure(ru, ru + 1, 1, rtok, rp, 3);
     CHECK(u && !strcmp(u, "0:4"));
     free(u);
+    /* the threshold (Preferences, Speech to text): stricter marks fewer words, looser more; 0 or 1 or a
+     * NaN is the usual 0.5 */
+    u = speech_unsure_at(raw, text, 1, tok, p, 7, 0.25f);
+    CHECK(u && !strcmp(u, "0:5"));                              /* only "Hello" (0.2) is under 0.25 */
+    free(u);
+    u = speech_unsure_at(raw, text, 1, tok, p, 7, 0.96f);
+    CHECK(u && !strcmp(u, "0:5,6:3,10:3"));                     /* "wor" (0.95) too, not "again" (0.99) */
+    free(u);
+    CHECK(speech_unsure_at(raw, text, 1, tok, p, 7, 0.15f) == NULL);
+    float bad[] = { 0, 1.0f, NAN };
+    for (int i = 0; i < 3; i++) {
+        u = speech_unsure_at(raw, text, 1, tok, p, 7, bad[i]);
+        CHECK(u && !strcmp(u, "0:5,10:3"));
+        free(u);
+    }
+    /* the transcriber takes it for the next note (and threads the same way) */
+    transcriber *t = tr_create(0);
+    CHECK(t != NULL);
+    if (t) {
+        CHECK(tr_unsure(t) == SPEECH_UNSURE_P && tr_threads(t) == speech_threads());
+        tr_set_unsure(t, 0.3f);
+        tr_set_threads(t, 3);
+        CHECK(tr_unsure(t) == 0.3f && tr_threads(t) == 3);
+        tr_set_unsure(t, 7);
+        tr_set_threads(t, 0);
+        CHECK(tr_unsure(t) == SPEECH_UNSURE_P && tr_threads(t) == speech_threads());
+        tr_destroy(t);
+    }
 }
 
 int main(void)

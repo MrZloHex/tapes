@@ -555,6 +555,13 @@ static int64_t to_original(const run_state *rs, int64_t x)
 
 char *speech_unsure(const char *raw, const char *text, size_t lead, const char *const *tok, const float *p, int n)
 {
+    return speech_unsure_at(raw, text, lead, tok, p, n, SPEECH_UNSURE_P);
+}
+
+char *speech_unsure_at(const char *raw, const char *text, size_t lead, const char *const *tok, const float *p,
+                       int n, float threshold)
+{
+    if (!(threshold > 0 && threshold < 1)) threshold = SPEECH_UNSURE_P;
     if (!raw || !text || n <= 0) return NULL;
     size_t rl = strlen(raw), tl = strlen(text), pos = 0;
     if (lead + tl > rl || memcmp(raw + lead, text, tl)) return NULL;
@@ -588,7 +595,7 @@ char *speech_unsure(const char *raw, const char *text, size_t lead, const char *
             }
             b++;
         }
-        if (b > a && word && m < SPEECH_UNSURE_P) {
+        if (b > a && word && m < threshold) {
             char part[48];
             int k = snprintf(part, sizeof part, "%s%zu:%zu", on ? "," : "", a, b - a);
             if (on + (size_t)k + 1 > cap) {
@@ -609,7 +616,8 @@ char *speech_unsure(const char *raw, const char *text, size_t lead, const char *
 }
 
 /* The unsure words of segment i (speech_unsure) from its tokens. */
-static char *unsure_of(struct whisper_context *ctx, struct whisper_state *st, int i, const char *raw, const char *text)
+static char *unsure_of(struct whisper_context *ctx, struct whisper_state *st, int i, const char *raw, const char *text,
+                       float threshold)
 {
     int nt = st ? whisper_full_n_tokens_from_state(st, i) : whisper_full_n_tokens(ctx, i);
     if (nt <= 0) return NULL;
@@ -629,7 +637,7 @@ static char *unsure_of(struct whisper_context *ctx, struct whisper_state *st, in
         }
         const char *a = raw;
         while (*a && (unsigned char)*a <= ' ') a++;
-        out = speech_unsure(raw, text, (size_t)(a - raw), tok, p, n);
+        out = speech_unsure_at(raw, text, (size_t)(a - raw), tok, p, n, threshold);
     }
     free(tok);
     free(p);
@@ -667,7 +675,7 @@ static void take(run_state *rs, struct whisper_context *ctx, struct whisper_stat
     s->t0_ms = t0;
     s->t1_ms = t1;
     s->text = text;
-    s->unsure = unsure_of(ctx, st, i, raw, text);
+    s->unsure = unsure_of(ctx, st, i, raw, text, rs->cb ? rs->cb->unsure_p : 0);
     rs->last_t0 = t0;
     if (rs->cb && rs->cb->segment) rs->cb->segment(rs->cb->ud, s);
 }

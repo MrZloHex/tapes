@@ -94,6 +94,7 @@ typedef struct ui {
     float mx, my;           /* mouse, logical */
     int mouse_in;
     int band;               /* drawing on the toolbar band: keys take its edge colour if it is dark */
+    int calm;               /* reduce motion (Preferences): nothing turns or runs by itself */
     ui_hitbox *hits;
     int n_hits, cap_hits;
     int tip_off;                /* the last control had no hit box: ui_tip does nothing */

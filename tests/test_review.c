@@ -982,6 +982,17 @@ int main(void)
             CHECK(playing() && p1 > p0);
             CHECK(turn_off(review_jog(&A), want) < 1e-4);
         }
+        {
+            /* reduce motion (Preferences): the wheel stands still while it plays */
+            A.set.reduce_motion = 1;
+            step();
+            float t1 = review_jog(&A);
+            int64_t q0 = review_line(&A);
+            for (Uint64 end = SDL_GetTicks() + 300; SDL_GetTicks() < end;) app_step(&A, 10);
+            step();
+            CHECK(playing() && review_line(&A) > q0 && review_jog(&A) == t1);
+            A.set.reduce_motion = 0;
+        }
         knob_wheel(VH_KNOB, VK_SPEED, 2);
         CHECK_NEAR(player_speed(A.pl), 1.2, 1e-6);
         float jt = review_jog(&A);

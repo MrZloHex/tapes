@@ -1318,7 +1318,8 @@ static void delete_key(app *a, libscreen *s)
         last = last_of_side(a, &s->notes[s->cur]);
     }
     if (!kind) return;
-    if (s->del_kind == kind && s->del_id == id && SDL_GetTicks() < s->del_until) {
+    /* Preferences, Safety: "Ask before deleting" off deletes at the first press */
+    if (!a->set.ask_delete || (s->del_kind == kind && s->del_id == id && SDL_GetTicks() < s->del_until)) {
         del_clear(s);
         if (kind == DEL_TAPE) delete_tape(a, s, id);
         else delete_note(a, s, id);
@@ -1383,7 +1384,7 @@ static void group_text(app *a, libscreen *s)
 
 static void group_delete_ask(app *a, libscreen *s)
 {
-    if (s->del_kind == DEL_GROUP && SDL_GetTicks() < s->del_until) {
+    if (!a->set.ask_delete || (s->del_kind == DEL_GROUP && SDL_GetTicks() < s->del_until)) {
         del_clear(s);
         size_t n = s->n_picks, done = 0;
         int64_t *ids = malloc((n ? n : 1) * sizeof *ids);
@@ -1712,7 +1713,7 @@ static void ctx_choose(app *a, libscreen *s, int menu, int index)
         if (index == CT_RENAME) {
             rename_start(a, s, s->ctx_id);
         } else if (index == CT_DELETE) {
-            if (s->ctx_ask != CT_DELETE) {
+            if (s->ctx_ask != CT_DELETE && a->set.ask_delete) {
                 s->ctx_ask = CT_DELETE;
                 tape_menu(a, s);
             } else {
@@ -1734,7 +1735,7 @@ static void ctx_choose(app *a, libscreen *s, int menu, int index)
         case CG_EXPORT: export_ask(a, s); break;
         case CG_MOVE: move_menu(a, s); break;
         case CG_DELETE:
-            if (s->ctx_ask != CG_DELETE) {
+            if (s->ctx_ask != CG_DELETE && a->set.ask_delete) {
                 s->ctx_ask = CG_DELETE;
                 group_menu(a, s);
             } else {
@@ -1774,7 +1775,7 @@ static void ctx_choose(app *a, libscreen *s, int menu, int index)
     case CN_VERSION: app_set_cleaned(a, !(a->has_now ? a->now_cleaned : a->prefer_cleaned)); break;
     case CN_MOVE: move_menu(a, s); break;
     case CN_DELETE:
-        if (s->ctx_ask != CN_DELETE) {
+        if (s->ctx_ask != CN_DELETE && a->set.ask_delete) {
             s->ctx_ask = CN_DELETE;
             note_menu(a, s);
         } else {

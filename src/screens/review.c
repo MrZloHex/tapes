@@ -616,6 +616,7 @@ static void start_split(app *a, split_params *p)
     p->quieter_than_db = -st->quiet_db;
     p->trim_ends = st->trim;
     p->no_split = st->one_note;
+    p->shortest_note_s = st->shortest_s >= 0 && st->shortest_s <= 30 ? st->shortest_s : p->shortest_note_s;
 }
 
 /* The cleaning this side starts with (the hum as detected unless a frequency
@@ -658,7 +659,7 @@ static int split_is_start(app *a, const review *s)
     start_split(a, &p);
     return fabs(p.pause_longer_than_s - s->sp.pause_longer_than_s) < 1e-6 &&
            fabs(p.quieter_than_db - s->sp.quieter_than_db) < 1e-6 && p.trim_ends == s->sp.trim_ends &&
-           p.no_split == s->sp.no_split;
+           p.no_split == s->sp.no_split && fabs(p.shortest_note_s - s->sp.shortest_note_s) < 1e-6;
 }
 
 static int clean_is_start(app *a, const review *s)
@@ -682,6 +683,7 @@ static void keep_split(app *a, review *s)
     st->quiet_db = -s->sp.quieter_than_db;
     st->trim = s->sp.trim_ends;
     st->one_note = s->sp.no_split;
+    st->shortest_s = s->sp.shortest_note_s;
     app_save_settings(a);
 }
 
@@ -3759,6 +3761,9 @@ static void draw_empty(app *a, review *s, float x, float y, float w, float h)
         if (fr >= 0) {
             ui_rrect(u, bx, cy, fmaxf(8, bw * fr), 8, 4, UK(u, K_ACCENT));
             snprintf(pc, sizeof pc, "%d%%", (int)(fr * 100 + 0.5f));
+        } else if (u->calm) {           /* length not known, and nothing may run: a block in the middle */
+            float bl = bw * 0.25f;
+            ui_rrect(u, bx + (bw - bl) / 2, cy, bl, 8, 4, UK(u, K_ACCENT));
         } else {                        /* length not known: a block that runs along */
             float t = (float)(SDL_GetTicks() % 1400) / 1400.0f, bl = bw * 0.25f;
             ui_rrect(u, bx + (bw - bl) * (0.5f - 0.5f * cosf(t * 6.2831853f)), cy, bl, 8, 4, UK(u, K_ACCENT));
@@ -4421,7 +4426,7 @@ static void rv_tick(app *a, void *st)
     if (s->state == RV_READY) {
         int64_t at = line_at(s);
         if (s->jog_seen >= 0 && at != s->jog_seen && !s->jog_drag && s->sr > 0 && owns_player(a)
-            && player_state(a->pl) == PL_PLAYING)
+            && player_state(a->pl) == PL_PLAYING && !a->set.reduce_motion)
             jog_turn(s, (double)(at - s->jog_seen) / s->sr);
         s->jog_seen = at;
     } else s->jog_seen = -1;
@@ -4561,6 +4566,7 @@ void review_starting_values(app *a)
     p.quieter_than_db = st.quieter_than_db;
     p.trim_ends = st.trim_ends;
     p.no_split = st.no_split;
+    p.shortest_note_s = st.shortest_note_s;
     set_split(a, s, &p);
     s->auto_on = a->set.clean.auto_on;
     if (!clean_is_start(a, s)) {
