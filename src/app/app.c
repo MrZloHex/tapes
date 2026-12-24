@@ -416,16 +416,10 @@ void app_set_size(app *a, int size)
     float old = a->scale;
     a->set.size = size;
     a->scale = a->base_scale * app_size_factor(size);
-    if (a->win && old != a->scale) {
-        /* keep the logical size: the window grows or shrinks with everything in it */
-        float dens = SDL_GetWindowPixelDensity(a->win);
-        if (dens <= 0) dens = 1;
-        int upw, uph;
-        display_px(SDL_GetDisplayForWindow(a->win), &upw, &uph);
-        float pw = fminf(a->lw * a->scale, (float)upw), ph = fminf(a->lh * a->scale, (float)uph);
-        apply_min_size(a);
-        SDL_SetWindowSize(a->win, (int)(pw / dens), (int)(ph / dens));
-    }
+    /* The window keeps its size and the layout fits itself into it. Asking for a new window size
+     * broke tiling window managers (sway): a tiled window cannot change size, no configure came back,
+     * and the drawing went on at the asked size, cut off at the bottom or short of the tile. */
+    if (a->win && old != a->scale) apply_min_size(a);
     save_settings(a);
 }
 
