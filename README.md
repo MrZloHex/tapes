@@ -7,6 +7,8 @@ or any word that was spoken, play them, and export them as WAV and text files.
 Everything stays on your computer: nothing is uploaded, and the transcription
 runs on your own processor.
 
+**New to Tapes?** Read the [user guide](docs/user-guide.html): one HTML page with pictures that opens in any browser, offline.
+
 - [Using Tapes](#using-tapes)
 - [Building from source](#building-from-source)
 - [Known limits](#known-limits)
