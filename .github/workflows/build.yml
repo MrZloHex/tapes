@@ -77,8 +77,9 @@ jobs:
         run: |
           gen=()
           if [ "$RUNNER_OS" = Linux ]; then gen=(-G Ninja); fi
+          set -o pipefail
           cmake -S . -B build "${gen[@]}" -DCMAKE_BUILD_TYPE=Release \
-                -DTAPES_PORTABLE_CPU=ON -DTAPES_VENDOR_SDL=ON $BUNDLE
+                -DTAPES_PORTABLE_CPU=ON -DTAPES_VENDOR_SDL=ON $BUNDLE 2>&1 | tee "$RUNNER_TEMP/step.log"
 
       - name: Build
         id: build
@@ -86,7 +87,24 @@ jobs:
 
       - name: Test (the tests that need a speech model report Skipped)
         working-directory: build
-        run: ctest -C Release --output-on-failure --parallel 4
+        shell: bash
+        run: |
+          set -o pipefail
+          ctest -C Release --output-on-failure --parallel 4 2>&1 | tee "$RUNNER_TEMP/step.log"
+
+      # The end of a failed step's output as an annotation: annotations can be
+      # read without signing in to GitHub, job logs cannot.
+      - name: Failure summary
+        if: failure()
+        shell: bash
+        run: |
+          f="$RUNNER_TEMP/step.log"
+          [ -f "$f" ] || exit 0
+          errs=$(grep -n -i -E "error|fail" "$f" | grep -v -i -E "^[0-9]+:[[:space:]]*(--|)[[:space:]]*Performing Test|warning" | tail -n 40)
+          for part in "$errs" "$(tail -n 60 "$f")"; do
+            msg=$(printf '%s\n' "$part" | cut -c1-300 | awk '{ gsub(/%/, "%25"); gsub(/\r/, ""); printf "%s%%0A", $0 }')
+            echo "::error title=log::$msg"
+          done
 
       # packaged even when a test failed, so the program can still be tried (the job stays failed)
       - name: Package
