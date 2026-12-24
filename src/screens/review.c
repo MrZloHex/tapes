@@ -104,6 +104,9 @@ struct review {
 
     int confirm, renaming;
     int64_t rename_a;                   /* the note being named: its start frame */
+    Uint64 typed_ms;                    /* the last key typed into a title */
+    int type_guard;                     /* the title box closed by itself (the side was read again) while
+                                         * typing: the keys that follow at once are not shortcuts */
     Uint64 confirm_until;               /* Discard and Split again ask until then */
     textfield title;
     char msg[300];
@@ -686,9 +689,10 @@ static int split_is_start(app *a, const review *s)
 {
     split_params p;
     start_split(a, &p);
-    return fabs(p.pause_longer_than_s - s->sp.pause_longer_than_s) < 1e-6 &&
-           fabs(p.quieter_than_db - s->sp.quieter_than_db) < 1e-6 && p.trim_ends == s->sp.trim_ends &&
-           p.no_split == s->sp.no_split && fabs(p.shortest_note_s - s->sp.shortest_note_s) < 1e-6;
+    const split_params *q = s->confirm == CF_RESPLIT ? &s->sp_ask : &s->sp;     /* the values the panel shows */
+    return fabs(p.pause_longer_than_s - q->pause_longer_than_s) < 1e-6 &&
+           fabs(p.quieter_than_db - q->quieter_than_db) < 1e-6 && p.trim_ends == q->trim_ends &&
+           p.no_split == q->no_split && fabs(p.shortest_note_s - q->shortest_note_s) < 1e-6;
 }
 
 static int clean_is_start(app *a, const review *s)
@@ -1390,11 +1394,34 @@ static void free_measures(review *s)
     s->hold_db = -200;
 }
 
+/* The note at frame f, or the nearest one when f is between notes (-1: none). */
+static int note_near(const review *s, int64_t f)
+{
+    int best = -1;
+    int64_t bd = INT64_MAX;
+    for (int i = 0; i < s->n_notes; i++) {
+        const rv_note *n = &s->notes[i];
+        int64_t d = f < n->a ? n->a - f : f >= n->b ? f - n->b + 1 : 0;
+        if (d < bd) { bd = d; best = i; }
+    }
+    return best;
+}
+
+static void resplit(app *a, review *s);
+
 static void install_split(app *a, review *s, const split_note *v, int64_t n)
 {
     stop_play(a, s);
-    rename_commit(a, s);                /* a title being typed goes to its note, and moves with it below */
-    /* titles and keep switches stay with notes that still start where they did */
+    /* the selection stays where it was in the tape: at the line when the line is in the chosen
+     * note (not while a title is typed: then at the start of the note being named), else at its start */
+    int64_t at = -1;
+    if (s->n_notes && s->sel >= 0 && s->sel < s->n_notes) {
+        const rv_note *o = &s->notes[s->sel];
+        at = !s->renaming && s->playhead >= o->a && s->playhead < o->b ? s->playhead : o->a;
+        if (s->renaming) at = s->rename_a;
+    }
+    /* titles and keep switches stay with notes that still start where they did; a title being
+     * typed stays open, below */
     rv_note *old = s->notes;
     int n_old = s->n_notes;
     s->notes = NULL;
@@ -1416,7 +1443,24 @@ static void install_split(app *a, review *s, const split_note *v, int64_t n)
     s->edited = 0;
     s->top = 0;
     prune_previews(s, 1);
-    select_note(a, s, s->sel < s->n_notes ? s->sel : 0);
+    int i = at >= 0 ? note_near(s, at) : 0;
+    if (s->renaming) {
+        /* the title box stays open with its text, on the note now there (the selected one); the
+         * keys typed on go on into it, and none of them becomes a shortcut */
+        if (i >= 0) s->rename_a = s->notes[i].a;
+        else rename_commit(a, s);
+    }
+    select_note(a, s, i >= 0 ? i : 0);
+    /* the hand cuts are gone: a question about them has no more to ask (the knob's values,
+     * which it held back, now split the side) */
+    if (s->confirm == CF_AGAIN) s->confirm = CF_NONE;
+    if (s->confirm == CF_RESPLIT) {
+        s->confirm = CF_NONE;
+        if (memcmp(&s->sp_ask, &s->sp, sizeof s->sp)) {
+            s->sp = s->sp_ask;
+            resplit(a, s);
+        }
+    }
 }
 
 static void clean_changed(app *a, review *s);
@@ -1609,6 +1653,7 @@ static void reset(app *a, review *s)
     s->has_p = 0;
     s->state = RV_NONE;
     s->confirm = CF_NONE;
+    if (s->renaming) s->type_guard = 1;  /* the side went away under the title box: what was typed next is not a shortcut */
     s->renaming = 0;
     s->confirm_until = 0;
     s->playhead = -1;
@@ -1865,16 +1910,21 @@ static void seek_line(app *a, review *s, double ds, int follow)
     int64_t at = line_at(s) + (int64_t)(ds * s->sr);
     if (at < 0) at = 0;
     if (at >= s->n) at = s->n - 1;
-    if (owns_player(a) && s->playing >= 0 && s->playing < s->n_notes) {
+    int owned = owns_player(a);
+    if ((owned || s->play_wait) && s->playing >= 0 && s->playing < s->n_notes) {
         const rv_note *n = &s->notes[s->playing];
-        double len = player_len(a->pl);
-        if (at >= n->a && at < n->b && len > 0) {
-            player_seek(a->pl, (double)(at - n->a) / (double)(n->b - n->a) * len);
+        double len = owned ? player_len(a->pl) : 0;
+        /* just started (the player still loading it, or the cleaned copy still being made): it
+         * starts again from the new place, as it would play on from there once loaded */
+        int starting = s->play_wait || !owned || player_state(a->pl) == PL_LOADING;
+        if (at >= n->a && at < n->b && (starting || len > 0)) {
             s->playhead = at;
+            if (starting) start_play(a, s, s->playing, (double)(at - n->a) / (double)(n->b - n->a));
+            else player_seek(a->pl, (double)(at - n->a) / (double)(n->b - n->a) * len);
             return;
         }
         int i = note_at(s, at);
-        if (follow && player_state(a->pl) == PL_PLAYING && i >= 0) {
+        if (follow && (starting || player_state(a->pl) == PL_PLAYING) && i >= 0) {
             s->playhead = at;
             select_note(a, s, i);
             start_play(a, s, i, (double)(at - s->notes[i].a) / (double)(s->notes[i].b - s->notes[i].a));
@@ -2313,6 +2363,36 @@ static uint32_t c_cyan(const ui *u) { return UK(u, K_CURSOR); }
 static uint32_t c_tick(const ui *u) { return ui_mix(UK(u, K_FAINT), UK(u, K_PANEL), 0.35f); }
 static uint32_t c_block(const ui *u) { return ui_mix(UK(u, K_PANEL), UK(u, K_WELL), 0.25f); }   /* a block set off in a panel */
 
+/* A tooltip with the colours named as the style draws them: %L the line (K_CURSOR), %A the
+ * accent (the cleaned sound, the pause threshold). Made once per tip and style, and kept, as
+ * ui_tip keeps the pointer. */
+static const char *tip_c(const ui *u, const char *tip)
+{
+    static const char *const line[STYLE_COUNT] = { [STYLE_STUDIO] = "blue", [STYLE_LIGHT] = "blue", [STYLE_DECK] = "blue",
+                                                   [STYLE_CLASSIC] = "yellow", [STYLE_L400] = "orange" };
+    static const char *const accent[STYLE_COUNT] = { [STYLE_STUDIO] = "amber", [STYLE_LIGHT] = "orange", [STYLE_DECK] = "orange",
+                                                     [STYLE_CLASSIC] = "cyan", [STYLE_L400] = "blue" };
+    enum { SLOTS = 32 };
+    static struct { const char *src; int style; char out[480]; } made[SLOTS];
+    static int next;
+    int st = u->t->id >= 0 && u->t->id < STYLE_COUNT ? u->t->id : 0;
+    for (int i = 0; i < SLOTS; i++)
+        if (made[i].src == tip && made[i].style == st) return made[i].out;
+    char *o = made[next].out;
+    size_t n = 0, cap = sizeof made[next].out;
+    for (const char *p = tip; *p && n + 1 < cap; p++) {
+        const char *w = p[0] == '%' && p[1] == 'L' ? line[st] : p[0] == '%' && p[1] == 'A' ? accent[st] : NULL;
+        if (!w) { o[n++] = *p; continue; }
+        for (; *w && n + 1 < cap; w++) o[n++] = *w;
+        p++;
+    }
+    o[n] = 0;
+    made[next].src = tip;
+    made[next].style = st;
+    next = (next + 1) % SLOTS;
+    return o;
+}
+
 static ui_font f_mono(float px) { return ui_f(T_MONO, px); }
 static ui_font f_cap(void) { return (ui_font){ T_SEMI, 0, 11, 0.02f }; }
 static ui_font f_hint(void) { return ui_f(T_SANS, 11.5f); }
@@ -2501,7 +2581,7 @@ static void draw_editor(app *a, review *s, float x, float y, float w, float h)
     ui_rect(u, x + 1, top + th - 1, w - 2, 1, c_line(u));
     float cy = top + TOOLS_H / 2.0f - 0.5f, ky = cy - KEY_H / 2.0f, bx = x + 8;
     int can_edit = s->state == RV_READY && s->n_notes > 0 && !s->saving;
-    ed_key(u, &bx, ky, ICON_CUT, KEY_PLAIN, 0, VH_CUT, 0, "Cut the note in two at the blue line \xC2\xB7 \\");
+    ed_key(u, &bx, ky, ICON_CUT, KEY_PLAIN, 0, VH_CUT, 0, tip_c(u, "Cut the note in two at the %L line \xC2\xB7 \\"));
     int can_join = s->sel + 1 < s->n_notes;
     static char join[64];               /* static: the tooltip is drawn after this returns */
     join[0] = 0;
@@ -2514,13 +2594,13 @@ static void draw_editor(app *a, review *s, float x, float y, float w, float h)
                   : "Split again with the Split knobs; the cuts I made go");
     ed_sep(u, &bx, cy);
     ed_key(u, &bx, ky, ICON_START, KEY_PLAIN, !can_edit || s->playhead < 0, VH_START_HERE, 0,
-           "Start here: the chosen note starts at the blue line \xC2\xB7 [");
+           tip_c(u, "Start here: the chosen note starts at the %L line \xC2\xB7 ["));
     ed_key(u, &bx, ky, ICON_END, KEY_PLAIN, !can_edit || s->playhead < 0, VH_END_HERE, 0,
-           "End here: the chosen note ends at the blue line \xC2\xB7 ]");
+           tip_c(u, "End here: the chosen note ends at the %L line \xC2\xB7 ]"));
     ed_key(u, &bx, ky, ICON_NUDGE_L, KEY_PLAIN, !can_edit, VH_NUDGE, -1,
-           "Cut earlier: the cut next to the blue line moves 0.5 s earlier \xC2\xB7 <");
+           tip_c(u, "Cut earlier: the cut next to the %L line moves 0.5 s earlier \xC2\xB7 <"));
     ed_key(u, &bx, ky, ICON_NUDGE_R, KEY_PLAIN, !can_edit, VH_NUDGE, 1,
-           "Cut later: the cut next to the blue line moves 0.5 s later \xC2\xB7 >");
+           tip_c(u, "Cut later: the cut next to the %L line moves 0.5 s later \xC2\xB7 >"));
     ed_sep(u, &bx, cy);
     ed_key(u, &bx, ky, ICON_BACK, KEY_PLAIN, s->state != RV_READY, VH_SEEK, -1, "5 s back \xC2\xB7 ,");
     ed_key(u, &bx, ky, ICON_FWD, KEY_PLAIN, s->state != RV_READY, VH_SEEK, 1, "5 s on \xC2\xB7 .");
@@ -2558,7 +2638,7 @@ static void draw_editor(app *a, review *s, float x, float y, float w, float h)
     float rw = readout_draw(u, s, 0, 0, 0);
     if (jx >= lx + 8) {
         ui_jog(u, jx, rcy - 15, 30, s->jog_turns, VH_JOG, 0);
-        ui_tip(u, "Drag or turn the wheel to scrub: it moves the blue line along the side");
+        ui_tip(u, tip_c(u, "Drag or turn the wheel to scrub: it moves the %L line along the side"));
     } else {
         jx = kx;
     }
@@ -2614,7 +2694,7 @@ static void draw_editor(app *a, review *s, float x, float y, float w, float h)
     ui_unclip(u);
     ui_hit(u, ex, oy, ew, OV_H, VH_SCROLL, 0);
     ui_tip(u, s->zoom > 1 ? "The whole side; the box is what is shown \xC2\xB7 drag it, or click to move there"
-                          : "The whole side \xC2\xB7 click to put the blue line there");
+                          : tip_c(u, "The whole side \xC2\xB7 click to put the %L line there"));
 
     /* the dB and the Hz scale's names over the sound */
     if (vmode != SET_VIEW_SPECTRUM)
@@ -2664,7 +2744,7 @@ static void draw_editor(app *a, review *s, float x, float y, float w, float h)
     s->wave_y = wy;
     s->wave_h = wh;
     ui_hit(u, ex, wy, ew, wh, VH_WAVE, 0);
-    ui_tip(u, "Click to put the blue line there \xC2\xB7 turn the wheel to move along when zoomed in");
+    ui_tip(u, tip_c(u, "Click to put the %L line there \xC2\xB7 turn the wheel to move along when zoomed in"));
     float mid = wy + wh / 2, half = wh / 2 - 3;
     ui_clip(u, ex + 1, wy + 1, ew - 2, wh - 2);
     /* the spectrogram: the side's, and with Cleaned the cleaned copies over their notes where
@@ -2907,6 +2987,8 @@ static void notes_keys(app *a, review *s, float right, float cy)
     if (keep_ok) ui_tip(u, "Every note goes into the library");
 }
 
+#define TITLE_MIN_W 130                 /* the notes table's Title column, before the waveform column shows */
+
 static void draw_notes(app *a, review *s, float x, float y, float w, float h, int tabbed)
 {
     ui *u = &a->ui;
@@ -2922,8 +3004,14 @@ static void draw_notes(app *a, review *s, float x, float y, float w, float h, in
     int tiles = bottom - top - 24 - 2 * ROW_H >= mh;
     if (tiles) bottom -= mh;
     cols c;
-    int has_wave = w >= 430, has_start = w >= 360;
-    float spec[8] = { 30, 0, has_wave ? 84 : 1, has_start ? 48 : 1, 48, 44, 46, 34 };
+    /* the title keeps room for a title; the little waveform gives way first (narrower, then
+     * none), then Start */
+    float room = w - 2 - 2 * 8 - 7 * 6 - (30 + 1 + 48 + 44 + 46 + 34);     /* title, wave and start */
+    int has_start = room - 48 >= TITLE_MIN_W - 30;
+    if (has_start) room -= 48;
+    float wave_w = fminf(84, room - TITLE_MIN_W);
+    int has_wave = wave_w >= 40;
+    float spec[8] = { 30, 0, has_wave ? wave_w : 1, has_start ? 48 : 1, 48, 44, 46, 34 };
     cols_layout(&c, x + 1, w - 2, spec, 8, 6, 8);
     const char *heads[8] = { "#", "Title", has_wave ? "Wave" : "", has_start ? "Start" : "", "Length", "Peak", "LUFS", "Keep" };
     table_head_r(u, x + 1, top, w - 2, &c, heads, 0xF8u);
@@ -2934,9 +3022,11 @@ static void draw_notes(app *a, review *s, float x, float y, float w, float h, in
     if (s->sel < s->top) s->top = s->sel;
     if (s->sel >= s->top + s->rows) s->top = s->sel - s->rows + 1;
     ui_clip(u, x + 1, ry, w - 2, bottom - ry);
+    int first_hit = u->n_hits;
+    float rows_top = ry;
     ui_font b = ui_body(u), m = f_mono(11.5f), tb = { T_SEMI, 0, 0, 0 };
     tb.px = b.px;
-    for (int i = s->top; i < s->n_notes && ry < bottom; i++) {
+    for (int i = s->top; i < s->n_notes && i < s->top + s->rows; i++) {      /* whole rows only */
         const rv_note *n = &s->notes[i];
         int on = i == s->sel;
         if (on) ui_row_sel(u, x + 1, ry, w - 2, ROW_H);
@@ -2992,6 +3082,7 @@ static void draw_notes(app *a, review *s, float x, float y, float w, float h, in
         ry += ROW_H;
     }
     ui_unclip(u);
+    ui_hits_clip(u, first_hit, x + 1, rows_top, w - 2, bottom - rows_top);     /* a row taller than the room */
     if (tiles) draw_measured(a, s, x + 1, y + h - 1 - mh, w - 2, tcols);
 }
 
@@ -3157,8 +3248,8 @@ static void draw_split(app *a, review *s, float x, float y, float w, float h, in
         ui_rect(u, roundf(hist_x(lx, iw, s->speech_db)) - 1, cy + 1, 2, 62, UK(u, K_TEXT));
     }
     ui_hit(u, lx, cy, iw, 64, VH_GRAPH, 2);
-    ui_tip(u, "How often each level comes in the side (speech band, frames of 20 ms). Under the orange line counts as "
-              "a pause; Quiet below moves it");
+    ui_tip(u, tip_c(u, "How often each level comes in the side (speech band, frames of 20 ms). Under the %A line counts as "
+                       "a pause; Quiet below moves it"));
     cy += 64 + 2;
     static const char *const sc[5] = { MINUS "90", MINUS "70", MINUS "50", MINUS "30", MINUS "10 dB" };
     for (int k = 0; k < 5; k++) {
@@ -3388,8 +3479,8 @@ static void draw_spectrum(app *a, review *s, float x, float y, float w, float h,
     if (!s->sp_have_orig) ui_str_c(u, f_hint(), px + pw / 2, py + ph / 2, DASH, UK(u, K_DIM));
     ui_unclip(u);
     ui_hit(u, px, py, pw, ph, VH_GRAPH, 3);
-    ui_tip(u, "The sound at the blue line (4096 samples): grey the original, orange the cleaned copy of the note; "
-              "dashed blue the hiss of the side, yellow its mains hum; shaded the band of speech");
+    ui_tip(u, tip_c(u, "The sound at the %L line (4096 samples): grey the original, %A the cleaned copy of the note; "
+                       "dashed %L the hiss of the side, upright yellow dashes its mains hum; shaded the band of speech"));
     int dstep = 20;                             /* a short plot: fewer dB labels, so they do not overlap */
     while (ph * dstep / (hi - lo) < 11 && dstep < 80) dstep += 20;
     for (int db = -100; db < hi; db += dstep) {
@@ -3524,7 +3615,9 @@ static void tool_graph(ui *u, review *s, int kind, float gx, float gy, float gw,
         ui_polyline(u, xs, ys, np, 1, ui_mix(UK(u, K_DIM), UK(u, K_TEXT), 0.4f), 0.7f);
         for (int i = 0; i < np; i++) ys[i] = iy + ih * (1 - (float)((fmax(lo - 5, db[i] + cut) - lo) / (hi - lo)));
         ui_polyline(u, xs, ys, np, 1.4f, col, 1);
-        snprintf(cap, ncap, MINUS "%.0f dB under the hiss", -cut);
+        char cv[16];
+        fmt_db(cv, sizeof cv, cut, 0);                  /* 0 at none, not "-0" */
+        snprintf(cap, ncap, "%s dB under the hiss", cv);
         break;
     }
     case G_HUM: case G_LOWCUT: case G_HIGHCUT: case G_CLARITY: {
@@ -3656,7 +3749,11 @@ static void tool_rows(review *s, tool_row *t)
                             VH_GATE, knob_pos(c->gate_db, CLEAN_GATE_MIN, CLEAN_GATE_MAX), "",
                             "How far the quiet between the words is turned down \xC2\xB7 drag or turn; double-click: starting value",
                             "Gate on or off" };
-    snprintf(t[G_GATE].value, sizeof t[0].value, MINUS "%.0f dB", c->gate_db);
+    {
+        char gv[16];
+        fmt_db(gv, sizeof gv, -c->gate_db, 0);          /* 0 at none, not "-0" */
+        snprintf(t[G_GATE].value, sizeof t[0].value, "%s dB", gv);
+    }
     t[G_LOWCUT] = (tool_row){ "Low cut", "deep rumble", c->lowcut_on, (CLEAN_LOWCUT_MAX - CLEAN_LOWCUT_MIN) / CLEAN_LOWCUT_STEP,
                               VK_LOWCUT, VH_LOWCUT, knob_pos(c->lowcut_hz, CLEAN_LOWCUT_MIN, CLEAN_LOWCUT_MAX), "",
                               "Takes away rumble below this pitch \xC2\xB7 drag or turn; double-click: starting value",
@@ -4176,7 +4273,12 @@ static void draw_bar(app *a, review *s, float x, float y, float w, float h, int 
     save_summary(a, opt, sizeof opt);
     ui_font bf = ui_body(u);
     const char *olabel = "Save options";
-    float avail = r - 12 - (x + 14) - (w < 760 ? 110 : 200), ow = ceilf(8 + ui_str_w(u, bf, olabel) + 7 + ui_str_w(u, bf, opt) + 28);
+    /* the summary's first part ("3 notes · 03:17 kept of 03:18") keeps its room */
+    ui_font sb = { T_SEMI, 0, 13, 0 }, hint = f_hint(), sm = { T_MONO, 0, 12.5f, 0 };
+    char n1[32];
+    snprintf(n1, sizeof n1, "%d %s" DOT, k, k == 1 ? "note" : "notes");
+    float sumw = ui_str_w(u, sb, n1) + ui_str_w(u, sm, l1) + ui_str_w(u, sb, " kept of ") + ui_str_w(u, sm, l2);
+    float avail = r - 12 - (x + 14) - fmaxf(w < 760 ? 110 : 200, ceilf(sumw) + 2), ow = ceilf(8 + ui_str_w(u, bf, olabel) + 7 + ui_str_w(u, bf, opt) + 28);
     if (ow > avail) {
         olabel = NULL;
         ow = ceilf(8 + ui_str_w(u, bf, opt) + 28);
@@ -4193,15 +4295,11 @@ static void draw_bar(app *a, review *s, float x, float y, float w, float h, int 
     /* the summary (on two lines when narrow), or a message */
     float lx = x + 14, room = r - 12 - lx;
     const char *msg = review_message(a);
-    ui_font sb = { T_SEMI, 0, 13, 0 }, hint = f_hint(), sm = { T_MONO, 0, 12.5f, 0 };
     if (*msg) {
         ui_str_fit(u, ui_body(u), lx, cy, room, msg, UK(u, s->msg_k));
         return;
     }
     /* "3 notes · 03:17 kept of 03:18", the times in mono */
-    char n1[32];
-    snprintf(n1, sizeof n1, "%d %s" DOT, k, k == 1 ? "note" : "notes");
-    float sumw = ui_str_w(u, sb, n1) + ui_str_w(u, sm, l1) + ui_str_w(u, sb, " kept of ") + ui_str_w(u, sm, l2);
     float ly = narrow ? cy - 8 : cy;
     if (sumw <= room) {
         float px = lx;
@@ -4411,6 +4509,10 @@ static void clean_changed(app *a, review *s)
 static void undo_cuts(app *a, review *s)
 {
     if (!s->edited) return;
+    /* asked whether the cuts may go for a knob's values: undoing them answers it, so the
+     * side is split with those values; a Split again waiting for its second click is done too */
+    if (s->confirm == CF_RESPLIT) s->sp = s->sp_ask;
+    if (s->confirm == CF_RESPLIT || s->confirm == CF_AGAIN) s->confirm = CF_NONE;
     resplit(a, s);
 }
 
@@ -4444,11 +4546,46 @@ static void step_note(app *a, review *s, int d)
     else stop_play(a, s);
 }
 
+#define TYPE_GUARD_MS 1500
+
+/* A key that types into a title: a character, space, Enter, Backspace, Delete (the keys of
+ * characters are their character; the others, as the arrows, carry the scancode mask). */
+static int typing_key(SDL_Keycode k)
+{
+    if (k & SDLK_SCANCODE_MASK) return k == SDLK_KP_ENTER;
+    return k != SDLK_ESCAPE && k != SDLK_TAB;
+}
+
+/* Keys whose repeat (held down) is wanted: moving along the notes, the line, the cut, the zoom. */
+static int repeats(SDL_Keycode k)
+{
+    switch (k) {
+    case SDLK_UP: case SDLK_DOWN: case SDLK_HOME: case SDLK_END: case SDLK_LEFT: case SDLK_RIGHT:
+    case SDLK_COMMA: case SDLK_PERIOD: case SDLK_EQUALS: case SDLK_PLUS: case SDLK_KP_PLUS:
+    case SDLK_MINUS: case SDLK_KP_MINUS:
+        return 1;
+    default: return 0;
+    }
+}
+
 static int on_key(app *a, review *s, const SDL_Event *e)
 {
     SDL_Keycode k = e->key.key;
     SDL_Keymod mod = e->key.mod;
     if (mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI)) return 0;
+    /* the title box closed by itself while a title was typed: the keys that go on at once were
+     * meant for the title, not as shortcuts (a "w" would save the side) */
+    if (s->type_guard) {
+        Uint64 now = SDL_GetTicks();
+        if (now - s->typed_ms < TYPE_GUARD_MS && typing_key(k)) {
+            s->typed_ms = now;
+            return 1;
+        }
+        s->type_guard = 0;
+    }
+    /* a key held down repeats only where that moves along (the notes, the line, the cut, the zoom);
+     * the one-time ones (save, play, cut, join, keep...) act once */
+    if (e->key.repeat && !repeats(k)) return 1;
     if (k == SDLK_ESCAPE && s->confirm) {
         s->confirm = 0;
         return 1;
@@ -4497,6 +4634,7 @@ static int on_key(app *a, review *s, const SDL_Event *e)
 static int on_rename(app *a, review *s, const SDL_Event *e)
 {
     int r = tf_event(&s->title, e);
+    if (r != TF_IGNORED) s->typed_ms = SDL_GetTicks();
     switch (r) {
     case TF_ENTER: rename_commit(a, s); return 1;
     case TF_ESCAPE: s->renaming = 0; app_text_input(a, 0); return 1;
@@ -4731,7 +4869,9 @@ static int rv_event(app *a, void *st, const SDL_Event *e)
     }
     switch (e->type) {
     case SDL_EVENT_KEY_DOWN: return on_key(a, s, e);
-    case SDL_EVENT_MOUSE_BUTTON_DOWN: return on_click(a, s, &e->button);
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        s->type_guard = 0;                      /* a hand on the mouse: typing is over */
+        return on_click(a, s, &e->button);
     case SDL_EVENT_MOUSE_WHEEL: return on_wheel(a, s, &e->wheel);
     case SDL_EVENT_MOUSE_MOTION:
         if (s->bar_drag) { bar_to(s, e->motion.x); return 1; }
@@ -4986,21 +5126,22 @@ static void rv_destroy(app *a, void *st)
 }
 
 static const help_row rv_help[] = {
-    { "click", "in the sound to move the blue line" },
+    { "click", "in the sound to move the line" },
     { "view", "Wave, Spectrum or Both over the side: the sound, its spectrogram (low sounds at the bottom, loud ones bright, the Hz scale on the right), or the sound over it; with Cleaned, a note's cleaned copy once it is made" },
-    { "panels", "Spectrum: the sound at the blue line as recorded and cleaned, with the hiss, the hum and the speech band; Meters: what you hear and the side's loudness; Note \xC2\xB7 measured: the chosen note in figures" },
+    { "panels", "Spectrum: the sound at the line as recorded and cleaned, with the hiss, the hum and the speech band; Meters: what you hear and the side's loudness; Note \xC2\xB7 measured: the chosen note in figures" },
     { "knob", "drag sideways or up, or turn the wheel; double-click: the starting value" },
     { "volume", "the knob beside Original / Cleaned: how loud you hear it, here and in the library" },
-    { "speed", "the knob under it: listen faster or slower (0.5 to 2 times); nothing saved changes" },
+    { "speed", "the knob left of Volume: listen faster or slower (0.5 to 2 times); nothing saved changes" },
     { "split", "Fewer notes / More notes: how long a pause must be to start a new note" },
     { "clean", "Off, Light, Strong or Auto cleaning (Auto measures the side: its hiss, hum, rumble and clicks, and sets the knobs to suit it); eight tools: click a tool's name to switch it on or off, turn its knob for how much" },
-    { "jog", "drag the wheel sideways or turn it: the blue line moves along the side" },
+    { "jog", "drag the wheel sideways or turn it: the line moves along the side" },
     { "options", "Save options beside Save: format, and speech to text with its language and quality" },
     { "title", "click a title to name the note" },
     { "keep", "a note that is not kept is left out of the library; the original file stays whole (Keep all, Drop all)" },
     { "enter", "play the note" },
     { "space", "play or pause" },
     { "\xE2\x86\x91 \xE2\x86\x93", "the note before or after" },
+    { "home end", "the first note, the last note" },
     { "\xE2\x86\x90 \xE2\x86\x92", "move the line 1 s; with shift 10 s" },
     { ", .", "5 s back, 5 s on (Back 5 s, Forward 5 s)" },
     { "+ \xE2\x88\x92", "zoom in, zoom out on the waveform; to move along: drag the bar under it, or the wheel over it" },
@@ -5012,6 +5153,7 @@ static const help_row rv_help[] = {
     { "u", "undo my cuts (Split again does the split once more, also without them)" },
     { "x", "keep or drop" },
     { "e", "name the note" },
+    { "tab", "naming a note: the next note's title (with shift, the one before)" },
     { "o", "original / cleaned" },
     { "w", "save" },
 };
