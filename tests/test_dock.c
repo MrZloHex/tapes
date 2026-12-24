@@ -233,6 +233,72 @@ static void test_copy_limits(void)
     CHECK(ct_start(&m, 0, 0) == 0 && m.hear_ms == CT_HEAR_MS && m.max_ms == 0 && !m.heard);
 }
 
+/* Auto reverse from side A: a silence late enough on side A is the turn (no key, side B recorded
+ * apart); B then has limits of its own, and nothing heard on B ends the copy as done. */
+static void test_copy_turn(void)
+{
+    copy_tape m;
+    ct_action v[16];
+    ct_init(&m);
+    ct_start(&m, 0, 0);
+    ct_set_limits(&m, 0, 33LL * 60 * 1000);
+    ct_set_turn(&m, 27LL * 60 * 1000);
+    drain(&m, v, 16);
+    ct_tick(&m, CT_SETTLE_MS);
+    ct_recording_started(&m, 1000, 1, NULL);
+    ct_play_acked(&m, 1100);
+    drain(&m, v, 16);
+    ct_silence(&m, 2000, 900, CT_TURN_SILENCE_MS);              /* nothing heard yet: the leader */
+    CHECK(drain(&m, v, 16) == 0 && !m.turned);
+    ct_heard(&m);
+    ct_silence(&m, 600000, 10LL * 60 * 1000, 20000);            /* a long pause, early on side A */
+    CHECK(drain(&m, v, 16) == 0 && !m.turned);
+    ct_silence(&m, 1700000, 28LL * 60 * 1000, CT_TURN_SILENCE_MS - 1);    /* late, but short */
+    CHECK(drain(&m, v, 16) == 0 && !m.turned);
+    ct_silence(&m, 1700100, 28LL * 60 * 1000, CT_TURN_SILENCE_MS);        /* the turn */
+    int n = drain(&m, v, 16);
+    CHECK(n == 1 && v[0] == CTA_TURN && m.turned && m.state == CT_COPYING && !m.heard && m.t_state == 1700100);
+    ct_silence(&m, 1700200, 1000, CT_TURN_SILENCE_MS * 2);      /* once only */
+    CHECK(drain(&m, v, 16) == 0);
+    /* side B's own length limit, counted from the turn */
+    ct_heard(&m);
+    ct_tick(&m, 1700100 + 33LL * 60 * 1000 - 1);
+    CHECK(drain(&m, v, 16) == 0 && m.state == CT_COPYING);
+    ct_recording_ended(&m, 1700100 + 20LL * 60 * 1000, 1, NULL);    /* side B's auto-stop */
+    n = drain(&m, v, 16);
+    CHECK(n == 1 && v[0] == CTA_STOP && m.state == CT_DONE && !m.why[0]);
+
+    /* nothing on side B: done, side A kept, side B's empty recording ended */
+    ct_init(&m);
+    ct_start(&m, 0, 0);
+    ct_set_limits(&m, 5000, 0);
+    ct_set_turn(&m, 2000);
+    ct_tick(&m, CT_SETTLE_MS);
+    ct_recording_started(&m, 1000, 1, NULL);
+    ct_play_acked(&m, 1100);
+    ct_heard(&m);
+    drain(&m, v, 16);
+    ct_silence(&m, 9000, 8000, CT_TURN_SILENCE_MS);
+    CHECK(drain(&m, v, 16) == 1 && m.turned);
+    ct_tick(&m, 9000 + 5000 - 1);
+    CHECK(drain(&m, v, 16) == 0);
+    ct_tick(&m, 9000 + 5000);
+    n = drain(&m, v, 16);
+    CHECK(n == 2 && v[0] == CTA_STOP && v[1] == CTA_STOP_RECORDING && m.state == CT_DONE);
+    CHECK(strstr(m.why, "nothing was heard on side B for 5 s") != NULL);
+
+    /* no turn without auto reverse (one side) */
+    ct_init(&m);
+    ct_start(&m, 0, 0);
+    ct_tick(&m, CT_SETTLE_MS);
+    ct_recording_started(&m, 1000, 1, NULL);
+    ct_play_acked(&m, 1100);
+    ct_heard(&m);
+    drain(&m, v, 16);
+    ct_silence(&m, 99000000, 99000000, 20000);
+    CHECK(drain(&m, v, 16) == 0 && !m.turned);
+}
+
 static void test_copy_long_rewind_and_hook(void)
 {
     copy_tape m;
@@ -877,6 +943,7 @@ int main(void)
     test_copy_happy();
     test_copy_limits();
     test_copy_margin_and_ports();
+    test_copy_turn();
     test_copy_long_rewind_and_hook();
     test_copy_cancel_everywhere();
     test_copy_failures();

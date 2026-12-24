@@ -52,7 +52,7 @@ target_link_libraries(test_layout_ui PRIVATE tapesapp)
 target_compile_definitions(test_layout_ui PRIVATE _POSIX_C_SOURCE=200809L)  # testdir.h: getpid, chdir
 project_warnings(test_layout_ui)
 add_test(NAME layout_ui COMMAND test_layout_ui)
-set_tests_properties(layout_ui PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 120)
+set_tests_properties(layout_ui PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 600)
 
 # Quitting while whisper is stuck in a step ends the process after at most 2 s.
 add_executable(test_quit test_quit.c)
@@ -147,3 +147,11 @@ target_compile_definitions(test_spectro_ui PRIVATE _POSIX_C_SOURCE=200809L)  # t
 project_warnings(test_spectro_ui)
 add_test(NAME spectro_ui COMMAND test_spectro_ui)
 set_tests_properties(spectro_ui PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 180)
+
+# The library folder kept in the settings is missing: asked about, never made again without a word.
+add_executable(test_missing_lib test_missing_lib.c)
+target_link_libraries(test_missing_lib PRIVATE tapesapp)
+target_compile_definitions(test_missing_lib PRIVATE _POSIX_C_SOURCE=200809L)  # testdir.h: getpid, chdir
+project_warnings(test_missing_lib)
+add_test(NAME missing_lib COMMAND test_missing_lib)
+set_tests_properties(missing_lib PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 120)

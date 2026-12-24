@@ -1920,6 +1920,11 @@ static void discard(app *a, review *s)
     }
     app_pending_reload(a);
     s->pending_gen = a->pending_gen;
+    if (a->has_pending) {                               /* the side recorded after it (auto reverse) is next */
+        load_pending(a, s);
+        app_notice(a, K_TEXT, 6000, "the recording was deleted" DOT "side %c waits next", a->pending.side);
+        return;
+    }
     app_notice(a, K_TEXT, 6000, "the recording was deleted");
 }
 
@@ -2205,7 +2210,7 @@ static void draw_editor(app *a, review *s, float x, float y, float w, float h)
     int can_clean = clean_enabled(&s->cs);
     ui_seg(u, right - vsw, rcy - 11, vsw, 22, ver, 2, s->cleaned && can_clean, can_clean ? 0 : 2, VH_VERSION);
     ui_tip(u, can_clean ? "Hear the note as recorded or cleaned \xC2\xB7 O"
-                        : "Every cleaning tool is off, so there is nothing cleaned to hear: switch one on with the light at its tool");
+                        : "Every cleaning tool is off, so there is nothing cleaned to hear: switch one on with the light at the start of its row in Clean");
     char vv[16], sv[16];
     snprintf(vv, sizeof vv, "%d %%", a->set.volume);
     float kx = right - vsw - 12 - kl_w(u, "Volume", "100 %");
@@ -2795,7 +2800,7 @@ static void draw_split(app *a, review *s, float x, float y, float w, float h, in
         knob_block(u, lx + cw * 1.5f, cy, 36, (float)((60 - p->quieter_than_db) / 50), 25, VK_QUIET, v2, "Quiet below",
                    "How far under the speech a pause is (on a hissy tape: between hiss and speech) \xC2\xB7 drag or turn; double-click: starting value");
         knob_block(u, lx + cw * 2.5f, cy, 36, (float)(p->shortest_note_s / 30), 30, VK_SHORTEST, v3, "Shortest",
-                   "Notes shorter than this are left out \xC2\xB7 drag or turn; double-click: starting value");
+                   "A stretch of sound shorter than this joins its neighbour, so nothing is left out \xC2\xB7 drag or turn; double-click: starting value");
         cy += 36 + 32 + 8;
     }
     ui_rect(u, lx, cy, iw, 1, c_line(u));
@@ -3298,46 +3303,46 @@ typedef struct {
 static void tool_rows(review *s, tool_row *t)
 {
     const clean_settings *c = &s->cs;
-    t[G_HISS] = (tool_row){ "Hiss", "spectral gate", c->hiss_on, 20, VK_STRENGTH, VH_HISS, c->hiss_strength / 100.0f, "",
+    t[G_HISS] = (tool_row){ "Hiss", "steady hiss", c->hiss_on, 20, VK_STRENGTH, VH_HISS, c->hiss_strength / 100.0f, "",
                             "More takes away more hiss, and some of the voice \xC2\xB7 drag or turn; double-click: starting value",
                             "Tape hiss removal on or off" };
     snprintf(t[G_HISS].value, sizeof t[0].value, "%d %%", c->hiss_strength);
-    t[G_HUM] = (tool_row){ "Hum", "5 notches, Q 30", c->hum_on, (CLEAN_HUM_MAX - CLEAN_HUM_MIN) / CLEAN_HUM_STEP, VK_HUM,
+    t[G_HUM] = (tool_row){ "Hum", "mains buzz", c->hum_on, (CLEAN_HUM_MAX - CLEAN_HUM_MIN) / CLEAN_HUM_STEP, VK_HUM,
                            VH_HUM, knob_pos(c->hum_strength, CLEAN_HUM_MIN, CLEAN_HUM_MAX), "",
                            "How fully the mains hum is taken out \xC2\xB7 drag or turn; double-click: starting value",
                            s->hum == 50 ? "Mains hum removal on or off \xC2\xB7 found 50 Hz hum on this side"
                            : s->hum == 60 ? "Mains hum removal on or off \xC2\xB7 found 60 Hz hum on this side"
                                           : "Mains hum removal on or off" };
     snprintf(t[G_HUM].value, sizeof t[0].value, "%d %%", c->hum_strength);
-    t[G_CLICKS] = (tool_row){ "Clicks", "spikes < 1.5 ms", c->click_on, (CLEAN_CLICK_MAX - CLEAN_CLICK_MIN) / CLEAN_CLICK_STEP,
+    t[G_CLICKS] = (tool_row){ "Clicks", "pops, ticks", c->click_on, (CLEAN_CLICK_MAX - CLEAN_CLICK_MIN) / CLEAN_CLICK_STEP,
                               VK_CLICK, VH_CLICK, knob_pos(c->click_strength, CLEAN_CLICK_MIN, CLEAN_CLICK_MAX), "",
                               "Mends clicks and pops; more is stronger, and may touch the voice \xC2\xB7 drag or turn; double-click: starting value",
                               "Click and pop removal on or off" };
     snprintf(t[G_CLICKS].value, sizeof t[0].value, "%d %%", c->click_strength);
-    t[G_GATE] = (tool_row){ "Gate", "expander", c->gate_on, (int)((CLEAN_GATE_MAX - CLEAN_GATE_MIN) / CLEAN_GATE_STEP), VK_GATE,
+    t[G_GATE] = (tool_row){ "Gate", "quiets gaps", c->gate_on, (int)((CLEAN_GATE_MAX - CLEAN_GATE_MIN) / CLEAN_GATE_STEP), VK_GATE,
                             VH_GATE, knob_pos(c->gate_db, CLEAN_GATE_MIN, CLEAN_GATE_MAX), "",
                             "How far the quiet between the words is turned down \xC2\xB7 drag or turn; double-click: starting value",
                             "Gate on or off" };
     snprintf(t[G_GATE].value, sizeof t[0].value, MINUS "%.0f dB", c->gate_db);
-    t[G_LOWCUT] = (tool_row){ "Low cut", "24 dB/oct", c->lowcut_on, (CLEAN_LOWCUT_MAX - CLEAN_LOWCUT_MIN) / CLEAN_LOWCUT_STEP,
+    t[G_LOWCUT] = (tool_row){ "Low cut", "deep rumble", c->lowcut_on, (CLEAN_LOWCUT_MAX - CLEAN_LOWCUT_MIN) / CLEAN_LOWCUT_STEP,
                               VK_LOWCUT, VH_LOWCUT, knob_pos(c->lowcut_hz, CLEAN_LOWCUT_MIN, CLEAN_LOWCUT_MAX), "",
                               "Takes away rumble below this pitch \xC2\xB7 drag or turn; double-click: starting value",
                               "Low cut on or off" };
     snprintf(t[G_LOWCUT].value, sizeof t[0].value, "%d Hz", c->lowcut_hz);
-    t[G_HIGHCUT] = (tool_row){ "High cut", "24 dB/oct", c->highcut_on, (CLEAN_HIGHCUT_MAX - CLEAN_HIGHCUT_MIN) / CLEAN_HIGHCUT_STEP,
+    t[G_HIGHCUT] = (tool_row){ "High cut", "top-end hiss", c->highcut_on, (CLEAN_HIGHCUT_MAX - CLEAN_HIGHCUT_MIN) / CLEAN_HIGHCUT_STEP,
                                VK_HIGHCUT, VH_HIGHCUT, knob_pos(c->highcut_hz, CLEAN_HIGHCUT_MIN, CLEAN_HIGHCUT_MAX), "",
                                "Takes away hiss above this pitch \xC2\xB7 drag or turn; double-click: starting value",
                                "High cut on or off" };
     snprintf(t[G_HIGHCUT].value, sizeof t[0].value, "%.1f kHz", c->highcut_hz / 1000.0);
-    t[G_CLARITY] = (tool_row){ "Clarity", "bell at 3 kHz", c->clarity_on, (int)((CLEAN_CLARITY_MAX - CLEAN_CLARITY_MIN) / CLEAN_CLARITY_STEP),
+    t[G_CLARITY] = (tool_row){ "Clarity", "clearer voices", c->clarity_on, (int)((CLEAN_CLARITY_MAX - CLEAN_CLARITY_MIN) / CLEAN_CLARITY_STEP),
                                VK_CLARITY, VH_CLARITY, knob_pos(c->clarity_db, CLEAN_CLARITY_MIN, CLEAN_CLARITY_MAX), "",
                                "Lifts the part of the sound that makes words clear \xC2\xB7 drag or turn; double-click: starting value",
                                "Voice clarity on or off" };
     snprintf(t[G_CLARITY].value, sizeof t[0].value, "+%.1f dB", c->clarity_db);
-    t[G_VOLUME] = (tool_row){ "Volume", "gain riding", c->level_on, (int)((CLEAN_LEVEL_MAX - CLEAN_LEVEL_MIN) / CLEAN_LEVEL_STEP),
+    t[G_VOLUME] = (tool_row){ "Loudness", "evens it out", c->level_on, (int)((CLEAN_LEVEL_MAX - CLEAN_LEVEL_MIN) / CLEAN_LEVEL_STEP),
                               VK_LEVEL, VH_EVEN, knob_pos(c->level_db, CLEAN_LEVEL_MIN, CLEAN_LEVEL_MAX), "",
                               "How loud the speech is made \xC2\xB7 drag or turn; double-click: starting value",
-                              "Even out the volume on or off" };
+                              "Loudness: evens out quiet and loud speech, on or off" };
     snprintf(t[G_VOLUME].value, sizeof t[0].value, MINUS "%.0f dB", -c->level_db);
 }
 
@@ -3396,7 +3401,7 @@ static float draw_presets(ui *u, review *s, float x, float cy, float maxw)
             ui_hit(u, cx, g.y, cw, g.h, VH_PRESET, preset[i]);
             ui_tip(u, preset[i] == CLEAN_PRESET_AUTO
                           ? "Auto: measures this side (hiss, hum, rumble, clicks) and sets every cleaning tool to suit it."
-                          : "Off, Light or Strong: sets every cleaning tool at once.");
+                          : "Off, Light, Strong or Auto: sets every cleaning tool at once.");
         } else {
             ui_hit(u, cx, g.y, cw, g.h, VH_GRAPH, 4);
             ui_tip(u, "Custom: the knobs are set by hand (not a preset)");
@@ -3750,7 +3755,7 @@ static void save_panel(app *a, review *s)
     /* speech to text, for the notes once they are saved */
     ui_menu_rule(u);
     ui_menu_toggle(u, app_has_model(a) ? AFTER_LABEL : AFTER_LABEL " (no model: see Quality)", st->tr_after_save);
-    char cell[UI_MENU_CELLS][16];
+    char cell[UI_MENU_CELLS][UI_MENU_CELL];
     const char *cells[UI_MENU_CELLS];
     int sel, n = lang_cells(a, cell, &sel);
     for (int i = 0; i < n; i++) cells[i] = cell[i];
@@ -4141,7 +4146,7 @@ static int on_key(app *a, review *s, const SDL_Event *e)
     case SDLK_E: if (editable(a, s)) rename_start(a, s); return 1;
     case SDLK_O:
         if (clean_enabled(&s->cs)) set_cleaned(a, s, !s->cleaned);
-        else say(a, s, K_ORANGE, 6000, "every cleaning tool is off: switch one on with the light at its knob");
+        else say(a, s, K_ORANGE, 6000, "every cleaning tool is off: switch one on with the light at the start of its row in Clean");
         return 1;
     case SDLK_W: save(a, s); return 1;
     default: return 0;
@@ -4258,7 +4263,7 @@ static int on_click(app *a, review *s, const SDL_MouseButtonEvent *b)
         break;
     case VH_VERSION:
         if (arg && !clean_enabled(&s->cs))      /* nothing to hear: say so, not a switch that does not move */
-            say(a, s, K_ORANGE, 6000, "every cleaning tool is off: switch one on with the light at its knob");
+            say(a, s, K_ORANGE, 6000, "every cleaning tool is off: switch one on with the light at the start of its row in Clean");
         else set_cleaned(a, s, arg);
         break;
     case VH_ROW:

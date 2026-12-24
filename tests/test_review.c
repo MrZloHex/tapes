@@ -1527,7 +1527,7 @@ int main(void)
         panel_toggle(1);
         CHECK(m->open && A.set.tr_after_save == after);
         const ui_menu_row *lg = prow(UI_ROW_SEG, 1);
-        CHECK(lg && lg->n >= 3 && !strcmp(lg->cell[0], "Auto") && !strncmp(lg->cell[lg->n - 1], "More", 4));
+        CHECK(lg && lg->n >= 3 && !strcmp(lg->cell[0], "Auto") && !strcmp(lg->cell[lg->n - 1], "More languages\xE2\x80\xA6"));
         panel_cell(1, 1);                                           /* the first of the short list */
         CHECK(m->open && strcmp(A.set.language, lang0) && prow(UI_ROW_SEG, 1)->sel == 1);
         CHECK(A.set.tr_after_save != 0 || !model || drawn("text: off"));

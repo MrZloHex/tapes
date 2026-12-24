@@ -177,7 +177,24 @@ static const char *PENDING_SQL =
     " speed_cms REAL NOT NULL,"
     " path TEXT NOT NULL,"
     " sample_rate INTEGER NOT NULL,"
+    " created_at INTEGER NOT NULL);"
+    /* the side recorded after it (a copy with auto reverse: side B after side A), pending once the
+     * pending side is saved or discarded */
+    "CREATE TABLE IF NOT EXISTS pending_next("
+    " id INTEGER PRIMARY KEY CHECK(id=1),"
+    " tape_id INTEGER NOT NULL REFERENCES tape(id) ON DELETE CASCADE,"
+    " side TEXT NOT NULL CHECK(side IN ('A','B')),"
+    " speed_cms REAL NOT NULL,"
+    " path TEXT NOT NULL,"
+    " sample_rate INTEGER NOT NULL,"
     " created_at INTEGER NOT NULL);";
+
+/* The pending side is done with: the next one (if any) takes its place. */
+static const char *PENDING_DONE_SQL =
+    "DELETE FROM pending;"
+    "INSERT INTO pending(id, tape_id, side, speed_cms, path, sample_rate, created_at)"
+    " SELECT 1, tape_id, side, speed_cms, path, sample_rate, created_at FROM pending_next;"
+    "DELETE FROM pending_next;";
 
 /* ---- small helpers ---- */
 
@@ -665,7 +682,7 @@ static int side_add(lib *l, const lib_side_new *s, const lib_note_new *notes, si
     const clean_settings *c = &s->clean;
     int rc = tx_begin(l);
     if (rc != TC_OK) return rc;
-    if (clear_pending) rc = run(l, "DELETE FROM pending");
+    if (clear_pending) rc = run(l, PENDING_DONE_SQL);
     char side_str[2] = { s->side, 0 };
     if (rc == TC_OK) rc = execf(l,
         "INSERT INTO side(tape_id, side, speed_cms, sample_rate, frames, original_path, digitized_at,"
@@ -752,7 +769,34 @@ int lib_pending_get(lib *l, lib_pending *out)
 
 int lib_pending_clear(lib *l)
 {
-    return l ? run(l, "DELETE FROM pending") : TC_E_ARG;
+    if (!l) return TC_E_ARG;
+    int rc = tx_begin(l);
+    if (rc == TC_OK) rc = run(l, PENDING_DONE_SQL);
+    return tx_end(l, rc);
+}
+
+int lib_pending_set_next(lib *l, const lib_pending *p)
+{
+    if (!l || !p || !p->path || (p->side != 'A' && p->side != 'B') || p->sample_rate <= 0) return TC_E_ARG;
+    char side_str[2] = { p->side, 0 };
+    return execf(l,
+        "INSERT OR REPLACE INTO pending_next(id, tape_id, side, speed_cms, path, sample_rate, created_at)"
+        " VALUES(1,?1,?2,?3,?4,?5,?6)", "itdtii", p->tape_id, side_str, p->speed_cms, p->path,
+        (int64_t)p->sample_rate, p->created_at ? p->created_at : (int64_t)time(NULL));
+}
+
+int lib_pending_clear_next(lib *l)
+{
+    return l ? run(l, "DELETE FROM pending_next") : TC_E_ARG;
+}
+
+int lib_pending_has_next(lib *l)
+{
+    sqlite3_stmt *st;
+    if (!l || prepare(l, &st, "SELECT 1 FROM pending_next", "") != TC_OK) return 0;
+    int found = sqlite3_step(st) == SQLITE_ROW;
+    sqlite3_finalize(st);
+    return found;
 }
 
 void lib_pending_free(lib_pending *p)

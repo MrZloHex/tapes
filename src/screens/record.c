@@ -95,6 +95,8 @@ typedef struct {
     int stop_told;
     long long ct_rewind_end;            /* when the rewind is meant to end (ms ticks), for its bar */
     int ct_hear_ms, ct_max_ms;          /* record_dock_copy_limits (tests): 0 = the usual */
+    int ct_turn_ms;                     /* record_dock_copy_turn (tests): 0 = the usual */
+    int next_side;                      /* recording side B of an auto reverse copy behind side A, which waits */
     dock_rec_guard recg;                /* REC asks twice */
     dock_status dst;                    /* the dock as of the last tick */
     int dock_up;                        /* it was connected at the last tick */
@@ -299,9 +301,11 @@ static int autostop_s(const app *a)
 /* The auto reverse switch's tooltip (static: drawn after the caller returns). */
 const char *record_autorev_tip(const app *a)
 {
-    static char t[220];
+    static char t[400];
     snprintf(t, sizeof t, "The recorder's auto reverse, as you set it on the recorder. On: when side A ends the recorder "
-             "turns over and side B follows, all in one recording that ends after %d s of silence.", autostop_s(a));
+             "turns over and side B follows. A recording keeps both in one file and ends after %d s of silence; "
+             "Copy whole tape keeps each side in a file of its own, side B from the silence of the turn, both "
+             "waiting in Review.", autostop_s(a));
     return t;
 }
 
@@ -471,6 +475,14 @@ static void remove_file(const char *path)
     }
 }
 
+/* Forgets the pending record of the recording that runs: side B of a copy waits behind side A,
+ * which stays. */
+static void pending_drop(app *a, recscreen *s)
+{
+    if (s->next_side) lib_pending_clear_next(a->lib);
+    else lib_pending_clear(a->lib);
+}
+
 /* A free name for a new side file under audio/tape-<id>/. */
 static int side_path(app *a, int64_t tape, char side, char *rel, size_t rcap, char *abs, size_t acap)
 {
@@ -542,7 +554,7 @@ int record_start(app *a)
 {
     recscreen *s = self(a);
     if (!s || busy(rstate(a))) return -1;
-    if (a->has_pending) {
+    if (a->has_pending && !s->next_side) {              /* side B of a copy waits behind side A */
         app_notice(a, K_ORANGE, 6000, "a side is waiting in Review: save or discard it first");
         return -1;
     }
@@ -572,7 +584,7 @@ int record_start(app *a)
     }
     /* the pending record first: if the program dies, the side is still found */
     lib_pending p = { s->tape_id, s->side, s->speed, s->rel, REC_RATE, 0 };
-    if (lib_pending_set(a->lib, &p) != TC_OK) {
+    if ((s->next_side ? lib_pending_set_next(a->lib, &p) : lib_pending_set(a->lib, &p)) != TC_OK) {
         app_notice(a, K_RED, 8000, "cannot write to the library: %s", lib_errmsg(a->lib));
         remove_file(s->abs);
         if (made) unmake_tape(a, s, tape);
@@ -582,8 +594,8 @@ int record_start(app *a)
     recorder_set_autostop_s(a->rec, autostop_s(a));
     s->bits = a->set.rec_bits == 16 ? 16 : 24;      /* the Recording quality of Preferences */
     recorder_set_bits(a->rec, s->bits);
-    if (recorder_start(a->rec, s->abs, a->set.rec_wait) != 0) {
-        lib_pending_clear(a->lib);
+    if (recorder_start(a->rec, s->abs, a->set.rec_wait || s->next_side) != 0) {     /* side B: from its sound */
+        pending_drop(a, s);
         remove_file(s->abs);                        /* the empty file it may have made */
         app_notice(a, K_RED, 8000, "cannot record: %s", SDL_GetError());
         if (made) unmake_tape(a, s, tape);
@@ -616,11 +628,12 @@ static int64_t finish(app *a, recscreen *s)
     a->quit_armed = 0;
     if (frames == 0) {
         remove_file(s->abs);
-        lib_pending_clear(a->lib);
+        pending_drop(a, s);
         if (s->made_tape && s->made_tape == s->tape_id) unmake_tape(a, s, s->made_tape);   /* no empty tape stays */
     } else if (rc != 0) {
         app_notice(a, K_RED, 10000, "the file could not be written completely; what was written is kept");
     }
+    s->next_side = 0;
     app_pending_reload(a);
     live_end(a, s);
     return frames;
@@ -656,7 +669,8 @@ void record_discard(app *a)
         int64_t f;
         recorder_stop(a->rec, &f);
         remove_file(s->abs);
-        lib_pending_clear(a->lib);
+        pending_drop(a, s);
+        s->next_side = 0;
         app_pending_reload(a);
     } else if (s->ended && a->has_pending && a->pending.path && !strcmp(a->pending.path, s->rel)) {
         remove_file(s->abs);
@@ -1965,7 +1979,9 @@ static void draw_live(app *a, recscreen *s, float x, float y, float w, float h, 
     const char *state;
     char buf[96];
     if (!on) state = "off";
-    else if (ls.state == LIVE_NO_MODEL) state = "needs the Quick model (Quality)";
+    else if (ls.state == LIVE_NO_MODEL)
+        state = "Live text needs the Quick model installed (it is used for live text whatever Quality says): "
+                "put it in the models folder";
     else if (ls.state == LIVE_FAILED) state = "the quick model would not load";
     else if (st->state == REC_RECORDING) {
         if (ls.skipped_s >= 1) {
@@ -2018,6 +2034,14 @@ static void draw_live(app *a, recscreen *s, float x, float y, float w, float h, 
         cy += (nl < 1 ? 1 : nl) * 16 + 6;
     }
     free(lines);
+    if (on && ls.state == LIVE_NO_MODEL) {              /* what to do, said whole: as many lines as it takes */
+        ui_span sp[6];
+        int nl = ui_wrap(u, b, state, pw, sp, 6);
+        if (nl > 6) nl = 6;
+        for (int l = 0; l < nl && cy + 8 + l * 16 <= y + h - 10; l++)
+            ui_strn(u, b, px, cy + 8 + l * 16, state + sp[l].start, sp[l].len, UK(u, K_DIM));
+        return;
+    }
     ui_str_fit(u, b, px, cy + 8, pw, state, UK(u, K_DIM));
 }
 
@@ -2029,6 +2053,33 @@ static void dock_hold_off(recscreen *s)
 {
     s->review_held = 0;
     s->rev_until = 0;
+}
+
+/* Auto reverse turned the tape: side A's recording ends at the silence of the turn and waits in
+ * Review; side B is recorded into a file of its own, from its first sound, and waits behind it. No
+ * key is pressed: the recorder plays on. */
+static void copy_turn(app *a, recscreen *s)
+{
+    if (!busy(rstate(a)) || s->side != 'A') {
+        ct_recording_ended(&s->ct, ms_now(), 0, "the recording of side A had already ended");
+        return;
+    }
+    if (finish(a, s) == 0) {                            /* cannot be: sound came first */
+        ct_recording_ended(&s->ct, ms_now(), 0, "nothing of side A was recorded");
+        return;
+    }
+    s->side = 'B';
+    s->next_side = 1;
+    if (record_start(a) != 0) {
+        s->next_side = 0;
+        ct_recording_ended(&s->ct, ms_now(), 0, "side B could not be recorded; side A is kept for Review");
+        return;
+    }
+    char nm[64], det[160];
+    tape_label(s, nm, sizeof nm);
+    snprintf(det, sizeof det, "%s" DOT "side A kept for Review" DOT "side B from its first sound", nm);
+    dock_event(a, "auto reverse turned the tape", det);
+    app_notice(a, K_TEXT, 10000, "Copy whole tape: side A is done and waits in Review; side B follows in a file of its own");
 }
 
 /* Does what the copy machine asks of the dock and of Tapes. */
@@ -2063,6 +2114,7 @@ static void dock_drain(app *a, recscreen *s)
         case CTA_STOP_RECORDING:
             if (busy(rstate(a))) stop_and_review(a, s);
             break;
+        case CTA_TURN: copy_turn(a, s); break;
         case CTA_DISCARD_RECORDING:                     /* PLAY never confirmed: that recording is silence */
             if (busy(rstate(a))) {
                 int64_t made = s->made_tape;
@@ -2092,17 +2144,33 @@ static const char *copy_blocked(app *a, recscreen *s)
     return NULL;
 }
 
-/* The longest a copy records: the side (with auto reverse from A, unless it was said to be off: both
- * sides) and a margin for a tape longer than it says (Preferences, Dock: 10 %, at least 2 minutes). A
- * cassette that was not said counts as the longest there is. Past it the auto-stop is not coming (hiss
- * above its silence, a recorder that does not stop at the end). */
+/* The longest a copy records of one side (with auto reverse each side has its own: side B starts
+ * anew at the turn): the side and a margin for a tape longer than it says (Preferences, Dock: 10 %,
+ * at least 2 minutes). A cassette that was not said counts as the longest there is. Past it the
+ * auto-stop is not coming (hiss above its silence, a recorder that does not stop at the end). */
 static long long copy_max_ms(app *a, recscreen *s)
+{
+    double total = cass_said(s) ? side_total(s) : cass_side_seconds(lib_cassette_minutes(CASS[2]), s->speed);
+    return ct_copy_max_ms(total, a->set.dock_margin_pct, a->set.dock_margin_min_s);
+}
+
+/* Auto reverse from side A (unless it was said to be off): how long side A runs before a silence can
+ * be the turn, 90 % of the side as the cassette says (0: one side only). Earlier, a silence is a pause
+ * on side A. */
+static long long copy_turn_ms(recscreen *s)
 {
     int on[3];
     chk_state(s, on);
-    double side = cass_said(s) ? side_total(s) : cass_side_seconds(lib_cassette_minutes(CASS[2]), s->speed);
-    double total = side * (on[2] != 1 && s->side == 'A' ? 2 : 1);
-    return ct_copy_max_ms(total, a->set.dock_margin_pct, a->set.dock_margin_min_s);
+    if (on[2] == 1 || s->side != 'A') return 0;
+    if (s->ct_turn_ms > 0) return s->ct_turn_ms;
+    double side = side_total(s);
+    return side > 0 ? (long long)(side * 0.9 * 1000) : 0;
+}
+
+void record_dock_copy_turn(app *a, int turn_ms)
+{
+    recscreen *s = self(a);
+    if (s) s->ct_turn_ms = turn_ms > 0 ? turn_ms : 0;
 }
 
 void record_dock_copy_limits(app *a, int hear_ms, int max_ms)
@@ -2144,6 +2212,7 @@ int record_dock_copy(app *a)
     int hear_s = a->set.dock_hear_s >= SET_HEAR_MIN && a->set.dock_hear_s <= SET_HEAR_MAX ? a->set.dock_hear_s : 120;
     ct_set_limits(&s->ct, s->ct_hear_ms > 0 ? s->ct_hear_ms : hear_s * 1000LL,
                   s->ct_max_ms > 0 ? s->ct_max_ms : copy_max_ms(a, s));
+    ct_set_turn(&s->ct, copy_turn_ms(s));
     {
         char nm[64], rw[16], det[160];
         tape_label(s, nm, sizeof nm);
@@ -2294,6 +2363,10 @@ static void dock_tick(app *a, recscreen *s)
         s->ct_seen = 1;
         if (s->ct.state == CT_FAILED) {
             app_notice(a, K_RED, 20000, "Copy whole tape stopped: %s", s->ct.why);
+        } else if (s->ct.turned && s->ct.why[0]) {
+            app_notice(a, K_GREEN, 15000, "Copy whole tape: side A is done and waits in Review (%s)", s->ct.why);
+        } else if (s->ct.turned) {
+            app_notice(a, K_GREEN, 10000, "Copy whole tape: sides A and B are done and wait in Review, A first");
         } else {
             app_notice(a, K_GREEN, 10000, "Copy whole tape: the side is done and waits in Review");
         }
@@ -2388,8 +2461,8 @@ void record_dock_view_get(app *a, record_dock_view *v)
     v->rewind_auto = a->set.dock_rewind_s <= 0;
     int on[3];
     chk_state(s, on);
-    /* the bar: how far the rewind is, then how far the side (with auto reverse from A: both sides) */
-    double total = side_total(s) * (on[2] == 2 && s->side == 'A' ? 2 : 1);
+    /* the bar: how far the rewind is, then how far the side (with auto reverse, side A, then side B) */
+    double total = side_total(s);
     double secs = (double)(s->ended ? s->ended_frames : st.frames) / REC_RATE;
     switch (s->ct.state) {
     case CT_REWIND: {
@@ -2525,7 +2598,8 @@ static int copy_line(app *a, recscreen *s, const rec_status *st, char *out, size
         return K_TEXT;
     }
     case CT_DONE:
-        snprintf(out, n, "Done" DOT "side waiting in Review");
+        if (s->ct.turned && !s->ct.why[0]) snprintf(out, n, "Done" DOT "sides A and B waiting in Review");
+        else snprintf(out, n, "Done" DOT "side waiting in Review");
         return K_GREEN;
     case CT_FAILED:
         snprintf(out, n, "Stopped: %s", s->ct.why[0] ? s->ct.why : "the dock did not answer");
@@ -3135,6 +3209,9 @@ static void rec_tick(app *a, void *st_)
             h = 1;
         if (h) ct_heard(&s->ct);
     }
+    /* auto reverse: a silence late on side A is the turn */
+    if (s->ct.state == CT_COPYING && rs.state == REC_RECORDING)
+        ct_silence(&s->ct, ms_now(), rs.frames * 1000 / REC_RATE, rs.silent * 1000 / REC_RATE);
     dock_tick(a, s);
     /* heard or not follows the switch, the state and the volume knob */
     int hear = rs.state != REC_OFF && listening(a);
@@ -3329,7 +3406,7 @@ static void rec_destroy(app *a, void *st)
 
 static const help_row rec_help[] = {
     { "1", "Cable from EAR on the recorder to LINE IN on this computer." },
-    { "2", "Play a loud bit and set the volume wheel until Input says GOOD. Rewind." },
+    { "2", "Play a loud bit and set the volume wheel until Input says GOOD LEVEL. Rewind." },
     { "3", "Choose the tape (the list starts on a new tape) and the side, then press r or Record on the Deck." },
     { "4", "Press PLAY on the recorder. It stops by itself at the end of the side." },
     { "5", "Review the notes and save them." },

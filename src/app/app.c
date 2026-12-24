@@ -1497,6 +1497,104 @@ int app_dock_search(app *a)
 
 static void live_tap(void *ud, const float *x, int64_t n, int64_t frame) { live_feed(ud, x, n, frame); }
 
+/* ---- the library folder kept in the settings is missing ---- */
+
+typedef struct {
+    SDL_AtomicInt done;
+    char path[sizeof ((app *)0)->root];
+} folder_pick;
+
+static void SDLCALL missing_folder_chosen(void *ud, const char *const *list, int filter)
+{
+    folder_pick *p = ud;
+    (void)filter;
+    if (list && list[0]) snprintf(p->path, sizeof p->path, "%s", list[0]);
+    SDL_SetAtomicInt(&p->done, 1);
+}
+
+/* The folder dialog, waited for (before the main loop runs). 0 and the folder in out, or -1 when
+ * it was cancelled. */
+static int missing_choose(app *a, char *out, size_t cap)
+{
+    folder_pick *p = calloc(1, sizeof *p);         /* the dialog may answer from its own thread */
+    if (!p) return -1;
+    char start[sizeof a->root];
+    snprintf(start, sizeof start, "%s", a->root);
+    char *slash = strrchr(start, '/');
+#ifdef _WIN32
+    char *bs = strrchr(start, '\\');
+    if (!slash || (bs && bs > slash)) slash = bs;
+#endif
+    if (slash && slash > start) *slash = 0;        /* where the folder was, if that is still there */
+    SDL_ShowOpenFolderDialog(missing_folder_chosen, p, a->win, SDL_GetPathInfo(start, NULL) ? start : NULL, false);
+    while (!SDL_GetAtomicInt(&p->done)) {
+        SDL_Event e;
+        SDL_WaitEventTimeout(&e, 100);
+    }
+    int rc = p->path[0] ? 0 : -1;
+    if (!rc) snprintf(out, cap, "%s", p->path);
+    free(p);
+    return rc;
+}
+
+/* Tapes does not quietly make a new, empty library where the folder was: that looks as if every
+ * tape were lost. It asks: where the folder is now, a new empty library there after all, or quit.
+ * 0 to go on with a->root (perhaps another folder now), 1 to quit. */
+static int library_missing(app *a, const app_options *o)
+{
+    for (;;) {
+        int choice = o->missing_library;
+        if (choice == APP_MISSING_ASK && !a->win) {
+            fprintf(stderr, "tapes: the library folder %s is missing (moved, renamed, or on a drive that is not "
+                    "connected); start with --library DIR\n", a->root);
+            return 1;                               /* headless: nobody to ask, and nothing is made */
+        }
+        if (choice == APP_MISSING_ASK) {
+            char msg[1400];
+            snprintf(msg, sizeof msg,
+                     "The library folder is missing:\n\n%s\n\n"
+                     "It may have been moved or renamed, or it is on a drive that is not connected.\n\n"
+                     "Choose the folder where it is now, or make a new empty library in its old place.",
+                     a->root);
+            const SDL_MessageBoxButtonData buttons[] = {
+                { SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, APP_MISSING_CHOOSE, "Choose folder\xE2\x80\xA6" },
+                { 0, APP_MISSING_CREATE, "Make a new empty library there" },
+                { SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, APP_MISSING_QUIT, "Quit" },
+            };
+            SDL_MessageBoxData box;
+            SDL_zero(box);
+            box.flags = SDL_MESSAGEBOX_WARNING | SDL_MESSAGEBOX_BUTTONS_LEFT_TO_RIGHT;
+            box.window = a->win;
+            box.title = "Tapes: the library folder is missing";
+            box.message = msg;
+            box.numbuttons = (int)(sizeof buttons / sizeof *buttons);
+            box.buttons = buttons;
+            if (!SDL_ShowMessageBox(&box, &choice)) {
+                fprintf(stderr, "tapes: the library folder %s is missing: %s\n", a->root, SDL_GetError());
+                return 1;
+            }
+        }
+        if (choice == APP_MISSING_CREATE) return 0;
+        if (choice != APP_MISSING_CHOOSE) return 1;  /* Quit, or the box closed */
+        char dir[sizeof a->root];
+        if (o->missing_library_dir) snprintf(dir, sizeof dir, "%s", o->missing_library_dir);
+        else if (!a->win || missing_choose(a, dir, sizeof dir) != 0) {
+            if (o->missing_library == APP_MISSING_CHOOSE) return 1;
+            continue;                               /* cancelled: ask again */
+        }
+        size_t n = strlen(dir);
+        while (n > 1 && (dir[n - 1] == '/' || dir[n - 1] == '\\')) dir[--n] = 0;
+        if (!n || !SDL_GetPathInfo(dir, NULL)) {
+            if (o->missing_library != APP_MISSING_ASK) return 1;
+            continue;
+        }
+        snprintf(a->root, sizeof a->root, "%s", dir);
+        snprintf(a->set.root, sizeof a->set.root, "%s", dir);
+        a->set.n_recent = 0;                        /* recent notes belong to one library */
+        return 0;
+    }
+}
+
 int app_init(app *a, const app_options *o)
 {
     memset(a, 0, sizeof *a);
@@ -1541,6 +1639,7 @@ int app_init(app *a, const app_options *o)
         a->save_settings = 0;
     }
     if (o->style >= 0 && o->style < STYLE_COUNT) a->set.style = o->style;
+    int saved_root = !(o->library && *o->library) && a->set.root[0];    /* not the first run's default folder */
     if (choose_root(a, o) != 0) return -1;
 
     Uint32 ev = SDL_RegisterEvents(5);
@@ -1558,6 +1657,9 @@ int app_init(app *a, const app_options *o)
     a->fonts = fonts_create(a->ren);
     if (!a->fonts) { fprintf(stderr, "tapes: cannot load the fonts\n"); return -1; }
     ui_init(&a->ui, a->ren, a->fonts, a->set.style);
+
+    /* the folder kept in the settings is gone: asked, never made again without a word */
+    if (saved_root && !SDL_GetPathInfo(a->root, NULL) && library_missing(a, o) != 0) return 1;
 
     char why[512];
     int rc = lib_open_why(a->root, &a->lib, why, sizeof why);

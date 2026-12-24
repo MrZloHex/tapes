@@ -8,7 +8,7 @@ const help_row help_common[] = {
     { "ctrl ,", "Preferences: style, size, library folder, recording quality, speech to text, reset" },
     { "ctrl + \xE2\x88\x92 0", "bigger, smaller, normal size" },
     { "ctrl q", "quit" },
-    { "? esc", "open and close this help" },
+    { "? F1 esc", "open and close this help" },
 };
 const int help_common_n = (int)(sizeof help_common / sizeof *help_common);
 

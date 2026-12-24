@@ -43,7 +43,7 @@ void output_value(const app *a, char *out, size_t cap);
 void input_value(const app *a, char *out, size_t cap);
 
 /* Opens a shared drop-down hanging from the button at x, y, w, h. */
-int lang_cells(const app *a, char cell[][16], int *sel);
+int lang_cells(const app *a, char cell[][UI_MENU_CELL], int *sel);
 void lang_pick(app *a, int cell);
 void menu_language(app *a, float x, float y, float w, float h, int up, int right);
 void menu_quality(app *a, float x, float y, float w, float h, int up, int right);

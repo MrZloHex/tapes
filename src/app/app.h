@@ -112,7 +112,14 @@ typedef struct {
     const char *dock_port;      /* --dock-port: a serial port to try for the dock besides those that name themselves
                                    (the settings' dock_port does the same); NULL none */
     int fake_dock;              /* --fake-dock: a pseudo-terminal that plays the dock (POSIX) */
+    int missing_library;        /* the library folder kept in the settings is not there: 0 ask (headless: quit,
+                                   never waits), else what the answer would be (APP_MISSING_*; tests) */
+    const char *missing_library_dir;    /* APP_MISSING_CHOOSE: the folder the dialog would return */
 } app_options;
+
+/* The answers when the library folder kept in the settings is missing (moved, renamed, a drive not
+ * connected). app_init returns 1 (not -1) when the answer was to quit. */
+enum { APP_MISSING_ASK, APP_MISSING_CHOOSE, APP_MISSING_CREATE, APP_MISSING_QUIT };
 
 typedef struct {
     int64_t id;
@@ -251,7 +258,7 @@ struct app {
     int n_screens, cur;
 };
 
-int app_init(app *a, const app_options *o);   /* 0 on success, message on stderr */
+int app_init(app *a, const app_options *o);   /* 0 on success, message on stderr; 1: the user chose to quit */
 /* Switches views (calls shown); refused while a recording runs, but for between Record and
  * Dock (a copy of the dock records). 0 if switched. */
 int app_set_tab(app *a, int tab);

@@ -161,6 +161,9 @@ ct_state record_dock_copy_state(app *a);
 /* Tests: the copy's limits instead of the usual (0 keeps it): nothing heard for hear_ms after PLAY,
  * copying for longer than max_ms (normally the side's length and a margin). */
 void record_dock_copy_limits(app *a, int hear_ms, int max_ms);
+/* Tests: with auto reverse from side A, side A runs turn_ms (instead of 90 % of the side) before a
+ * silence can be the turn to side B (0 keeps the usual). */
+void record_dock_copy_turn(app *a, int turn_ms);
 /* The longest the running (or last) copy records, in ms (0 no limit). */
 long long record_dock_copy_max_ms(app *a);
 /* Screenshot mode: waits for the (fake) dock and puts the Dock view in a state:

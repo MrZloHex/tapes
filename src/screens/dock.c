@@ -169,7 +169,7 @@ static void draw_head(app *a, const record_dock_view *v, float x, float y, float
         if (lx + mw <= right) {
             ui_str(u, f, lx, cy, m, UK(u, K_ORANGE));
             ui_hit(u, lx, y + 4, mw, HEAD_H - 8, DH_NONE_TIP, 0);
-            ui_tip(u, "The recorder's MAN / HOLD" DOT "REMOTE switch must be on REMOTE for the dock's keys to work: say so under On the recorder");
+            ui_tip(u, "The recorder's MAN" DOT "REMOTE switch must be on REMOTE for the dock's keys to work: say so under On the recorder");
         }
     }
 }
@@ -703,7 +703,7 @@ static void draw_recorder(app *a, const record_dock_view *v, float x, float y, f
     cy += ROW_H;
     static const char *const rm[2] = { "MAN", "REMOTE" };
     sw_row(u, px, pw, lw, cy, "MAN " DOT " REMOTE", rm, 2, v->remote, 0, DH_REMOTE,
-           "The recorder's MAN / HOLD" DOT "REMOTE switch must be on REMOTE for the dock's keys to work. The dock cannot move it.");
+           "The recorder's MAN" DOT "REMOTE switch must be on REMOTE for the dock's keys to work. The dock cannot move it.");
     cy += ROW_H;
     ui_str_fit(u, ui_f(T_SANS, 11), px, cy + 3 + 7, pw, "Set these on the L400 itself; the dock cannot.", UK(u, K_DIM));
     cy += 14 + 10;

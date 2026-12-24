@@ -42,6 +42,8 @@ static void cleanup(void)
                                    ROOT "/export/01 - \xD0\x9F\xD0\xB8\xD1\x81\xD1\x8C\xD0\xBC\xD0\xBE \xD0\xB4\xD0\xBE\xD0\xBC\xD0\xBE\xD0\xB9.wav",
                                    ROOT "/export/02 - Second_ draft.wav", ROOT "/export/03 - Third.wav",
                                    ROOT "/export/02 - Second_ draft.txt", ROOT "/export",
+                                   ROOT "/export1/01 - Second_ draft.wav", ROOT "/export1/01 - Second_ draft.txt",
+                                   ROOT "/export1",
                                    ROOT "/models/ggml-tiny.bin", ROOT "/models", ROOT };
     for (size_t i = 0; i < sizeof files / sizeof *files; i++) remove(files[i]);
 }
@@ -1319,6 +1321,22 @@ int main(void)
     push(&fe);
     A.jobs = jq;
     CHECK(!s->exporting && !strcmp(s->status, "cannot export: out of memory"));
+    /* a note's menu: Export this note exports that note alone, not the list */
+    CHECK(rclick(LH_ROW, 1) && menu_is(MENU_LIB_NOTE, 8) && !strcmp(A.ui.menu.item[4].name, "Export this note"));
+    pick(4);
+    CHECK(!A.ui.menu.open && s->export_one == s->notes[1].id);
+    CHECK(SDL_CreateDirectory(ROOT "/export1"));
+    SDL_zero(fe);
+    fe.type = A.ev_folder;
+    fe.user.data1 = SDL_strdup(ROOT "/export1");
+    push(&fe);
+    CHECK(wait_for(export_done, WAIT_MS));
+    CHECK(wav_frames(ROOT "/export1/01 - Second_ draft.wav") == 6 * RATE);
+    CHECK(wav_frames(ROOT "/export1/02 - Third.wav") < 0 && wav_frames(ROOT "/export1/01 - Third.wav") < 0 &&
+          wav_frames(ROOT "/export1/02 - Second_ draft.wav") < 0);
+    CHECK(!strcmp(s->status, "exported 1 note to " ROOT "/export1") && s->export_one == 0);
+    key(SDLK_HOME, 0);                                                  /* back on the first note */
+    CHECK(s->cur == 0 && s->focus == LF_CENTRE);
 
     /* Preferences, Export: FLAC, subtitles (SRT, VTT) instead of the plain text, the names from a pattern,
      * straight into the export folder without a dialog */
@@ -1452,9 +1470,10 @@ int main(void)
     lib_note_clear(&n);
 
     /* Language drop-down: Esc closes it, a click outside closes it, a choice
-     * closes it; "Another language…" opens the whole list at the same place */
+     * closes it; "More languages…" opens the whole list at the same place */
     click(LH_DD_LANG, 0, 1);
     CHECK(A.ui.menu.open && A.ui.menu.id == MENU_LANG && A.ui.menu.n == 6);
+    CHECK(!strcmp(A.ui.menu.item[0].name, "Auto") && !strncmp(A.ui.menu.item[5].name, "More languages\xE2\x80\xA6 (", 19));
     key(SDLK_ESCAPE, 0);
     CHECK(!A.ui.menu.open && s->view == LV_TAPE);
     click(LH_DD_LANG, 0, 1);
@@ -1467,7 +1486,7 @@ int main(void)
     CHECK(!A.ui.menu.open && !strcmp(A.set.language, "ru"));
     click(LH_DD_LANG, 0, 1);
     float ax = A.ui.menu.ax, ay = A.ui.menu.ay;
-    menu_row(5, &mx, &my);                                              /* Another language… */
+    menu_row(5, &mx, &my);                                              /* More languages… */
     click_at(mx, my, 1);
     CHECK(A.ui.menu.open && A.ui.menu.id == MENU_LANG && A.ui.menu.n > 50);
     step();
@@ -1480,7 +1499,7 @@ int main(void)
     key(SDLK_RETURN, 0);
     CHECK(!A.ui.menu.open && strcmp(A.set.language, "ru") != 0);
     click(LH_DD_LANG, 0, 1);
-    menu_row(0, &mx, &my);                                              /* Find out by itself */
+    menu_row(0, &mx, &my);                                              /* Auto */
     click_at(mx, my, 1);
     CHECK(!strcmp(A.set.language, "auto"));
     click(LH_DD_LANG, 0, 1);
