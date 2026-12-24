@@ -154,6 +154,18 @@ static void key(SDL_Keycode k, SDL_Keymod mod)
 
 static void keys(SDL_Keycode k, int n) { while (n-- > 0) key(k, 0); }
 
+/* A key held down: SDL's repeat of it. */
+static void key_repeat(SDL_Keycode k)
+{
+    SDL_Event e;
+    SDL_zero(e);
+    e.type = SDL_EVENT_KEY_DOWN;
+    e.key.key = k;
+    e.key.down = true;
+    e.key.repeat = true;
+    push(&e);
+}
+
 static void text(const char *utf8)
 {
     SDL_Event e;
@@ -1133,6 +1145,108 @@ int main(void)
         keys(SDLK_BACKSPACE, 7);
         key(SDLK_RETURN, 0);
         CHECK(!review_note(&A, 0)->title);
+    }
+
+    /* a split that comes in while a title is typed (begun just after a split setting changed) leaves the
+     * title box open with its text, on the note now there: the keys typed on go into the title, and
+     * none of them is a shortcut ("w" would save the side) */
+    {
+        review_select(&A, 1);
+        step();
+        const ui_hitbox *h = NULL;
+        for (int i = A.ui.n_hits - 1; i >= 0 && !h; i--)
+            if (A.ui.hits[i].id == VH_SPLIT_OPT && A.ui.hits[i].arg == 1) h = &A.ui.hits[i];
+        CHECK(h != NULL);
+        if (h) {
+            SDL_Event e;                                        /* "do not cut", E and the first letters: one batch */
+            SDL_zero(e);
+            e.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+            e.button.button = SDL_BUTTON_LEFT;
+            e.button.down = true;
+            e.button.clicks = 1;
+            e.button.x = win_px(h->x + h->w / 2);
+            e.button.y = win_px(h->y + h->h / 2);
+            SDL_PushEvent(&e);
+            e.type = SDL_EVENT_MOUSE_BUTTON_UP;
+            e.button.down = false;
+            SDL_PushEvent(&e);
+            SDL_zero(e);
+            e.type = SDL_EVENT_KEY_DOWN;
+            e.key.key = SDLK_E;
+            e.key.down = true;
+            SDL_PushEvent(&e);
+            SDL_zero(e);
+            e.type = SDL_EVENT_TEXT_INPUT;
+            e.text.text = "Gr";
+            SDL_PushEvent(&e);
+            step();
+            CHECK(A.text_input);
+            CHECK(wait_for(settled, WAIT_MS) && review_note_count(&A) == 1);
+            CHECK(A.text_input && review_selected(&A) == 0);
+            key(SDLK_W, 0);
+            text("w");
+            CHECK(A.cur == TAB_REVIEW && !review_working(&A) && A.text_input);
+            key(SDLK_RETURN, 0);
+            CHECK(!A.text_input && review_note(&A, 0)->title && !strcmp(review_note(&A, 0)->title, "Grw"));
+            key(SDLK_E, 0);
+            keys(SDLK_BACKSPACE, 3);
+            key(SDLK_RETURN, 0);
+            CHECK(!review_note(&A, 0)->title);
+            click(VH_SPLIT_OPT, 1);
+            CHECK(wait_for(settled, WAIT_MS) && review_note_count(&A) == 3 && review_split_is_start(&A));
+        }
+
+        /* the side read again under the title box (the waiting side changed): the letters typed
+         * on at once are not shortcuts */
+        int loop0 = review_loop(&A);
+        key(SDLK_E, 0);
+        text("a");
+        CHECK(A.text_input);
+        app_pending_reload(&A);
+        step();
+        CHECK(!A.text_input);
+        key(SDLK_L, 0);
+        key(SDLK_W, 0);
+        CHECK(review_loop(&A) == loop0 && A.cur == TAB_REVIEW);
+        CHECK(wait_for(ready, WAIT_MS) && wait_for(settled, WAIT_MS) && review_note_count(&A) == 3);
+
+        /* a key held down: the one-time keys act once, moving along repeats */
+        key(SDLK_HOME, 0);
+        key_repeat(SDLK_L);
+        key_repeat(SDLK_W);
+        key_repeat(SDLK_X);
+        CHECK(review_loop(&A) == loop0 && A.cur == TAB_REVIEW && review_note(&A, 0)->keep);
+        key_repeat(SDLK_DOWN);
+        key_repeat(SDLK_DOWN);
+        CHECK(review_selected(&A) == 2);
+
+        /* after a new split the selection stays at its place in the side (the line, in the third
+         * note), not at its number */
+        key(SDLK_RIGHT, 0);
+        int64_t line = review_line(&A);
+        CHECK(review_selected(&A) == 2 && line > review_note(&A, 2)->a);
+        knob_wheel(VH_KNOB, VK_PAUSE, 11);
+        CHECK(wait_for(settled, WAIT_MS) && review_note_count(&A) == 1);
+        click_n(VH_KNOB, VK_PAUSE, 2);
+        CHECK(wait_for(settled, WAIT_MS) && review_note_count(&A) == 3);
+        CHECK(review_selected(&A) == 2 && review_line(&A) == line);
+
+        /* Undo my cuts while a knob asks whether the cuts may go: it answers the question, and
+         * the side is split with the knob's values */
+        key(SDLK_HOME, 0);
+        keys(SDLK_RIGHT, 3);
+        key(SDLK_BACKSLASH, 0);
+        CHECK(review_note_count(&A) == 4);
+        knob_wheel(VH_KNOB, VK_PAUSE, 11);
+        CHECK(review_confirm(&A) == 1 && review_note_count(&A) == 4);
+        CHECK(!review_split_is_start(&A));                     /* the values asked about are shown */
+        key(SDLK_U, 0);
+        CHECK(review_confirm(&A) == 0);
+        CHECK(wait_for(settled, WAIT_MS) && review_note_count(&A) == 1 && review_confirm(&A) == 0);
+        click_n(VH_KNOB, VK_PAUSE, 2);
+        CHECK(wait_for(settled, WAIT_MS) && review_note_count(&A) == 3 && review_split_is_start(&A));
+        review_select(&A, 0);
+        step();
     }
 
     /* the deck: speed, loop, zoom, 5 s back and on, the jog wheel */
