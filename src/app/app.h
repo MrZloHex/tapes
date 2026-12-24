@@ -252,7 +252,6 @@ struct app {
     size_t meas_ntried, meas_cap;
 
     /* one-line message in the status bar */
-    float wheel_x, wheel_y;     /* touchpad scrolling not yet worth a notch */
     char notice[300];
     int notice_k;               /* K_* colour */
     Uint64 notice_until;

@@ -125,6 +125,7 @@ typedef struct {
     /* the tape list: the first row shown, the chosen row and the rows that fit when it last scrolled
      * to the chosen one (-1 none) */
     int list_first, list_sel, list_fit;
+    float list_wheel;                   /* a touchpad's turn not yet worth a row */
     /* the quick model for live text: found at the last look, and when that was */
     int quick_ok;
     Uint64 quick_at;
@@ -3274,12 +3275,13 @@ static int rec_event(app *a, void *st, const SDL_Event *e)
     case SDL_EVENT_MOUSE_BUTTON_DOWN: return on_click(a, s, &e->button);
     case SDL_EVENT_MOUSE_WHEEL: {
         /* the tape list scrolls (rows that do not fit are reached so) */
-        float dy = e->wheel.y, mx = e->wheel.mouse_x, my = e->wheel.mouse_y;
-        if (e->wheel.direction == SDL_MOUSEWHEEL_FLIPPED) dy = -dy;
+        float dx, dy, mx = e->wheel.mouse_x, my = e->wheel.mouse_y;
+        ui_wheel_d(&e->wheel, 0, &dx, &dy);
+        if (SDL_GetModState() & SDL_KMOD_CTRL) return 1;    /* Ctrl+wheel zooms; nothing here zooms */
         if (dy == 0 || s->r_list[2] <= 0 || mx < s->r_list[0] || mx >= s->r_list[0] + s->r_list[2] || my < s->r_list[1] ||
             my >= s->r_list[1] + s->r_list[3])
             return 0;
-        s->list_first -= dy > 0 ? 1 : -1;               /* clamped when drawn */
+        s->list_first -= ui_wheel_take(&s->list_wheel, dy);      /* a row a notch (a short list); clamped when drawn */
         return 1;
     }
     case SDL_EVENT_AUDIO_DEVICE_ADDED: case SDL_EVENT_AUDIO_DEVICE_REMOVED:

@@ -42,6 +42,8 @@
 #define EDGE_PX 24                      /* dragging the line this near the waveform's edge (or past it) scrolls */
 #define EDGE_VIEWS_S 0.6                /* ... this many views a second */
 #define THUMB_MIN 6                     /* the overview's box is at least this wide, px */
+#define ZOOM_SETTLE_MS 150              /* a pinch or Ctrl+wheel: the view's peaks are read once it stops this long */
+#define ZOOM_NOTCH 0.5                  /* Ctrl+wheel: a notch zooms by 2^this (the square root of 2) */
 
 enum { RV_NONE, RV_LOADING, RV_READY, RV_FAILED };
 enum { CF_NONE, CF_RESPLIT, CF_DISCARD, CF_AGAIN };
@@ -128,7 +130,8 @@ struct review {
     /* the deck */
     int loop;                           /* play the selected note again and again */
     double speed;                       /* playback speed, 0.5..2; nothing saved is changed */
-    int zoom;                           /* 1 = the whole side, up to max_zoom (a power of 2) */
+    double zoom;                        /* 1 = the whole side, up to max_zoom (a power of 2); any value
+                                         * between (a pinch, Ctrl+wheel), the keys and buttons twice it */
     int64_t view_a;                     /* first frame shown */
     int64_t seen_line;                  /* the line when the view last followed it */
     /* the line dragged along the waveform: where the pointer is; playing when it was taken (it plays
@@ -144,6 +147,8 @@ struct review {
     int deep_seq, deep_out, out_nb;
     int64_t out_a0, out_q;
     SDL_AtomicInt want_deep;
+    Uint64 deep_hold;                   /* zoomed by a pinch or Ctrl+wheel: no new read until then */
+    float row_wheel;                    /* the notes table: a touchpad's turn not yet worth a row */
     int jog_drag;
     float jog_x, jog_turns;             /* where the drag took hold; the wheel's turn */
     int64_t jog_seen;                   /* the line when the wheel last turned with it, -1 none */
@@ -215,6 +220,7 @@ struct review {
     sg_source sg;                       /* the side's spectrogram (specgram.h; key 0: none yet) */
     float sg_cover;                     /* the share of it drawn in the last frame, -1 not shown */
     float wave_y, wave_h;
+    float ed_r[4];                      /* the editor: the overview, the lane, the sound and the ruler (zoom, pan) */
     int narrow;                         /* the last frame was laid out narrow (tabs) */
 };
 
@@ -1861,7 +1867,7 @@ static int64_t line_at(const review *s)
 
 static int64_t view_len(const review *s)
 {
-    int64_t len = s->n / (s->zoom > 0 ? s->zoom : 1);
+    int64_t len = (int64_t)((double)s->n / (s->zoom > 1 ? s->zoom : 1));
     return len < 1 ? 1 : len;
 }
 
@@ -1878,7 +1884,7 @@ static int max_zoom(const review *s)
 /* Zoomed in, the overview's box is the view (THUMB_MIN wide at least): its width and its left. */
 static float thumb_w(const review *s)
 {
-    float th = s->bar_w / (float)(s->zoom > 0 ? s->zoom : 1);
+    float th = s->bar_w / (float)(s->zoom > 1 ? s->zoom : 1);
     return th < THUMB_MIN ? fminf(THUMB_MIN, s->bar_w) : th;
 }
 
@@ -1894,21 +1900,52 @@ static void view_clamp(review *s)
     if (s->view_a < 0) s->view_a = 0;
 }
 
-/* Zoom in or out; the line keeps its place on the screen (or the middle is kept
- * when the line is out of sight). */
-static void set_zoom(review *s, int z)
+/* Zooms to z (kept between 1 and max_zoom; a hair from a whole number, that number) with frame pin
+ * where it is in the view (rel: 0 its left edge, 1 its right). 0: no change. */
+static int zoom_pin(review *s, double z, double pin, double rel)
+{
+    if (s->state != RV_READY || s->n <= 0 || !(z > 0)) return 0;
+    double mz = max_zoom(s);
+    if (z > mz) z = mz;
+    if (z < 1.005) z = 1;                       /* a pinch back out ends at the whole side, not a hair in */
+    if (fabs(z - round(z)) < 1e-6 * z) z = round(z);
+    if (z == s->zoom) return 0;
+    s->zoom = z;
+    s->view_a = (int64_t)llround(pin - rel * (double)view_len(s));
+    view_clamp(s);
+    s->seen_line = line_at(s);                  /* the view moved itself: it does not go after the line */
+    return 1;
+}
+
+/* Zoom in or out (the keys and buttons); the line keeps its place on the screen (or the middle is
+ * kept when the line is out of sight). */
+static void set_zoom(review *s, double z)
 {
     if (s->state != RV_READY || s->n <= 0) return;
-    if (z < 1) z = 1;
-    if (z > max_zoom(s)) z = max_zoom(s);
-    if (z == s->zoom) return;
     int64_t len = view_len(s), at = line_at(s);
-    double rel = at >= s->view_a && at < s->view_a + len ? (double)(at - s->view_a) / (double)len : 0.5;
-    int64_t pin = at >= s->view_a && at < s->view_a + len ? at : s->view_a + len / 2;
-    s->zoom = z;
-    s->view_a = pin - (int64_t)(rel * (double)view_len(s));
-    view_clamp(s);
-    s->seen_line = at;
+    int in = at >= s->view_a && at < s->view_a + len;
+    double rel = in ? (double)(at - s->view_a) / (double)len : 0.5;
+    double pin = in ? (double)at : (double)s->view_a + (double)len / 2;
+    zoom_pin(s, z, pin, rel);
+}
+
+/* The editor (the overview, the notes' lane, the sound, the ruler) in the last frame holds x, y. */
+static int on_editor(const review *s, float x, float y)
+{
+    const float *r = s->ed_r;
+    return s->state == RV_READY && r[2] > 0 && x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3];
+}
+
+/* A pinch or Ctrl+wheel: zooms k times further in (k < 1: out) around the time under x, which stays
+ * under it; the view's peaks are read once it has stopped (ZOOM_SETTLE_MS). */
+static void zoom_around(review *s, double k, float x)
+{
+    if (s->wave_w <= 2 || !(k > 0)) return;
+    double rel = (x - s->wave_x - 1) / (s->wave_w - 2);
+    rel = rel < 0 ? 0 : rel > 1 ? 1 : rel;
+    double pin = (double)s->view_a + rel * (double)view_len(s);
+    if (!zoom_pin(s, s->zoom * k, pin, rel)) return;
+    s->deep_hold = SDL_GetTicks() + ZOOM_SETTLE_MS;
 }
 
 /* The view goes after the line when the line moved (playing, a click on a note,
@@ -1938,10 +1975,11 @@ static void bar_to(review *s, float x)
     view_clamp(s);
 }
 
-static void scroll_view(review *s, int notches)
+/* Along the side by notches of an eighth of the view (a touchpad: parts of one), > 0 later. */
+static void scroll_view(review *s, double notches)
 {
     if (s->zoom <= 1) return;
-    s->view_a += (int64_t)notches * view_len(s) / 8;
+    s->view_a += (int64_t)llround(notches * (double)view_len(s) / 8);
     view_clamp(s);
 }
 
@@ -2581,6 +2619,16 @@ static int deep_has(const review *s, int64_t q, int64_t lo, int64_t hi)
            s->deep_a0 + (int64_t)s->deep_nb * s->deep_q >= hi;
 }
 
+/* What was read serves a view whose own steps would be q: it covers [lo, hi), in steps no more than
+ * twice as long as q (a pinch zoomed in a little: the same read), and at single frames where q is
+ * one (the samples are drawn as a line there). */
+static int deep_fits(const review *s, int64_t q, int64_t lo, int64_t hi)
+{
+    if (s->deep_nb <= 0 || s->deep_gen != s->load_gen || s->deep_a0 > lo || s->deep_a0 + (int64_t)s->deep_nb * s->deep_q < hi)
+        return 0;
+    return q <= 1 ? s->deep_q == 1 : s->deep_q <= 2 * q;
+}
+
 /* The view [va, va + vl) drawn in cols columns: reads its peaks when the kept ones are too coarse
  * for it and what was read does not cover it (with a quarter of a view to spare). */
 static void want_deep(app *a, review *s, int64_t va, int64_t vl, int cols)
@@ -2590,8 +2638,15 @@ static void want_deep(app *a, review *s, int64_t va, int64_t vl, int cols)
     int64_t q = vl / DEEP_PER_VIEW, m = vl / 4;
     if (q < 1) q = 1;
     int64_t lo = va - m < 0 ? 0 : va - m, hi = va + vl + m > s->n ? s->n : va + vl + m;
-    if (deep_has(s, q, lo, hi)) return;
-    if (s->deep_out && s->out_q == q && s->out_a0 <= lo && s->out_a0 + (int64_t)s->out_nb * q >= hi) return;
+    if (deep_fits(s, q, lo, hi)) return;
+    if (s->deep_out && (q <= 1 ? s->out_q == 1 : s->out_q <= 2 * q) && s->out_a0 <= lo &&
+        s->out_a0 + (int64_t)s->out_nb * s->out_q >= hi)
+        return;
+    Uint64 now = SDL_GetTicks();
+    if (now < s->deep_hold) {                   /* a pinch going on: once it stops (the kept peaks meanwhile) */
+        app_wake_in(a, (Uint32)(s->deep_hold - now + 1));
+        return;
+    }
     int64_t a0 = va - vl / 2 < 0 ? 0 : va - vl / 2, b0 = va + vl + vl / 2 > s->n ? s->n : va + vl + vl / 2;
     a0 = a0 / q * q;
     deep_job *j = calloc(1, sizeof *j);
@@ -2724,6 +2779,15 @@ static float readout_draw(ui *u, const review *s, float x, float cy, int draw)
     return w;
 }
 
+/* The zoom as the tool row reads it: 2×, 3.4×, 12×, 1.2k×, 8k× (k: 1024, so the halvings read 1k, 2k ...). */
+static void zoom_text(char *t, size_t n, double z)
+{
+    double k = z >= 1000 ? z / 1024 : z;
+    const char *u = z >= 1000 ? "k" TIMES : TIMES;
+    if (k < 9.95 && fabs(k - round(k)) >= 0.05) snprintf(t, n, "%.1f%s", k, u);
+    else snprintf(t, n, "%.0f%s", k, u);
+}
+
 /* The ruler's steps: a label every lab seconds, a tick every tick (zoomed far in, down to
  * milliseconds); *dec: the decimals its labels need. */
 static void ruler_steps(double span_s, float w, double *lab, double *tick, int *dec)
@@ -2818,12 +2882,11 @@ static void draw_editor(app *a, review *s, float x, float y, float w, float h)
     ed_sep(u, &bx, cy);
     ed_key(u, &bx, ky, ICON_ZOOM_OUT, KEY_PLAIN, s->zoom <= 1, VH_ZOOM, -1, "Zoom out: more of the side \xC2\xB7 " MINUS);
     char zt[16];
-    if (s->zoom >= 1024) snprintf(zt, sizeof zt, "%dk" TIMES, s->zoom / 1024);
-    else snprintf(zt, sizeof zt, "%d" TIMES, s->zoom);
+    zoom_text(zt, sizeof zt, s->zoom);
     ui_str_c(u, f_mono(11.5f), bx + 19, cy, zt, UK(u, K_DIM));
     bx += 38 + 2;
     ed_key(u, &bx, ky, ICON_ZOOM_IN, KEY_PLAIN, s->state != RV_READY || s->zoom >= max_zoom(s), VH_ZOOM, 1,
-           "Zoom in: look closer, down to a quarter of a second across; turn the wheel over the sound to move along \xC2\xB7 +");
+           "Zoom in: look closer, down to a quarter of a second across (or pinch, or Ctrl+wheel over the sound); turn the wheel over it to move along \xC2\xB7 +");
 
     /* right to left on the first line (wide) or the second (narrow) */
     float rcy = two ? top + TOOLS_H + TOOLS_H / 2.0f - 0.5f : cy, right = x + w - 8;
@@ -2952,6 +3015,10 @@ static void draw_editor(app *a, review *s, float x, float y, float w, float h)
     s->wave_w = ew;
     s->wave_y = wy;
     s->wave_h = wh;
+    s->ed_r[0] = ex;
+    s->ed_r[1] = oy;
+    s->ed_r[2] = ew;
+    s->ed_r[3] = ry + RULER_H - oy;
     ui_hit(u, ex, wy, ew, wh, VH_WAVE, 0);
     ui_tip(u, tip_c(u, "Click or drag to put the %L line there; playing, it plays on from there \xC2\xB7 zoomed in, "
                        "drag to the edge or turn the wheel to move along"));
@@ -4668,6 +4735,7 @@ static void rv_draw(app *a, void *st, float x, float y, float w, float h)
     int narrow = w < NARROW_W || h < NARROW_H, tiny = h < 520;     /* tiny: the bar in one line */
     s->narrow = narrow;
     memset(s->low_r, 0, sizeof s->low_r);
+    memset(s->ed_r, 0, sizeof s->ed_r);
     lay_spec root = { LAY_COL, APP_GAP, 3, {
         { .weight = 1, .min = 200 },
         { .fixed = OUT_H, .hidden = !narrow },
@@ -5186,23 +5254,36 @@ static int on_click(app *a, review *s, const SDL_MouseButtonEvent *b)
 
 static int on_wheel(app *a, review *s, const SDL_MouseWheelEvent *w)
 {
-    const ui_hitbox *h = ui_hit_at(&a->ui, w->mouse_x, w->mouse_y);
-    float dy = w->y, dx = w->x;
-    if (w->direction == SDL_MOUSEWHEEL_FLIPPED) { dy = -dy; dx = -dx; }
-    /* sideways (a touchpad, a tilted wheel) over the waveform: along the side */
-    if (h && (h->id == VH_WAVE || h->id == VH_MARK || h->id == VH_SCROLL) && s->zoom > 1 && fabsf(dx) > fabsf(dy)) {
-        scroll_view(s, dx > 0 ? 1 : -1);
+    float mx = w->mouse_x, my = w->mouse_y;
+    const ui_hitbox *h = ui_hit_at(&a->ui, mx, my);
+    SDL_Keymod mod = SDL_GetModState();
+    float dx, dy, hx, hy;
+    ui_wheel_d(w, 0, &dx, &dy);                 /* the content's way (natural scrolling as the system has it) */
+    ui_wheel_d(w, 1, &hx, &hy);                 /* the hand's way: the jog wheel */
+    int ed = on_editor(s, mx, my);
+    /* Ctrl: zooms around the time under the pointer, a notch by the square root of 2 (a touchpad in
+     * proportion); nothing anywhere else */
+    if (mod & SDL_KMOD_CTRL) {
+        if (ed && dy != 0) zoom_around(s, pow(2, dy * ZOOM_NOTCH), mx);
         return 1;
     }
-    int d = dy > 0 ? 1 : dy < 0 ? -1 : 0;
-    if (!h || !d) return 0;
+    if (ed) {
+        /* along the side: sideways (a touchpad's swipe, a tilted wheel), Shift+wheel, or the wheel
+         * as it is (down: on); an eighth of the view a notch, a touchpad in proportion */
+        if ((mod & SDL_KMOD_SHIFT) && dx == 0) { dx = -dy; dy = 0; }
+        float along = fabsf(dx) > fabsf(dy) ? dx : -dy;
+        if (s->zoom <= 1 || along == 0) return 0;
+        scroll_view(s, along);
+        return 1;
+    }
+    if (hy == 0) hy = hx;
+    if (!h || (dy == 0 && hy == 0)) return 0;
     if (h->id == VH_JOG) {
-        jog_by(a, s, d * 0.5);                      /* half a second a notch, and the wheel turns */
-    } else if (h->id == VH_WAVE || h->id == VH_MARK || h->id == VH_SCROLL) {
-        if (s->zoom <= 1) return 0;
-        scroll_view(s, -d);
+        jog_by(a, s, hy * 0.5);                     /* half a second a notch, and the wheel turns */
     } else if (h->id == VH_ROW || h->id == VH_TITLE || h->id == VH_KEEP) {
-        s->top -= 3 * d;
+        int d = ui_wheel_take(&s->row_wheel, dy * 3);      /* 3 rows a notch; a touchpad's add up to rows */
+        if (!d) return 1;
+        s->top -= d;
         if (s->top < 0) s->top = 0;
         if (s->top > s->n_notes - s->rows) s->top = s->n_notes - s->rows > 0 ? s->n_notes - s->rows : 0;
         if (s->sel < s->top) select_note(a, s, s->top);
@@ -5211,9 +5292,8 @@ static int on_wheel(app *a, review *s, const SDL_MouseWheelEvent *w)
         /* Split and Clean when they are taller than their panel */
         for (int k = 0; k < 2; k++) {
             const float *r = s->low_r[k];
-            if (r[2] > 0 && s->low_need[k] > r[3] && w->mouse_x >= r[0] && w->mouse_x < r[0] + r[2] && w->mouse_y >= r[1] &&
-                w->mouse_y < r[1] + r[3]) {
-                *(k ? &s->clean_scroll : &s->low_scroll) -= (float)d * 40;
+            if (r[2] > 0 && s->low_need[k] > r[3] && mx >= r[0] && mx < r[0] + r[2] && my >= r[1] && my < r[1] + r[3]) {
+                *(k ? &s->clean_scroll : &s->low_scroll) -= dy * 40;
                 return 1;
             }
         }
@@ -5221,6 +5301,16 @@ static int on_wheel(app *a, review *s, const SDL_MouseWheelEvent *w)
     }
     return 1;
 }
+
+#if UI_HAS_PINCH
+/* Two fingers drawn apart or together over the editor: it zooms in or out around the pointer. */
+static int on_pinch(app *a, review *s, const SDL_PinchFingerEvent *p)
+{
+    if (p->type != SDL_EVENT_PINCH_UPDATE || !on_editor(s, a->ui.mx, a->ui.my)) return 0;
+    zoom_around(s, p->scale, a->ui.mx);
+    return 1;
+}
+#endif
 
 static int rv_event(app *a, void *st, const SDL_Event *e)
 {
@@ -5235,6 +5325,10 @@ static int rv_event(app *a, void *st, const SDL_Event *e)
         s->type_guard = 0;                      /* a hand on the mouse: typing is over */
         return on_click(a, s, &e->button);
     case SDL_EVENT_MOUSE_WHEEL: return on_wheel(a, s, &e->wheel);
+#if UI_HAS_PINCH
+    case SDL_EVENT_PINCH_BEGIN: case SDL_EVENT_PINCH_UPDATE: case SDL_EVENT_PINCH_END:
+        return on_pinch(a, s, &e->pinch);
+#endif
     case SDL_EVENT_MOUSE_MOTION:
         if (s->wave_drag) {
             if (fabsf(e->motion.x - s->drag_x0) >= 3) s->drag_moved = 1;
@@ -5518,6 +5612,9 @@ static const help_row rv_help[] = {
     { "\xE2\x86\x90 \xE2\x86\x92", "move the line 1 s; with shift 10 s" },
     { ", .", "5 s back, 5 s on (Back 5 s, Forward 5 s)" },
     { "+ \xE2\x88\x92", "zoom in, zoom out on the waveform, twice as far each time, until about a quarter of a second fills it (the sound's own waves show); to move along: drag the box in the whole-side strip over it, turn the wheel over it, or drag the line to an edge" },
+    { "pinch", "two fingers on a touchpad over the side (the sound, the strip over it, the ruler): zoom in or out by any amount; what is under the pointer stays there" },
+    { "ctrl wheel", "the same with the wheel over the side: a notch zooms 1.4 times" },
+    { "wheel", "zoomed in, over the side: along it (down: later); a sideways swipe on a touchpad and shift+wheel too; over the notes, Split and Clean: scroll" },
     { "l", "play the note again and again" },
     { "[ ]", "the note starts, ends at the line (Start here, End here)" },
     { "< >", "shift with , and . : the cut next to the line 0.5 s earlier, later" },
@@ -5539,7 +5636,7 @@ const screen review_screen = {
 /* ---- state for tests and the screenshot mode ---- */
 
 int64_t review_line(app *a) { review *s = self(a); return s ? line_at(s) : 0; }
-int review_zoom(app *a) { review *s = self(a); return s ? s->zoom : 1; }
+double review_zoom(app *a) { review *s = self(a); return s ? s->zoom : 1; }
 int review_max_zoom(app *a) { review *s = self(a); return s && s->state == RV_READY ? max_zoom(s) : 1; }
 int review_dragging(app *a) { review *s = self(a); return s && s->wave_drag; }
 
@@ -5551,10 +5648,10 @@ int review_view_peaks(app *a)
     int cols = (int)(s->wave_w - 2), step = cols > 1400 ? 2 : 1, nc = cols / step > 2000 ? 2000 : cols / step;
     if ((double)s->n / s->nfine <= (double)vl / nc) return -1;
     int64_t q = vl / DEEP_PER_VIEW < 1 ? 1 : vl / DEEP_PER_VIEW;
-    return deep_has(s, q, s->view_a, s->view_a + vl);
+    return deep_fits(s, q, s->view_a, s->view_a + vl);
 }
 
-void review_zoom_at(app *a, int zoom, double sec)
+void review_zoom_at(app *a, double zoom, double sec)
 {
     review *s = self(a);
     if (!s || s->state != RV_READY) return;
@@ -5564,10 +5661,8 @@ void review_zoom_at(app *a, int zoom, double sec)
         int i = note_at(s, s->playhead);
         if (i >= 0) select_note(a, s, i);
     }
-    int z = 1;
-    while (z * 2 <= zoom) z *= 2;
     set_zoom(s, 1);
-    set_zoom(s, z);
+    set_zoom(s, zoom);
     s->view_a = line_at(s) - view_len(s) / 3;
     view_clamp(s);
     s->seen_line = line_at(s);

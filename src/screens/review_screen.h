@@ -87,11 +87,11 @@ int review_working(app *a);     /* loading, splitting, saving, or measuring/clea
 /* The deck: the line (frame of the side), zoom factor (1 = the whole side), the
  * first frame shown, loop on, playback speed. */
 int64_t review_line(app *a);
-int review_zoom(app *a);
+double review_zoom(app *a);
 int review_max_zoom(app *a);                         /* how far in it zooms for this side and window */
 /* Screenshot mode and tests: the line at sec seconds into the side (< 0: where it is), and the view
  * zoomed in zoom times (as far as it goes) around it. */
-void review_zoom_at(app *a, int zoom, double sec);
+void review_zoom_at(app *a, double zoom, double sec);
 int review_dragging(app *a);                         /* the line is being dragged along the waveform */
 /* Zoomed in past the peaks kept for the side: 1 when the view's own were read from it, 0 not (yet),
  * -1 not needed. */

@@ -82,6 +82,8 @@ typedef struct libscreen {
     size_t n_picks, cap_picks;
     int anchor;                     /* where a Shift range starts */
     int cur, top;                   /* selected row and first visible row */
+    float top_wheel;                /* a touchpad's turn over the notes not yet worth a row */
+    float seek_wheel;               /* the player bar under the wheel: seconds not yet sought */
     int64_t follow_id;              /* the note in the player at the last tick */
     int rows;                       /* visible rows in the last frame */
 

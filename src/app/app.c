@@ -1920,9 +1920,12 @@ static int dialog_event(app *a, SDL_Event *e)
         }
         return 1;
     }
-    case SDL_EVENT_MOUSE_WHEEL:
-        a->dlg_scroll -= e->wheel.y * 48;          /* a dialog taller than the window scrolls */
+    case SDL_EVENT_MOUSE_WHEEL: {
+        float dx, dy;
+        ui_wheel_d(&e->wheel, 0, &dx, &dy);
+        a->dlg_scroll -= dy * 48;                   /* a dialog taller than the window scrolls */
         return 1;
+    }
     case SDL_EVENT_MOUSE_BUTTON_UP: case SDL_EVENT_TEXT_INPUT:
         return 1;
     case SDL_EVENT_KEY_DOWN: {
@@ -1992,21 +1995,19 @@ void app_handle_event(app *a, SDL_Event *e)
         u->my = e->button.y;
         u->mouse_in = 1;
         break;
-    case SDL_EVENT_MOUSE_WHEEL: {
+    case SDL_EVENT_MOUSE_WHEEL:
+        /* A touchpad sends a stream of small parts of a notch where a mouse wheel sends whole
+         * ones: each handler moves in proportion (ui_wheel_d). With Ctrl it zooms the view under
+         * the pointer (Review's editor), and does nothing anywhere else. */
         to_logical(a, &e->wheel.mouse_x, &e->wheel.mouse_y);
-        /* A touchpad sends a stream of small steps where a mouse wheel sends
-         * whole notches. Everything here moves one step per event, so the small
-         * ones are added up and passed on a notch at a time. */
-        a->wheel_x += e->wheel.x;
-        a->wheel_y += e->wheel.y;
-        float nx = truncf(a->wheel_x), ny = truncf(a->wheel_y);
-        if (nx == 0 && ny == 0) return;
-        a->wheel_x -= nx;
-        a->wheel_y -= ny;
-        e->wheel.x = nx;
-        e->wheel.y = ny;
+        if ((SDL_GetModState() & SDL_KMOD_CTRL) && (a->dialog || u->menu.open)) return;
         break;
-    }
+#if UI_HAS_PINCH
+    case SDL_EVENT_PINCH_BEGIN: case SDL_EVENT_PINCH_UPDATE: case SDL_EVENT_PINCH_END:
+        /* two fingers drawn apart or together: the view under the pointer zooms (the view's own) */
+        if (!a->dialog && !u->menu.open && a->n_screens) a->screens[a->cur]->event(a, a->state[a->cur], e);
+        return;
+#endif
     default:
         break;
     }
@@ -2023,7 +2024,8 @@ void app_handle_event(app *a, SDL_Event *e)
     if (m == 1) return;
 
     float kv;
-    int k = ui_knob_event(u, e, &id, &arg, &kv);
+    int zoom_wheel = e->type == SDL_EVENT_MOUSE_WHEEL && (SDL_GetModState() & SDL_KMOD_CTRL);
+    int k = zoom_wheel ? 0 : ui_knob_event(u, e, &id, &arg, &kv);
     if (k) {
         const screen *sc = a->screens[a->cur];
         if (k >= 2 && sc->knob) sc->knob(a, a->state[a->cur], id, arg, kv, k == 3);

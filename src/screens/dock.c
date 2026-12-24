@@ -35,6 +35,13 @@ typedef struct {
     int visible;
     float hold_db;                      /* the dock's level: the held peak, and since when */
     Uint64 hold_at;
+    /* the log scrolled back with the wheel: lines up from its end (0: the newest show, and new
+     * ones come in at the bottom), a touchpad's turn not yet worth a line, the lines counted when
+     * it was last drawn (new ones keep the lines shown where they are), and where it was drawn */
+    int log_back;
+    float log_wheel;
+    long log_seen;
+    float r_log[4];
 } dockscreen;
 
 #if defined(_WIN32)
@@ -800,7 +807,7 @@ static void draw_recorder(app *a, const record_dock_view *v, float x, float y, f
 
 /* ---- the dock log ---- */
 
-static void draw_log(app *a, const record_dock_view *v, float x, float y, float w, float h)
+static void draw_log(app *a, dockscreen *s, const record_dock_view *v, float x, float y, float w, float h)
 {
     ui *u = &a->ui;
     const dock_status *d = &v->st;
@@ -829,7 +836,14 @@ static void draw_log(app *a, const record_dock_view *v, float x, float y, float 
     int nf = (d->f_ping.count > 0) + (d->f_level.count > 0) + (d->f_state.count > 0);
     int fit = (int)((y + h - 8 - (top + 6)) / rh);
     if (fit < 1) fit = 1;
-    int total = n + nf, first = total > fit ? total - fit : 0;
+    int total = n + nf;
+    /* scrolled back: the lines shown stay put as new ones come in (until they leave the ring) */
+    if (s->log_back > 0 && d->log.n > s->log_seen) s->log_back += (int)(d->log.n - s->log_seen);
+    s->log_seen = d->log.n;
+    if (s->log_back > total - fit) s->log_back = total - fit;
+    if (s->log_back < 0) s->log_back = 0;
+    memcpy(s->r_log, (float[4]){ x, top, w, y + h - top }, sizeof s->r_log);
+    int first = total > fit ? total - fit - s->log_back : 0;
     float cy = top + 6 + rh / 2;
     if (!total) ui_str(u, in_cap(), px, cy, v->st.connected ? "nothing yet" : "no dock connected", UK(u, K_DIM));
     for (int r = first; r < total && r < MAXR + first; r++) {
@@ -1029,6 +1043,7 @@ static void dk_draw(app *a, void *st_, float x, float y, float w, float h)
     }, .tabs = 1, .tab_def = TAB_DOCKP, .label = { "Dock", "Copy whole tape" DOT "On the recorder", "Log" DOT "Level" } };
     lay_rect r[3];
     lay_resolve(&a->lay, ls, 0, &root, x, y, w, h, r);
+    memset(s->r_log, 0, sizeof s->r_log);
     if (r[0].w > 0) draw_dock(a, s, &v, r[0].x, r[0].y, r[0].w, fminf(r[0].h, dh), split);
     if (r[1].w > 0) {
         lay_rect c[2];
@@ -1039,7 +1054,7 @@ static void dk_draw(app *a, void *st_, float x, float y, float w, float h)
     if (r[2].w > 0) {
         lay_rect c[2];
         lay_resolve(&a->lay, ls, 2, &low, r[2].x, r[2].y, r[2].w, r[2].h, c);
-        if (c[0].w > 0) draw_log(a, &v, c[0].x, c[0].y, c[0].w, c[0].h);
+        if (c[0].w > 0) draw_log(a, s, &v, c[0].x, c[0].y, c[0].w, c[0].h);
         if (c[1].w > 0) draw_compare(a, &v, c[1].x, c[1].y, c[1].w, c[1].h);
     }
 }
@@ -1131,8 +1146,19 @@ static int on_click(app *a, const SDL_MouseButtonEvent *b)
 
 static int dk_event(app *a, void *st, const SDL_Event *e)
 {
-    (void)st;
+    dockscreen *s = st;
     switch (e->type) {
+    case SDL_EVENT_MOUSE_WHEEL: {
+        /* the log scrolls back, 3 lines a notch (a touchpad's turns add up to lines) */
+        float dx, dy, mx = e->wheel.mouse_x, my = e->wheel.mouse_y;
+        ui_wheel_d(&e->wheel, 0, &dx, &dy);
+        const float *r = s->r_log;
+        if ((SDL_GetModState() & SDL_KMOD_CTRL) || r[2] <= 0 || mx < r[0] || mx >= r[0] + r[2] || my < r[1] || my >= r[1] + r[3])
+            return 1;
+        s->log_back += ui_wheel_take(&s->log_wheel, dy * 3);   /* clamped when drawn */
+        (void)a;
+        return 1;
+    }
     case SDL_EVENT_KEY_DOWN: return on_key(a, e);
     case SDL_EVENT_MOUSE_BUTTON_DOWN: return on_click(a, &e->button);
     case SDL_EVENT_MOUSE_BUTTON_UP:
@@ -1225,7 +1251,7 @@ static help_row dk_help[] = {
     { "3", copy_help },
     { "keys", "The keys in the Dock panel's title press the recorder's: REVIEW rewinds while held down, a quick click rewinds for the whole Rewind time; PLAY; STOP; REC records over the tape, so it asks twice. The lit key, named beside them, is the one the dock pressed last: the recorder gives no feedback." },
     { "level", "Input at the dock is the peak the dock measures, before the sound reaches this computer." },
-    { "log", "Link: how fast the dock answers; Dock log: what was sent and what came back; Level \xC2\xB7 dock and recording: both levels over the last 2 minutes." },
+    { "log", "Link: how fast the dock answers; Dock log: what was sent and what came back (the wheel scrolls back through it); Level \xC2\xB7 dock and recording: both levels over the last 2 minutes." },
     { "c", "Copy whole tape, or cancel it" },
     { "w", "rewind for the Rewind time (STOP ends it)" },
     { "s", "STOP on the recorder; during a copy: end it. While Tapes records by itself (not a copy), it ends that recording and the recorder plays on" },
