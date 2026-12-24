@@ -74,7 +74,7 @@ static void lang_name(int idx, char *out, size_t cap)
 void lang_value(const app *a, char *out, size_t cap)
 {
     int idx = speech_lang_find(a->set.language);
-    if (idx < 0) snprintf(out, cap, "Auto");        /* the menu says "Find out by itself" */
+    if (idx < 0) snprintf(out, cap, "Auto");
     else lang_name(idx, out, cap);
 }
 
@@ -123,11 +123,11 @@ static void open_lang(app *a, int full, float x, float y, float w, float h, int 
 {
     ui *u = &a->ui;
     int cur = speech_lang_find(a->set.language);
-    char name[64], info[32];
+    char name[64], info[48];
     ui_menu_open(u, MENU_LANG, full, x, y, w, h, up, right);
     n_lang_rows = 0;
     lang_rows[n_lang_rows++] = -1;
-    ui_menu_add(u, "Find out by itself", "can guess wrong on short notes", cur < 0);
+    ui_menu_add(u, "Auto", "finds it by itself; can guess wrong on short notes", cur < 0);
     if (!full) {
         int shown_cur = cur < 0;
         for (int i = 0; i < N_SHORT; i++) {
@@ -143,9 +143,9 @@ static void open_lang(app *a, int full, float x, float y, float w, float h, int 
             lang_rows[n_lang_rows++] = cur;
             ui_menu_add(u, name, "", 1);
         }
-        snprintf(info, sizeof info, "%d more", speech_lang_count() - N_SHORT);
+        snprintf(info, sizeof info, "More languages" ELLIPSIS " (%d)", speech_lang_count() - N_SHORT);
         lang_rows[n_lang_rows++] = -2;
-        ui_menu_add(u, "Another language" ELLIPSIS, info, 0);
+        ui_menu_add(u, info, "", 0);
         return;
     }
     int n = speech_lang_count();
@@ -162,11 +162,11 @@ static void open_lang(app *a, int full, float x, float y, float w, float h, int 
 }
 
 /* The language as cells of a panel: Auto, the short list, the language chosen
- * if it is another, and "More" (the full list). */
+ * if it is another, and "More languages…" (the full list). */
 static int cell_lang[UI_MENU_CELLS];            /* a language index, -1 auto, -2 more */
 
 /* A language's name into a menu cell; one too long is cut between characters and ends in an ellipsis. */
-static void cell_name(char cell[16], const char *name)
+static void cell_name(char cell[UI_MENU_CELL], const char *name)
 {
     char t[16];
     size_t n = strlen(name);
@@ -182,12 +182,12 @@ static void cell_name(char cell[16], const char *name)
     memcpy(cell + n, ELLIPSIS, sizeof ELLIPSIS);
 }
 
-int lang_cells(const app *a, char cell[][16], int *sel)
+int lang_cells(const app *a, char cell[][UI_MENU_CELL], int *sel)
 {
     int cur = speech_lang_find(a->set.language), n = 0, shown = cur < 0;
     char name[64];
     cell_lang[n] = -1;
-    snprintf(cell[n++], 16, "Auto");
+    snprintf(cell[n++], UI_MENU_CELL, "Auto");
     *sel = cur < 0 ? 0 : -1;
     for (int i = 0; i < N_SHORT && n < UI_MENU_CELLS - 2; i++) {
         int idx = speech_lang_find(SHORT_LANGS[i]);
@@ -204,7 +204,7 @@ int lang_cells(const app *a, char cell[][16], int *sel)
         cell_name(cell[n++], name);
     }
     cell_lang[n] = -2;
-    snprintf(cell[n++], 16, "More" ELLIPSIS);
+    snprintf(cell[n++], UI_MENU_CELL, "More languages" ELLIPSIS);
     return n;
 }
 

@@ -27,6 +27,21 @@ void ct_set_limits(copy_tape *m, long long hear_ms, long long max_ms)
     m->max_ms = max_ms > 0 ? max_ms : 0;
 }
 
+void ct_set_turn(copy_tape *m, long long turn_ms)
+{
+    m->turn_ms = turn_ms > 0 ? turn_ms : 0;
+}
+
+void ct_silence(copy_tape *m, long long now, long long rec_ms, long long silent_ms)
+{
+    if (m->state != CT_COPYING || !m->turn_ms || m->turned || !m->heard) return;
+    if (rec_ms < m->turn_ms || silent_ms < CT_TURN_SILENCE_MS) return;
+    m->turned = 1;
+    push(m, CTA_TURN);
+    enter(m, CT_COPYING, now);                  /* side B: its own wait for sound, its own length */
+    m->heard = 0;
+}
+
 void ct_heard(copy_tape *m)
 {
     if (m->state == CT_PLAY || m->state == CT_COPYING) m->heard = 1;
@@ -99,7 +114,14 @@ void ct_tick(copy_tape *m, long long now)
         break;
     case CT_COPYING:
         /* the auto-stop needs sound first: without any, the recording would go on until the disk is full */
-        if (!m->heard && now - m->t_state >= m->hear_ms) {
+        if (!m->heard && m->turned && now - m->t_state >= m->hear_ms) {
+            /* nothing on side B: a side recorded on one side only. Side A is kept, and that is the copy */
+            long long s = (m->hear_ms + 500) / 1000;
+            snprintf(m->why, sizeof m->why, "nothing was heard on side B for %lld s after the turn", s > 0 ? s : 1);
+            push(m, CTA_STOP);
+            push(m, CTA_STOP_RECORDING);
+            enter(m, CT_DONE, now);
+        } else if (!m->heard && now - m->t_state >= m->hear_ms) {
             long long s = (m->hear_ms + 500) / 1000;
             snprintf(m->why, sizeof m->why, "nothing was heard for %lld s after PLAY; check the cassette, the battery "
                      "and the cable", s > 0 ? s : 1);

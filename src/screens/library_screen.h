@@ -132,6 +132,7 @@ typedef struct libscreen {
     char status[300];
     Uint64 status_until;
     int exporting;
+    int64_t export_one;             /* the next export is this note alone (its menu's Export this note), 0 the list */
 
     /* the whole library at a glance (reload_all): every note, for the tapes' maps and the totals */
     lib_note *every;

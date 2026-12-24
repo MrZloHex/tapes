@@ -1090,7 +1090,7 @@ static void export_done(void *ctx, void *d)
     libscreen *s = a ? self(a) : NULL;
     if (s) {
         s->exporting = 0;
-        if (j->ok == j->n) say(a, s, 6000, "exported %u notes to %s", (unsigned)j->n, j->folder);
+        if (j->ok == j->n) say(a, s, 6000, "exported %u note%s to %s", (unsigned)j->n, j->n == 1 ? "" : "s", j->folder);
         else say(a, s, 6000, "exported %u of %u notes to %s", (unsigned)j->ok, (unsigned)j->n, j->folder);
     }
     for (size_t i = 0; i < j->n; i++) free(j->items[i].txt);
@@ -1108,8 +1108,16 @@ static void start_export(app *a, libscreen *s, const char *folder)
         return;
     }
     int grp = group(s);                 /* the picked notes only, in the list's order */
+    int64_t one = s->export_one;        /* or the one note its menu was opened on */
+    s->export_one = 0;
     size_t count = 0;
-    for (size_t i = 0; i < s->n_notes; i++) count += !grp || picked(s, s->notes[i].id);
+    for (size_t i = 0; i < s->n_notes; i++) count += one ? s->notes[i].id == one : !grp || picked(s, s->notes[i].id);
+    if (!count) {                       /* that note left the list while the folder was chosen */
+        free(j->items);
+        free(j);
+        say(a, s, 5000, "nothing exported: the note is not in the list any more");
+        return;
+    }
     snprintf(j->folder, sizeof j->folder, "%s", folder);
     size_t fl = strlen(folder);
     const char *sep = fl && (folder[fl - 1] == '/' || folder[fl - 1] == '\\') ? "" : "/";
@@ -1117,7 +1125,7 @@ static void start_export(app *a, libscreen *s, const char *folder)
     size_t o = 0;
     for (size_t i = 0; i < s->n_notes; i++) {
         const lib_note *n = &s->notes[i];
-        if (grp && !picked(s, n->id)) continue;
+        if (one ? n->id != one : grp && !picked(s, n->id)) continue;
         export_item *it = &j->items[o++];
         if (n->cleaned_path) {
             app_path(a, n->cleaned_path, it->src, sizeof it->src);
@@ -1137,7 +1145,7 @@ static void start_export(app *a, libscreen *s, const char *folder)
     }
     j->n = o;
     s->exporting = 1;
-    say(a, s, 0, "exporting %u notes" ELLIPSIS, (unsigned)j->n);
+    say(a, s, 0, "exporting %u note%s" ELLIPSIS, (unsigned)j->n, j->n == 1 ? "" : "s");
     if (!jobs_submit(a->jobs, export_run, export_done, j)) {   /* j is freed: export_done(NULL, j) ran */
         s->exporting = 0;
         say(a, s, 5000, "cannot export: %s", tc_strerror(TC_E_NOMEM));
@@ -1159,6 +1167,15 @@ static void SDLCALL folder_chosen(void *ud, const char *const *list, int filter)
 static void export_ask(app *a, libscreen *s)
 {
     if (!s->n_notes || s->exporting) return;
+    s->export_one = 0;
+    if (a->win) SDL_ShowOpenFolderDialog(folder_chosen, a, a->win, NULL, false);
+}
+
+/* Export this note: the one note alone, into the folder chosen next. */
+static void export_ask_one(app *a, libscreen *s, int64_t id)
+{
+    if (!s->n_notes || s->exporting) return;
+    s->export_one = id;
     if (a->win) SDL_ShowOpenFolderDialog(folder_chosen, a, a->win, NULL, false);
 }
 
@@ -1609,7 +1626,7 @@ static void note_menu(app *a, libscreen *s)
     ui_menu_add(u, "Rename", "e", 0);
     ui_menu_add(u, text, "t", s->ctx_ask == CN_TEXT);
     ui_menu_add(u, "Copy text", "c", 0);
-    ui_menu_add(u, "Export these notes", "x", 0);
+    ui_menu_add(u, "Export this note", "", 0);     /* x and the Export button: the whole list */
     ui_menu_add(u, cleaned ? "Hear the original" : "Hear the cleaned", "o", 0);
     ui_menu_add(u, "Move to tape" ELLIPSIS, "", 0);
     ui_menu_add(u, s->ctx_ask == CN_DELETE ? (last_of_side(a, n) ? "Click again: deletes the side's recording too"
@@ -1770,7 +1787,7 @@ static void ctx_choose(app *a, libscreen *s, int menu, int index)
         break;
     }
     case CN_COPY: copy_text(a, s); break;
-    case CN_EXPORT: export_ask(a, s); break;
+    case CN_EXPORT: export_ask_one(a, s, n->id); break;
     case CN_VERSION: app_set_cleaned(a, !(a->has_now ? a->now_cleaned : a->prefer_cleaned)); break;
     case CN_MOVE: move_menu(a, s); break;
     case CN_DELETE:

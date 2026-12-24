@@ -1702,7 +1702,18 @@ static void menu_layout(ui *u)
             r->h = 26;
             ui_segbox g;
             seg_inside(u, r->x, r->y, r->w, r->h, &g);
-            for (int k = 0; k < r->n; k++) ui_seg_cell(u, &g, NULL, r->n, k, &r->cell_x[k], &r->cell_w[k]);
+            /* cells of one width, unless a word would not fit in it ("More languages…"): then each as
+             * wide as its word, and the room left shared alike */
+            float wt[UI_MENU_CELLS], widest = 0, sum = 0;
+            for (int k = 0; k < r->n; k++) {
+                wt[k] = ui_str_w(u, seg_font(u), r->cell[k]) + 2 * UI_MENU_SEG_PAD;
+                widest = fmaxf(widest, wt[k]);
+                sum += wt[k];
+            }
+            int fit = widest <= g.w / r->n;
+            for (int k = 0; k < r->n; k++) wt[k] += (g.w - sum) / r->n;
+            for (int k = 0; k < r->n; k++)
+                ui_seg_cell(u, &g, fit ? NULL : wt, r->n, k, &r->cell_x[k], &r->cell_w[k]);
         } else if (!r->gap && r->kind == UI_ROW_TOGGLE) {
             r->x = x + 6;
             r->y = py;

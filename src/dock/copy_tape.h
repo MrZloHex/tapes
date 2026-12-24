@@ -12,10 +12,17 @@
  *   copying   waits for the auto-stop of the recording (30 s of silence)
  *   stop      STOP is pressed; the side waits in Review
  *
+ * With auto reverse from side A (ct_set_turn), side B follows side A on the tape without a key: the
+ * first silence of CT_TURN_SILENCE_MS once side A has run a plausible share of its length is the turn
+ * (ct_silence). The host then ends side A's recording, keeping it, and records side B into a file of
+ * its own from its first sound (CTA_TURN); the copy goes on as side B's, with limits of its own. A
+ * side B where nothing is heard within hear_ms ends the copy as done: side A is kept.
+ *
  * Copying also ends when nothing was heard within hear_ms of the acknowledged PLAY (no cassette, a flat
  * battery, a blank side, a loose cable: the auto-stop needs sound first, and would never come), and
  * when the side's length and a margin went by without the auto-stop (max_ms, from the host: the side,
- * plus 10 %, at least 2 min). Both press STOP and keep what was recorded.
+ * plus 10 %, at least 2 min; for each side of an auto reverse copy). Both press STOP and keep what was
+ * recorded.
  *
  * Any command the dock does not acknowledge (ct_dock_failed) ends the copy
  * with STOP and a reason; a recording that never had a confirmed PLAY is
@@ -45,13 +52,16 @@ typedef enum {
     CTA_PLAY,                   /* dock: PLAY */
     CTA_START_RECORDING,        /* Tapes: start recording this side, then ct_recording_started */
     CTA_STOP_RECORDING,         /* Tapes: end the recording and keep what it has */
-    CTA_DISCARD_RECORDING       /* Tapes: end the recording and throw it away (PLAY was never confirmed) */
+    CTA_DISCARD_RECORDING,      /* Tapes: end the recording and throw it away (PLAY was never confirmed) */
+    CTA_TURN                    /* Tapes: auto reverse turned the tape: end side A's recording, keep it, and
+                                   record side B into a file of its own from its first sound */
 } ct_action;
 
 #define CT_SETTLE_MS 800
 #define CT_REFRESH_MS 25000
 #define CT_QUEUE 8
 #define CT_HEAR_MS 120000           /* copying: nothing heard this long after PLAY ends the copy (blank leader too) */
+#define CT_TURN_SILENCE_MS 4000     /* auto reverse: a silence this long, late enough on side A, is the turn */
 
 typedef struct {
     ct_state state;
@@ -64,6 +74,9 @@ typedef struct {
     long long hear_ms;          /* nothing heard this long after PLAY: stop (CT_HEAR_MS) */
     long long max_ms;           /* copying longer than this: stop (0 no limit) */
     int heard;                  /* sound came once PLAY went out (ct_heard) */
+    long long turn_ms;          /* auto reverse from side A: side A has to run this long before a silence can
+                                   be the turn (0: no turn, one side) */
+    int turned;                 /* the turn came: side B is being copied */
 } copy_tape;
 
 void ct_init(copy_tape *m);
@@ -72,6 +85,10 @@ void ct_init(copy_tape *m);
 int ct_start(copy_tape *m, long long now_ms, long long rewind_ms);
 /* The limits of copying (after ct_start): hear_ms 0 = CT_HEAR_MS, max_ms 0 = none. */
 void ct_set_limits(copy_tape *m, long long hear_ms, long long max_ms);
+/* Auto reverse from side A (after ct_start): a silence once side A has run turn_ms is the turn. */
+void ct_set_turn(copy_tape *m, long long turn_ms);
+/* While copying: side A's recording is rec_ms long and has been silent for the last silent_ms. */
+void ct_silence(copy_tape *m, long long now_ms, long long rec_ms, long long silent_ms);
 /* The input had sound (a block peak above REC_SOUND_DB) once PLAY went out: the tape plays. */
 void ct_heard(copy_tape *m);
 /* Time passes. */

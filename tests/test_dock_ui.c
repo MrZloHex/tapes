@@ -16,6 +16,7 @@
 #include "record_screen.h"
 #include "testdir.h"
 #include "testutil.h"
+#include "wav.h"
 
 #define ROOT "test_dock_ui_tmp"
 #define SETTINGS ROOT "/settings.txt"
@@ -718,6 +719,107 @@ int main(void)
     drop_pending();
     record_dock_copy_limits(&A, 0, 0);
 
+    /* ---- auto reverse: side A, the silence of the turn, then side B in a file of its own, with no key
+     * pressed; both wait in Review, A first, each filed as its side ---- */
+    key(SDLK_4);
+    record_select(&A, t1, 'A', 2.4);
+    pump(100);
+    record_dock_switch(&A, RSW_AUTOREV, 1);                  /* on */
+    CHECK(record_dock_checks(&A) == (1 | 2 | 8));
+    record_dock_copy_turn(&A, 2000);                         /* side A counts as long enough after 2 s */
+    A.set.dock_rewind_s = 1;
+    {
+        int plays = fakedock_count(A.fake_dock, "PLAY"), stops = fakedock_count(A.fake_dock, "STOP");
+        click(DH_COPY, 0);
+        CHECK(wait_for(copying, 20000));
+        feed_noise(3);                                       /* side A */
+        feed_noise_db(1, -90);                               /* a short pause on side A is not the turn */
+        pump(100);
+        CHECK(copying() && rstate() == REC_RECORDING && !lib_pending_has_next(A.lib));
+        feed_noise(1);
+        feed_noise_db(5, -90);                               /* the turn: the end of side A, the start of B */
+        pump(300);
+        CHECK(copying() && A.has_pending && A.pending.side == 'A' && A.pending.tape_id == t1);
+        CHECK(lib_pending_has_next(A.lib) && rstate() == REC_ARMED);    /* side B waits for its sound */
+        CHECK(strstr(app_notice_text(&A) ? app_notice_text(&A) : "", "side B follows") != NULL);
+        char path_a[600];
+        snprintf(path_a, sizeof path_a, "%s", A.pending.path ? A.pending.path : "");
+        CHECK(strstr(path_a, "side-A-") != NULL);
+        fake_state(name, sizeof name, &rv);
+        CHECK(!strcmp(name, "PLAY") && fakedock_count(A.fake_dock, "PLAY") == plays + 1 &&
+              fakedock_count(A.fake_dock, "STOP") == stops + 1);    /* no key at the turn: STOP only before PLAY */
+        feed_noise(3);                                       /* side B */
+        pump(100);
+        CHECK(rstate() == REC_RECORDING && copying());
+        record_feed_end(&A);                                 /* 30 s of silence: the end of side B */
+        CHECK(wait_for(copy_done, 10000));
+        CHECK(wait_fake("STOP", 0));
+        pump(100);
+        CHECK(strstr(app_notice_text(&A) ? app_notice_text(&A) : "", "sides A and B are done") != NULL);
+        CHECK(A.has_pending && A.pending.side == 'A' && !strcmp(A.pending.path, path_a) && lib_pending_has_next(A.lib));
+        char abs_a[1200], abs_b[1200];
+        float *x;
+        int64_t fa = -1, fb = -1;
+        int sr;
+        app_path(&A, path_a, abs_a, sizeof abs_a);
+        if (wav_read(abs_a, &x, &fa, &sr) == TC_OK) free(x);
+        CHECK(fa >= 7 * REC_RATE && fa <= 10 * REC_RATE);   /* 3 + 1 + 1 s and the silence up to the turn */
+        /* side A saved or discarded: side B is next in Review, filed as side B of the same tape */
+        lib_pending_clear(A.lib);
+        app_pending_reload(&A);
+        CHECK(A.has_pending && A.pending.side == 'B' && A.pending.tape_id == t1 && !lib_pending_has_next(A.lib));
+        CHECK(A.pending.path && strstr(A.pending.path, "side-B-") && strcmp(A.pending.path, path_a) != 0);
+        app_path(&A, A.pending.path ? A.pending.path : "", abs_b, sizeof abs_b);
+        if (wav_read(abs_b, &x, &fb, &sr) == TC_OK) free(x);
+        CHECK(fb >= 5 * REC_RATE && fb <= 6 * REC_RATE);    /* half a second before the sound, 3 s, the 2 s kept */
+        SDL_RemovePath(abs_a);
+        drop_pending();
+        CHECK(!A.has_pending);
+    }
+
+    /* stopped before the turn: only side A */
+    key(SDLK_4);
+    CHECK(record_dock_copy_state(&A) == CT_DONE);
+    record_select(&A, t1, 'A', 2.4);                         /* Record was left on side B */
+    pump(100);
+    record_dock_copy_turn(&A, 60000);
+    click(DH_COPY, 0);
+    CHECK(wait_for(copying, 20000));
+    feed_noise(2);
+    feed_noise_db(5, -90);                                   /* too early on side A to be the turn */
+    pump(100);
+    CHECK(copying() && rstate() == REC_RECORDING && !lib_pending_has_next(A.lib));
+    record_dock_action(&A, "cancel");
+    CHECK(copy_cancelled() && wait_fake("STOP", 0));
+    pump(100);
+    CHECK(A.has_pending && A.pending.side == 'A' && !lib_pending_has_next(A.lib));
+    drop_pending();
+
+    /* nothing on side B after the turn: the copy is done, side A is kept, no empty side B */
+    key(SDLK_4);
+    record_select(&A, t1, 'A', 2.4);
+    pump(100);
+    record_dock_copy_turn(&A, 2000);
+    record_dock_copy_limits(&A, 3000, 0);                    /* 3 s instead of 2 min */
+    click(DH_COPY, 0);
+    CHECK(wait_for(copying, 20000));
+    feed_noise(3);
+    feed_noise_db(5, -90);
+    pump(100);
+    CHECK(copying() && lib_pending_has_next(A.lib) && rstate() == REC_ARMED);
+    CHECK(wait_for(copy_done, 10000));
+    CHECK(wait_fake("STOP", 0));
+    pump(100);
+    CHECK(strstr(record_dock_copy_why(&A), "nothing was heard on side B") != NULL);
+    CHECK(strstr(app_notice_text(&A) ? app_notice_text(&A) : "", "side A is done and waits in Review") != NULL);
+    CHECK(A.has_pending && A.pending.side == 'A' && !lib_pending_has_next(A.lib));
+    CHECK(rstate() != REC_ARMED && rstate() != REC_RECORDING);
+    drop_pending();
+    record_dock_copy_limits(&A, 0, 0);
+    record_dock_copy_turn(&A, 0);
+    record_dock_switch(&A, RSW_AUTOREV, 1);                  /* on again: not said */
+    CHECK(record_dock_checks(&A) == (1 | 2));
+
     /* ---- the length limit: a cassette that was not said counts as an MC-90, auto reverse not said as on ---- */
     key(SDLK_4);
     record_select(&A, t1, 'A', 2.4);                         /* stored MC-60, never picked on the switch */
@@ -726,7 +828,7 @@ int main(void)
     CHECK(record_dock_checks(&A) == (1 | 2));
     click(DH_COPY, 0);
     CHECK(rewinding());
-    CHECK(record_dock_copy_max_ms(&A) == (2 * 2700 + 540) * 1000LL);    /* A and B of 45 min, and 10 % */
+    CHECK(record_dock_copy_max_ms(&A) == (2700 + 270) * 1000LL);    /* a side of 45 min, and 10 % (B: the same, anew) */
     copy_cancel_now();
     record_dock_switch(&A, RSW_AUTOREV, 0);                  /* said to be off: one side */
     CHECK(record_dock_checks(&A) == (1 | 2 | 4));
@@ -743,7 +845,7 @@ int main(void)
     CHECK(record_dock_checks(&A) == (1 | 2));
     click(DH_COPY, 0);
     CHECK(rewinding());
-    CHECK(record_dock_copy_max_ms(&A) == (2 * 1800 + 360) * 1000LL);
+    CHECK(record_dock_copy_max_ms(&A) == (1800 + 180) * 1000LL);       /* each side its own */
     copy_cancel_now();
 
     /* ---- a noise before PLAY (the rewind, a key) is not the tape playing ---- */

@@ -22,15 +22,15 @@ runs on your own processor.
    microphone in one, four rings on the plug). An ordinary cable in such a
    socket often gives silence or a very weak signal. The reliable fix is a
    small **USB sound adapter with separate microphone (or line-in) and
-   headphone sockets**; they cost a few euros. Choose it under **Record from**
-   in the Record view. The recorder is mono: on a stereo input its cable
+   headphone sockets**; they cost a few euros. Choose it under **From** in the
+   **Input** panel of the Record view. The recorder is mono: on a stereo input its cable
    usually feeds only one side (left on most adapters). **Channel**, beside
-   Record from, set to **Auto** finds that side by itself and shows which one
+   From, set to **Auto** finds that side by itself and shows which one
    it chose in the drop-down ("Auto · left"); Left, Right and Both choose by
    hand. On a mono input it reads "Mono".
 2. **Volume wheel** on the recorder: about the middle.
 3. **Level.** In Record, press PLAY on the recorder at a loud part of the tape.
-   The **Input level** panel should say **GOOD**; turn the wheel down when it
+   The **Input** panel should say **GOOD LEVEL**; turn the wheel down when it
    says TOO LOUD, up when it says TOO QUIET. NO SOUND means silence or a
    loose cable: push the plugs in fully at both ends, or choose another input.
 4. **Rewind** the tape (REVIEW on the recorder), press record in Tapes
@@ -45,7 +45,7 @@ the list starts on **+ New tape**, and the tape is only made when the
 recording starts. When the tape and side you chose already have audio, a line says so
 and offers **New tape** or **Other side**, so nothing is recorded over by
 mistake. Problems with the sound (too quiet, too loud, clipping, nothing
-arriving) show in the **Input level** panel; the others (lost sound, the disk
+arriving) show in the **Input** panel; the others (lost sound, the disk
 running out, a file that cannot be written) in the status bar. Two more options: start only when the sound begins, and
 **Listen**, which plays the input through the computer's speakers: Off,
 Recording (the default: only while a side records) or Always.
@@ -72,7 +72,7 @@ are left on the disk; with one minute left the side ends by itself and waits
 in Review, before the disk is full. The recording file is kept whole as it
 grows (its length is written into it every 30 seconds), so even after a
 power cut it opens, in Tapes and in any other program. When the input gives
-exact digital silence for 10 seconds (no tape hiss at all), Input level says
+exact digital silence for 10 seconds (no tape hiss at all), Input says
 where to allow the microphone: a Mac or Windows that blocks it hands the
 program silence, not an error.
 
@@ -99,14 +99,21 @@ under it.
   copy is. The copy rewinds, presses STOP, starts the recording of the tape and
   side chosen on Record, presses PLAY and ends on 30 seconds of silence; the side
   then waits in Review. It also stops, keeping what was recorded, if nothing is
-  heard within 2 minutes of PLAY or the side's length and a margin go by. It
-  never presses REC. With auto reverse on, side B follows
-  side A in the same recording. A command the dock does not confirm ends the copy
+  heard within 2 minutes of PLAY, or if the side's length and a margin (a tenth
+  of the side, at least 2 minutes) go by without the silence at its end. It
+  never presses REC. With auto reverse on (or not said) and side A chosen, the
+  recorder turns over at the end of side A and plays side B, and the copy goes
+  on by itself: the first silence of 4 seconds once side A has run nine tenths
+  of its length is the turn. Side A's recording ends there and side B is
+  recorded into a file of its own from its first sound, with the same limits
+  as a side of its own. Both then wait in Review, side A first, and are filed
+  as side A and side B. A copy stopped before the turn has only side A; when
+  nothing is heard on side B within 2 minutes, side A alone is kept. A command the dock does not confirm ends the copy
   with STOP and a reason. If Tapes quits or the cable comes out, the dock stops the
   recorder.
 - **On the recorder**: what the recorder is set to, as the dock cannot set it:
   the cassette, the speed switch (click it once for the tape), auto reverse
-  (remembered per tape) and MAN / REMOTE (REMOTE, for the dock's keys to work).
+  (remembered per tape) and MAN · REMOTE (REMOTE, for the dock's keys to work).
   The cassette, the speed switch and auto reverse are the same settings as in
   Record's **On the recorder**.
 
@@ -147,7 +154,7 @@ copy.
 | --- | --- | --- |
 | **Library** | Your tapes and notes: browse tapes and tags, search, play, edit titles, tags and text, speech to text, export, move notes to another tape, delete. Click a column head to sort the notes (again: the other way, a third time: as on the tape); **No text**, **With text** and **Untitled** narrow the list. Ctrl-click (Cmd-click on a Mac) or Shift-click picks several notes: the Inspector then tags, moves, exports, turns into text or deletes them together. A note's tags show as chips (a click lists that tag's notes); typing a tag offers the ones in use (Tab takes the first). The chosen note's text is shown at every window size: under the notes where the window is tall enough, in the Inspector where it is not, with the search's words lit in it. Click a line of the text to hear the note from there; double-click it to correct it. Above the notes, the tape's two sides are drawn as lanes with each note where it sits on the side; outside a tape's own view they show the selected note's tape, its notes that are not in the list dimmed (a click on one opens the tape there). The Inspector then shows the cassette wound to where the note sits on its side, the reels turning as it plays. Right-click a note or a tape for its menu. | ↑↓ choose (shift: pick), Ctrl A pick all, esc back to one, enter play, space pause, / search, e edit, t speech to text, o original or cleaned, c copy the text, x export, del delete (twice) |
 | **Record** | Choose the tape, the side and the input, check the level, record a side. Live text shows a draft of what is said while it records. | r record, space pause, s stop and review, m listen through the speakers |
-| **Review** | The side you just recorded, or one waiting: split it into notes, clean it (hiss, hum, volume, speed), cut, join, name, keep or drop notes, set the volume you hear, then save them to the library with the format and speech to text you choose in **Save options**. | enter play, `\` cut at the line, j join, u undo my cuts, `[` `]` start and end here, `,` `.` 5 s back and on, `+` `−` zoom, l loop, x keep or drop, e name, o original or cleaned, w save |
+| **Review** | The side you just recorded, or one waiting: split it into notes, clean it (hiss, hum, loudness, speed), cut, join, name, keep or drop notes, set the volume you hear, then save them to the library with the format and speech to text you choose in **Save options**. | enter play, `\` cut at the line, j join, u undo my cuts, `[` `]` start and end here, `,` `.` 5 s back and on, `+` `−` zoom, l loop, x keep or drop, e name, o original or cleaned, w save |
 | **Dock** | The dock on the recorder's REMOTE jack: the recorder's keys, Copy whole tape, the dock's state and level, and how the recorder's switches are set. | c Copy whole tape or cancel it, w rewind, s STOP |
 
 **Instruments.** Each view also shows what Tapes measures, all worked out on this
@@ -173,7 +180,7 @@ On a Mac these are **Cmd ,**, **Cmd +** and so on, and **Cmd V** pastes.
 
 Most settings sit beside the control they are for and are kept at once: the
 options and Live text in Record, **Language** and **Quality** for speech to
-text, **Record from**, **Channel** and **Play through** for the sound devices,
+text, **From**, **Channel** and **Play through** for the sound devices,
 **Save options** in Review for what a saved side is kept as and whether it is turned into text.
 In Review, **Keep as starting values** makes the Split and Clean values the
 ones every new side starts with (the button then reads "Starting values ✓").
@@ -213,7 +220,8 @@ Tape hiss is often only about 20 dB under the speech, so Tapes also measures the
 hiss of the side (shown at the bottom of the panel). When the hiss is that
 close, the knob works between the hiss and the speech instead: turn it up to
 cut at louder pauses, down to cut only at the quietest ones. **Pause length**
-and **Shortest** (the shortest note that is kept) are knobs too. Under them, **Levels
+and **Shortest** (a stretch of sound shorter than this joins its neighbour, so
+nothing is left out) are knobs too. Under them, **Levels
 of this side** shows where the hiss and the speech of the side sit and, between
 them, where a pause starts: everything left of that line counts as a pause.
 
@@ -226,19 +234,23 @@ clicks a minute) and sets each tool to suit it: more hiss reduction on a hissy
 tape (never more than Strong), little or none on a clean one; a line under the
 presets says what it chose. Kept as the starting values, Auto measures every
 side anew.
-Under them are eight tools, always shown, all alike: a knob with a small light at
-its top right corner (click the light or the name to switch the tool on or
-off), and the value and the name under it. **Noise**, the top row: **Hiss**
-(how much hiss goes), **Hum** (how fully the mains hum goes), **Clicks** (mends
-clicks and pops) and **Gate** (turns the quiet between the words down).
-**Tone**, the row under it: **Low cut** (takes away rumble under the pitch you
-set), **High cut** (hiss above it), **Clarity** (lifts what makes words clear)
-and **Volume** (evens out the volume, to the loudness you set). Clicks, gate,
-low cut, high cut and clarity start off; turning a knob switches its tool on,
-and a knob keeps its value while its tool is off. The row under the knobs holds
-how fast the tape was played (Half, Right, Double, and a small knob for fine
-speed) and, at the right, the mains where the tape was made (50 or 60 Hz, for the
-hum).
+Under them are eight tools in one rack, a row each, always shown and all alike:
+a small light at the start of the row (click the light or the tool's name to
+switch the tool on or off), the name with a few words on what it is for, a
+knob, its value and a small graph. **Hiss** (how much of the steady hiss goes),
+**Hum** (how fully the mains buzz goes), **Clicks** (mends pops and ticks),
+**Gate** (quiets the gaps between the words), **Low cut** (takes away deep
+rumble under the pitch you set), **High cut** (top-end hiss above it),
+**Clarity** (lifts what makes voices clear) and **Loudness** (evens out quiet
+and loud speech, to the loudness you set; not the **Volume** you hear it at).
+Clicks, gate, low cut, high cut and clarity start off; turning a knob switches
+its tool on, and a knob keeps its value while its tool is off. (Where Review
+shows its panels as tabs, the Clean tab lays the rack out in two columns of
+four when it is wide enough.) The row under the rack holds how fast the tape
+was played (Half, Right, Double, and a small knob for fine speed) and, at the
+right, the mains where the tape was made (50 or 60 Hz, for the hum); under it,
+**Hiss between the words** compares the hiss of the chosen note before and
+after cleaning.
 Every change makes the cleaned note again, so you can hear it with **Cleaned**.
 
 **Panel sizes.** In the Library and in Review the panels are sized by
@@ -272,7 +284,8 @@ Screenshots of every view in every style are in
 
 **Rename, move and delete.** Right-click a **note**, in the
 table or on its side's lane, for a menu with the same things the keys do (play,
-rename, speech to text, copy the text, export, original or cleaned), and **Move
+rename, speech to text, copy the text, **Export this note**, original or
+cleaned), and **Move
 to tape**, which lists the other tapes. Right-click a **tape** in the browser to
 rename it (type the new name, Enter) or delete it. **Delete note** and **Delete
 tape** ask twice: the item turns into "Click again to delete" (when it is the
@@ -318,7 +331,7 @@ text: Auto, Quick" (or "text: off"). Click it for its panel (Esc or a click
 outside closes it; the arrow keys, Tab and Space work too). The panel has the
 **Format** the original is kept as, then **Speech to text after saving**
 with its **Language** and **Quality** (the same as the drop-downs in the
-Library; **More…** opens the whole list of languages). All of it is kept for
+Library; **More languages…** opens the whole list). All of it is kept for
 the next side. A side is always recorded as WAV; the format is made at Save.
 The formats:
 
@@ -392,7 +405,8 @@ Polish once in the tests). If your tapes are in one language, set it with the
 
 **Live text.** While a side records, Record shows a rough draft of what is
 said, in short pieces stamped with the tape time. It uses the Quick model
-(base) on two threads at low priority and is never saved as a note's text;
+(base), whatever **Quality** is set to, so that model's file has to be in the
+models folder for live text (the panel says so when it is not); it runs on two threads at low priority and is never saved as a note's text;
 when the computer falls behind it skips ahead instead of slowing the
 recording. With the language on Auto, once two of the first pieces agree the
 draft keeps that language for the following ones (the Language box then says,

@@ -44,6 +44,7 @@ typedef struct {
 
 #define UI_MENU_MAX 128
 #define UI_MENU_CELLS 8
+#define UI_MENU_CELL 24             /* bytes of a cell's word ("More languages…") */
 #define UI_MENU_ROWS 8
 /* a panel's ui_menu_event index for cell c of its k-th setting (k counts its settings
  * from 0), and for its k-th switch (+ the new state) */
@@ -62,7 +63,7 @@ typedef struct {
     int ord;                        /* among rows of its kind (gaps too): the index it answers with */
     char label[64], unit[64];       /* a reading's value is in unit */
     int n, sel, on;
-    char cell[UI_MENU_CELLS][16];
+    char cell[UI_MENU_CELLS][UI_MENU_CELL];
     float x, y, w, h, cell_x[UI_MENU_CELLS], cell_w[UI_MENU_CELLS];     /* where it was drawn */
 } ui_menu_row;
 

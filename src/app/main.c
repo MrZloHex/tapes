@@ -146,9 +146,10 @@ int main(int argc, char **argv)
     } else {
         o.scale = 0;
     }
-    if (app_init(&a, &o) != 0) {
+    int init = app_init(&a, &o);
+    if (init != 0) {
         app_shutdown(&a);
-        return 1;
+        return init > 0 ? 0 : 1;            /* 1: the user chose to quit (a library folder missing) */
     }
     /* the tape for Record (and imports): the Nth in the list */
     if (tape > 0) {

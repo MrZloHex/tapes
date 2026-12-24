@@ -68,7 +68,9 @@ int lib_side_add(lib *l, const lib_side_new *side, const lib_note_new *notes, si
                  int64_t *side_id, int64_t *note_ids);
 
 /* ---- the pending side: recorded or imported, not reviewed and saved yet ----
- * At most one exists. It survives restarts, so a recording is never lost. */
+ * At most one exists. It survives restarts, so a recording is never lost. One more side may wait
+ * behind it (a copy with auto reverse: side B behind side A): it becomes the pending side when the
+ * pending one is cleared (lib_pending_clear, lib_side_add_pending). */
 typedef struct {
     int64_t tape_id;
     char side;                      /* 'A' or 'B' */
@@ -80,7 +82,10 @@ typedef struct {
 
 int lib_pending_set(lib *l, const lib_pending *p);      /* replaces any other */
 int lib_pending_get(lib *l, lib_pending *out);          /* TC_E_NOTFOUND if none */
-int lib_pending_clear(lib *l);
+int lib_pending_clear(lib *l);                          /* the side behind it, if any, takes its place */
+int lib_pending_set_next(lib *l, const lib_pending *p); /* the side behind the pending one (replaces any) */
+int lib_pending_clear_next(lib *l);                     /* forgets the side behind it (not its file) */
+int lib_pending_has_next(lib *l);                       /* 1 if a side waits behind the pending one */
 void lib_pending_free(lib_pending *p);
 /* lib_side_add and lib_pending_clear in one transaction. */
 int lib_side_add_pending(lib *l, const lib_side_new *side, const lib_note_new *notes, size_t n_notes,
