@@ -98,9 +98,10 @@ jobs:
         if: failure()
         shell: bash
         run: |
+          set +e +o pipefail
           f="$RUNNER_TEMP/step.log"
-          [ -f "$f" ] || exit 0
-          errs=$(grep -n -i -E "error|fail" "$f" | grep -v -i -E "^[0-9]+:[[:space:]]*(--|)[[:space:]]*Performing Test|warning" | tail -n 40)
+          [ -f "$f" ] || { echo "::error title=log::no step.log"; exit 0; }
+          errs=$(grep -n -i -E "error|fail" "$f" | grep -v -i -E "Performing Test|warning" | tail -n 40)
           for part in "$errs" "$(tail -n 60 "$f")"; do
             msg=$(printf '%s\n' "$part" | cut -c1-300 | awk '{ gsub(/%/, "%25"); gsub(/\r/, ""); printf "%s%%0A", $0 }')
             echo "::error title=log::$msg"
