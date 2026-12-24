@@ -162,6 +162,19 @@ static int wait_for(int (*cond)(void), int ms)
     return cond();
 }
 
+/* Wakes a wait for events (a test of a wait that must not go on). */
+static Uint32 SDLCALL wake_guard(void *ud, SDL_TimerID id, Uint32 interval)
+{
+    (void)ud;
+    (void)id;
+    (void)interval;
+    SDL_Event e;
+    SDL_zero(e);
+    e.type = A.ev_wake;
+    SDL_PushEvent(&e);
+    return 0;
+}
+
 static int is_playing(void) { return player_state(A.pl) == PL_PLAYING; }
 static int not_playing(void) { return player_state(A.pl) != PL_PLAYING; }
 static int export_done(void) { return !L()->exporting; }
@@ -1368,6 +1381,10 @@ int main(void)
     int64_t ids[4] = { 0 };
     make_library(ids);
 
+    /* in the environment as well: app_shutdown's SDL_Quit forgets the hints, and the tests after the
+     * first one would open the desktop's display and sound when run without ctest */
+    SDL_setenv_unsafe("SDL_VIDEO_DRIVER", "dummy", 1);
+    SDL_setenv_unsafe("SDL_AUDIO_DRIVER", "dummy", 1);
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
     app_options o;
@@ -1919,6 +1936,29 @@ int main(void)
         CHECK(A.set.volume == 57);
         wheel_f(kx, ky, 1, SDL_KMOD_LCTRL);                   /* Ctrl+wheel does not turn it */
         CHECK(A.set.volume == 57);
+    }
+
+    /* a tooltip that came due while the last frame was drawn (slow drawing, a busy computer): the
+     * wait for the next one is short, not some 49 days, which was a wait for events alone (the
+     * timer below ends that one) */
+    {
+        Uint64 t = SDL_GetTicks();
+        if (t < 2000) {
+            SDL_Delay((Uint32)(2000 - t));
+            t = SDL_GetTicks();
+        }
+        A.wake_at = 0;
+        A.ui.tip_id = LH_ROW;
+        A.ui.tip_show = 0;
+        A.ui.now = t - 2000;                /* the last frame began then, the pointer came in then */
+        A.ui.tip_since = A.ui.now;          /* due a moment after (the delay is under 2 s) */
+        SDL_TimerID guard = SDL_AddTimer(5000, wake_guard, NULL);
+        CHECK(app_step(&A, -1) == 1);
+        Uint64 took = SDL_GetTicks() - t;
+        SDL_RemoveTimer(guard);
+        printf("a tooltip due before the wait: the step took %llu ms\n", (unsigned long long)took);
+        CHECK(took < 4000);
+        CHECK(A.wake_at == 0 || A.wake_at < SDL_GetTicks() + 24 * 3600 * 1000ull);
     }
 
     /* Ctrl+Q quits */
