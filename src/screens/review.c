@@ -2950,7 +2950,7 @@ static void draw_editor(app *a, review *s, float x, float y, float w, float h)
             "Volume of what you hear here and in the library \xC2\xB7 drag or turn; double-click: 67 %");
     snprintf(sv, sizeof sv, s->speed < 0.995 ? "%.2f" TIMES : "%.1f" TIMES, s->speed);
     kx -= 12 + kl_w(u, "Speed", "0.50" TIMES);
-    kl_draw(u, kx, rcy, speed_knob(s->speed), 20, VH_KNOB, VK_SPEED, "Speed", sv,
+    kl_draw(u, kx, rcy, speed_knob(s->speed), 20, VH_KNOB, KN_SPEED, "Speed", sv,
             "Listen faster or slower; nothing saved changes \xC2\xB7 drag or turn; double-click: 1" TIMES);
     float jx = kx - 12 - 30;
     float lx = two ? x + 10 : bx + 6;           /* where the readout goes */
@@ -3590,11 +3590,11 @@ static void draw_split(app *a, review *s, float x, float y, float w, float h, in
         snprintf(v2, sizeof v2, MINUS "%.0f dB", p->quieter_than_db);
         snprintf(v3, sizeof v3, "%.0f s", p->shortest_note_s);
         float cw = iw / 3;
-        knob_block(u, lx + cw * 0.5f, cy, 36, (float)((p->pause_longer_than_s - 0.5) / 9.5), 19, VK_PAUSE, v1, "Pause",
+        knob_block(u, lx + cw * 0.5f, cy, 36, (float)((p->pause_longer_than_s - 0.5) / 9.5), 19, KN_PAUSE, v1, "Pause",
                    "Pause length: longer pauses start a new note \xC2\xB7 drag or turn; double-click: starting value");
-        knob_block(u, lx + cw * 1.5f, cy, 36, (float)((60 - p->quieter_than_db) / 50), 25, VK_QUIET, v2, "Quiet below",
+        knob_block(u, lx + cw * 1.5f, cy, 36, (float)((60 - p->quieter_than_db) / 50), 25, KN_QUIET, v2, "Quiet below",
                    "How far under the speech a pause is (on a hissy tape: between hiss and speech) \xC2\xB7 drag or turn; double-click: starting value");
-        knob_block(u, lx + cw * 2.5f, cy, 36, (float)(p->shortest_note_s / 30), 30, VK_SHORTEST, v3, "Shortest",
+        knob_block(u, lx + cw * 2.5f, cy, 36, (float)(p->shortest_note_s / 30), 30, KN_SHORTEST, v3, "Shortest",
                    "A stretch of sound shorter than this joins its neighbour, so nothing is left out \xC2\xB7 drag or turn; double-click: starting value");
         cy += 36 + 32 + 8;
     }
@@ -4100,11 +4100,11 @@ typedef struct {
 static void tool_rows(review *s, tool_row *t)
 {
     const clean_settings *c = &s->cs;
-    t[G_HISS] = (tool_row){ "Hiss", "steady hiss", c->hiss_on, 20, VK_STRENGTH, VH_HISS, c->hiss_strength / 100.0f, "",
+    t[G_HISS] = (tool_row){ "Hiss", "steady hiss", c->hiss_on, 20, KN_STRENGTH, VH_HISS, c->hiss_strength / 100.0f, "",
                             "More takes away more hiss, and some of the voice \xC2\xB7 drag or turn; double-click: starting value",
                             "Tape hiss removal on or off" };
     snprintf(t[G_HISS].value, sizeof t[0].value, "%d %%", c->hiss_strength);
-    t[G_HUM] = (tool_row){ "Hum", "mains buzz", c->hum_on, (CLEAN_HUM_MAX - CLEAN_HUM_MIN) / CLEAN_HUM_STEP, VK_HUM,
+    t[G_HUM] = (tool_row){ "Hum", "mains buzz", c->hum_on, (CLEAN_HUM_MAX - CLEAN_HUM_MIN) / CLEAN_HUM_STEP, KN_HUM,
                            VH_HUM, knob_pos(c->hum_strength, CLEAN_HUM_MIN, CLEAN_HUM_MAX), "",
                            "How fully the mains hum is taken out \xC2\xB7 drag or turn; double-click: starting value",
                            s->hum == 50 ? "Mains hum removal on or off \xC2\xB7 found 50 Hz hum on this side"
@@ -4112,11 +4112,11 @@ static void tool_rows(review *s, tool_row *t)
                                           : "Mains hum removal on or off" };
     snprintf(t[G_HUM].value, sizeof t[0].value, "%d %%", c->hum_strength);
     t[G_CLICKS] = (tool_row){ "Clicks", "pops, ticks", c->click_on, (CLEAN_CLICK_MAX - CLEAN_CLICK_MIN) / CLEAN_CLICK_STEP,
-                              VK_CLICK, VH_CLICK, knob_pos(c->click_strength, CLEAN_CLICK_MIN, CLEAN_CLICK_MAX), "",
+                              KN_CLICK, VH_CLICK, knob_pos(c->click_strength, CLEAN_CLICK_MIN, CLEAN_CLICK_MAX), "",
                               "Mends clicks and pops; more is stronger, and may touch the voice \xC2\xB7 drag or turn; double-click: starting value",
                               "Click and pop removal on or off" };
     snprintf(t[G_CLICKS].value, sizeof t[0].value, "%d %%", c->click_strength);
-    t[G_GATE] = (tool_row){ "Gate", "quiets gaps", c->gate_on, (int)((CLEAN_GATE_MAX - CLEAN_GATE_MIN) / CLEAN_GATE_STEP), VK_GATE,
+    t[G_GATE] = (tool_row){ "Gate", "quiets gaps", c->gate_on, (int)((CLEAN_GATE_MAX - CLEAN_GATE_MIN) / CLEAN_GATE_STEP), KN_GATE,
                             VH_GATE, knob_pos(c->gate_db, CLEAN_GATE_MIN, CLEAN_GATE_MAX), "",
                             "How far the quiet between the words is turned down \xC2\xB7 drag or turn; double-click: starting value",
                             "Gate on or off" };
@@ -4126,22 +4126,22 @@ static void tool_rows(review *s, tool_row *t)
         snprintf(t[G_GATE].value, sizeof t[0].value, "%s dB", gv);
     }
     t[G_LOWCUT] = (tool_row){ "Low cut", "deep rumble", c->lowcut_on, (CLEAN_LOWCUT_MAX - CLEAN_LOWCUT_MIN) / CLEAN_LOWCUT_STEP,
-                              VK_LOWCUT, VH_LOWCUT, knob_pos(c->lowcut_hz, CLEAN_LOWCUT_MIN, CLEAN_LOWCUT_MAX), "",
+                              KN_LOWCUT, VH_LOWCUT, knob_pos(c->lowcut_hz, CLEAN_LOWCUT_MIN, CLEAN_LOWCUT_MAX), "",
                               "Takes away rumble below this pitch \xC2\xB7 drag or turn; double-click: starting value",
                               "Low cut on or off" };
     snprintf(t[G_LOWCUT].value, sizeof t[0].value, "%d Hz", c->lowcut_hz);
     t[G_HIGHCUT] = (tool_row){ "High cut", "top-end hiss", c->highcut_on, (CLEAN_HIGHCUT_MAX - CLEAN_HIGHCUT_MIN) / CLEAN_HIGHCUT_STEP,
-                               VK_HIGHCUT, VH_HIGHCUT, knob_pos(c->highcut_hz, CLEAN_HIGHCUT_MIN, CLEAN_HIGHCUT_MAX), "",
+                               KN_HIGHCUT, VH_HIGHCUT, knob_pos(c->highcut_hz, CLEAN_HIGHCUT_MIN, CLEAN_HIGHCUT_MAX), "",
                                "Takes away hiss above this pitch \xC2\xB7 drag or turn; double-click: starting value",
                                "High cut on or off" };
     snprintf(t[G_HIGHCUT].value, sizeof t[0].value, "%.1f kHz", c->highcut_hz / 1000.0);
     t[G_CLARITY] = (tool_row){ "Clarity", "clearer voices", c->clarity_on, (int)((CLEAN_CLARITY_MAX - CLEAN_CLARITY_MIN) / CLEAN_CLARITY_STEP),
-                               VK_CLARITY, VH_CLARITY, knob_pos(c->clarity_db, CLEAN_CLARITY_MIN, CLEAN_CLARITY_MAX), "",
+                               KN_CLARITY, VH_CLARITY, knob_pos(c->clarity_db, CLEAN_CLARITY_MIN, CLEAN_CLARITY_MAX), "",
                                "Lifts the part of the sound that makes words clear \xC2\xB7 drag or turn; double-click: starting value",
                                "Voice clarity on or off" };
     snprintf(t[G_CLARITY].value, sizeof t[0].value, "+%.1f dB", c->clarity_db);
     t[G_VOLUME] = (tool_row){ "Loudness", "evens it out", c->level_on, (int)((CLEAN_LEVEL_MAX - CLEAN_LEVEL_MIN) / CLEAN_LEVEL_STEP),
-                              VK_LEVEL, VH_EVEN, knob_pos(c->level_db, CLEAN_LEVEL_MIN, CLEAN_LEVEL_MAX), "",
+                              KN_LEVEL, VH_EVEN, knob_pos(c->level_db, CLEAN_LEVEL_MIN, CLEAN_LEVEL_MAX), "",
                               "How loud the speech is made \xC2\xB7 drag or turn; double-click: starting value",
                               "Loudness: evens out quiet and loud speech, on or off" };
     snprintf(t[G_VOLUME].value, sizeof t[0].value, MINUS "%.0f dB", -c->level_db);
@@ -4288,7 +4288,7 @@ static void speed_row(ui *u, review *s, float x, float cy, float w)
     snprintf(fv, sizeof fv, "%s%.1f %%", fine < -0.04 ? MINUS : "+", fabs(fine));
     const char *hz[2] = { "50 Hz", "60 Hz" };
     float hzw = ui_seg_w(u, hz, 2, 9), fx = x + plw + 10;
-    ui_knob_sized(u, fx, cy - 11, 22, (float)((fine + 5) / 10), 100, VH_KNOB, VK_FINE);
+    ui_knob_sized(u, fx, cy - 11, 22, (float)((fine + 5) / 10), 100, VH_KNOB, KN_FINE);
     ui_tip(u, "Fine speed: a little faster (voices sound higher) or slower (lower) \xC2\xB7 drag or turn; double-click: 0");
     float vx = fx + 22 + 6;
     ui_str(u, f_mono(11.5f), vx, cy, fv, UK(u, K_TEXT));
@@ -5608,49 +5608,49 @@ static void clean_turn(app *a, review *s, int arg, float v, int reset)
     start_clean(a, s, &c);
     int same;
     switch (arg) {
-    case VK_LEVEL: {
+    case KN_LEVEL: {
         double x = reset ? c.level_db : knob_value(v, CLEAN_LEVEL_MIN, CLEAN_LEVEL_MAX, CLEAN_LEVEL_STEP);
         same = k->level_on && fabs(x - k->level_db) < 1e-9;
         k->level_db = x;
         k->level_on = 1;
         break;
     }
-    case VK_HUM: {
+    case KN_HUM: {
         int x = reset ? c.hum_strength : (int)knob_value(v, CLEAN_HUM_MIN, CLEAN_HUM_MAX, CLEAN_HUM_STEP);
         same = k->hum_on && x == k->hum_strength;
         k->hum_strength = x;
         k->hum_on = 1;
         break;
     }
-    case VK_LOWCUT: {
+    case KN_LOWCUT: {
         int x = reset ? c.lowcut_hz : (int)knob_value(v, CLEAN_LOWCUT_MIN, CLEAN_LOWCUT_MAX, CLEAN_LOWCUT_STEP);
         same = k->lowcut_on && x == k->lowcut_hz;
         k->lowcut_hz = x;
         k->lowcut_on = 1;
         break;
     }
-    case VK_HIGHCUT: {
+    case KN_HIGHCUT: {
         int x = reset ? c.highcut_hz : (int)knob_value(v, CLEAN_HIGHCUT_MIN, CLEAN_HIGHCUT_MAX, CLEAN_HIGHCUT_STEP);
         same = k->highcut_on && x == k->highcut_hz;
         k->highcut_hz = x;
         k->highcut_on = 1;
         break;
     }
-    case VK_CLARITY: {
+    case KN_CLARITY: {
         double x = reset ? c.clarity_db : knob_value(v, CLEAN_CLARITY_MIN, CLEAN_CLARITY_MAX, CLEAN_CLARITY_STEP);
         same = k->clarity_on && fabs(x - k->clarity_db) < 1e-9;
         k->clarity_db = x;
         k->clarity_on = 1;
         break;
     }
-    case VK_CLICK: {
+    case KN_CLICK: {
         int x = reset ? c.click_strength : (int)knob_value(v, CLEAN_CLICK_MIN, CLEAN_CLICK_MAX, CLEAN_CLICK_STEP);
         same = k->click_on && x == k->click_strength;
         k->click_strength = x;
         k->click_on = 1;
         break;
     }
-    default: {                                          /* VK_GATE */
+    default: {                                          /* KN_GATE */
         double x = reset ? c.gate_db : knob_value(v, CLEAN_GATE_MIN, CLEAN_GATE_MAX, CLEAN_GATE_STEP);
         same = k->gate_on && fabs(x - k->gate_db) < 1e-9;
         k->gate_db = x;
@@ -5670,23 +5670,23 @@ static void rv_knob(app *a, void *st, int id, int arg, float v, int reset)
         app_set_volume(a, reset ? 67 : (int)lroundf(v * 100));
         return;
     }
-    if (id == VH_KNOB && arg == VK_SPEED) {             /* listening only; fine while saving */
+    if (id == VH_KNOB && arg == KN_SPEED) {             /* listening only; fine while saving */
         set_speed(a, s, reset ? 1 : speed_of(v));
         return;
     }
     if (id != VH_KNOB || !editable(a, s)) return;
-    if (arg == VK_FINE) {
+    if (arg == KN_FINE) {
         double nv = reset ? 0 : round(v * 100) / 10 - 5;
         if (fabs(nv - (s->cs.speed_on ? s->cs.speed_fine_pct : 0)) < 1e-9) return;
         s->cs.speed_fine_pct = nv;
         clean_changed(a, s);
         return;
     }
-    if (arg >= VK_LEVEL && arg <= VK_GATE) {
+    if (arg >= KN_LEVEL && arg <= KN_GATE) {
         clean_turn(a, s, arg, v, reset);
         return;
     }
-    if (arg == VK_STRENGTH) {
+    if (arg == KN_STRENGTH) {
         clean_settings c;
         start_clean(a, s, &c);
         int nv = reset ? c.hiss_strength : (int)lroundf(v * 20) * 5;
@@ -5698,11 +5698,11 @@ static void rv_knob(app *a, void *st, int id, int arg, float v, int reset)
     }
     split_params p = s->confirm == 1 ? s->sp_ask : s->sp, start;
     start_split(a, &start);
-    if (arg == VK_PAUSE)
+    if (arg == KN_PAUSE)
         p.pause_longer_than_s = reset ? start.pause_longer_than_s : 0.5 + round(v * 19) * 0.5;
-    else if (arg == VK_QUIET)
+    else if (arg == KN_QUIET)
         p.quieter_than_db = reset ? start.quieter_than_db : 60 - round(v * 25) * 2;
-    else if (arg == VK_SHORTEST)
+    else if (arg == KN_SHORTEST)
         p.shortest_note_s = reset ? start.shortest_note_s : round(v * 30);
     else return;
     set_split(a, s, &p);

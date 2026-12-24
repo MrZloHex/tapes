@@ -600,7 +600,7 @@ static void test_narrow_review(int w, int h)
 
     click_tab(LAY_REVIEW, RS_LOW, 2);
     CHECK(tab_sel(LAY_REVIEW, RS_LOW) == 2 && find_hit(VH_PRESET, 0) && !find_hit(VH_ROW, 0));
-    CHECK(find_hit(VH_HISS, 0) && find_hit(VH_KNOB, VK_STRENGTH));
+    CHECK(find_hit(VH_HISS, 0) && find_hit(VH_KNOB, KN_STRENGTH));
     check_hits_inside((float)w, (float)h, what);
     CHECK(file_has("tabs_review=-1,-1,-1,2,-1"));
     click_tab(LAY_REVIEW, RS_LOW, 1);

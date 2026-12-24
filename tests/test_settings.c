@@ -522,13 +522,13 @@ static void test_prefs(void)
     int64_t tape = first_tape();
     CHECK(tape > 0);
     import_side(tape);
-    wheel(VH_KNOB, VK_PAUSE, 2);
+    wheel(VH_KNOB, KN_PAUSE, 2);
     CHECK(wait_for(review_idle, 5000));
     click(VH_SPLIT_KEEP, 0);
-    wheel(VH_KNOB, VK_STRENGTH, 1);
+    wheel(VH_KNOB, KN_STRENGTH, 1);
     click(VH_CLEAN_KEEP, 0);
     CHECK(A.set.split.pause_s == 5.0 && A.set.clean.strength == 35);
-    wheel(VH_KNOB, VK_PAUSE, 1);                        /* and one not kept */
+    wheel(VH_KNOB, KN_PAUSE, 1);                        /* and one not kept */
     CHECK(wait_for(review_idle, 5000));
     step();
     CHECK(drawn("5.5 s\n") && drawn("35 %\n"));
@@ -1266,7 +1266,7 @@ static void test_pref_controls(void)
     CHECK(review_split_is_start(&A));
     step();
     CHECK(drawn("8 s\n"));
-    wheel(VH_KNOB, VK_SHORTEST, 2);                      /* Review's own knob, kept as the start */
+    wheel(VH_KNOB, KN_SHORTEST, 2);                      /* Review's own knob, kept as the start */
     CHECK(wait_for(review_idle, 5000));
     CHECK(!review_split_is_start(&A));
     click(VH_SPLIT_KEEP, 0);
@@ -1699,13 +1699,13 @@ int main(void)
     CHECK(drawn("4.0 s\n") && drawn(MINUS "30 dB\n") && drawn("30 %\n"));
 
     /* Quiet below dragged 32 px to the right: -20 dB */
-    drag(VH_KNOB, VK_QUIET, 32, 0);
+    drag(VH_KNOB, KN_QUIET, 32, 0);
     CHECK(wait_for(review_idle, 5000) && !A.ui.drag);
     step();
     CHECK(!review_split_is_start(&A) && drawn(MINUS "20 dB\n"));
     CHECK(drawn_n("Starting values \xE2\x9C\x93") == 1 && drawn("Keep as starting values"));
     /* Pause length two notches up the wheel: 5.0 s */
-    wheel(VH_KNOB, VK_PAUSE, 2);
+    wheel(VH_KNOB, KN_PAUSE, 2);
     CHECK(wait_for(review_idle, 5000));
     step();
     CHECK(drawn("5.0 s\n"));
@@ -1715,25 +1715,25 @@ int main(void)
     step();
     CHECK(drawn_n("Starting values \xE2\x9C\x93") == 2);
     /* dragged upwards 16 px: 6.0 s; a double click goes back to the kept 5.0 s */
-    drag(VH_KNOB, VK_PAUSE, 0, -16);
+    drag(VH_KNOB, KN_PAUSE, 0, -16);
     CHECK(wait_for(review_idle, 5000));
     step();
     CHECK(drawn("6.0 s\n") && !review_split_is_start(&A));
-    click_n(VH_KNOB, VK_PAUSE, 2);
+    click_n(VH_KNOB, KN_PAUSE, 2);
     CHECK(wait_for(review_idle, 5000) && review_split_is_start(&A));
     step();
     CHECK(drawn("5.0 s\n"));
 
     /* Strength one notch up: 35 %, kept */
-    wheel(VH_KNOB, VK_STRENGTH, 1);
+    wheel(VH_KNOB, KN_STRENGTH, 1);
     step();
     CHECK(drawn("35 %\n") && !review_clean_is_start(&A) && review_split_is_start(&A));
     click(VH_CLEAN_KEEP, 0);
     CHECK(review_clean_is_start(&A) && A.set.clean.strength == 35 && file_has("clean=1:35:"));
-    wheel(VH_KNOB, VK_STRENGTH, -3);
+    wheel(VH_KNOB, KN_STRENGTH, -3);
     step();
     CHECK(drawn("20 %\n"));
-    click_n(VH_KNOB, VK_STRENGTH, 2);
+    click_n(VH_KNOB, KN_STRENGTH, 2);
     step();
     CHECK(drawn("35 %\n") && review_clean_is_start(&A));
 
@@ -1750,7 +1750,7 @@ int main(void)
     step();
     CHECK(review_clean_preset(&A) == CLEAN_PRESET_LIGHT && review_clean(&A)->hiss_strength == 30 &&
           !review_clean(&A)->lowcut_on && !review_clean(&A)->click_on);
-    wheel(VH_KNOB, VK_STRENGTH, 1);
+    wheel(VH_KNOB, KN_STRENGTH, 1);
     step();
     CHECK(review_clean_preset(&A) < 0 && drawn("Custom\n"));
     click(VH_PRESET, CLEAN_PRESET_OFF);
@@ -1769,7 +1769,7 @@ int main(void)
     click(VH_CLEAN_KEEP, 0);
     CHECK(review_clean_is_start(&A) && A.set.clean.auto_on && A.set.clean.hum_hz == 0 && file_has("clean_auto=1\n"));
     click(VH_PRESET, CLEAN_PRESET_LIGHT);                /* back to the 35 % the later checks expect */
-    wheel(VH_KNOB, VK_STRENGTH, 1);
+    wheel(VH_KNOB, KN_STRENGTH, 1);
     click(VH_CLEAN_KEEP, 0);
     CHECK(review_clean_is_start(&A) && A.set.clean.strength == 35 && !A.set.clean.lowcut && !A.set.clean.click);
     CHECK(!A.set.clean.auto_on && file_has("clean_auto=0\n"));
@@ -1789,10 +1789,10 @@ int main(void)
     click(VH_SPLIT_KEEP, 0);
     CHECK(A.set.split.pause_s == 4.0 && A.set.split.quiet_db == -30);
     step();
-    CHECK(has_hit(VH_KNOB, VK_PAUSE) && has_hit(VH_KNOB, VK_STRENGTH));       /* the knobs are always there */
-    wheel(VH_KNOB, VK_PAUSE, 2);                         /* 5.0 s again, as the checks below expect */
+    CHECK(has_hit(VH_KNOB, KN_PAUSE) && has_hit(VH_KNOB, KN_STRENGTH));       /* the knobs are always there */
+    wheel(VH_KNOB, KN_PAUSE, 2);                         /* 5.0 s again, as the checks below expect */
     CHECK(wait_for(review_idle, 5000));
-    drag(VH_KNOB, VK_QUIET, 32, 0);
+    drag(VH_KNOB, KN_QUIET, 32, 0);
     CHECK(wait_for(review_idle, 5000) && !A.ui.drag);
     click(VH_SPLIT_KEEP, 0);
     CHECK(A.set.split.pause_s == 5.0 && A.set.split.quiet_db == -20);

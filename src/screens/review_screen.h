@@ -23,7 +23,7 @@ enum {  /* hit ids */
     VH_ROW,             /* notes table row, arg = note */
     VH_TITLE,           /* title cell, arg = note */
     VH_KEEP,            /* keep switch, arg = note */
-    VH_KNOB,            /* arg = VK_* */
+    VH_KNOB,            /* arg = KN_* */
     VH_SPLIT_OPT,       /* arg 0 trim, 1 one note */
     VH_SPLIT_KEEP,      /* Keep as starting values (split) */
     VH_RESPLIT,         /* arg 1 redo the split, 0 keep the cuts */
@@ -49,8 +49,8 @@ enum {  /* hit ids */
     VH_VIEW,            /* the editor's WAVE | SPECTRUM | BOTH, arg 0..2 */
     VH_GRAPH            /* a graph or readout (for its tooltip), arg: which */
 };
-enum { VK_PAUSE, VK_QUIET, VK_STRENGTH, VK_SHORTEST, VK_FINE, VK_SPEED,
-       VK_LEVEL, VK_HUM, VK_LOWCUT, VK_HIGHCUT, VK_CLARITY, VK_CLICK, VK_GATE };   /* the later cleaning steps */
+enum { KN_PAUSE, KN_QUIET, KN_STRENGTH, KN_SHORTEST, KN_FINE, KN_SPEED,
+       KN_LEVEL, KN_HUM, KN_LOWCUT, KN_HIGHCUT, KN_CLARITY, KN_CLICK, KN_GATE };   /* the later cleaning steps */
 
 /* One note of the side as it stands in Review. */
 typedef struct {

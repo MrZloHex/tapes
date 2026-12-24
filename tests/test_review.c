@@ -513,15 +513,15 @@ static const ctl CTLS[] = {
     { VH_CUT, 0, CG_ED }, { VH_AGAIN, 0, CG_ED }, { VH_VERSION, 0, CG_ED }, { VH_VOLUME, 0, CG_ED },
     { VH_START_HERE, 0, CG_ED }, { VH_END_HERE, 0, CG_ED }, { VH_NUDGE, -1, CG_ED }, { VH_NUDGE, 1, CG_ED },
     { VH_SEEK, -1, CG_ED }, { VH_SEEK, 1, CG_ED }, { VH_ZOOM, 1, CG_ED }, { VH_LOOP, 0, CG_ED }, { VH_JOG, 0, CG_ED },
-    { VH_KNOB, VK_SPEED, CG_ED },
-    { VH_SCALE, 0, CG_SPLIT }, { VH_KNOB, VK_SHORTEST, CG_SPLIT }, { VH_KNOB, VK_PAUSE, CG_SPLIT },
-    { VH_KNOB, VK_QUIET, CG_SPLIT }, { VH_SPLIT_OPT, 0, CG_SPLIT }, { VH_SPLIT_OPT, 1, CG_SPLIT },
+    { VH_KNOB, KN_SPEED, CG_ED },
+    { VH_SCALE, 0, CG_SPLIT }, { VH_KNOB, KN_SHORTEST, CG_SPLIT }, { VH_KNOB, KN_PAUSE, CG_SPLIT },
+    { VH_KNOB, KN_QUIET, CG_SPLIT }, { VH_SPLIT_OPT, 0, CG_SPLIT }, { VH_SPLIT_OPT, 1, CG_SPLIT },
     { VH_PRESET, CLEAN_PRESET_OFF, CG_CLEAN }, { VH_PRESET, CLEAN_PRESET_LIGHT, CG_CLEAN },
     { VH_PRESET, CLEAN_PRESET_STRONG, CG_CLEAN }, { VH_PRESET, CLEAN_PRESET_AUTO, CG_CLEAN },
-    { VH_KNOB, VK_FINE, CG_CLEAN }, { VH_PLAYED, 1, CG_CLEAN },
-    { VH_KNOB, VK_STRENGTH, CG_CLEAN }, { VH_KNOB, VK_HUM, CG_CLEAN }, { VH_KNOB, VK_CLICK, CG_CLEAN },
-    { VH_KNOB, VK_GATE, CG_CLEAN }, { VH_KNOB, VK_LOWCUT, CG_CLEAN }, { VH_KNOB, VK_HIGHCUT, CG_CLEAN },
-    { VH_KNOB, VK_CLARITY, CG_CLEAN }, { VH_KNOB, VK_LEVEL, CG_CLEAN },
+    { VH_KNOB, KN_FINE, CG_CLEAN }, { VH_PLAYED, 1, CG_CLEAN },
+    { VH_KNOB, KN_STRENGTH, CG_CLEAN }, { VH_KNOB, KN_HUM, CG_CLEAN }, { VH_KNOB, KN_CLICK, CG_CLEAN },
+    { VH_KNOB, KN_GATE, CG_CLEAN }, { VH_KNOB, KN_LOWCUT, CG_CLEAN }, { VH_KNOB, KN_HIGHCUT, CG_CLEAN },
+    { VH_KNOB, KN_CLARITY, CG_CLEAN }, { VH_KNOB, KN_LEVEL, CG_CLEAN },
     { VH_HISS, 0, CG_CLEAN }, { VH_HUM, 0, CG_CLEAN }, { VH_CLICK, 0, CG_CLEAN }, { VH_GATE, 0, CG_CLEAN },
     { VH_LOWCUT, 0, CG_CLEAN }, { VH_HIGHCUT, 0, CG_CLEAN }, { VH_CLARITY, 0, CG_CLEAN }, { VH_EVEN, 0, CG_CLEAN },
 };
@@ -1140,10 +1140,10 @@ int main(void)
     /* the Pause length knob: 9.5 s joins everything; a double click goes back
      * to the starting value (4 s) */
     step();
-    knob_wheel(VH_KNOB, VK_PAUSE, 11);
+    knob_wheel(VH_KNOB, KN_PAUSE, 11);
     CHECK(wait_for(settled, WAIT_MS) && review_note_count(&A) == 1 && review_confirm(&A) == 0);
     CHECK(!review_split_is_start(&A));
-    click_n(VH_KNOB, VK_PAUSE, 2);
+    click_n(VH_KNOB, KN_PAUSE, 2);
     CHECK(wait_for(settled, WAIT_MS) && review_note_count(&A) == 3 && review_split_is_start(&A));
 
     /* a title being typed when a knob splits the side again goes to the note it was begun on, and
@@ -1155,10 +1155,10 @@ int main(void)
         key(SDLK_E, 0);
         CHECK(A.text_input);
         text("Grandma");
-        knob_wheel(VH_KNOB, VK_PAUSE, 11);
+        knob_wheel(VH_KNOB, KN_PAUSE, 11);
         CHECK(wait_for(settled, WAIT_MS) && review_note_count(&A) == 1 && review_note(&A, 0)->a == a0);
         CHECK(!A.text_input && review_note(&A, 0)->title && !strcmp(review_note(&A, 0)->title, "Grandma"));
-        click_n(VH_KNOB, VK_PAUSE, 2);
+        click_n(VH_KNOB, KN_PAUSE, 2);
         CHECK(wait_for(settled, WAIT_MS) && review_note_count(&A) == 3);
         CHECK(review_note(&A, 0)->title && !strcmp(review_note(&A, 0)->title, "Grandma") && !review_note(&A, 1)->title);
         /* begun on the second note, which the new split does not have: the first keeps its title */
@@ -1166,11 +1166,11 @@ int main(void)
         step();
         key(SDLK_E, 0);
         text("Letter");
-        knob_wheel(VH_KNOB, VK_PAUSE, 11);
+        knob_wheel(VH_KNOB, KN_PAUSE, 11);
         CHECK(wait_for(settled, WAIT_MS) && review_note_count(&A) == 1 && !A.text_input);
         key(SDLK_RETURN, 0);
         CHECK(review_note(&A, 0)->title && !strcmp(review_note(&A, 0)->title, "Grandma"));
-        click_n(VH_KNOB, VK_PAUSE, 2);
+        click_n(VH_KNOB, KN_PAUSE, 2);
         CHECK(wait_for(settled, WAIT_MS) && review_note_count(&A) == 3 && !review_note(&A, 1)->title);
         /* the title is saved when the knob turns, not when the new split comes in: typing ends at
          * once, so the keys after the turn are not typed one moment and shortcuts the next */
@@ -1179,11 +1179,11 @@ int main(void)
         key(SDLK_E, 0);
         CHECK(A.text_input);
         text("Z");
-        knob_wheel(VH_KNOB, VK_PAUSE, 1);
+        knob_wheel(VH_KNOB, KN_PAUSE, 1);
         CHECK(!A.text_input && review_note(&A, 0)->title && !strcmp(review_note(&A, 0)->title, "GrandmaZ"));
         CHECK(wait_for(settled, WAIT_MS) && review_note_count(&A) == 3);
         CHECK(review_note(&A, 0)->title && !strcmp(review_note(&A, 0)->title, "GrandmaZ"));
-        click_n(VH_KNOB, VK_PAUSE, 2);
+        click_n(VH_KNOB, KN_PAUSE, 2);
         CHECK(wait_for(settled, WAIT_MS) && review_note_count(&A) == 3);
         key(SDLK_E, 0);
         key(SDLK_BACKSPACE, 0);
@@ -1316,9 +1316,9 @@ int main(void)
         key(SDLK_RIGHT, 0);
         int64_t line = review_line(&A);
         CHECK(review_selected(&A) == 2 && line > review_note(&A, 2)->a);
-        knob_wheel(VH_KNOB, VK_PAUSE, 11);
+        knob_wheel(VH_KNOB, KN_PAUSE, 11);
         CHECK(wait_for(settled, WAIT_MS) && review_note_count(&A) == 1);
-        click_n(VH_KNOB, VK_PAUSE, 2);
+        click_n(VH_KNOB, KN_PAUSE, 2);
         CHECK(wait_for(settled, WAIT_MS) && review_note_count(&A) == 3);
         CHECK(review_selected(&A) == 2 && review_line(&A) == line);
 
@@ -1328,13 +1328,13 @@ int main(void)
         keys(SDLK_RIGHT, 3);
         key(SDLK_BACKSLASH, 0);
         CHECK(review_note_count(&A) == 4);
-        knob_wheel(VH_KNOB, VK_PAUSE, 11);
+        knob_wheel(VH_KNOB, KN_PAUSE, 11);
         CHECK(review_confirm(&A) == 1 && review_note_count(&A) == 4);
         CHECK(!review_split_is_start(&A));                     /* the values asked about are shown */
         key(SDLK_U, 0);
         CHECK(review_confirm(&A) == 0);
         CHECK(wait_for(settled, WAIT_MS) && review_note_count(&A) == 1 && review_confirm(&A) == 0);
-        click_n(VH_KNOB, VK_PAUSE, 2);
+        click_n(VH_KNOB, KN_PAUSE, 2);
         CHECK(wait_for(settled, WAIT_MS) && review_note_count(&A) == 3 && review_split_is_start(&A));
         review_select(&A, 0);
         step();
@@ -1343,11 +1343,11 @@ int main(void)
     /* the deck: speed, loop, zoom, 5 s back and on, the jog wheel */
     {
         step();
-        knob_wheel(VH_KNOB, VK_SPEED, 5);
+        knob_wheel(VH_KNOB, KN_SPEED, 5);
         CHECK_NEAR(review_speed(&A), 1.5, 1e-9);
-        knob_wheel(VH_KNOB, VK_SPEED, -15);
+        knob_wheel(VH_KNOB, KN_SPEED, -15);
         CHECK_NEAR(review_speed(&A), 0.5, 1e-9);
-        click_n(VH_KNOB, VK_SPEED, 2);
+        click_n(VH_KNOB, KN_SPEED, 2);
         CHECK_NEAR(review_speed(&A), 1.0, 1e-9);
         CHECK(!review_loop(&A));
         key(SDLK_L, 0);
@@ -1401,7 +1401,7 @@ int main(void)
             CHECK(playing() && review_line(&A) > q0 && review_jog(&A) == t1);
             A.set.reduce_motion = 0;
         }
-        knob_wheel(VH_KNOB, VK_SPEED, 2);
+        knob_wheel(VH_KNOB, KN_SPEED, 2);
         CHECK_NEAR(player_speed(A.pl), 1.2, 1e-6);
         float jt = review_jog(&A);
         int64_t jl = review_line(&A);
@@ -1413,7 +1413,7 @@ int main(void)
             double want = jt + (double)(jl1 - jl) / SR / 10;
             CHECK(turn_off(review_jog(&A), want) < 1e-4);
         }
-        click_n(VH_KNOB, VK_SPEED, 2);
+        click_n(VH_KNOB, KN_SPEED, 2);
         CHECK_NEAR(player_speed(A.pl), 1.0, 1e-6);
         key(SDLK_SPACE, 0);
         key(SDLK_HOME, 0);                                      /* stops */
@@ -1733,9 +1733,9 @@ int main(void)
         static const struct {
             int arg, notches;
             const char *name;
-        } kn[] = { { VK_LEVEL, 3, "level" }, { VK_HUM, -2, "hum" }, { VK_LOWCUT, 3, "low cut" },
-                   { VK_HIGHCUT, 2, "high cut" }, { VK_CLARITY, 2, "clarity" }, { VK_CLICK, 3, "clicks" },
-                   { VK_GATE, 2, "gate" } };
+        } kn[] = { { KN_LEVEL, 3, "level" }, { KN_HUM, -2, "hum" }, { KN_LOWCUT, 3, "low cut" },
+                   { KN_HIGHCUT, 2, "high cut" }, { KN_CLARITY, 2, "clarity" }, { KN_CLICK, 3, "clicks" },
+                   { KN_GATE, 2, "gate" } };
         const clean_settings *c = review_clean(&A);
         CHECK(c && !c->lowcut_on && !c->highcut_on && !c->clarity_on && !c->click_on && !c->gate_on);
         for (int k = 0; k < 7; k++) {
@@ -1819,7 +1819,7 @@ int main(void)
         CHECK(A.ui.trace && strstr(A.ui.trace, v) && strstr(A.ui.trace, c->hiss_on ? "hiss " : "hiss off"));
         A.ui.trace_on = 0;
         int hiss = c->hiss_strength;
-        knob_wheel(VH_KNOB, VK_STRENGTH, hiss >= 60 ? -1 : 1);
+        knob_wheel(VH_KNOB, KN_STRENGTH, hiss >= 60 ? -1 : 1);
         CHECK(wait_for(settled, WAIT_MS));
         CHECK(review_clean_preset(&A) < 0 && c->hiss_on && c->hiss_strength != hiss);
         step();
@@ -1841,7 +1841,7 @@ int main(void)
 
     /* with a hand cut, a new split value asks first; Esc and "Keep my cuts" keep them */
     step();
-    knob_wheel(VH_KNOB, VK_PAUSE, 11);
+    knob_wheel(VH_KNOB, KN_PAUSE, 11);
     CHECK(review_confirm(&A) == 1);
     key(SDLK_ESCAPE, 0);
     CHECK(wait_for(settled, WAIT_MS) && review_confirm(&A) == 0 && review_note_count(&A) == 4);
