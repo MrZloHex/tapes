@@ -601,14 +601,17 @@ float ui_panel_strip(ui *u, float x, float y, float w, float h, const char *titl
         if (t->strip_line > 0) ui_rect_a(u, x + 1, y + sh + 1, w - 2, 1, 0xFFFFFF, t->strip_line);
     }
     ui_font tf = { (uint8_t)(t->strip_semi ? T_SEMI : T_SANS), 1, t->strip_px, t->strip_ls };
-    float cy = y + sh / 2 + 0.5f, tx = x + 10;
-    float tw = ui_str(u, tf, tx, cy, title, t->strip_text);
-    if (meta && *meta) {
-        ui_font mf = t->meta_sans ? ui_f(T_SANS, t->meta_px) : ui_f(T_MONO, 11);
-        float mw = ui_str_w(u, mf, meta), mx = x + w - 10 - mw;
+    float cy = y + sh / 2 + 0.5f, tx = x + 10, room = w - 20;
+    /* the title first, cut with an ellipsis only when it would leave the meta under 80 px */
+    ui_font mf = t->meta_sans ? ui_f(T_SANS, t->meta_px) : ui_f(T_MONO, 11);
+    float mw = meta && *meta ? ui_str_w(u, mf, meta) : 0;
+    float tmax = mw > 0 ? room - 10 - fminf(mw, 80) : room;
+    float tw = ui_str_fit(u, tf, tx, cy, tmax > 0 ? tmax : 0, title, t->strip_text);
+    if (mw > 0) {
+        float mx = x + w - 10 - mw;
         if (mx < tx + tw + 10) {            /* too long: shortened with an ellipsis */
             mx = tx + tw + 10;
-            ui_str_fit(u, mf, mx, cy, x + w - 10 - mx, meta, UK(u, K_DIM));
+            if (x + w - 10 - mx >= 24) ui_str_fit(u, mf, mx, cy, x + w - 10 - mx, meta, UK(u, K_DIM));
         } else {
             ui_str(u, mf, mx, cy, meta, UK(u, K_DIM));
         }

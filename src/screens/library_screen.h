@@ -131,6 +131,9 @@ typedef struct libscreen {
 
     /* input */
     int focus;
+    int text_keys;                  /* focus LF_RIGHT on the text's lines (a line or the Text panel
+                                     * clicked, Tab, the arrows): E corrects the chosen line, Enter
+                                     * plays from it; else (the Inspector clicked) E edits the title */
     int edit, field;
     textfield search, newtape, fields[FD_COUNT], grouptag;
     Uint64 search_due;              /* typed into the search: it runs then (a pause in the typing); 0 none */
