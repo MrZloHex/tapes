@@ -144,6 +144,16 @@ if(NOT WIN32)
 project_warnings(test_dock_ui)
   add_test(NAME dock_ui COMMAND test_dock_ui)
   set_tests_properties(dock_ui PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 180)
+
+  # After an unexpected stop: the app killed (SIGKILL) while recording, copying with the fake dock,
+  # editing in Review, saving, editing the library, transcribing, importing, exporting; then started
+  # again on the same library and checked. POSIX: fork and kill.
+  add_executable(test_recovery test_recovery.c)
+  target_link_libraries(test_recovery PRIVATE tapesapp)
+  target_compile_definitions(test_recovery PRIVATE _POSIX_C_SOURCE=200809L)
+  project_warnings(test_recovery)
+  add_test(NAME recovery COMMAND test_recovery)
+  set_tests_properties(recovery PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 900)
 endif()
 
 # The spectrogram in Review and the Library's Note panel: drawn once its tiles are made, the

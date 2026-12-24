@@ -12,6 +12,7 @@
 #include "instr.h"
 #include "peaks.h"
 #include "record_screen.h"
+#include "recovery.h"
 #include "speech.h"
 #include "store.h"
 #include "tcfile.h"
@@ -1127,13 +1128,19 @@ typedef struct {
     const volatile int *stop;
 } export_job;
 
+/* Every exported file is made as <name>.part and gets its name once whole: a stop halfway never
+ * leaves a short file that looks done (the .part is loose, lib_sweep removes it at the next start). */
 static int write_text(const char *path, const char *text)
 {
-    FILE *f = tc_fopen(path, "wb");
+    char part[1420];
+    snprintf(part, sizeof part, "%s.part", path);
+    FILE *f = tc_fopen(part, "wb");
     if (!f) return TC_E_IO;
     size_t n = strlen(text);
     int rc = fwrite(text, 1, n, f) == n ? TC_OK : TC_E_IO;
     if (fclose(f) != 0) rc = TC_E_IO;
+    if (rc == TC_OK && tc_rename(part, path) != 0) rc = TC_E_IO;
+    if (rc != TC_OK) tc_remove(part);
     return rc;
 }
 
@@ -1153,7 +1160,12 @@ static void export_run(void *d)
         int sr;
         int rc = it->b < 0 ? wav_read(it->src, &x, &m, &sr) : wav_read_range(it->src, it->a, it->b, &x, &m, &sr);
         if (rc == TC_OK && it->format == AF_WAV) {
-            rc = wav_write(it->dst, x, m, sr);
+            char part[1420];
+            snprintf(part, sizeof part, "%s.part", it->dst);
+            rc = wav_write(part, x, m, sr);
+            rcv_crash_point("export-part");     /* tests: killed before it gets its name */
+            if (rc == TC_OK && tc_rename(part, it->dst) != 0) rc = TC_E_IO;
+            if (rc != TC_OK) tc_remove(part);
         } else if (rc == TC_OK) {
             /* the other formats are made from a WAV beside it, checked, and the WAV goes */
             char tmp[1420];
@@ -1288,6 +1300,24 @@ static void start_export(app *a, libscreen *s, const char *folder)
     }
     free(used);
     j->n = o;
+    /* the files it makes on the way (.part, the WAV a format is made from) are loose until named */
+    char (*lp)[1420] = calloc(o * 5 + 1, sizeof *lp);
+    const char **lv = calloc(o * 5 + 1, sizeof *lv);
+    size_t nl = 0;
+    /* (the folder named as the dialog gives it, from the root of the disk: a name relative to the
+     * library would mean a file in it) */
+    int rooted = folder[0] == '/' || folder[0] == '\\' || (folder[0] && folder[1] == ':');
+    for (size_t i = 0; rooted && lp && lv && i < o; i++) {
+        const export_item *it = &j->items[i];
+        snprintf(lp[nl++], sizeof lp[0], "%s.part", it->dst);
+        snprintf(lp[nl++], sizeof lp[0], "%s.tmp.wav", it->dst);
+        for (int k = 0; k < 3; k++)
+            if (it->txt[k]) snprintf(lp[nl++], sizeof lp[0], "%s.part", it->dst_txt[k]);
+    }
+    for (size_t i = 0; lv && i < nl; i++) lv[i] = lp[i];
+    if (lv) lib_loose_add(a->lib, lv, nl);
+    free(lv);
+    free(lp);
     s->exporting = 1;
     say(a, s, 0, "exporting %u note%s" ELLIPSIS, (unsigned)j->n, j->n == 1 ? "" : "s");
     /* in the library's lane: one at a time with saves (the MP3 encoder's setup tables are shared) */
@@ -1425,6 +1455,7 @@ static void delete_note(app *a, libscreen *s, int64_t id)
         say(a, s, 5000, "not deleted: %s", tc_strerror(rc));
         return;
     }
+    rcv_crash_point("delete-commit");           /* tests: killed before its files went (lib_sweep removes them) */
     app_note_forgotten(a, id);
     remove_files(a, &paths);
     lib_paths_free(&paths);

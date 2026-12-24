@@ -378,6 +378,8 @@ struct wav_writer {
     int64_t patched;      /* frames the header says (it is brought up to date now and then) */
     int64_t syncs;        /* fsyncs before the close */
     int sync;             /* fsync every ~2 s (a live recording), not only flush */
+    int dir_synced;       /* with sync: the folders it is in were put on the disk (its first sync) */
+    char *path;           /* with sync: the file's, for those folders */
     int failed;
 };
 
@@ -386,6 +388,75 @@ void wav_writer_set_sync(wav_writer *w, int on)
     if (!w) return;
     if (w->fl) flac_writer_set_sync(w->fl, on);
     else w->sync = on != 0;
+}
+
+static void header_bytes(uint8_t h[44], int sample_rate, int bytes, uint32_t data_bytes);
+
+/* The folder a live recording is in, and the one above it (a tape's folder may be new): on the disk
+ * once, with its first sync, so the file is still found after a power cut. Off the UI thread. */
+static void sync_dirs(wav_writer *w)
+{
+    if (w->dir_synced || !w->path) return;
+    w->dir_synced = 1;
+    tc_fsync_parent(w->path);
+    char *sl = strrchr(w->path, '/');
+    if (sl && sl != w->path) {
+        *sl = 0;
+        tc_fsync_parent(w->path);
+        *sl = '/';
+    }
+}
+
+int64_t wav_writer_synced(const wav_writer *w)
+{
+    if (!w || w->fl) return 0;
+    return w->synced > 0 ? w->synced : 0;
+}
+
+int wav_repair(const char *path, int64_t *frames, int *cut)
+{
+    if (frames) *frames = 0;
+    if (cut) *cut = 0;
+    if (!path) return TC_E_ARG;
+    FILE *f = tc_fopen(path, "r+b");
+    if (!f) return TC_E_IO;
+    uint8_t h[44];
+    int rc = TC_OK;
+    int64_t size = -1;
+    if (SEEK64(f, 0, SEEK_END) != 0 || (size = TELL64(f)) < 0 || SEEK64(f, 0, SEEK_SET) != 0) rc = TC_E_IO;
+    else if (size < 44 || fread(h, 1, 44, f) != 44) rc = TC_E_FORMAT;
+    else if (memcmp(h, "RIFF", 4) || memcmp(h + 8, "WAVEfmt ", 8) || rd32(h + 16) != 16 || rd16(h + 20) != 1 ||
+             memcmp(h + 36, "data", 4))
+        rc = TC_E_FORMAT;                       /* not a header as this program writes it: left alone */
+    int ch = rc == TC_OK ? (int)rd16(h + 22) : 0, bits = rc == TC_OK ? (int)rd16(h + 34) : 0;
+    if (rc == TC_OK && (ch < 1 || ch > MAX_CHANNELS || (bits != 16 && bits != 24))) rc = TC_E_FORMAT;
+    if (rc != TC_OK) { fclose(f); return rc; }
+    int64_t bpf = (int64_t)ch * (bits / 8), avail = size - 44, said = rd32(h + 40);
+    int64_t n = avail / bpf, data = n * bpf;
+    /* whole as it is: the header says the data there is (a pad byte after an odd one), or a chunk of
+     * its own follows the data (a file another program wrote) */
+    int whole = said == data && rd32(h + 4) == (uint32_t)(36 + data + (data & 1)) && avail == data + (data & 1);
+    if (!whole && said > 0 && said < avail && chunks_to_end(f, 44 + said + (said & 1), size)) {
+        whole = 1;
+        n = said / bpf;
+    }
+    if (!whole) {
+        /* cut off (a crash while recording): the frames there are, a part of one dropped, the
+         * header made to say so */
+        if (data > 0xFFFFFFFFLL - 37) { n = (0xFFFFFFFFLL - 37) / bpf; data = n * bpf; }
+        header_bytes(h, (int)rd32(h + 24), (int)(bpf / ch), (uint32_t)data);
+        wr16(h + 22, (unsigned)ch);
+        wr32(h + 28, rd32(h + 24) * (uint32_t)bpf);
+        wr16(h + 32, (unsigned)bpf);
+        if (tc_ftruncate(f, 44 + data) != 0) rc = TC_E_IO;
+        if (rc == TC_OK && (data & 1) && (SEEK64(f, 0, SEEK_END) != 0 || fputc(0, f) == EOF)) rc = TC_E_IO;
+        if (rc == TC_OK && (SEEK64(f, 0, SEEK_SET) != 0 || fwrite(h, 1, 44, f) != 44)) rc = TC_E_IO;
+        if (rc == TC_OK && tc_fsync(f) != 0) rc = TC_E_IO;
+        if (cut) *cut = 1;
+    }
+    if (fclose(f) != 0 && rc == TC_OK) rc = TC_E_IO;
+    if (frames) *frames = n;
+    return rc;
 }
 
 int64_t wav_writer_syncs(const wav_writer *w)
@@ -421,8 +492,13 @@ int wav_writer_open_bits(const char *path, int sample_rate, int bits, wav_writer
     if (!w->f) { free(w); return TC_E_IO; }
     w->sample_rate = sample_rate;
     w->bytes = bits / 8;
+    size_t pl = strlen(path) + 1;
+    if ((w->path = malloc(pl))) memcpy(w->path, path, pl);
     header_bytes(h, sample_rate, w->bytes, 0);
-    if (fwrite(h, 1, 44, w->f) != 44) { fclose(w->f); free(w); return TC_E_IO; }
+    if (fwrite(h, 1, 44, w->f) != 44) { fclose(w->f); free(w->path); free(w); return TC_E_IO; }
+    /* in the file at once: a recording stopped before its first flush is a WAV with nothing in it,
+     * not an empty file (a write that fails here fails again at the first flush, as before) */
+    fflush(w->f);
     *out = w;
     return TC_OK;
 }
@@ -498,7 +574,10 @@ int wav_writer_append(wav_writer *w, const float *x, int64_t n)
     if (w->frames - w->synced >= 2 * (int64_t)w->sample_rate) {
         /* a file made from others is synced once, at close: an fsync every 2 s made an import 50x slower */
         if ((w->sync ? tc_fsync(w->f) : fflush(w->f)) != 0) { w->failed = 1; return TC_E_IO; }
-        if (w->sync) w->syncs++;
+        if (w->sync) {
+            w->syncs++;
+            sync_dirs(w);
+        }
         w->synced = w->frames;
     }
     return TC_OK;
@@ -553,6 +632,8 @@ int wav_writer_close(wav_writer *w)
     if (SEEK64(w->f, 0, SEEK_SET) != 0 || fwrite(h, 1, 44, w->f) != 44) rc = TC_E_IO;
     if (tc_fsync(w->f) != 0) rc = TC_E_IO;              /* the sizes are on disk before we say done */
     if (fclose(w->f) != 0) rc = TC_E_IO;
+    if (w->sync) sync_dirs(w);          /* a short recording, never synced before: its folders now */
+    free(w->path);
     free(w);
     return rc;
 }

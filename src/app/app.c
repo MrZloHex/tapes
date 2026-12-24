@@ -17,6 +17,7 @@
 #include "dock_screen.h"
 #include "help.h"
 #include "prefs.h"
+#include "recovery.h"
 #include "care.h"
 #include "library_screen.h"
 #include "measure.h"
@@ -119,6 +120,7 @@ static void save_settings(app *a)
     if (!a->save_settings) return;
     if (settings_save(&a->set, a->settings_path) != 0)
         fprintf(stderr, "tapes: cannot write %s\n", a->settings_path);
+    else rcv_sync_file(a, a->settings_path);    /* on the disk a moment later, off this thread */
 }
 
 void app_save_settings(app *a) { save_settings(a); }
@@ -1175,11 +1177,14 @@ int app_transcribe(app *a, int64_t note_id)
     }
     it.audio_s = note_seconds(&n);
     lib_note_clear(&n);
-    return tr_queue(a->tr, &it);
+    int rc = tr_queue(a->tr, &it);
+    if (rc == 0) lib_tr_want(a->lib, note_id, 1);   /* asked again after an unexpected stop (recovery.h) */
+    return rc;
 }
 
 int app_transcribe_cancel(app *a, int64_t note_id)
 {
+    if (a->lib) lib_tr_want(a->lib, note_id, 0);
     return a->tr ? tr_cancel(a->tr, note_id) : 0;
 }
 
@@ -1190,6 +1195,7 @@ static void transcribe_poll(app *a)
     tr_result r;
     int changed = 0;
     while (a->tr && tr_poll(a->tr, &r)) {
+        lib_tr_want(a->lib, r.note_id, 0);  /* done (or failed, or cancelled): not asked again after a stop */
         if (r.status == SPEECH_OK && r.n && r.audio_s >= 5 && r.took_s > 0.1) {
             /* how fast this model runs here, for the time-left estimate (notes
              * without speech only run the detector and would flatter it) */
@@ -1300,10 +1306,12 @@ int app_set_library(app *a, const char *dir)
     a->n_peaks = 0;
     a->meas_ntried = 0;                     /* note ids are the old library's */
     a->meas_qn = 0;
+    rcv_close(a, 1);
     lib_close(a->lib);
     a->lib = nl;
     snprintf(a->root, sizeof a->root, "%s", root);
     snprintf(a->set.root, sizeof a->set.root, "%s", root);
+    rcv_open(a);                            /* that library's last run may not have ended either */
     a->disk_at = 0;                         /* the free space of the new folder's disk */
     a->set.n_recent = 0;                    /* recent notes belong to one library */
     save_settings(a);
@@ -1311,6 +1319,7 @@ int app_set_library(app *a, const char *dir)
     app_model_refresh(a);                   /* <library>/models is another folder now */
     app_library_changed(a);
     app_notice(a, K_TEXT, 6000, "library: %s", root);
+    rcv_ready(a);
     return 0;
 }
 
@@ -1686,9 +1695,23 @@ int app_init(app *a, const app_options *o)
     /* the folder kept in the settings is gone: asked, never made again without a word */
     if (saved_root && !SDL_GetPathInfo(a->root, NULL) && library_missing(a, o) != 0) return 1;
 
-    char why[512];
+    char why[1200];
     int rc = lib_open_why(a->root, &a->lib, why, sizeof why);
     if (rc != TC_OK) {
+        if (strstr(why, "damaged")) {       /* point at the library's own backups; nothing is repaired */
+            libcare_usage u;
+            size_t k = strlen(why);
+            if (libcare_usage_of(a->root, &u) == 0 && u.backups > 0) {
+                char when[64];
+                fmt_date(when, sizeof when, u.newest_backup);
+                snprintf(why + k, sizeof why - k, ". Tapes did not try to repair it. Backups of it are in %s/%s, the "
+                         "newest from %s: keep a copy of the whole folder, then put that backup in place of tapes.db",
+                         a->root, LIBCARE_DIR, when);
+            } else {
+                snprintf(why + k, sizeof why - k, ". Tapes did not try to repair it, and there is no backup of it in "
+                         "%s/%s: keep a copy of the whole folder before anything else", a->root, LIBCARE_DIR);
+            }
+        }
         fprintf(stderr, "tapes: cannot open the library in %s: %s\n", a->root, why[0] ? why : tc_strerror(rc));
         if (a->win) {
             char msg[1800];
@@ -1698,6 +1721,7 @@ int app_init(app *a, const app_options *o)
         }
         return -1;
     }
+    if (rcv_open(a) != 0) { fprintf(stderr, "tapes: out of memory\n"); return -1; }
     a->jobs = jobs_create(a->ev_wake, jobs_threads_wanted());
     a->pl = player_create(a->ev_wake);
     a->rec = recorder_create();
@@ -1736,6 +1760,7 @@ int app_init(app *a, const app_options *o)
         a->state[i] = a->screens[i]->create(a);
         if (!a->state[i]) { fprintf(stderr, "tapes: cannot create a view\n"); return -1; }
     }
+    rcv_ready(a);                                  /* after an unexpected stop: what was put right */
     if (settings_bad)
         app_notice(a, K_RED, 30000, "cannot read the settings file %s: defaults this time, settings are not saved",
                    a->settings_path);
@@ -1775,6 +1800,7 @@ void app_shutdown(app *a)
     free(a->queue);
     free(a->peaks);
     free(a->meas_tried);
+    rcv_close(a, 1);                 /* a normal end: the library's marker goes */
     lib_close(a->lib);
     splitter_shutdown();
     ui_free(&a->ui);
@@ -2450,6 +2476,7 @@ void app_draw(app *a)
     transcribe_poll(a);
     if (a->n_screens && a->screens[a->cur]->tick) a->screens[a->cur]->tick(a, a->state[a->cur]);
     if (a->n_screens > TAB_RECORD && a->cur != TAB_RECORD) record_background_tick(a);   /* the dock and a copy go on */
+    rcv_frame(a);                    /* what was written goes to the disk, off this thread */
 
     ui *u = &a->ui;
     ui_begin(u, a->scale, a->lw, a->lh, SDL_GetTicks());

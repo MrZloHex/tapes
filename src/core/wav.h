@@ -66,6 +66,8 @@ int64_t wav_writer_bytes(const wav_writer *w);
 /* WAV: the frames the header says so far (it gets the length every 30 s, so a file cut
  * short by a crash still opens); FLAC: the frames written (its blocks say their length). */
 int64_t wav_writer_patched(const wav_writer *w);
+/* WAV: the frames known to be on the disk (with sync, the last fsync; 0 before the first). */
+int64_t wav_writer_synced(const wav_writer *w);
 /* Drops everything after the first `frames` frames (no-op if not shorter).
  * FLAC keeps whole blocks: the length is rounded up to FLAC_BLOCK frames,
  * and after a cut the file can only be closed. */
@@ -73,6 +75,12 @@ int wav_writer_truncate(wav_writer *w, int64_t frames);
 /* Patches the header (WAV: and pads an odd-sized data chunk) and frees w
  * (also on error). */
 int wav_writer_close(wav_writer *w);
+
+/* A WAV whose writer did not close it (the program or the computer stopped while recording): the
+ * header is made to say the audio that is there, and a frame cut short is dropped (fsynced).
+ * *frames: the frames in it; *cut: 1 if it had to be repaired, 0 if it was whole. Only a header as
+ * this program writes it (44 bytes, PCM 16/24 bit) is touched: anything else TC_E_FORMAT. */
+int wav_repair(const char *path, int64_t *frames, int *cut);
 
 /* One-shot PCM16 mono WAV write. */
 int wav_write(const char *path, const float *x, int64_t n, int sample_rate);

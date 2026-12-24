@@ -329,6 +329,7 @@ int store_original(const char *wav, const char *dst, const store_opts *o)
     int rc = c->encode(wav, tmp, o);
     if (rc == TC_OK) rc = c->lossless ? same_as(wav, tmp, o) : store_check(wav, tmp, o);
     if (rc == TC_OK && tc_rename(tmp, dst) != 0) rc = TC_E_IO;
+    if (rc == TC_OK) tc_fsync_parent(dst);         /* its name on the disk before the library names it */
     if (rc != TC_OK && tc_path_kind(tmp) == TC_PATH_FILE) tc_remove(tmp);   /* only what was made here */
     free(tmp);
     return rc;
