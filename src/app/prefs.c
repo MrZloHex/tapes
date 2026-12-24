@@ -1767,15 +1767,18 @@ int prefs_event(app *a, SDL_Event *e)
         }
     }
     if (a->pref_name && (e->type == SDL_EVENT_TEXT_INPUT || e->type == SDL_EVENT_KEY_DOWN)) {
+        if (e->type == SDL_EVENT_KEY_DOWN && e->key.key == SDLK_F1) {     /* F1 types nothing: Help */
+            app_dialog(a, DLG_HELP);
+            return 1;
+        }
         int r = tf_event(name_tf(a), e);
         if (r == TF_CHANGED) name_typed(a);
         else if (r == TF_ENTER || r == TF_TAB || r == TF_BACKTAB) name_end(a, 1);
         else if (r == TF_ESCAPE) name_end(a, 0);
         if (r != TF_IGNORED) return 1;
         if (e->type == SDL_EVENT_KEY_DOWN) {
-            /* keys are for the text, but for Ctrl+Q, Ctrl +/-/0, Ctrl+, and F1 (which type nothing) */
-            if (app_cmd_key(a, e)) return 1;
-            if (e->key.key == SDLK_F1) app_dialog(a, DLG_HELP);
+            /* keys are for the text, but for Ctrl+Q, Ctrl +/-/0 and Ctrl+, */
+            app_cmd_key(a, e);
             return 1;
         }
     }
