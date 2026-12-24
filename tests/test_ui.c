@@ -858,7 +858,8 @@ static void test_stale_clicks(void)
 
     /* in a tag's view, the chosen note's tag is taken away in the field, then a line of its text
      * (or the player's bar) is clicked: saving takes the note out of the view and another is
-     * chosen; the click is not for that one, so nothing plays */
+     * chosen; the line's click is not for that one, so nothing plays; the bar's moves in the note
+     * the player holds (stopped: it does not play) */
     lib_segment segs[2] = { { 0, 3000, "uno", NULL }, { 4000, 8000, "dos", NULL } };
     CHECK(lib_transcript_replace(A.lib, ids[0], segs, 2) == TC_OK);
     for (int round = 0; round < 2; round++) {
@@ -883,7 +884,7 @@ static void test_stale_clicks(void)
         else click(LH_SCRUB, 0, 1);
         for (int k = 0; k < 5; k++) app_step(&A, 10);
         CHECK(s->edit == LE_NONE && s->view == LV_TAG && s->n_notes == 1 && s->notes[s->cur].id == ids[0]);
-        CHECK(!is_playing() && (!A.has_now || app_now_pos(&A) < 0.01));
+        CHECK(!is_playing() && (round == 1 || !A.has_now || app_now_pos(&A) < 0.01));
     }
 
     /* the chosen note plays and is the only one found: saving its new title empties the list, and
@@ -946,7 +947,10 @@ static void test_context(void)
     const ui_menu *m = &A.ui.menu;
     CHECK(!strcmp(m->item[0].name, "Play") && !strcmp(m->item[1].name, "Rename") &&
           !strcmp(m->item[2].name, "Speech to text") && !strcmp(m->item[7].name, "Delete note") &&
-          !strcmp(m->item[2].info, "t") && !strcmp(m->item[5].info, "o") && !strcmp(m->item[7].info, "del"));
+          !strcmp(m->item[2].info, "t") && !strcmp(m->item[7].info, "del"));
+    /* a note with no cleaned copy: the row says so, and choosing it changes nothing */
+    CHECK(!s->notes[2].cleaned_path && !strcmp(m->item[5].name, "Hear the cleaned") &&
+          !strcmp(m->item[5].info, "not cleaned"));
     CHECK(m->ax == hit(LH_ROW, 2)->x + hit(LH_ROW, 2)->w / 2 && m->x == m->ax);
     key(SDLK_ESCAPE, 0);
     CHECK(!m->open && s->cur == 2);
@@ -1156,6 +1160,122 @@ static void test_context(void)
     CHECK(s->n_tapes == 0);
     A.set.ask_delete = 1;
 
+    app_shutdown(&A);
+    rm_tree(ROOT);
+}
+
+/* What plays and what is chosen apart: Space and the toolbar pause the note that plays, the player
+ * bar's waveform moves in it and the Note panel's in the chosen one; a held key acts once; E and
+ * Delete from the Inspector; E with notes picked; the browser's Home and End; an emptied line. */
+static void test_play_apart(void)
+{
+    cleanup();
+    rm_tree(ROOT);
+    int64_t ids[4] = { 0 };
+    make_library(ids);
+    app_options o;
+    memset(&o, 0, sizeof o);
+    o.library = ROOT;
+    o.settings_path = SETTINGS;
+    o.headless = 1;
+    o.width = 1440;
+    o.height = 900;
+    o.scale = 1;
+    if (app_init(&A, &o) != 0) {
+        puts("app_init failed");
+        g_failures++;
+        return;
+    }
+    libscreen *s = L();
+    step();
+    CHECK(s->view == LV_TAPE && s->n_notes == 3 && s->cur == 0);
+
+    /* the first note plays, the second is chosen: Space pauses the first, the toolbar resumes... */
+    key(SDLK_RETURN, 0);
+    CHECK(wait_for(is_playing, WAIT_MS) && app_now_id(&A) == ids[0]);
+    key(SDLK_DOWN, 0);
+    CHECK(s->cur == 1 && app_now_id(&A) == ids[0] && is_playing());
+    key(SDLK_SPACE, 0);
+    CHECK(app_now_id(&A) == ids[0] && player_state(A.pl) == PL_PAUSED);
+    /* ...a held Space (its repeats) does nothing more */
+    SDL_Event e;
+    SDL_zero(e);
+    e.type = SDL_EVENT_KEY_DOWN;
+    e.key.key = SDLK_SPACE;
+    e.key.down = true;
+    e.key.repeat = true;
+    push(&e);
+    CHECK(app_now_id(&A) == ids[0] && player_state(A.pl) == PL_PAUSED);
+    app_play_pause(&A);
+    CHECK(wait_for(is_playing, WAIT_MS));
+    click(HIT_TP, TP_PLAY, 1);
+    CHECK(app_now_id(&A) == ids[0] && player_state(A.pl) == PL_PAUSED);
+
+    /* the player bar shows the first note: a click in its middle moves in it, not in the chosen one */
+    step();
+    click(LH_SCRUB, 0, 1);
+    step();
+    CHECK(app_now_id(&A) == ids[0] && app_now_pos(&A) > 0.4 * app_now_len(&A) && app_now_pos(&A) < 0.6 * app_now_len(&A));
+    s->scrubbing = 0;
+
+    /* the Note panel shows the chosen one: a click in its middle plays it from there */
+    step();
+    CHECK(click(LH_SCRUB, 1, 1));
+    s->scrubbing = 0;
+    CHECK(app_now_id(&A) == ids[1]);
+    CHECK(wait_for(is_playing, WAIT_MS) && app_now_pos(&A) > 0.4 * app_now_len(&A));
+    app_stop(&A);
+
+    /* the Inspector clicked: E edits the title (not a line of the text), Delete asks for the note */
+    step();
+    click(LH_INSPECT, 0, 1);
+    CHECK(s->focus == LF_RIGHT);
+    key(SDLK_E, 0);
+    CHECK(s->edit == LE_DETAILS && s->field == FD_TITLE);
+    key(SDLK_ESCAPE, 0);
+    CHECK(s->edit == LE_NONE);
+    A.set.ask_delete = 1;
+    key(SDLK_DELETE, 0);
+    CHECK(s->del_kind == DEL_NOTE && s->del_id == ids[1]);
+    e.key.key = SDLK_DELETE;                /* held: its repeats do not answer the question */
+    push(&e);
+    CHECK(note_there(ids[1]) && s->del_kind == DEL_NOTE);
+    key(SDLK_ESCAPE, 0);
+    CHECK(s->del_kind == DEL_NONE && note_there(ids[1]));
+    /* a line of the text clicked: E corrects it */
+    step();
+    click(LH_LINE, 1, 1);
+    app_stop(&A);
+    key(SDLK_E, 0);
+    CHECK(s->edit == LE_LINE && s->tr_cur == 1);
+    /* emptied, the line is drawn empty (nothing else is drawn for it) */
+    keys(SDLK_BACKSPACE, 5);
+    key(SDLK_RETURN, 0);
+    CHECK(s->edit == LE_NONE && s->n_segs == 2 && !s->segs[1].text[0]);
+    step();
+
+    /* several notes picked: E edits nothing it does not show */
+    click(LH_ROW, 0, 1);
+    click_mod(LH_ROW, 2, SDL_KMOD_SHIFT);
+    CHECK(s->n_picks == 3);
+    key(SDLK_E, 0);
+    CHECK(s->edit == LE_NONE);
+    text("ZZZ");
+    key(SDLK_ESCAPE, 0);
+    CHECK(s->n_picks == 0 && !strstr(s->notes[s->cur].title, "ZZZ"));
+
+    /* the browser: End goes to its last row, Home to its first */
+    step();
+    click(LH_BROWSE, 0, 1);
+    CHECK(s->focus == LF_LEFT);
+    key(SDLK_END, 0);
+    CHECK(s->view == LV_UNTAGGED);
+    key(SDLK_HOME, 0);
+    CHECK(s->view == LV_ALL);
+    key(SDLK_PAGEDOWN, 0);
+    CHECK(s->view != LV_ALL);
+
+    app_stop(&A);
     app_shutdown(&A);
     rm_tree(ROOT);
 }
@@ -1700,6 +1820,7 @@ int main(void)
     test_context();
     test_list();
     test_stale_clicks();
+    test_play_apart();
     testdir_leave();
     TEST_DONE();
 }

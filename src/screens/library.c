@@ -39,6 +39,7 @@ enum { LTAB_TAPES, LTAB_NOTES, LTAB_DETAILS };
 #define ROW 24                          /* browser rows */
 #define NROW 26                         /* table rows */
 #define LANE_H 52
+#define MAP_H 22                        /* a tape's two sides under it in the browser */
 #define LINE_H 16                       /* body text line */
 #define TEXT_MIN 150                    /* the least height of the text under the notes */
 #define OV_COLS 1024                    /* the Note panel's waveform: columns worked out */
@@ -722,6 +723,14 @@ static void toggle_play(app *a, libscreen *s)
     else play_from(a, s, s->cur, 0);
 }
 
+/* Space and the toolbar's Play/Pause: what plays pauses, whichever note is selected; else as
+ * toggle_play. */
+static void transport_play(app *a, libscreen *s)
+{
+    if (a->has_now && (player_state(a->pl) == PL_PLAYING || !s->n_notes)) app_play_pause(a);
+    else toggle_play(a, s);
+}
+
 static void step_note(app *a, libscreen *s, int dir)
 {
     if (!s->n_notes) return;
@@ -742,6 +751,7 @@ static void edit_start(app *a, libscreen *s, int field)
     }
     s->edit = LE_DETAILS;
     s->field = field;
+    s->text_keys = 0;
     set_focus(a, s, LF_RIGHT);
     show_tab(a, LTAB_DETAILS);
 }
@@ -829,17 +839,65 @@ static void activate_item(app *a, libscreen *s, int r)
     }
 }
 
-static void browse_move(app *a, libscreen *s, int d)
+/* The browser's tapes and tags: their height, and the gap above Tags (10, less when that is all
+ * that stands between the last row and the list's bottom, so that it is not cut by a few pixels). */
+static float browse_content(const libscreen *s, float *gap)
 {
-    int n = item_count(s), r = current_item(s);
-    for (int tries = 0; tries < n; tries++) {
+    float c = ROW + ROW * (1 + (float)s->n_tapes + 1) + (float)s->n_tapes * MAP_H + 10 + ROW + ROW * ((float)s->n_tags + 1);
+    float over = c - s->browse_h, g = over > 0 && over <= 8 ? 10 - over : 10;
+    if (gap) *gap = g;
+    return c - (10 - g);
+}
+
+/* Where browser row r is in the scrolled list (as draw_browser lays it out): its top and height,
+ * a tape with its map under it; the first row takes the Tapes heading above it along. */
+static float item_y(const libscreen *s, int r, float *h)
+{
+    int nt = (int)s->n_tapes;
+    float gap, y, tags;
+    browse_content(s, &gap);
+    tags = 2 * ROW + (float)nt * (ROW + MAP_H) + ROW + gap + ROW;
+    *h = ROW;
+    if (r <= 0) {
+        *h = 2 * ROW;
+        y = 0;
+    } else if (r <= nt) {
+        *h = ROW + MAP_H;
+        y = 2 * ROW + (float)(r - 1) * (ROW + MAP_H);
+    } else if (r == nt + 1) {
+        y = 2 * ROW + (float)nt * (ROW + MAP_H);
+    } else {
+        y = tags + (float)(r - nt - 2) * ROW;
+    }
+    return y;
+}
+
+/* The browser's keys: d rows on (±1, a page), or with to_end the first or the last one. The New
+ * tape row is stepped over; the row reached is shown, the list scrolled to it. */
+static void browse_move(app *a, libscreen *s, int d, int to_end)
+{
+    int n = item_count(s), r = current_item(s), kind, arg;
+    if (to_end) {
+        r = to_end < 0 ? 0 : n - 1;
+    } else {
+        if (r < 0) r = d > 0 ? -1 : n;          /* none lit (a search): from the top or the end */
         r += d;
-        if (r < 0 || r >= n) return;
-        int kind, arg;
+        if (r < 0) r = 0;
+        if (r >= n) r = n - 1;
         item_at(s, r, &kind, &arg);
-        if (kind != LI_NEW) break;
+        if (kind == LI_NEW) r += d > 0 ? 1 : -1;   /* never first or last */
     }
     activate_item(a, s, r);
+    float h, y = item_y(s, r, &h);
+    if (y < s->browse_scroll) s->browse_scroll = y;
+    if (s->browse_h > 0 && y + h > s->browse_scroll + s->browse_h) s->browse_scroll = y + h - s->browse_h;
+}
+
+/* A page of the browser's rows: as many tapes as it shows. */
+static int browse_page(const libscreen *s)
+{
+    int p = (int)(s->browse_h / (ROW + MAP_H));
+    return p > 1 ? p : 1;
 }
 
 /* The text shown: the lines so far while speech to text runs, else the stored ones. */
@@ -1033,6 +1091,7 @@ static void line_edit_start(app *a, libscreen *s, int k)
     tf_set(&s->line, s->segs[k].text);
     s->edit = LE_LINE;
     s->tr_follow = 0;
+    s->text_keys = 1;
     set_focus(a, s, LF_RIGHT);
     show_focus(a, s);
     seg_move(a, s, k);
@@ -1432,7 +1491,7 @@ static void delete_key(app *a, libscreen *s)
         kind = DEL_TAPE;
         id = s->view_tape;
         name = find_tape(s, id)->name;
-    } else if (s->focus == LF_CENTRE && s->n_notes) {
+    } else if ((s->focus == LF_CENTRE || s->focus == LF_RIGHT) && s->n_notes) {   /* the list's or the inspector's note */
         kind = DEL_NOTE;
         id = s->notes[s->cur].id;
         name = *s->notes[s->cur].title ? s->notes[s->cur].title : "Untitled";
@@ -1687,6 +1746,7 @@ static void grouptag_start(app *a, libscreen *s)
 {
     tf_set(&s->grouptag, "");
     s->edit = LE_GROUPTAG;
+    s->text_keys = 0;
     set_focus(a, s, LF_RIGHT);
     show_tab(a, LTAB_DETAILS);
 }
@@ -1714,6 +1774,14 @@ static void tape_menu(app *a, libscreen *s)
     ui_menu_add(u, s->ctx_ask == CT_DELETE ? "Click again to delete" : "Delete tape", "del", s->ctx_ask == CT_DELETE);
 }
 
+/* Whether the note plays (or would play) its cleaned copy: as it is in the player, else as the
+ * preference has it, when it has one. */
+static int note_cleaned(const app *a, const lib_note *n)
+{
+    if (a->has_now && a->now.id == n->id) return a->now_cleaned;
+    return a->prefer_cleaned && n->cleaned_path;
+}
+
 static void note_menu(app *a, libscreen *s)
 {
     ui *u = &a->ui;
@@ -1722,7 +1790,7 @@ static void note_menu(app *a, libscreen *s)
     const lib_note *n = &s->notes[i];
     int playing = a->has_now && app_now_id(a) == n->id && player_state(a->pl) == PL_PLAYING;
     int has_text = n->has_transcript || n->transcript_at;
-    int cleaned = a->has_now ? a->now_cleaned : a->prefer_cleaned;
+    int cleaned = note_cleaned(a, n);
     const char *text = tr_note_state(a->tr, n->id, NULL) != TR_NONE ? "Stop speech to text"
                      : s->ctx_ask == CN_TEXT ? "Click again to redo the text"
                      : has_text ? "Redo speech to text" : "Speech to text";
@@ -1732,7 +1800,7 @@ static void note_menu(app *a, libscreen *s)
     ui_menu_add(u, text, "t", s->ctx_ask == CN_TEXT);
     ui_menu_add(u, "Copy text", "c", 0);
     ui_menu_add(u, "Export this note", "", 0);     /* x and the Export button: the whole list */
-    ui_menu_add(u, cleaned ? "Hear the original" : "Hear the cleaned", "o", 0);
+    ui_menu_add(u, cleaned ? "Hear the original" : "Hear the cleaned", n->cleaned_path ? "o" : "not cleaned", 0);
     ui_menu_add(u, "Move to tape" ELLIPSIS, "", 0);
     ui_menu_add(u, s->ctx_ask == CN_DELETE ? (last_of_side(a, n) ? "Click again: deletes the side's recording too"
                                                                   : "Click again to delete")
@@ -1893,7 +1961,10 @@ static void ctx_choose(app *a, libscreen *s, int menu, int index)
     }
     case CN_COPY: copy_text(a, s); break;
     case CN_EXPORT: export_ask_one(a, s, n->id); break;
-    case CN_VERSION: app_set_cleaned(a, !(a->has_now ? a->now_cleaned : a->prefer_cleaned)); break;
+    case CN_VERSION:
+        if (!n->cleaned_path) say(a, s, 4000, "this note has no cleaned copy: it plays as on the tape");
+        else app_set_cleaned(a, !note_cleaned(a, n));
+        break;
     case CN_MOVE: move_menu(a, s); break;
     case CN_DELETE:
         if (s->ctx_ask != CN_DELETE && a->set.ask_delete) {
@@ -1913,6 +1984,27 @@ static int in_rect(const lib_rect *r, float x, float y)
 {
     return x >= r->x && x < r->x + r->w && y >= r->y && y < r->y + r->h;
 }
+
+/* s (a buffer of cap bytes) cut in place to maxw with a trailing "…" when it does not fit, as
+ * ui_str_fit would draw it: for a title handed to a panel's strip. */
+static void cut_to_cap(ui *u, ui_font f, char *s, size_t cap, float maxw)
+{
+    int n = (int)strlen(s);
+    if (ui_strn_w(u, f, s, n) <= maxw) return;
+    const char *ell = "\xE2\x80\xA6";
+    float ew = ui_str_w(u, f, ell), acc = 0;
+    int lo = 0;
+    while (lo < n) {
+        int nx = utf8_next(s, n, lo);
+        acc += ui_strn_w(u, f, s + lo, nx - lo);
+        if (acc + ew > maxw) break;
+        lo = nx;
+    }
+    while (lo > 0 && s[lo - 1] == ' ') lo--;
+    while (lo > 0 && (size_t)lo + 4 > cap) lo = utf8_prev(s, lo);
+    memcpy(s + lo, ell, 4);                 /* with its 0 */
+}
+#define cut_to(u, f, buf, maxw) cut_to_cap(u, f, buf, sizeof(buf), maxw)
 
 /* A hit rectangle limited to the visible band [y0, y1). */
 static void hit_band(ui *u, float x, float y, float w, float h, float y0, float y1, int id, int arg)
@@ -1936,7 +2028,6 @@ static void browse_row(ui *u, float x, float y, float w, const char *name, const
 }
 
 /* Under a tape of the browser: its two sides as thin lanes with its notes where they are. */
-#define MAP_H 22
 static void tape_map(app *a, libscreen *s, const lib_tape *tp, float x, float y, float w, int on, float y0, float y1)
 {
     ui *u = &a->ui;
@@ -1996,7 +2087,7 @@ static void draw_browser(app *a, libscreen *s, float x, float y, float w, float 
 
     /* the bottom: what is in the library (where there is room), the library folder and Record a side */
     float bh = 10 + 14 + 3 + 18 + 6 + 16 + 10 + 30 + 10;
-    float content = ROW + ROW * (1 + (float)s->n_tapes + 1) + (float)s->n_tapes * MAP_H + 10 + ROW + ROW * ((float)s->n_tags + 1);
+    float gap = 10, content = ROW + ROW * (1 + (float)s->n_tapes + 1) + (float)s->n_tapes * MAP_H + 10 + ROW + ROW * ((float)s->n_tags + 1);
     float tot_h = 10 + 14 + 6 + 5 * 17 + 4;
     int show_tot = h - (fy + 26 + 6 - y) - bh - tot_h >= fminf(content, 4 * ROW + 2 * MAP_H);
     if (show_tot) bh += tot_h;
@@ -2005,6 +2096,7 @@ static void draw_browser(app *a, libscreen *s, float x, float y, float w, float 
 
     /* tapes and tags, scrolled if they do not fit */
     s->browse_h = ly1 - ly0;
+    content = browse_content(s, &gap);
     float maxs = fmaxf(0, content - s->browse_h);
     if (s->browse_scroll > maxs) s->browse_scroll = maxs;
     if (s->browse_scroll < 0) s->browse_scroll = 0;
@@ -2039,7 +2131,7 @@ static void draw_browser(app *a, libscreen *s, float x, float y, float w, float 
     } else {
         browse_row(u, rx, ry, rw, "+ New tape", "", 0, 1, LH_NEWTAPE, 0, ly0, ly1);
     }
-    ry += ROW + 10;
+    ry += ROW + gap;
     ui_label(u, rx + 10, ry + ROW / 2, "Tags", UK(u, K_DIM));
     ry += ROW;
     for (size_t i = 0; i < s->n_tags; i++) {
@@ -2050,6 +2142,13 @@ static void draw_browser(app *a, libscreen *s, float x, float y, float w, float 
     snprintf(buf, sizeof buf, "%lld", (long long)s->n_untagged);
     browse_row(u, rx, ry, rw, "untagged", buf, s->view == LV_UNTAGGED, 0, LH_UNTAGGED, 0, ly0, ly1);
     ui_unclip(u);
+    if (maxs > 0) {                     /* more than it shows: a thin bar at the edge, as the inspector's */
+        float vh = ly1 - ly0 - 4, th = fmaxf(12, vh * vh / (vh + maxs));
+        ui_rrect_a(u, x + w - 6, ly0 + 2 + (vh - th) * s->browse_scroll / maxs, 3, th, 1.5f, UK(u, K_DIM), 0.6f);
+        /* and where rows go on out of view, a line along the cut edge */
+        if (s->browse_scroll > 0.5f) ui_rect_a(u, x + 1, ly0, w - 2, 1, UK(u, K_ROWLINE), 1);
+        if (s->browse_scroll < maxs - 0.5f) ui_rect_a(u, x + 1, ly1 - 1, w - 2, 1, UK(u, K_ROWLINE), 1);
+    }
 
     float cx = x + 10, cw = w - 20, cy = by + 10;
     if (show_tot) {
@@ -2407,7 +2506,7 @@ static void draw_table(app *a, libscreen *s, float x, float y, float w, float h)
     int64_t now_id = app_now_id(a);
     int running = a->has_now && player_state(a->pl) == PL_PLAYING, grp = group(s);
     ui_clip(u, x, ry0, w, avail);
-    for (int r = 0; r < s->rows + 1 && s->top + r < (int)s->n_notes; r++) {
+    for (int r = 0; r < s->rows && s->top + r < (int)s->n_notes; r++) {      /* whole rows only: no sliver under them */
         int i = s->top + r;
         const lib_note *n = &s->notes[i];
         float ry = ry0 + (float)r * NROW, cy = ry + NROW / 2 - 0.5f;
@@ -2503,15 +2602,17 @@ static void draw_overview(app *a, libscreen *s, const lib_note *n, float x, floa
     snprintf(title, sizeof title, "Note" DOT "%s", *n->title ? n->title : "Untitled note");
     snprintf(len, sizeof len, "%02d:%04.1f", (int)(secs / 60), fmod(secs, 60));
     snprintf(meta, sizeof meta, "%s" DOT "%d kHz" DOT "%s", len, n->sample_rate / 1000, s->ov_cleaned ? "cleaned" : "original");
+    static const char *const vm[3] = { "Wave", "Spectrum", "Both" };
+    ui_font tf = { (uint8_t)(t->strip_semi ? T_SEMI : T_SANS), 1, t->strip_px, t->strip_ls };
+    float sw = ui_seg_w(u, vm, 3, 9), sx = x + w - 6 - sw;
+    cut_to(u, tf, title, sx - 10 - (x + 10));      /* a long title stops short of the View switch */
     float top = ui_panel(u, x, y, w, h, title, NULL);
     ui_hit(u, x, y, w, h, LH_LIST, 2);
     /* in the strip: the words after the title, and View WAVE | SPECTRUM | BOTH at the right */
     int vmode = a->set.view_library, spec = vmode != SET_VIEW_WAVE;
     {
-        static const char *const vm[3] = { "Wave", "Spectrum", "Both" };
-        ui_font tf = { (uint8_t)(t->strip_semi ? T_SEMI : T_SANS), 1, t->strip_px, t->strip_ls };
         ui_font mf = t->meta_sans ? ui_f(T_SANS, t->meta_px) : ui_f(T_MONO, 11);
-        float cy = y + UI_STRIP / 2.0f, sw = ui_seg_w(u, vm, 3, 9), sx = x + w - 6 - sw;
+        float cy = y + UI_STRIP / 2.0f;
         float mx = x + 10 + ui_str_w(u, tf, title) + 10, vw = ui_str_w(u, ui_f(T_SANS, 11.5f), "View");
         ui_seg(u, sx, cy - 11, sw, 22, vm, 3, vmode, 0, LH_VIEW);
         ui_tip(u, "Wave: the sound \xC2\xB7 Spectrum: its frequencies over time, low at the bottom, loud ones bright "
@@ -2573,6 +2674,8 @@ static void draw_overview(app *a, libscreen *s, const lib_note *n, float x, floa
         ui_rrect_a(u, px + 6, gy + 6, cw, 18, 2, UK(u, K_PANEL), 0.85f);
         ui_str(u, in_cap(), px + 12, gy + 15, cm, UK(u, K_DIM));
     }
+    ui_hit(u, px, gy, pw, gh, LH_SCRUB, 1);         /* as the player bar's: click or drag to move in it */
+    ui_tip(u, "Click or drag to move in the note");
     /* the text's lines over their times: every line keeps its mark; where they crowd, the labels
      * thin out (the time goes first, then the number), and the mark's tooltip still has the line */
     size_t ns;
@@ -2813,10 +2916,11 @@ static void draw_text(app *a, libscreen *s, const lib_note *n, float x, float w,
             /* only the lines in view are wrapped here (to the same rows as seg_rows) */
             if (!editing) {
                 int got = ui_wrap(u, b, segs[k].text, tw, lines, 64);
+                if (got < 1) lines[0] = (ui_span){ 0, 0 };      /* an emptied line: no rows, one drawn empty */
                 if (got < nl) nl = got < 1 ? 1 : got;
             }
             int lit = (int)k == playing_seg;
-            if (s->focus == LF_RIGHT && (int)k == s->tr_cur && s->edit == LE_NONE)
+            if (s->focus == LF_RIGHT && s->text_keys && (int)k == s->tr_cur && s->edit == LE_NONE)
                 ui_rect(u, x + 1, sy - 3, w - 2, sh + 6, UK(u, K_KEY));
             fmt_mmss(b2, sizeof b2, (double)segs[k].t0_ms / 1000.0);
             ui_str(u, m, cx, sy + LINE_H / 2, b2, lit ? UK(u, K_ACCENT) : UK(u, K_DIM));
@@ -3025,6 +3129,14 @@ static void draw_group(app *a, libscreen *s, float x, float y, float w, float h)
     float top = ui_panel(u, x, y, w, h, "Inspector", meta);
     ui_hit(u, x, y, w, h, LH_INSPECT, 0);
     float cx = x + 12, cw = w - 24, cy = top + 12;
+    /* too tall for the panel (a short window): the content scrolls under the title strip, as the
+     * one note's does */
+    s->r_insp = (lib_rect){ x, y, w, h };
+    int first_hit = u->n_hits;
+    ui_clip(u, x + 1, top, w - 2, y + h - 1 - top);
+    if (s->insp_scroll > s->insp_max) s->insp_scroll = s->insp_max;
+    if (s->insp_scroll < 0) s->insp_scroll = 0;
+    cy -= s->insp_scroll;
     snprintf(buf, sizeof buf, "%u notes picked", (unsigned)s->n_picks);
     ui_str_fit(u, ui_f(T_SEMI, 16), cx, cy + 11, cw, buf, UK(u, K_ACCENT));
     cy += 22 + 4;
@@ -3087,6 +3199,15 @@ static void draw_group(app *a, libscreen *s, float x, float y, float w, float h)
     cy += 30 + 8;
     ui_key(u, cx, cy, cw, 30, "Unpick", KEY_PLAIN, 0, LH_GROUP, GA_CLEAR);
     ui_tip(u, "Back to one note \xC2\xB7 Esc");
+    cy += 30;
+    ui_unclip(u);
+    ui_hits_clip(u, first_hit, x, top, w, y + h - top);
+    s->insp_max = fmaxf(0, cy + 12 + s->insp_scroll - (y + h - 1));
+    if (s->insp_max > 0) {              /* a thin bar at the edge: there is more below */
+        float vh = y + h - 6 - top, th = vh * vh / (vh + s->insp_max);
+        if (s->insp_scroll > s->insp_max) s->insp_scroll = s->insp_max;
+        ui_rrect_a(u, x + w - 6, top + 2 + (vh - th) * s->insp_scroll / s->insp_max, 3, th, 1.5f, UK(u, K_DIM), 0.6f);
+    }
 }
 
 /* One editable line of the inspector's details. */
@@ -3260,7 +3381,7 @@ static void draw_inspector(app *a, libscreen *s, float x, float y, float w, floa
         char t[128];
         float tx = vx + 4;
         for (int k = 0; tag_at(tags, k, t, sizeof t); k++) {
-            float tw = ui_str_w(u, ui_f(T_SANS, 12), t) + 16;
+            float tw = ceilf(ui_str_w(u, ui_f(T_SANS, 12), t)) + 18;     /* as chip() makes it */
             int more = tag_at(tags, k + 1, buf, sizeof buf);
             if (tx > vx + 4 && tx + tw > vx + vw - 4 - (more ? 30 : 0)) {
                 int left = 0;
@@ -3269,7 +3390,8 @@ static void draw_inspector(app *a, libscreen *s, float x, float y, float w, floa
                 ui_str(u, ui_f(T_SANS, 12), tx + 2, cy + 12, buf, UK(u, K_DIM));
                 break;
             }
-            float used = chip(u, tx, cy + 12, t, vx + vw - 4 - tx, 0);
+            /* a first chip too long for the field is cut, leaving the room for the "+N" after it */
+            float used = chip(u, tx, cy + 12, t, vx + vw - 4 - tx - (more ? 30 : 0), 0);
             ui_hit(u, tx, cy + 3, used, 18, LH_CHIP, k);
             ui_tip(u, "Show the notes with this tag");
             tx += used + 4;
@@ -3571,16 +3693,19 @@ static void lib_draw(app *a, void *st, float x, float y, float w, float h)
 
 /* ---- input ---- */
 
+/* A click or drag on a waveform: the player bar's (s->scrubbing 1) moves in the note it shows, the
+ * one in the player (or, with none, plays the selected one from there); the Note panel's
+ * (s->scrubbing 2) moves in the selected note, starting it there when another one is in the player. */
 static void scrub_to(app *a, libscreen *s, float mx)
 {
-    lib_rect r = s->r_scrub;
-    if (r.w <= 0) return;
-    double f = (mx - r.x - 5) / (r.w - 10);
+    int note_panel = s->scrubbing == 2;
+    lib_rect r = note_panel ? s->r_ov : s->r_scrub;
+    float pad = note_panel ? 0 : 5;
+    if (r.w <= 2 * pad) return;
+    double f = (mx - r.x - pad) / (r.w - 2 * pad);
     f = f < 0 ? 0 : f > 1 ? 1 : f;
-    if (a->has_now && s->n_notes && app_now_id(a) == s->notes[s->cur].id) {
-        double len = app_now_len(a);
-        if (len > 0) app_seek(a, f * len);
-    } else if (a->has_now && !s->n_notes) {
+    int64_t sel = s->n_notes ? s->notes[s->cur].id : 0;
+    if (a->has_now && (!note_panel || app_now_id(a) == sel)) {
         double len = app_now_len(a);
         if (len > 0) app_seek(a, f * len);
     } else if (s->n_notes) {
@@ -3657,6 +3782,13 @@ static int on_key(app *a, libscreen *s, const SDL_Event *e)
         }
         return 1;
     }
+    /* a key held down acts once (a held Delete would answer its own question); the keys that move
+     * (arrows, pages, Home, End) go on repeating */
+    if (e->key.repeat && !(mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI)) &&
+        (k == SDLK_DELETE || k == SDLK_TAB || k == SDLK_SLASH || k == SDLK_E || k == SDLK_T || k == SDLK_X ||
+         k == SDLK_O || k == SDLK_C || k == SDLK_SPACE || k == SDLK_S || k == SDLK_ESCAPE || k == SDLK_RETURN ||
+         k == SDLK_KP_ENTER))
+        return 1;
     if (k != SDLK_DELETE && !(k >= SDLK_LCTRL && k <= SDLK_RGUI)) del_clear(s);
     if ((mod & UI_KMOD_CMD) && k == SDLK_A && s->focus == LF_CENTRE && s->n_notes > 1) {
         pick_range(s, 0, (int)s->n_notes - 1);            /* Ctrl/Cmd A: every note listed */
@@ -3673,12 +3805,14 @@ static int on_key(app *a, libscreen *s, const SDL_Event *e)
     case SDLK_TAB: {
         int back = (mod & SDL_KMOD_SHIFT) != 0;
         set_focus(a, s, (s->focus + (back ? 2 : 1)) % 3);
+        s->text_keys = 1;                   /* on the right: the keys move in the text */
         show_focus(a, s);
         break;
     }
     case SDLK_SLASH: set_focus(a, s, LF_SEARCH); show_focus(a, s); break;
     case SDLK_E:
-        if (s->focus == LF_RIGHT && s->n_segs) line_edit_start(a, s, s->tr_cur);
+        if (group(s)) say(a, s, 4000, "%u notes are picked: Esc goes back to one to edit it", (unsigned)s->n_picks);
+        else if (s->focus == LF_RIGHT && s->text_keys && s->n_segs) line_edit_start(a, s, s->tr_cur);
         else edit_start(a, s, FD_TITLE);
         break;
     case SDLK_T:
@@ -3689,7 +3823,7 @@ static int on_key(app *a, libscreen *s, const SDL_Event *e)
     case SDLK_X: export_ask(a, s); break;
     case SDLK_O: app_set_cleaned(a, !(a->has_now ? a->now_cleaned : a->prefer_cleaned)); break;
     case SDLK_C: copy_text(a, s); break;
-    case SDLK_SPACE: toggle_play(a, s); break;
+    case SDLK_SPACE: transport_play(a, s); break;
     case SDLK_S: app_stop(a); break;
     case SDLK_LEFT: case SDLK_RIGHT:
         if (a->has_now) app_seek(a, app_now_pos(a) + (k == SDLK_LEFT ? -5 : 5));
@@ -3703,11 +3837,13 @@ static int on_key(app *a, libscreen *s, const SDL_Event *e)
         int d = k == SDLK_UP ? -1 : k == SDLK_DOWN ? 1 : k == SDLK_PAGEUP ? -page : k == SDLK_PAGEDOWN ? page : 0;
         int to_end = k == SDLK_HOME ? -1 : k == SDLK_END ? 1 : 0;
         if (s->focus == LF_LEFT) {
-            browse_move(a, s, d ? (d < 0 ? -1 : 1) : to_end);
+            int bp = browse_page(s);
+            browse_move(a, s, k == SDLK_PAGEUP ? -bp : k == SDLK_PAGEDOWN ? bp : d, to_end);
         } else if (s->focus == LF_RIGHT) {
             size_t n;
             shown_segs(s, &n);
             s->tr_follow = 0;
+            s->text_keys = 1;
             seg_move(a, s, to_end < 0 ? 0 : to_end > 0 ? (int)n - 1 : s->tr_cur + d);
         } else if ((mod & SDL_KMOD_SHIFT) && s->n_notes) {
             /* Shift and the arrows: pick from where it started to here */
@@ -3726,7 +3862,7 @@ static int on_key(app *a, libscreen *s, const SDL_Event *e)
         break;
     }
     case SDLK_RETURN: case SDLK_KP_ENTER:
-        if (s->focus == LF_RIGHT) seek_segment(a, s, s->tr_cur);
+        if (s->focus == LF_RIGHT && s->text_keys) seek_segment(a, s, s->tr_cur);
         else play_from(a, s, s->cur, 0);
         break;
     default: return 0;
@@ -3834,8 +3970,8 @@ static int on_click(app *a, libscreen *s, const SDL_MouseButtonEvent *bt)
         }
     }
     /* these act on the chosen note: if saving took it out of the list, another one is chosen now;
-     * but the playing note's bar, the list now empty, still seeks it (scrub_to) */
-    int scrub_now = id == LH_SCRUB && a->has_now && !s->n_notes && cur_id && app_now_id(a) == cur_id;
+     * but the player bar's waveform moves in the note in the player, whichever is chosen (scrub_to) */
+    int scrub_now = id == LH_SCRUB && arg == 0 && a->has_now;
     if ((id == LH_LINE || id == LH_TX || id == LH_SCRUB || id == LH_VERSION || id == LH_FIELD) && !scrub_now
         && (s->n_notes ? s->notes[s->cur].id : 0) != cur_id) {
         free(ref.tag);
@@ -3945,7 +4081,7 @@ static int on_click_item(app *a, libscreen *s, const SDL_MouseButtonEvent *bt, i
         reload_view(a, s, s->n_notes ? s->notes[s->cur].id : 0);
         break;
     }
-    case LH_TEXTPANE: set_focus(a, s, LF_RIGHT); break;
+    case LH_TEXTPANE: set_focus(a, s, LF_RIGHT); s->text_keys = 1; break;
     case LH_VIEW:
         if (arg >= SET_VIEW_WAVE && arg <= SET_VIEW_BOTH && arg != a->set.view_library) {
             a->set.view_library = arg;
@@ -3991,7 +4127,7 @@ static int on_click_item(app *a, libscreen *s, const SDL_MouseButtonEvent *bt, i
         default: break;
         }
         break;
-    case LH_INSPECT: set_focus(a, s, LF_RIGHT); break;
+    case LH_INSPECT: set_focus(a, s, LF_RIGHT); s->text_keys = 0; break;   /* E: the title, as Help says */
     case LH_RENAME: break;
     case LH_FIELD:
         if (arg == FD_COUNT) {
@@ -4008,6 +4144,7 @@ static int on_click_item(app *a, libscreen *s, const SDL_MouseButtonEvent *bt, i
     case LH_DD_OUT: open_dd(a, LH_DD_OUT, &s->r_out, 1, 1); break;
     case LH_LINE:
         set_focus(a, s, LF_RIGHT);
+        s->text_keys = 1;
         if (bt->clicks >= 2) {
             line_edit_start(a, s, arg);
         } else {
@@ -4015,7 +4152,10 @@ static int on_click_item(app *a, libscreen *s, const SDL_MouseButtonEvent *bt, i
             seek_segment(a, s, arg);
         }
         break;
-    case LH_SCRUB: s->scrubbing = 1; scrub_to(a, s, bt->x); break;
+    case LH_SCRUB:
+        s->scrubbing = arg == 1 ? 2 : 1;          /* arg 1: the Note panel's waveform */
+        scrub_to(a, s, bt->x);
+        break;
     case LH_VERSION:
         if (arg == 0) {
             app_set_cleaned(a, 0);
@@ -4273,7 +4413,7 @@ static void lib_transport(app *a, void *st, int action)
     switch (action) {
     case TP_PREV: step_note(a, s, -1); break;
     case TP_NEXT: step_note(a, s, 1); break;
-    case TP_PLAY: toggle_play(a, s); break;
+    case TP_PLAY: transport_play(a, s); break;
     case TP_STOP: app_stop(a); break;
     default: break;
     }
@@ -4343,14 +4483,17 @@ static const help_row lib_help[] = {
     { "note", "the Note panel: the chosen note as its sound, its spectrogram or both (View), with its text's lines over their times" },
     { "readings", "the tape maps under each tape, In the library, Measured in the Inspector, and the OUT and LUFS bars by the player" },
     { "/", "search titles, tags and text; esc clears it" },
+    { "tab", "the next panel: browser, notes, inspector and text; shift tab: back" },
     { "\xE2\x86\x91 \xE2\x86\x93", "move in the list; with shift, pick the notes on the way" },
+    { "home end", "the first or the last note (in the browser: row; in the text: line)" },
+    { "pgup pgdn", "a page up or down, the same way" },
     { UI_CMD " click", "pick one more note, or one less; shift click: all from the last one" },
     { UI_CMD " a", "pick every note listed; esc: back to one" },
     { "column head", "sort by it; again: the other way; a third time: as on the tapes" },
-    { "enter", "play" },
+    { "enter", "play; on a chosen line of the text: play from it" },
     { "space s", "play or pause, stop" },
     { "\xE2\x86\x90 \xE2\x86\x92", "5 seconds back or forward" },
-    { "e", "edit the title and details" },
+    { "e", "edit the title and details; on a chosen line of the text: correct it" },
     { "t", "speech to text for the note (or the picked ones); shift t: for every note here" },
     { "o", "original or cleaned sound" },
     { "c", "copy the text" },
