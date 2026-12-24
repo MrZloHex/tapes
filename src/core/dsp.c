@@ -558,12 +558,11 @@ int dsp_hiss_reduce(float *x, int64_t n, int sr, int strength)
 #define LEVEL_MAX_CUT_DB 18.0
 #define LEVEL_PEAK_DB (-1.0)
 #define LEVEL_HISS_MAX_DB (LEVEL_TARGET_DB - LEVEL_MAX_BOOST_DB)   /* -38 dBFS RMS */
-#define LEVEL_HISS_SPREAD_DB 3.0     /* hiss: its loud 100 ms blocks over its 10th percentile under this */
-#define LEVEL_HISS_TOP 2             /* a single short word: its 2nd loudest block (200 ms of it) */
-#define LEVEL_HISS_SWING 3.0         /* ... and that over the hiss's own 90th - 10th percentile swing this times */
 #define LEVEL_NOTHING_DB (-80.0)     /* nothing to hear under this */
-#define LEVEL_HISS_FRAMES 8          /* 20 ms frames: fewer well over the hiss, still hiss alone */
-#define LEVEL_HISS_BLOCK_MAX 64      /* frames in a block at most (a 100 ms block of 20 ms frames is 5) */
+#define LEVEL_HISS_OVER_DB 2.5       /* frames this far over the hiss have more than hiss on them ... */
+#define LEVEL_HISS_RUN 3             /* ... when this many 20 ms frames in a row are (a click is one or two) */
+#define LEVEL_HISS_FRAMES_MIN 25     /* a note of fewer 20 ms frames (0.5 s) may be a word all through */
+#define LEVEL_VOICE_HZ CLEAN_LOWCUT_DEF  /* judged above this: under it hiss's own level swings most */
 #define LEVEL_MAX_STEP_DB 50.0       /* the most the peak step lifts any other note */
 
 int dsp_level_out(float *x, int64_t n, int sr) { return dsp_level_out_to(x, n, sr, LEVEL_TARGET_DB); }
@@ -602,58 +601,49 @@ static int limit_peaks(float *x, int64_t n, int sr, double ceiling)
     return TC_OK;
 }
 
-/* Whether 20 ms frames' mean squares (pwd, or pwf when pwd is NULL) are a note of hiss alone,
- * which the peak step must not lift (its loudest sample to -1 dBFS took such a note 60 dB and
- * more up, all hiss). It is when under LEVEL_HISS_FRAMES frames (160 ms: a word has more, a click
- * or a knock fewer) are 3 dB over the gate (9 dB over the hiss: hiss's own low end swings a 20 ms
- * frame up to about that) or as loud as LEVEL_HISS_MAX_DB (no tape hiss is; a steady tone has no
- * quieter part to tell it from hiss by), and the level hardly moves (hiss is steady; even a faint
- * voice, under the gate, comes and goes between syllables and words). Moves, of 100 ms blocks (a
- * block's level its middle frame's, so a click in it does not count) over their 10th percentile:
- * the 95th percentile by LEVEL_HISS_SPREAD_DB (talk, much of the note), or the LEVEL_HISS_TOP-th
- * loudest by that and by LEVEL_HISS_SWING times the 90th's (a single short word in a long note;
- * hiss whose low end swings it, as pink hiss's does, swings its loudest few blocks as far).
- * Or the note is hiss alone when under LEVEL_HISS_FRAMES frames are over LEVEL_NOTHING_DB: there
- * is nothing on it to hear. A note shorter than 4 x LEVEL_HISS_FRAMES frames may be a word all
- * through: the counts are a quarter of its frames instead, and one of two blocks or less (too
- * few to tell steady from not) is hiss alone only when there is nothing on it. The rider does not
- * lift such a note either (what the hiss step leaves of it flickers over its own gate).
- * 1 hiss alone, 0 not, TC_E_NOMEM. */
-static int level_hiss(const double *pwd, const float *pwf, int64_t nf, int64_t fl, int sr, double gate_db)
+/* Whether x is a note of hiss alone (dsp.h), which the peak step must not lift: its loudest
+ * sample to -1 dBFS took such a note 60 dB and more up, all hiss. Judged on x's 20 ms frames above
+ * LEVEL_VOICE_HZ, a last frame of under half a frame left out (a few samples' level is no frame's);
+ * the hiss is their quietest tenth's mean power, as dsp_noise_floor_db finds it. 1 hiss alone, 0 not,
+ * TC_E_NOMEM. */
+static int level_hiss(const float *x, int64_t n, int sr)
 {
-    if (nf <= 0) return 1;
-    int64_t need = (int64_t)(LEVEL_HISS_FRAMES * 0.02 * sr / (double)fl + 0.5), over = 0, loud = 0, some = 0;
-    if (need > nf / 4) need = nf / 4;
-    if (need < 1) need = 1;
-    for (int64_t i = 0; i < nf; i++) {
-        double d = pow_to_db(pwd ? pwd[i] : (double)pwf[i]);
-        over += d >= gate_db + 3.0;
-        loud += d >= LEVEL_HISS_MAX_DB;
-        some += d >= LEVEL_NOTHING_DB;
+    int64_t fl = sr / 50 > 0 ? sr / 50 : 1, nf = n / fl + (n % fl * 2 >= fl);
+    if (nf < 1) nf = 1;
+    double *pw = calloc((size_t)nf, sizeof *pw), *q = malloc((size_t)nf * sizeof *q);
+    if (!pw || !q) { free(pw); free(q); return TC_E_NOMEM; }
+    dsp_biquad bq[2];
+    int hp = LEVEL_VOICE_HZ < 0.45 * sr;
+    if (hp) { dsp_biquad_highpass(&bq[0], LEVEL_VOICE_HZ, BW4_Q1, sr); dsp_biquad_highpass(&bq[1], LEVEL_VOICE_HZ, BW4_Q2, sr); }
+    for (int64_t i = 0; i < n && i / fl < nf; i++) {
+        double v = hp ? dsp_biquad_run(&bq[1], dsp_biquad_run(&bq[0], x[i])) : x[i];
+        pw[i / fl] += v * v;
     }
-    if (some < need) return 1;
-    if (over >= need || loud >= need) return 0;
-    int64_t bl = (int64_t)(0.1 * sr / (double)fl + 0.5);
-    if (bl < 1) bl = 1;
-    if (bl > LEVEL_HISS_BLOCK_MAX) bl = LEVEL_HISS_BLOCK_MAX;
-    int64_t nb = (nf + bl - 1) / bl;
-    if (nb <= 2) return 0;
-    double *lv = malloc((size_t)nb * sizeof *lv);
-    if (!lv) return TC_E_NOMEM;
-    for (int64_t j = 0; j < nb; j++) {
-        int64_t a = j * bl, b = a + bl < nf ? a + bl : nf;
-        double f[LEVEL_HISS_BLOCK_MAX];
-        int64_t m = 0;
-        for (int64_t i = a; i < b && m < LEVEL_HISS_BLOCK_MAX; i++) f[m++] = pwd ? pwd[i] : (double)pwf[i];
-        qsort(f, (size_t)m, sizeof *f, cmp_double);
-        lv[j] = pow_to_db(f[m / 2]);
+    const double nothing = pow(10.0, LEVEL_NOTHING_DB / 10.0);
+    int some = 0;
+    for (int64_t f = 0; f < nf; f++) {
+        int64_t len = (f + 1) * fl <= n ? fl : n - f * fl;
+        q[f] = pw[f] /= (double)(len > 0 ? len : 1);
+        some |= pw[f] > nothing;
     }
-    qsort(lv, (size_t)nb, sizeof *lv, cmp_double);
-    int64_t top = (nb - 1) / 4 < LEVEL_HISS_TOP - 1 ? (nb - 1) / 4 : LEVEL_HISS_TOP - 1;   /* from the loudest */
-    double p10 = lv[(nb - 1) / 10], swing = lv[(nb - 1) * 9 / 10] - p10, up = lv[nb - 1 - top] - p10;
-    int hiss = lv[(nb - 1) * 95 / 100] - p10 < LEVEL_HISS_SPREAD_DB &&
-               (up < LEVEL_HISS_SPREAD_DB || up < LEVEL_HISS_SWING * swing);
-    free(lv);
+    int hiss = !some;                    /* nothing on it to hear */
+    if (some && nf >= LEVEL_HISS_FRAMES_MIN) {
+        qsort(q, (size_t)nf, sizeof *q, cmp_double);
+        int64_t k = nf / 10, run = 0;
+        double base = 0;
+        for (int64_t i = 0; i < k; i++) base += q[i] / (double)k;
+        /* over the hiss, or as loud as no tape hiss is (a steady tone has no quieter part to tell
+         * it from hiss by), and never under what there is nothing to hear in */
+        double over = fmin(base * pow(10.0, LEVEL_HISS_OVER_DB / 10.0), pow(10.0, LEVEL_HISS_MAX_DB / 10.0));
+        if (over < nothing) over = nothing;
+        hiss = 1;
+        for (int64_t f = 0; f < nf && hiss; f++) {
+            run = pw[f] > over ? run + 1 : 0;
+            hiss = run < LEVEL_HISS_RUN;
+        }
+    }
+    free(pw);
+    free(q);
     return hiss;
 }
 
@@ -702,18 +692,6 @@ static double peak_step(double peak, double target_db, int hiss)
     return s > cap ? cap : s;
 }
 
-/* Whether samples are a note of hiss alone (level_hiss); 1, 0 or TC_E_NOMEM. */
-static int level_hiss_of(const float *x, int64_t n, int sr)
-{
-    if (n <= 0) return 1;
-    int64_t nf, fl;
-    double *pw = frame_powers(x, n, sr, &nf, &fl);
-    if (!pw) return TC_E_NOMEM;
-    int hiss = level_hiss(pw, NULL, nf, fl, sr, dsp_noise_floor_db(x, n, sr) + 6.0);
-    free(pw);
-    return hiss;
-}
-
 /* dsp_level_out_to, the note judged hiss alone or not already (hiss 1 or 0) or on x (-1). */
 static int level_out(float *x, int64_t n, int sr, double target_db, int hiss)
 {
@@ -726,7 +704,7 @@ static int level_out(float *x, int64_t n, int sr, double target_db, int hiss)
     float *g = malloc((size_t)nf * sizeof(float));
     if (!g) { free(pw); return TC_E_NOMEM; }
     double gate_db = dsp_noise_floor_db(x, n, sr) + 6.0;
-    if (hiss < 0) hiss = level_hiss(pw, NULL, nf, fl, sr, gate_db);
+    if (hiss < 0) hiss = level_hiss(x, n, sr);
     int rc = hiss < 0 ? hiss : level_gains(pw, NULL, nf, fl, sr, target_db, hiss ? HUGE_VAL : gate_db, g);
     free(pw);
     if (rc != TC_OK) { free(g); return rc; }
@@ -755,9 +733,10 @@ static int level_out(float *x, int64_t n, int sr, double target_db, int hiss)
 int dsp_level_out_to(float *x, int64_t n, int sr, double target_db) { return level_out(x, n, sr, target_db, -1); }
 
 int dsp_level_gain_db(const float *ms, const float *pk, int64_t nf, int64_t fl, int sr, double target_db,
-                      float *gain_db)
+                      int hiss, float *gain_db)
 {
-    if (!ms || !pk || !gain_db || nf < 0 || fl <= 0 || sr <= 0 || !(target_db >= -60 && target_db <= 0))
+    if (!ms || !pk || !gain_db || nf < 0 || fl <= 0 || sr <= 0 || !(target_db >= -60 && target_db <= 0) ||
+        (hiss != 0 && hiss != 1))
         return TC_E_ARG;
     if (nf == 0) return TC_OK;
     /* the hiss as dsp_noise_floor_db finds it: the quietest tenth of the frames */
@@ -770,8 +749,6 @@ int dsp_level_gain_db(const float *ms, const float *pk, int64_t nf, int64_t fl, 
     for (int64_t i = 0; i < k; i++) q += tmp[i];
     free(tmp);
     double gate_db = pow_to_db(q / (double)k) + 6.0;
-    int hiss = level_hiss(NULL, ms, nf, fl, sr, gate_db);
-    if (hiss < 0) return hiss;
     int rc = level_gains(NULL, ms, nf, fl, sr, target_db, hiss ? HUGE_VAL : gate_db, gain_db);
     if (rc != TC_OK) return rc;
     /* the peak step: the loudest frame after the riding lands at -1 dBFS (+ the target's shift),
@@ -936,14 +913,13 @@ void clean_preset(clean_settings *s, int preset, int mains_hz)
     }
 }
 
-int clean_apply(const float *in, int64_t n, int sr, const clean_settings *s,
-                float **out, int64_t *n_out)
+/* The steps clean_apply runs before the level step judges whether the note is hiss alone
+ * (speed, low cut, hum, clicks; see the order below), into a new buffer *out of *n_out samples. */
+static int clean_front(const float *in, int64_t n, int sr, const clean_settings *s, float **out, int64_t *n_out)
 {
-    if (!s || !out || !n_out || (!in && n > 0) || n < 0 || sr <= 0) return TC_E_ARG;
     float *buf = NULL;
     int64_t len = n;
     int rc = TC_OK;
-
     if (s->speed_on) {
         rc = dsp_speed_fix(in, n, sr, s->speed_coarse * (1.0 + s->speed_fine_pct / 100.0), &buf, &len);
         if (rc != TC_OK) return rc;
@@ -952,6 +928,34 @@ int clean_apply(const float *in, int64_t n, int sr, const clean_settings *s,
         if (!buf) return TC_E_NOMEM;
         if (n > 0) memcpy(buf, in, (size_t)n * sizeof(float));
     }
+    if (rc == TC_OK && s->lowcut_on) rc = dsp_lowcut(buf, len, sr, s->lowcut_hz);
+    if (rc == TC_OK && s->hum_on) rc = dsp_hum_remove_by(buf, len, sr, s->hum_f0, s->hum_strength);
+    if (rc == TC_OK && s->click_on) rc = dsp_click_remove(buf, len, sr, s->click_strength, NULL);
+    if (rc != TC_OK) { free(buf); return rc; }
+    *out = buf;
+    *n_out = len;
+    return TC_OK;
+}
+
+int clean_level_hiss(const float *in, int64_t n, int sr, const clean_settings *s)
+{
+    if (!s || (!in && n > 0) || n < 0 || sr <= 0) return TC_E_ARG;
+    if (!s->speed_on && !s->lowcut_on && !s->hum_on && !s->click_on) return level_hiss(in, n, sr);
+    float *buf;
+    int64_t len;
+    int rc = clean_front(in, n, sr, s, &buf, &len);
+    if (rc != TC_OK) return rc;
+    rc = level_hiss(buf, len, sr);
+    free(buf);
+    return rc;
+}
+
+int clean_apply(const float *in, int64_t n, int sr, const clean_settings *s,
+                float **out, int64_t *n_out)
+{
+    if (!s || !out || !n_out || (!in && n > 0) || n < 0 || sr <= 0) return TC_E_ARG;
+    float *buf;
+    int64_t len;
     /* The order, and why:
      *  speed     first: everything after is tuned in real Hz
      *  low cut   rumble and DC would otherwise eat headroom and fool every detector below
@@ -966,13 +970,13 @@ int clean_apply(const float *in, int64_t n, int sr, const clean_settings *s,
      *  level     last: it measures and sets the final loudness (and peak) of what
      *            the earlier steps left, and the gate must not be re-lifted by it;
      *            but whether the note is hiss alone it judges before the hiss step
-     *            (and after the rumble, hum and clicks): the gating's left-over hiss
-     *            flickers, and steady hiss would no longer look steady */
-    if (rc == TC_OK && s->lowcut_on) rc = dsp_lowcut(buf, len, sr, s->lowcut_hz);
-    if (rc == TC_OK && s->hum_on) rc = dsp_hum_remove_by(buf, len, sr, s->hum_f0, s->hum_strength);
-    if (rc == TC_OK && s->click_on) rc = dsp_click_remove(buf, len, sr, s->click_strength, NULL);
+     *            (and after the rumble, hum and clicks; clean_level_hiss is that
+     *            judgement alone): the gating's left-over hiss flickers, and steady
+     *            hiss would no longer look steady */
+    int rc = clean_front(in, n, sr, s, &buf, &len);
+    if (rc != TC_OK) return rc;
     int hiss = -1;                       /* the level step's judgement, made here (see above) */
-    if (rc == TC_OK && s->level_on && (hiss = level_hiss_of(buf, len, sr)) < 0) rc = hiss;
+    if (rc == TC_OK && s->level_on && (hiss = level_hiss(buf, len, sr)) < 0) rc = hiss;
     if (rc == TC_OK && s->hiss_on) rc = dsp_hiss_reduce(buf, len, sr, s->hiss_strength);
     if (rc == TC_OK && s->highcut_on) rc = dsp_highcut(buf, len, sr, s->highcut_hz);
     if (rc == TC_OK && s->clarity_on) rc = dsp_presence(buf, len, sr, s->clarity_db);

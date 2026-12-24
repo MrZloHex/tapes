@@ -280,8 +280,11 @@ static void test_volume_curve(void)
     meas_begin(&m, sr);
     meas_feed(&m, x, n);
     meas_end(&m);
+    clean_settings off;
+    clean_defaults(&off);
     float *g = malloc((size_t)m.nf * sizeof *g);
-    CHECK(dsp_level_gain_db(m.ms, m.pk, m.nf, m.fl, sr, -20, g) == TC_OK);
+    CHECK(clean_level_hiss(x, n, sr, &off) == 0);
+    CHECK(dsp_level_gain_db(m.ms, m.pk, m.nf, m.fl, sr, -20, 0, g) == TC_OK);
     float *y = malloc((size_t)n * sizeof *y);
     memcpy(y, x, (size_t)n * sizeof *y);
     dsp_level_out_to(y, n, sr, -20);
@@ -301,7 +304,8 @@ static void test_volume_curve(void)
     meas_feed(&m, x, n);
     meas_end(&m);
     g = malloc((size_t)m.nf * sizeof *g);
-    CHECK(dsp_level_gain_db(m.ms, m.pk, m.nf, m.fl, sr, -20, g) == TC_OK);
+    CHECK(clean_level_hiss(x, n, sr, &off) == 1);
+    CHECK(dsp_level_gain_db(m.ms, m.pk, m.nf, m.fl, sr, -20, 1, g) == TC_OK);
     float gmax = -200;
     for (int64_t i = 0; i < m.nf; i++) gmax = g[i] > gmax ? g[i] : gmax;
     y = malloc((size_t)n * sizeof *y);

@@ -221,7 +221,11 @@ static double level_lift(const float *x, int64_t n, double *graph_db)
         }
         ms[f] = (float)(s2 / (double)(b - a));
     }
-    CHECK(dsp_level_gain_db(ms, pk, nf, fl, SR, -20, g) == TC_OK);
+    clean_settings off;
+    clean_defaults(&off);
+    int hiss = clean_level_hiss(x, n, SR, &off);
+    CHECK(hiss == 0 || hiss == 1);
+    CHECK(dsp_level_gain_db(ms, pk, nf, fl, SR, -20, hiss, g) == TC_OK);
     *graph_db = -1e9;
     for (int64_t f = 0; f < nf; f++) if (g[f] > *graph_db) *graph_db = g[f];
     free(ms); free(pk); free(g);
@@ -288,6 +292,140 @@ static void test_level_step_cap(void)
     dsp_level(x, n, &pin, NULL);
     printf("level, tone bursts at -65 over hiss at -70: lift %.1f dB (to %.1f dBFS)\n", lift, pin + lift);
     CHECK_NEAR(lift, 50.0, 0.1);
+    free(x);
+}
+
+/* Pink hiss of rms_db (Kellet's filter on the test noise: much of it low, so its level swings
+ * more than white hiss's) added to x[a, b). */
+static void add_pink(float *x, int64_t a, int64_t b, double rms_db)
+{
+    float *p = zeros(b - a);
+    double b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0, s2 = 0;
+    for (int64_t i = 0; i < b - a; i++) {
+        double w = lcg_noise();
+        b0 = 0.99886 * b0 + w * 0.0555179; b1 = 0.99332 * b1 + w * 0.0750759; b2 = 0.96900 * b2 + w * 0.1538520;
+        b3 = 0.86650 * b3 + w * 0.3104856; b4 = 0.55000 * b4 + w * 0.5329522; b5 = -0.7616 * b5 - w * 0.0168980;
+        p[i] = (float)(b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362);
+        b6 = w * 0.115926;
+        s2 += (double)p[i] * p[i];
+    }
+    double g = pow(10.0, rms_db / 20.0) / sqrt(s2 / (double)(b - a) + 1e-30);
+    for (int64_t i = 0; i < b - a; i++) x[a + i] += (float)(g * p[i]);
+    free(p);
+}
+
+/* A steady word of len s at t0 s: 180 Hz and two overtones, rms_db all through. */
+static void add_tone_word(float *x, double t0, double len, double rms_db)
+{
+    double amp = pow(10.0, rms_db / 20.0) / sqrt((1 + 0.25 + 0.09) / 2);
+    for (int64_t i = SEC(t0); i < SEC(t0 + len); i++) {
+        double t = (double)i / SR;
+        x[i] += (float)(amp * (sin(2 * TPI * 180 * t) + 0.5 * sin(2 * TPI * 540 * t) + 0.3 * sin(2 * TPI * 1260 * t)));
+    }
+}
+
+/* The volume graph's most over x placed at sample at of a side (its 20 ms frames on the side's grid,
+ * not the note's), with the judgement hiss. */
+static double side_graph_db(const float *x, int64_t n, int64_t at, int hiss)
+{
+    int64_t fl = SR / 50, f0 = at / fl, f1 = (at + n + fl - 1) / fl, nf = f1 - f0;
+    float *ms = calloc((size_t)nf, sizeof *ms), *pk = calloc((size_t)nf, sizeof *pk), *g = calloc((size_t)nf, sizeof *g);
+    for (int64_t f = 0; f < nf; f++) {
+        double s2 = 0;
+        for (int64_t k = (f0 + f) * fl; k < (f0 + f + 1) * fl; k++) {
+            double v = k >= at && k < at + n ? x[k - at] : 0;   /* the side is silent around the note */
+            s2 += v * v;
+            if (fabs(v) > pk[f]) pk[f] = (float)fabs(v);
+        }
+        ms[f] = (float)(s2 / (double)fl);
+    }
+    CHECK(dsp_level_gain_db(ms, pk, nf, fl, SR, -20, hiss, g) == TC_OK);
+    double most = -1e9;
+    for (int64_t f = 0; f < nf; f++) if (g[f] > most) most = g[f];
+    free(ms); free(pk); free(g);
+    return most;
+}
+
+/* The hiss-alone rule (dsp.h). A lone short word as loud as the hiss (0.1 and 0.2 s in 8 s) is
+ * lifted as ever, and so is faint speech in a short note (1 to 2 s); a last frame of a sample
+ * or a few does not make pink hiss look like more than hiss (0.5 to 3 s); and the judgement
+ * is made after the steps before the level step, as the volume graph shows it. */
+static void test_level_hiss_rule(void)
+{
+    clean_settings off;
+    clean_defaults(&off);
+    const double wl[2] = { 0.1, 0.2 };
+    for (int k = 0; k < 2; k++) {
+        int64_t n = SEC(8);
+        float *x = zeros(n);
+        add_noise(x, 0, n, -60);
+        add_tone_word(x, 3.01, wl[k], -60);
+        double g, lift = level_lift(x, n, &g);
+        float pin;
+        dsp_level(x, n, &pin, NULL);
+        printf("level, a %.1f s word as loud as the hiss in 8 s: lift %.1f dB (to %.1f dBFS), graph %.1f dB\n", wl[k],
+               lift, pin + lift, g);
+        CHECK(clean_level_hiss(x, n, SR, &off) == 0);
+        CHECK_NEAR(pin + lift, -1.0, 0.2);
+        CHECK(g > 30);
+        free(x);
+    }
+
+    const double ns[3] = { 1, 1.5, 2 };
+    for (int k = 0; k < 3; k++) {
+        int64_t n = SEC(ns[k]);
+        float *x = zeros(n);
+        add_noise(x, 0, n, -60);
+        add_syllables(x, n, -60);
+        double g, lift = level_lift(x, n, &g);
+        float pin;
+        dsp_level(x, n, &pin, NULL);
+        printf("level, faint speech in %.1f s: lift %.1f dB (to %.1f dBFS), graph %.1f dB\n", ns[k], lift, pin + lift, g);
+        CHECK(clean_level_hiss(x, n, SR, &off) == 0);
+        CHECK_NEAR(pin + lift, -1.0, 0.2);
+        free(x);
+    }
+
+    /* the tail silent: counted as a frame, it would sink the hiss under what the note's frames are */
+    const double ps[3] = { 0.5, 0.6, 3 };
+    const int64_t tail[3] = { 0, 1, SR / 100 - 1 };
+    for (int k = 0; k < 3; k++)
+        for (int t = 0; t < 3; t++) {
+            int64_t n = SEC(ps[k]) + tail[t];
+            float *x = zeros(n);
+            add_pink(x, 0, n - tail[t], -60);
+            double g, lift = level_lift(x, n, &g);
+            printf("level, pink hiss %.1f s and %lld samples: lift %.1f dB, graph %.1f dB\n", ps[k], (long long)tail[t],
+                   lift, g);
+            CHECK(clean_level_hiss(x, n, SR, &off) == 1);
+            CHECK(lift <= 0.1 && g <= 0.1);
+            free(x);
+        }
+
+    /* a 150 Hz drone in half a note of hiss: more than hiss, but under a low cut at 300 Hz nothing is
+     * left of it; the export with that cut does not lift the note, and nor does the graph */
+    int64_t n = SEC(4);
+    float *x = zeros(n);
+    add_noise(x, 0, n, -60);
+    add_sine(x, SEC(2), n, 150, pow(10.0, -45 / 20.0) * sqrt(2.0), SR);
+    clean_settings cut = off;
+    cut.lowcut_on = 1;
+    cut.lowcut_hz = 300;
+    cut.level_on = 1;
+    int h_off = clean_level_hiss(x, n, SR, &off), h_cut = clean_level_hiss(x, n, SR, &cut);
+    CHECK(h_off == 0 && h_cut == 1);
+    float *y = NULL;
+    int64_t m = 0;
+    CHECK(clean_apply(x, n, SR, &cut, &y, &m) == TC_OK && m == n);
+    float pin, pout;
+    dsp_level(x, n, &pin, NULL);
+    dsp_level(y, m, &pout, NULL);
+    double g_cut = side_graph_db(x, n, 12345, h_cut), g_off = side_graph_db(x, n, 12345, h_off);
+    printf("level, a drone under the low cut: export %.1f dB, graph %.1f dB (without the cut %.1f dB)\n", pout - pin,
+           g_cut, g_off);
+    CHECK(pout <= pin + 0.1 && g_cut <= 0.1);
+    CHECK(g_off > 10);
+    free(y);
     free(x);
 }
 
@@ -718,6 +856,7 @@ int main(void)
     test_level_hiss_only();
     test_level_short_word();
     test_level_step_cap();
+    test_level_hiss_rule();
     test_speed();
     test_clean_apply();
     test_presets();

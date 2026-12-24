@@ -153,6 +153,12 @@ struct review {
     float *vol_db;
     int64_t vol_n;
     uint64_t vol_key;
+    /* whether the volume tool finds each note hiss alone, as the export judges it (clean_level_hiss
+     * on the note's samples after the steps before it), for the steps' settings vh_key; worked out
+     * in the background, a few notes at a time (vh_state 1) */
+    struct { int64_t a, b; uint64_t key; int hiss; } *vh;
+    int vh_n, vh_cap, vh_state, vh_seq, vh_need, vh_gen;
+    SDL_AtomicInt want_vh;
     /* the analyser at the line: original and cleaned spectra (dB), and where they were taken */
     float sp_orig[SPEC_BINS], sp_clean[SPEC_BINS];
     int sp_have_orig, sp_have_clean, sp_prev;
@@ -837,6 +843,131 @@ static void want_clicks(app *a, review *s)
     jobs_submit(a->jobs, clicks_run, clicks_done, j);
 }
 
+/* ---- the volume tool's judgement of the notes ---- */
+
+/* The settings of the steps before the level step's judgement (clean_level_hiss), as one key. */
+static uint64_t vh_key_of(const clean_settings *c)
+{
+    uint64_t key = 1469598103934665603ull;
+#define MIX(v) (key = (key ^ (uint64_t)(v)) * 1099511628211ull)
+    MIX(c->speed_on);
+    if (c->speed_on) { MIX(llround(c->speed_coarse * 1e6)); MIX(llround(c->speed_fine_pct * 1e6)); }
+    MIX(c->lowcut_on);
+    if (c->lowcut_on) MIX(c->lowcut_hz);
+    MIX(c->hum_on);
+    if (c->hum_on) { MIX(c->hum_f0); MIX(c->hum_strength); }
+    MIX(c->click_on);
+    if (c->click_on) MIX(c->click_strength);
+#undef MIX
+    return key;
+}
+
+/* The volume tool's judgement of frames [a, b) at those settings: 1 hiss alone, 0 not, -1 not known. */
+static int vh_find(const review *s, int64_t a, int64_t b, uint64_t key)
+{
+    for (int i = 0; i < s->vh_n; i++)
+        if (s->vh[i].a == a && s->vh[i].b == b && s->vh[i].key == key) return s->vh[i].hiss;
+    return -1;
+}
+
+#define VH_BATCH_S 20.0                 /* seconds of notes a job judges at most, so a preview is not kept waiting */
+
+typedef struct {
+    char src[1100];
+    int id, n, done;
+    uint64_t key;
+    clean_settings cs;
+    SDL_AtomicInt *want, *stopping;
+    int64_t *a, *b;
+    int *hiss;
+} vh_job;
+
+static void vh_run(void *d)
+{
+    vh_job *j = d;
+    for (int i = 0; i < j->n; i++) {
+        if (SDL_GetAtomicInt(j->want) != j->id || SDL_GetAtomicInt(j->stopping)) break;
+        float *x;
+        int64_t n;
+        int sr;
+        int rc = wav_read_range(j->src, j->a[i], j->b[i], &x, &n, &sr);
+        if (rc == TC_OK) {
+            rc = clean_level_hiss(x, n, sr, &j->cs);
+            free(x);
+        }
+        j->hiss[i] = rc == 0 || rc == 1 ? rc : 0;   /* could not be judged: drawn lifted, as before */
+        j->done = i + 1;
+    }
+}
+
+static void vh_done(void *ctx, void *d)
+{
+    app *a = ctx;
+    vh_job *j = d;
+    review *s = a ? self(a) : NULL;
+    if (s && j->id == s->vh_seq) {
+        s->vh_state = 0;
+        if (s->vh_n + j->done > s->vh_cap) {
+            int nc = s->vh_n + j->done + 64;
+            void *nv = realloc(s->vh, (size_t)nc * sizeof *s->vh);
+            if (nv) { s->vh = nv; s->vh_cap = nc; }
+        }
+        for (int i = 0; i < j->done && s->vh_n < s->vh_cap; i++) {
+            s->vh[s->vh_n].a = j->a[i];
+            s->vh[s->vh_n].b = j->b[i];
+            s->vh[s->vh_n].key = j->key;
+            s->vh[s->vh_n].hiss = j->hiss[i];
+            s->vh_n++;
+        }
+        s->vh_gen++;
+    }
+    free(j->a);
+    free(j->b);
+    free(j->hiss);
+    free(j);
+}
+
+/* The notes the volume graph has no judgement for yet, judged in the background (a batch at a time). */
+static void want_vol_hiss(app *a, review *s)
+{
+    if (s->state != RV_READY || !s->vh_need || s->vh_state == 1) return;
+    s->vh_need = 0;
+    if (s->sr <= 0) return;
+    uint64_t key = vh_key_of(&s->cs);
+    /* what is kept: the notes there are now, at any settings (a step turned off and on again) */
+    int keep = 0;
+    for (int i = 0; i < s->vh_n; i++) {
+        int now = 0;
+        for (int k = 0; k < s->n_notes && !now; k++) now = s->notes[k].a == s->vh[i].a && s->notes[k].b == s->vh[i].b;
+        if (now) s->vh[keep++] = s->vh[i];
+    }
+    s->vh_n = keep;
+    vh_job *j = calloc(1, sizeof *j);
+    if (!j) return;
+    j->a = malloc((size_t)(s->n_notes > 0 ? s->n_notes : 1) * sizeof *j->a);
+    j->b = malloc((size_t)(s->n_notes > 0 ? s->n_notes : 1) * sizeof *j->b);
+    j->hiss = calloc((size_t)(s->n_notes > 0 ? s->n_notes : 1), sizeof *j->hiss);
+    if (!j->a || !j->b || !j->hiss) { free(j->a); free(j->b); free(j->hiss); free(j); return; }
+    double total = 0;
+    for (int k = 0; k < s->n_notes && (j->n == 0 || total < VH_BATCH_S); k++) {
+        if (vh_find(s, s->notes[k].a, s->notes[k].b, key) >= 0) continue;
+        j->a[j->n] = s->notes[k].a;
+        j->b[j->n] = s->notes[k].b;
+        j->n++;
+        total += secs(s, s->notes[k].b - s->notes[k].a);
+    }
+    if (j->n == 0) { free(j->a); free(j->b); free(j->hiss); free(j); return; }
+    snprintf(j->src, sizeof j->src, "%s", s->orig);
+    j->id = ++s->vh_seq;
+    j->key = key;
+    j->cs = s->cs;
+    j->want = &s->want_vh;
+    j->stopping = &a->stopping;
+    s->vh_state = 1;
+    SDL_SetAtomicInt(&s->want_vh, j->id);
+    jobs_submit(a->jobs, vh_run, vh_done, j);
+}
+
 /* ---- loading and splitting ---- */
 
 typedef struct {
@@ -992,6 +1123,12 @@ static void free_measures(review *s)
     s->vol_db = NULL;
     s->vol_n = 0;
     s->vol_key = 0;
+    free(s->vh);
+    s->vh = NULL;
+    s->vh_n = s->vh_cap = s->vh_need = 0;
+    s->vh_state = 0;
+    s->vh_seq++;                        /* one on its way is not wanted */
+    SDL_SetAtomicInt(&s->want_vh, 0);
     s->sp_have_orig = s->sp_have_clean = 0;
     s->sp_at = -1;
     s->hold_db = -200;
@@ -2940,6 +3077,8 @@ static void vol_update(review *s)
     uint64_t key = 1469598103934665603ull;
 #define MIX(v) (key = (key ^ (uint64_t)(v)) * 1099511628211ull)
     MIX(llround(s->cs.level_db * 10));
+    MIX(vh_key_of(&s->cs));
+    MIX(s->vh_gen);
     MIX(s->n_notes);
     for (int i = 0; i < s->n_notes; i++) {
         MIX(s->notes[i].a);
@@ -2953,12 +3092,16 @@ static void vol_update(review *s)
     s->vol_n = s->ms.nf;
     s->vol_key = key;
     for (int64_t k = 0; k < s->vol_n; k++) g[k] = NAN;
-    /* each note is cleaned by itself, so its gain is worked out over it alone */
+    /* each note is cleaned by itself, so its gain is worked out over it alone, with the export's
+     * judgement of it (hiss alone or not); a note not judged yet is left out until it is */
+    uint64_t hk = vh_key_of(&s->cs);
     for (int i = 0; i < s->n_notes; i++) {
         int64_t f0 = s->notes[i].a / s->ms.fl, f1 = (s->notes[i].b + s->ms.fl - 1) / s->ms.fl;
         if (f1 > s->vol_n) f1 = s->vol_n;
-        if (f1 > f0)
-            dsp_level_gain_db(s->ms.ms + f0, s->ms.pk + f0, f1 - f0, s->ms.fl, s->sr, s->cs.level_db, g + f0);
+        int hiss = vh_find(s, s->notes[i].a, s->notes[i].b, hk);
+        if (hiss < 0) s->vh_need = 1;
+        else if (f1 > f0)
+            dsp_level_gain_db(s->ms.ms + f0, s->ms.pk + f0, f1 - f0, s->ms.fl, s->sr, s->cs.level_db, hiss, g + f0);
     }
 }
 
@@ -4324,6 +4467,7 @@ static void rv_tick(app *a, void *st)
     if (s->loop && s->playing >= 0 && owns_player(a) && player_state(a->pl) == PL_ENDED) player_pause(a->pl, 0);
     view_follow(s);
     if (s->state == RV_READY) want_clicks(a, s);
+    if (s->state == RV_READY) want_vol_hiss(a, s);
     if ((s->confirm == CF_DISCARD || s->confirm == CF_AGAIN) && SDL_GetTicks() >= s->confirm_until) s->confirm = 0;
     if (s->saving || s->state == RV_LOADING || s->play_wait || s->clicks_state == 1 || record_import_progress(a, NULL, NULL))
         app_wake_in(a, 100);
@@ -4514,6 +4658,7 @@ int review_working(app *a)
     if (s->state == RV_LOADING || s->saving || s->play_wait) return 1;
     if (s->state == RV_READY && s->split_done_gen != s->split_gen) return 1;
     if (s->state == RV_READY && s->clicks_state == 1) return 1;
+    if (s->state == RV_READY && (s->vh_state == 1 || s->vh_need)) return 1;
     if (s->state != RV_READY || !s->n_notes) return 0;
     const rv_note *n = &s->notes[s->sel];
     if (n->before_state == 1) return 1;

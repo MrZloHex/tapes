@@ -57,7 +57,10 @@ int dsp_hiss_reduce(float *x, int64_t n, int sample_rate, int strength);
 double dsp_hiss_floor_db(int strength);
 
 /* In place: slow gain riding toward -20 dBFS RMS (max +18 dB), then peak to -1 dBFS (that step
- * lifts at most +50 dB, and a note of nothing but hiss, steady all along, not at all). */
+ * lifts at most +50 dB). A note of hiss alone it does not lift at all: one with nothing over
+ * -80 dBFS on it, or one of 0.5 s or more in which no 60 ms (three 20 ms frames in a row, measured
+ * above 80 Hz) stands 2.5 dB over the note's own hiss (its quietest tenth of frames) or reaches
+ * -38 dBFS. Any other note, a short one or one in doubt, it lifts as it always did. */
 int dsp_level_out(float *x, int64_t n, int sample_rate);
 
 /* The same with a target: the peak step lands target_db + 20 dB from -1 dBFS
@@ -67,10 +70,11 @@ int dsp_level_out_to(float *x, int64_t n, int sample_rate, double target_db);
 
 /* The gain (dB) dsp_level_out_to gives each 20 ms frame of a recording, worked out from
  * the frames alone: their mean squares ms[] and peaks pk[] (nf frames of frame_len
- * samples, as dsp_level_out_to cuts them). The riding and the peak step are the tool's
- * own; the look-ahead limiter a louder target adds is not in it. */
+ * samples, as dsp_level_out_to cuts them), hiss_alone the note's judgement (1 or 0,
+ * clean_level_hiss). The riding and the peak step are the tool's own; the look-ahead
+ * limiter a louder target adds is not in it. */
 int dsp_level_gain_db(const float *ms, const float *pk, int64_t nf, int64_t frame_len, int sample_rate,
-                      double target_db, float *gain_db);
+                      double target_db, int hiss_alone, float *gain_db);
 
 /* Resamples by `factor`: 2.0 gives twice the length, an octave lower. Allocates *out. */
 int dsp_speed_fix(const float *in, int64_t n, int sample_rate, double factor,
@@ -172,5 +176,10 @@ double clean_curve_db(int tool, const clean_settings *s, double f, int sample_ra
 
 int clean_apply(const float *in, int64_t n, int sample_rate, const clean_settings *s,
                 float **out, int64_t *n_out);
+
+/* Whether clean_apply's level step finds the note in hiss alone (1) or not (0), judged as it
+ * judges it, after the steps before it in s (speed, low cut, hum, clicks); TC_E_* on error.
+ * With those off it is dsp_level_out's judgement of in. */
+int clean_level_hiss(const float *in, int64_t n, int sample_rate, const clean_settings *s);
 
 #endif
