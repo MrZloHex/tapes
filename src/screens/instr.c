@@ -10,6 +10,16 @@
 uint32_t in_lit(const ui *u) { return ui_mix(UK(u, K_ACCENT), 0xFFFFFF, 0.18f); }
 uint32_t in_cyan(const ui *u) { return UK(u, K_CURSOR); }
 ui_font in_ax(void) { return ui_f(T_MONO, 9.5f); }
+
+const char *in_colour_name(uint32_t rgb)
+{
+    float r = (float)(rgb >> 16 & 255) / 255, g = (float)(rgb >> 8 & 255) / 255, b = (float)(rgb & 255) / 255;
+    float mx = fmaxf(r, fmaxf(g, b)), mn = fminf(r, fminf(g, b)), d = mx - mn;
+    if (mx <= 0 || d / mx < 0.25f) return mx > 0.75f ? "white" : mx > 0.3f ? "grey" : "dark grey";
+    float h = mx == r ? 60 * fmodf((g - b) / d + 6, 6) : mx == g ? 60 * ((b - r) / d + 2) : 60 * ((r - g) / d + 4);
+    return h < 12 || h >= 340 ? "red" : h < 40 ? "orange" : h < 70 ? "yellow" : h < 165 ? "green" : h < 195 ? "cyan"
+         : h < 255 ? "blue" : h < 290 ? "violet" : "pink";
+}
 ui_font in_cap(void) { return ui_f(T_SANS, 11); }
 
 void in_db(char *out, size_t cap, double v, int decimals)

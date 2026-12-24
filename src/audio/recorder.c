@@ -513,6 +513,7 @@ void recorder_close(recorder *r)
     recorder_stop(r, &f);
     SDL_LockMutex(r->mu);
     r->state = REC_OFF;
+    r->frames = 0;                          /* the last recording's length is not the next one's */
     SDL_AudioStream *in = r->in;
     r->in = NULL;
     r->dev = r->logical = 0;

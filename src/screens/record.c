@@ -75,6 +75,9 @@ typedef struct {
     float *track;                       /* peak dBFS per 0.5 s of the recording */
     int n_track, cap_track;
     int64_t track_frames;
+    time_t started_at;                  /* the wall clock when the sound began to be recorded, 0 not yet */
+    int64_t last_frames;                /* what the last recording kept (finish), for the end of a copy */
+    int copy_kept;                      /* the copy that ran last kept a side */
     /* what is said about this recording while it runs */
     int verdict;                        /* the level verdict while recording and since when */
     int64_t verdict_since;              /* frame */
@@ -119,8 +122,14 @@ typedef struct {
     int64_t spec_fed, hum_fed;          /* rec_status.fed at the last update */
     float *hum_pw;                      /* HUM_FFT / 2 + 1 bins: the quiet input, averaged */
     int hum_n, hum_hz;                  /* snapshots taken; the mains hum found (0 none) */
+    /* the tape list: the first row shown, the chosen row and the rows that fit when it last scrolled
+     * to the chosen one (-1 none) */
+    int list_first, list_sel, list_fit;
+    /* the quick model for live text: found at the last look, and when that was */
+    int quick_ok;
+    Uint64 quick_at;
     /* layout of the last frame */
-    float r_input[4], r_channel[4], r_lang[4];
+    float r_input[4], r_channel[4], r_lang[4], r_list[4];
 } recscreen;
 
 static recscreen *self(app *a) { return a->n_screens > TAB_RECORD ? a->state[TAB_RECORD] : NULL; }
@@ -290,6 +299,13 @@ static rec_state rstate(app *a)
 }
 
 static int busy(rec_state st) { return st == REC_ARMED || st == REC_RECORDING || st == REC_PAUSED; }
+
+/* The frames the counters show: the side that ended, the recording that runs, else none (what the
+ * recorder last counted belongs to a recording that is over). */
+static int64_t shown_frames(const recscreen *s, const rec_status *st)
+{
+    return s->ended ? s->ended_frames : busy(st->state) ? st->frames : 0;
+}
 
 /* The silence that ends a side (Preferences, Audio). */
 static int autostop_s(const app *a)
@@ -545,8 +561,21 @@ static int make_tape(app *a, recscreen *s)
 /* Takes back a tape made for a copy that did not start. */
 static void unmake_tape(app *a, recscreen *s, int64_t id)
 {
+    /* what was ticked off for it goes back to the new tape it was made for (chk_made) */
+    dock_chk *c = id ? chk_find(s, id) : NULL;
+    if (c) {
+        if (!(s->chk_new.remote || s->chk_new.speed10 || s->chk_new.autorev)) {
+            s->chk_new = *c;
+            s->chk_new.tape = 0;
+        }
+        int i = (int)(c - s->chk);
+        memmove(s->chk + i, s->chk + i + 1, (size_t)(s->n_chk - i - 1) * sizeof *s->chk);
+        s->n_chk--;
+        chk_save(a, s);                                 /* a tape made later with its id starts afresh */
+    }
     app_tape_delete(a, id, NULL);
     if (s->tape_id == id) s->tape_id = 0;
+    if (s->made_tape == id) s->made_tape = 0;
     app_library_changed(a);
 }
 
@@ -605,6 +634,8 @@ int record_start(app *a)
     a->quit_armed = 0;
     app_pending_reload(a);
     s->ended = 0;
+    s->started_at = 0;
+    s->last_frames = 0;
     s->n_track = 0;
     s->track_frames = 0;
     pause_reset(&s->pauses);
@@ -626,6 +657,8 @@ static int64_t finish(app *a, recscreen *s)
     int64_t frames = 0;
     int rc = recorder_stop(a->rec, &frames);
     a->quit_armed = 0;
+    s->last_frames = frames;
+    if (frames > 0) s->copy_kept = 1;
     if (frames == 0) {
         remove_file(s->abs);
         pending_drop(a, s);
@@ -665,6 +698,7 @@ void record_discard(app *a)
     recscreen *s = self(a);
     if (!s) return;
     if (ct_running(&s->ct)) ct_cancel(&s->ct, (long long)SDL_GetTicks());
+    int gone = 0;
     if (busy(rstate(a))) {
         int64_t f;
         recorder_stop(a->rec, &f);
@@ -672,11 +706,23 @@ void record_discard(app *a)
         pending_drop(a, s);
         s->next_side = 0;
         app_pending_reload(a);
+        gone = 1;
     } else if (s->ended && a->has_pending && a->pending.path && !strcmp(a->pending.path, s->rel)) {
         remove_file(s->abs);
         lib_pending_clear(a->lib);
         app_pending_reload(a);
         s->ended = 0;
+        gone = 1;
+    }
+    if (gone) {
+        s->last_frames = 0;
+        /* the tape made for it goes too, unless something of it was saved meanwhile: no empty tape stays */
+        if (s->made_tape && s->made_tape == s->tape_id && !a->has_pending) {
+            reload_tapes(a, s);
+            int i = tape_index(s, s->made_tape);
+            if (i >= 0 && (i >= 64 || (s->side_s[i][0] <= 0 && s->side_s[i][1] <= 0))) unmake_tape(a, s, s->made_tape);
+        }
+        s->made_tape = 0;
     }
     if (a->live) live_stop(a->live);
     dock_drain(a, s);
@@ -1276,6 +1322,14 @@ static void side_lengths(app *a, const recscreen *s, size_t i, char *out, size_t
     if (!n) snprintf(out, cap, DASH);
 }
 
+/* The room the line under Side takes: the warning with its keys, else one line. */
+static float side_note_h(app *a, const recscreen *s, int locked)
+{
+    const lib_tape *t = chosen_tape(s);
+    if (locked || waiting(a, t ? t->id : 0, s->side) || side_has(s, s->side) <= 0) return 22;
+    return NOTE_H;
+}
+
 /* The line under Side: the copy that runs, a side waiting in Review, or the
  * warning that the side already has audio (with what to do about it). */
 static void draw_side_note(app *a, recscreen *s, float x, float y, float w, int locked)
@@ -1331,12 +1385,28 @@ static void draw_tape_panel(app *a, recscreen *s, float x, float y, float w, flo
     ui_font b = ui_body(u), m = ui_f(T_MONO, 11);
     float cy = top + 4, rx = x + 1, rw = w - 2;
     /* the list: the new tape first (the default), then the tapes of the library with what is
-     * digitized of each side; it keeps the room the rest leaves, and scrolls to the one chosen */
-    int fit = (int)((y + h - (4 + 24 + 6 + NOTE_H + 6) - cy) / ROW);
+     * digitized of each side; it keeps the room the rest leaves, scrolls to the one chosen when it
+     * changes, and with the wheel */
+    int fit = (int)((y + h - (4 + 24 + 6 + side_note_h(a, s, locked) + 6) - cy) / ROW);
     if (fit < 2) fit = 2;
-    int rows = (int)s->n_tapes + 1, ti = tape_index(s, s->tape_id) + 1, first = 0;
-    if (rows > fit) first = ti - fit + 1 > 0 ? ti - fit + 1 : 0;
-    if (first > rows - fit) first = rows - fit > 0 ? rows - fit : 0;
+    int rows = (int)s->n_tapes + 1, ti = tape_index(s, s->tape_id) + 1;
+    if (ti != s->list_sel || fit != s->list_fit) {
+        s->list_sel = ti;
+        s->list_fit = fit;
+        if (ti < s->list_first) s->list_first = ti;
+        if (ti >= s->list_first + fit) s->list_first = ti - fit + 1;
+    }
+    if (s->list_first > rows - fit) s->list_first = rows - fit;
+    if (s->list_first < 0) s->list_first = 0;
+    int first = s->list_first;
+    s->r_list[0] = rx;
+    s->r_list[1] = cy;
+    s->r_list[2] = rw;
+    s->r_list[3] = (float)(rows < fit ? rows : fit) * ROW;
+    if (rows > fit) {                                   /* where the rows shown are in the list */
+        float lh = (float)fit * ROW;
+        ui_rect(u, rx + rw - 3, cy + lh * first / rows, 2, fmaxf(6, lh * fit / rows), UK(u, K_DIM));
+    }
     for (int r = first; r < rows && r < first + fit; r++) {
         int on = r == ti;
         if (on) {
@@ -1411,7 +1481,7 @@ static void draw_recorder_panel(app *a, recscreen *s, float x, float y, float w,
     cy += 6 + KV_H / 2;
     rec_status st;
     recorder_status(a->rec, &st);
-    double total = side_total(s), secs = (double)(s->ended ? s->ended_frames : st.frames) / REC_RATE;
+    double total = side_total(s), secs = (double)shown_frames(s, &st) / REC_RATE;
     if (!busy(st.state) && !s->ended) secs = 0;
     char v[48], len[16];
     fmt_mmss(len, sizeof len, total);
@@ -1547,7 +1617,7 @@ static void headline(app *a, recscreen *s, const rec_status *st, const char **he
 static void draw_side(app *a, recscreen *s, float x, float y, float w, float h, const rec_status *st)
 {
     ui *u = &a->ui;
-    double total = side_total(s), secs = (double)(s->ended ? s->ended_frames : st->frames) / REC_RATE;
+    double total = side_total(s), secs = (double)shown_frames(s, st) / REC_RATE;
     int bits = s->rel[0] ? s->bits : a->set.rec_bits;
     char title[48], meta[160], a1[16], a2[16];
     fmt_mmss(a1, sizeof a1, secs);
@@ -1759,8 +1829,12 @@ static void draw_input(app *a, recscreen *s, float x, float y, float w, float h,
                       .hi = -30, .top_hz = 20000, .axis = 1 };
         in_spectrum(u, sx, gy + IN_LABEL_H, sw, gh, &g);
         ui_hit(u, sx + IN_AX_W, gy + IN_LABEL_H, sw - IN_AX_W, gh - IN_AX_H, RH_NONE_TIP, 0);
-        ui_tip(u, "The input now (2048 samples, 15 times a second): dashed blue its hiss in the quiet moments, yellow the "
-                  "mains hum and its harmonics when found, shaded the band of speech");
+        /* the colours as this style draws them (static: the tooltip is drawn after this returns) */
+        static char tip[320];
+        snprintf(tip, sizeof tip, "The input now (2048 samples, 15 times a second): the dashed %s curve its hiss in the "
+                 "quiet moments, the dashed %s upright lines the mains hum and its harmonics when found, shaded the band "
+                 "of speech", in_colour_name(in_cyan(u)), in_colour_name(UK(u, K_YELLOW)));
+        ui_tip(u, tip);
     }
 
     /* the verdict */
@@ -1868,7 +1942,8 @@ static void draw_input(app *a, recscreen *s, float x, float y, float w, float h,
                                         "Lost buffers" };
     in_db(val[0], sizeof val[0], live ? st->peak_db : -200, 1);
     in_db(val[1], sizeof val[1], live ? st->avg_db : -200, 1);
-    snprintf(val[2], sizeof val[2], "%d", live ? st->clips : 0);
+    if (live && st->peak_db > IN_NONE) snprintf(val[2], sizeof val[2], "%d", st->clips);   /* a count once there is a reading */
+    else snprintf(val[2], sizeof val[2], DASH);
     if (live && st->clips > 0) vc[2] = UK(u, K_RED);
     in_db(val[3], sizeof val[3], lufs, 1);
     in_db(val[4], sizeof val[4], fl, 1);
@@ -1976,10 +2051,19 @@ static void draw_live(app *a, recscreen *s, float x, float y, float w, float h, 
         cy += 4;
     }
 
+    /* the quick model is looked for now and then (the folder is read): a missing one is said before a
+     * recording starts, not only once it runs */
+    if (on && a->live && (!s->quick_at || SDL_GetTicks() - s->quick_at >= 3000)) {
+        char path[1200];
+        s->quick_ok = app_quality_model(a, Q_QUICK, path, sizeof path);
+        s->quick_at = SDL_GetTicks();
+    }
+    int no_model = on && a->live && (ls.state == LIVE_NO_MODEL ||
+                                     (!s->quick_ok && ls.state != LIVE_LISTENING && ls.state != LIVE_WORKING));
     const char *state;
     char buf[96];
     if (!on) state = "off";
-    else if (ls.state == LIVE_NO_MODEL)
+    else if (no_model)
         state = "Live text needs the Quick model installed (it is used for live text whatever Quality says): "
                 "put it in the models folder";
     else if (ls.state == LIVE_FAILED) state = "the quick model would not load";
@@ -2034,7 +2118,7 @@ static void draw_live(app *a, recscreen *s, float x, float y, float w, float h, 
         cy += (nl < 1 ? 1 : nl) * 16 + 6;
     }
     free(lines);
-    if (on && ls.state == LIVE_NO_MODEL) {              /* what to do, said whole: as many lines as it takes */
+    if (no_model) {                                     /* what to do, said whole: as many lines as it takes */
         ui_span sp[6];
         int nl = ui_wrap(u, b, state, pw, sp, 6);
         if (nl > 6) nl = 6;
@@ -2116,11 +2200,7 @@ static void dock_drain(app *a, recscreen *s)
             break;
         case CTA_TURN: copy_turn(a, s); break;
         case CTA_DISCARD_RECORDING:                     /* PLAY never confirmed: that recording is silence */
-            if (busy(rstate(a))) {
-                int64_t made = s->made_tape;
-                record_discard(a);
-                if (made) unmake_tape(a, s, made);      /* the tape made just for it */
-            }
+            if (busy(rstate(a))) record_discard(a);     /* and the tape made just for it */
             monitor(a, s);
             break;
         default: break;
@@ -2201,6 +2281,8 @@ int record_dock_copy(app *a)
     track_reset(s);
     s->ended = 0;
     s->ct_seen = 0;
+    s->copy_kept = 0;
+    s->last_frames = 0;
     long long now = ms_now();
     dock_status ds;
     dock_get(a->dock, &ds);
@@ -2449,6 +2531,7 @@ void record_dock_view_get(app *a, record_dock_view *v)
     recorder_status(a->rec, &st);
     v->st = s->dst;
     v->searching = a->dock != NULL;
+    v->looking = a->dock != NULL && !a->dock_waiting;     /* "Connect automatically" off: nothing is searched */
     long long now = ms_now();
     v->rec_armed = dock_rec_armed(&s->recg, now);
     v->review_held = s->review_held;
@@ -2463,7 +2546,9 @@ void record_dock_view_get(app *a, record_dock_view *v)
     chk_state(s, on);
     /* the bar: how far the rewind is, then how far the side (with auto reverse, side A, then side B) */
     double total = side_total(s);
-    double secs = (double)(s->ended ? s->ended_frames : st.frames) / REC_RATE;
+    double secs = (double)shown_frames(s, &st) / REC_RATE, bar_secs = secs;
+    if ((s->ct.state == CT_CANCELLED || s->ct.state == CT_FAILED) && !busy(st.state) && !s->ended)
+        bar_secs = (double)s->last_frames / REC_RATE;  /* the bar stays where the copy got to */
     switch (s->ct.state) {
     case CT_REWIND: {
         long long left = s->ct_rewind_end - now;
@@ -2473,7 +2558,7 @@ void record_dock_view_get(app *a, record_dock_view *v)
     }
     case CT_SETTLE: case CT_STARTING: case CT_PLAY: v->frac = 0; v->frac_k = K_ACCENT; break;
     case CT_COPYING: case CT_CANCELLED: case CT_FAILED:
-        v->frac = total > 0 ? (float)(secs / total) : 0;
+        v->frac = total > 0 ? (float)(bar_secs / total) : 0;
         v->frac_k = s->ct.state == CT_COPYING ? K_ACCENT : s->ct.state == CT_FAILED ? K_RED : K_ORANGE;
         break;
     case CT_DONE: v->frac = 1; v->frac_k = K_GREEN; break;
@@ -2495,7 +2580,7 @@ void record_dock_view_get(app *a, record_dock_view *v)
     v->track = v->recorded ? s->track : NULL;
     v->n_track = v->recorded ? s->n_track : 0;
     v->silent_s = st.state == REC_RECORDING && a->set.rec_autostop ? (double)st.silent / REC_RATE : -1;
-    v->written_mb = v->recorded ? (44.0 + (double)(s->ended ? s->ended_frames : st.frames) * (s->bits / 8)) / 1e6 : -1;
+    v->written_mb = v->recorded ? (44.0 + (double)shown_frames(s, &st) * (s->bits / 8)) / 1e6 : -1;
     v->rewound_s = -1;
     if (s->ct.state == CT_REWIND) {
         long long left = s->ct_rewind_end - now;
@@ -2578,7 +2663,7 @@ int record_dock_demo(app *a, const char *name)
 static int copy_line(app *a, recscreen *s, const rec_status *st, char *out, size_t n)
 {
     char t[16];
-    double secs = (double)(s->ended ? s->ended_frames : st->frames) / REC_RATE;
+    double secs = (double)shown_frames(s, st) / REC_RATE;
     switch (s->ct.state) {
     case CT_REWIND: {
         long long left = s->ct_rewind_end - (long long)SDL_GetTicks();
@@ -2605,7 +2690,7 @@ static int copy_line(app *a, recscreen *s, const rec_status *st, char *out, size
         snprintf(out, n, "Stopped: %s", s->ct.why[0] ? s->ct.why : "the dock did not answer");
         return K_RED;
     case CT_CANCELLED:
-        snprintf(out, n, "Cancelled" DOT "what was copied is kept");
+        snprintf(out, n, "Cancelled" DOT "%s", s->copy_kept ? "what was copied is kept" : "nothing was copied");
         return K_ORANGE;
     default: break;
     }
@@ -2645,6 +2730,29 @@ static void fmt_clock(char *out, size_t cap, time_t t)
     if (!tm || !strftime(out, cap, "%H:%M", tm)) snprintf(out, cap, DASH);
 }
 
+/* The cassette's label: "name · B". A name too long for it is shortened (never inside a character), not
+ * the side: the room and the font as ui_cassette_label has them. */
+static void cass_label(ui *u, const recscreen *s, float x, float y, float w, float h)
+{
+    char name[300], side[16], lab[340];
+    tape_label(s, name, sizeof name);
+    snprintf(side, sizeof side, DOT "%c", s->side);
+    snprintf(lab, sizeof lab, "%s%s", name, side);
+    float sc = fminf(w / 516.0f, h / 362.0f), px = fminf(26 * sc, 15), room = 300 * sc;
+    ui_font f = ui_f(T_SEMI, px);
+    if (px >= 9 && ui_str_w(u, f, lab) > room) {
+        int n = (int)strlen(name);
+        while (n > 0) {
+            n = utf8_prev(name, n);
+            while (n > 0 && name[n - 1] == ' ') n--;            /* no space before the ellipsis */
+            name[n] = 0;
+            snprintf(lab, sizeof lab, "%s" ELLIPSIS "%s", name, side);
+            if (ui_str_w(u, f, lab) <= room) break;
+        }
+    }
+    ui_cassette_label(u, x, y, w, h, lab);
+}
+
 static void draw_deck(app *a, recscreen *s, float x, float y, float w, float h, const rec_status *st)
 {
     ui *u = &a->ui;
@@ -2652,13 +2760,14 @@ static void draw_deck(app *a, recscreen *s, float x, float y, float w, float h, 
     char title[128], nm[64], meta[64] = "";
     tape_label(s, nm, sizeof nm);
     snprintf(title, sizeof title, "Deck" DOT "%s" DOT "side %c", nm, s->side);
-    double total = side_total(s), secs = (double)(s->ended ? s->ended_frames : st->frames) / REC_RATE;
+    double total = side_total(s), secs = (double)shown_frames(s, st) / REC_RATE;
     if (busy(st->state) && st->state != REC_ARMED) {
-        /* when it began (the counter back from now) and when the side ends at this pace */
+        /* when the sound began to be recorded, and when the side ends from here at this pace (a pause
+         * moves the end, not the start) */
         char c0[16], c1[16];
-        time_t now = time(NULL), t0 = now - (time_t)secs;
+        time_t now = time(NULL), t0 = s->started_at ? s->started_at : now - (time_t)secs;
         fmt_clock(c0, sizeof c0, t0);
-        fmt_clock(c1, sizeof c1, t0 + (time_t)total);
+        fmt_clock(c1, sizeof c1, now + (time_t)(total - secs > 0 ? total - secs : 0));
         snprintf(meta, sizeof meta, "started %s" DOT "ends about %s", c0, c1);
     }
     float top = ui_panel(u, x, y, w, h, title, meta[0] ? meta : NULL);
@@ -2673,9 +2782,7 @@ static void draw_deck(app *a, recscreen *s, float x, float y, float w, float h, 
     }
     float cx0 = x + 10, cy0 = top + 10;
     ui_cassette(u, cx0, cy0, cw, ch, &p, st->state == REC_RECORDING);
-    char lab[96];
-    snprintf(lab, sizeof lab, "%s" DOT "%c", nm, s->side);      /* nm: the name, fitted (never cut inside a character) */
-    ui_cassette_label(u, cx0, cy0, cw, ch, lab);
+    cass_label(u, s, cx0, cy0, cw, ch);
 
     /* the state, the counter and what is left */
     float rx = cx0 + cw + 16, rw = x + w - 12 - rx;
@@ -2779,12 +2886,13 @@ static void draw_deck(app *a, recscreen *s, float x, float y, float w, float h, 
         }
         /* the line about it, left of the key (two lines at most) */
         ui_font bf = ui_body(u);
-        float lr = kend - bw - 12, lwid;
+        float lr = kend - bw - 12, lwid, line_left = kend;
         if (rw - bw < 330) {
             /* a narrow deck: the line over the key (between the side's bar and it; under the key it
              * fell across the edge of the Deck), the room beside it for the words about the dock */
             lwid = 0;
             float lw_ = fminf(ui_str_w(u, bf, line), rw);
+            line_left = kend - lw_;
             ui_str_fit(u, bf, kend - lw_, ky - 12, lw_, line, UK(u, sk));
         } else {
             lwid = fminf(ui_str_w(u, bf, line), fmaxf(110, (rw - bw) * 0.45f));
@@ -2799,18 +2907,34 @@ static void draw_deck(app *a, recscreen *s, float x, float y, float w, float h, 
         } else if (dock_here(s)) {
             ui_led(u, rx, ky + kh / 2, 1, UK(u, K_GREEN), 1);
             const char *m1 = "Dock connected" DOT "control it in Dock (4)";
-            float lw = ui_str_fit(u, f2, rx + 14, ky + kh / 2, tx_w - 14, m1, UK(u, K_TEXT));
-            ui_hit(u, rx, ky + 4, fmaxf(lw + 14, 1), kh - 8, RH_GO_DOCK, 0);
+            float lw;
+            if (ui_str_w(u, f2, m1) <= tx_w - 14) {
+                lw = ui_str(u, f2, rx + 14, ky + kh / 2, m1, UK(u, K_TEXT));
+            } else {                                    /* two lines rather than "(4)" cut off */
+                lw = ui_str_fit(u, f2, rx + 14, ky + kh / 2 - 7, tx_w - 14, "Dock connected", UK(u, K_TEXT));
+                lw = fmaxf(lw, ui_str_fit(u, f2, rx + 14, ky + kh / 2 + 7, tx_w - 14, "control it in Dock (4)", UK(u, K_TEXT)));
+            }
+            ui_hit(u, rx, ky + 2, fmaxf(lw + 14, 1), kh - 4, RH_GO_DOCK, 0);
             ui_tip(u, "The dock's keys, Copy whole tape and MAN " DOT " REMOTE are on the Dock view");
         } else {
             ui_span sp[3];
             const char *m2 = "Rewind with REVIEW, start here (R), then press PLAY on the recorder.";
-            int n2 = ui_wrap(u, f2, m2, tx_w, sp, 3), max2 = tx_w < 260 ? 3 : 2;
-            if (n2 > max2) n2 = max2;
-            float ty = ky + kh / 2 - (n2 * 14) / 2.0f;
+            int all = ui_wrap(u, f2, m2, tx_w, sp, 3), max2 = tx_w < 260 ? 3 : 2;
+            int n2 = all > max2 ? max2 : all;
+            /* centred on the keys, but inside the Deck: under the side's bar (and the line over the key,
+             * where it reaches this far left), over the panel's bottom edge; fewer lines if need be */
+            float top_c = by + barh + 8, bot_c = y + h - 9, ty;
+            if (line_left < rx + tx_w) top_c = fmaxf(top_c, ky - 12 + 14);
+            for (;;) {
+                ty = ky + kh / 2 - (n2 * 14) / 2.0f;
+                if (ty + n2 * 14 > bot_c) ty = bot_c - n2 * 14;
+                if (ty >= top_c || n2 <= 1) break;
+                n2--;
+            }
+            if (ty < top_c) ty = top_c;
             ui_str_fit(u, f1, rx, ty, tx_w, "No dock: use the recorder's own keys.", UK(u, K_TEXT));
             for (int l = 0; l < n2; l++) {
-                if (l == n2 - 1 && n2 < ui_wrap(u, f2, m2, tx_w, NULL, 0))
+                if (l == n2 - 1 && n2 < all)
                     ui_str_fit(u, f2, rx, ty + 14 + l * 14, tx_w, m2 + sp[l].start, UK(u, K_DIM));
                 else ui_strn(u, f2, rx, ty + 14 + l * 14, m2 + sp[l].start, sp[l].len, UK(u, K_DIM));
             }
@@ -2852,7 +2976,7 @@ static void draw_file(app *a, recscreen *s, float x, float y, float w, float h)
     snprintf(v, sizeof v, "WAV" DOT "48 kHz" DOT "%d bit", bits);
     in_row(u, px, cy, pw, "Format", v, 0);
     cy += KV_H;
-    int64_t frames = s->ended ? s->ended_frames : st.frames;
+    int64_t frames = shown_frames(s, &st);
     if (have) snprintf(v, sizeof v, "%.1f MB", (44.0 + (double)frames * bytes) / 1e6);
     else snprintf(v, sizeof v, DASH);
     in_row(u, px, cy, pw, "Written", v, 0);
@@ -2890,7 +3014,8 @@ static void draw_file(app *a, recscreen *s, float x, float y, float w, float h)
     if (fb >= 0) {
         double hours = (double)fb / ((double)REC_RATE * bytes * 3600);
         if (hours >= 10) snprintf(v, sizeof v, "about %.0f h", hours);
-        else snprintf(v, sizeof v, "about %.1f h", hours);
+        else if (hours >= 1) snprintf(v, sizeof v, "about %.1f h", hours);
+        else snprintf(v, sizeof v, "about %.0f min", floor(hours * 60));    /* under an hour: minutes, never more than there is */
     } else snprintf(v, sizeof v, DASH);
     in_row(u, px, cy, pw, "Room for", v, fb >= 0 && fb < (int64_t)REC_RATE * bytes * 600 ? UK(u, K_ORANGE) : 0);
     cy += KV_H / 2 + 6;
@@ -2949,6 +3074,7 @@ static void rec_draw(app *a, void *st_, float x, float y, float w, float h)
     memset(s->r_input, 0, sizeof s->r_input);
     memset(s->r_channel, 0, sizeof s->r_channel);
     memset(s->r_lang, 0, sizeof s->r_lang);
+    memset(s->r_list, 0, sizeof s->r_list);
     /* left | centre | right; by default the centre takes what the sides leave. When they do not
      * fit side by side the three are tabs (Recorder | Deck | Live text), and a column that is too
      * short for its panels shows them as tabs too. */
@@ -3053,7 +3179,12 @@ static void rec_transport(app *a, void *st_, int action)
         else if (rs == REC_PAUSED) recorder_pause(a->rec, 0);
         break;
     case TP_PLAY:
-        if (rs == REC_RECORDING || rs == REC_PAUSED) recorder_pause(a->rec, rs == REC_RECORDING);
+        /* a copy of the dock is not paused: the recorder plays on, and what it played meanwhile
+         * would be lost without a word */
+        if (ct_running(&s->ct) && rs == REC_RECORDING)
+            app_notice(a, K_ORANGE, 8000, "Copy whole tape cannot pause: the recorder plays on. Stop (S) ends the copy "
+                       "and keeps what was copied");
+        else if (rs == REC_RECORDING || rs == REC_PAUSED) recorder_pause(a->rec, rs == REC_RECORDING);
         break;
     case TP_STOP:
         if (busy(rs)) stop_and_review(a, s);
@@ -3068,6 +3199,8 @@ static int on_key(app *a, recscreen *s, const SDL_Event *e)
 {
     SDL_Keycode k = e->key.key;
     if (e->key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI)) return 0;
+    /* a key held down does its action once: the repeats would pause and go on, or go round Listen */
+    if (e->key.repeat && (k == SDLK_R || k == SDLK_SPACE || k == SDLK_S || k == SDLK_M)) return 1;
     switch (k) {
     case SDLK_R: show_deck(a); rec_transport(a, s, TP_REC); return 1;
     case SDLK_SPACE: show_deck(a); rec_transport(a, s, TP_PLAY); return 1;
@@ -3139,6 +3272,16 @@ static int rec_event(app *a, void *st, const SDL_Event *e)
     switch (e->type) {
     case SDL_EVENT_KEY_DOWN: return on_key(a, s, e);
     case SDL_EVENT_MOUSE_BUTTON_DOWN: return on_click(a, s, &e->button);
+    case SDL_EVENT_MOUSE_WHEEL: {
+        /* the tape list scrolls (rows that do not fit are reached so) */
+        float dy = e->wheel.y, mx = e->wheel.mouse_x, my = e->wheel.mouse_y;
+        if (e->wheel.direction == SDL_MOUSEWHEEL_FLIPPED) dy = -dy;
+        if (dy == 0 || s->r_list[2] <= 0 || mx < s->r_list[0] || mx >= s->r_list[0] + s->r_list[2] || my < s->r_list[1] ||
+            my >= s->r_list[1] + s->r_list[3])
+            return 0;
+        s->list_first -= dy > 0 ? 1 : -1;               /* clamped when drawn */
+        return 1;
+    }
     case SDL_EVENT_AUDIO_DEVICE_ADDED: case SDL_EVENT_AUDIO_DEVICE_REMOVED:
         on_device(a, s, &e->adevice);
         return 1;
@@ -3172,6 +3315,7 @@ static void follow(app *a, recscreen *s, const rec_status *rs)
 {
     track_follow(s, rs);
     in_follow(a, s, rs);
+    if (rs->state == REC_RECORDING && !s->started_at) s->started_at = time(NULL) - (time_t)(rs->frames / REC_RATE);
     if (rs->state == REC_RECORDING) {
         /* clipping that held for a second is said once, with where it was */
         int v = verdict_of(a, rs);
@@ -3203,7 +3347,8 @@ static void rec_tick(app *a, void *st_)
     /* the copy: sound after PLAY says the tape plays. The block just measured and the recording's own
      * flag; the peak hold (also while paused) only once copying ran as long as it reaches back: before,
      * it still holds the rewind and the keys */
-    if (s->ct.state == CT_PLAY || s->ct.state == CT_COPYING) {
+    if ((s->ct.state == CT_PLAY || s->ct.state == CT_COPYING) && rs.state != REC_PAUSED) {
+        /* only sound that is recorded counts: a pause (never during a copy) would hear what is lost */
         int h = rs.heard || rs.level_db > REC_SOUND_DB;
         if (s->ct.state == CT_COPYING && ms_now() - s->ct.t_state >= (long long)REC_HOLD_BLOCKS * REC_BLOCK * 1000 / REC_RATE &&
             rs.hold_db > REC_SOUND_DB)
@@ -3288,7 +3433,7 @@ static void rec_info(app *a, void *st_, view_info *vi)
     recscreen *s = st_;
     rec_status st;
     recorder_status(a->rec, &st);
-    double total = side_total(s), secs = (double)(s->ended ? s->ended_frames : st.frames) / REC_RATE;
+    double total = side_total(s), secs = (double)shown_frames(s, &st) / REC_RATE;
     vi->nav_ok = 0;
     vi->play_ok = st.state == REC_RECORDING || st.state == REC_PAUSED;
     vi->playing = st.state == REC_RECORDING;
@@ -3378,6 +3523,7 @@ static void *rec_create(app *a)
     s->speed = a->set.rec_slow ? 1.2 : 2.4;   /* as last time */
     s->first_cass = 1;                  /* 60 min */
     s->clip_at = -1;
+    s->list_sel = -1;
     if (lvh_init(&s->lh, IN_COLS, IN_COL_BLOCKS) != 0) {
         free(s);
         return NULL;
@@ -3414,7 +3560,7 @@ static const help_row rec_help[] = {
     { "input", "the level of the last 60 s, the live spectrum with the hum and the hiss, and the readings under them; Recording file says what is being written" },
     { "dock", "With the dock connected, its keys, Copy whole tape and MAN \xC2\xB7 REMOTE are on the Dock view (4). A copy records here like any other side; Stop ends it." },
     { "r", "record" },
-    { "space", "pause or go on" },
+    { "space", "pause or go on (not during a copy of the dock: the recorder would play on)" },
     { "s", "stop and review (during a copy of the dock: end the copy)" },
     { "m", "listen to the input: off, while recording, always" },
 };

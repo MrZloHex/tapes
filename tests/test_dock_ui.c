@@ -254,6 +254,15 @@ static void drop_pending(void)
 static int copy_failed(void) { return record_dock_copy_state(&A) == CT_FAILED; }
 static int copy_cancelled(void) { return record_dock_copy_state(&A) == CT_CANCELLED; }
 
+static int tape_count(void)
+{
+    lib_tape *t;
+    size_t n = 0;
+    if (lib_tapes_list(A.lib, &t, &n) != TC_OK) return -1;
+    lib_tapes_free(t, n);
+    return (int)n;
+}
+
 static rec_state rstate(void)
 {
     rec_status st;
@@ -682,6 +691,40 @@ int main(void)
     CHECK(!strstr(app_notice_text(&A) ? app_notice_text(&A) : "", "did not confirm STOP"));
     fakedock_set_fail(A.fake_dock, NULL);
 
+    /* ---- on a new tape: a refused PLAY takes the tape back, and what was set on the switches stays
+     * for the next copy; cancelled before anything was recorded, it says so ---- */
+    {
+        key(SDLK_2);
+        step();
+        click(RH_NEWTAPE, 0);
+        key(SDLK_4);
+        step();
+        click(DH_REMOTE, 1);
+        click(DH_SPEED, 0);
+        CHECK(record_dock_checks(&A) == 3);
+        int nt = tape_count();
+        fakedock_set_fail(A.fake_dock, "PLAY");
+        click(DH_COPY, 0);
+        CHECK(wait_for(copy_failed, 20000));
+        CHECK(wait_fake("STOP", -1));
+        pump(100);
+        CHECK(tape_count() == nt && !A.has_pending);         /* the tape made for it went again */
+        CHECK(record_dock_checks(&A) == 3);                  /* the switches did not */
+        fakedock_set_fail(A.fake_dock, NULL);
+        A.set.dock_rewind_s = 30;
+        click(DH_COPY, 0);
+        CHECK(wait_for(rewinding, 1000));
+        click(DH_COPY, 0);                                   /* Cancel copy */
+        CHECK(copy_cancelled());
+        record_dock_view v;
+        record_dock_view_get(&A, &v);
+        CHECK(strstr(v.line, "nothing was copied") && !strstr(v.line, "kept"));
+        CHECK(record_dock_checks(&A) == 3 && tape_count() == nt);
+        CHECK(wait_fake("STOP", 0));
+        record_select(&A, t1, 'A', 2.4);
+        pump(100);
+    }
+
     /* ---- nothing heard after PLAY (no cassette, a flat battery, a loose cable): the copy stops ---- */
     A.set.dock_rewind_s = 1;
     record_dock_copy_limits(&A, 2000, 0);                    /* 2 s instead of 30 s */
@@ -704,6 +747,14 @@ int main(void)
     feed_noise(1);
     pump(2500);
     CHECK(copying());
+    /* a copy is not paused (the recorder would play on, unrecorded): Space says so, on Dock and on Record */
+    key(SDLK_SPACE);
+    CHECK(rstate() == REC_RECORDING && copying());
+    CHECK(strstr(app_notice_text(&A) ? app_notice_text(&A) : "", "cannot pause") != NULL);
+    key(SDLK_2);
+    key(SDLK_SPACE);
+    CHECK(rstate() == REC_RECORDING && copying());
+    key(SDLK_4);
 
     /* ---- the side's length and a margin went by without the auto-stop: the copy stops, the side is kept ---- */
     copy_cancel_now();

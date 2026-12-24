@@ -347,7 +347,17 @@ static void test_cassette(void)
     }
     CHECK(drawn("left 14:57\n") && drawn("of about 15:00 \xC2\xB7"));
     record_discard(&A);
-    CHECK(!app_recording(&A) && !A.has_pending && one_tape("MC-30"));
+    CHECK(!app_recording(&A) && !A.has_pending);
+    n = 9;
+    CHECK(lib_tapes_list(A.lib, &t, &n) == TC_OK && n == 0);                  /* the tape made for it went too */
+    lib_tapes_free(t, n);
+    {
+        int64_t id;                                                             /* a tape to go on with */
+        CHECK(lib_tape_create(A.lib, "Tape 01", "MC-30", &id) == TC_OK);
+        app_library_changed(&A);
+        record_select(&A, id, 'A', 2.4);
+    }
+    CHECK(one_tape("MC-30"));
 
     /* each cell sets the tape and the side's length */
     step();
@@ -491,7 +501,9 @@ static void test_record_steps(void)
     }
     CHECK(!app_recording(&A) && A.has_pending);
     CHECK(drawn("SIDE FINISHED") && hit(RH_OPEN_REVIEW, 0));
-    record_discard(&A);
+    lib_pending_clear(A.lib);                                       /* thrown away as Review does: the tape stays */
+    app_pending_reload(&A);
+    step();
     CHECK(!A.has_pending && tape_count() == 3);
 
     /* a copy that ends with nothing in it takes its new tape away again */
@@ -533,6 +545,61 @@ static void test_record_steps(void)
     lib_pending_clear(A.lib);
     app_pending_reload(&A);
     remove(ROOT_REC "/in.wav");
+
+    /* a side stopped by hand waits in Review; back on Record, held keys act once, and the next tape's
+     * counter starts at nothing (not at the last recording's length) */
+    key(SDLK_2, 0);
+    click(RH_NEWTAPE, 0, 1);
+    key(SDLK_R, 0);
+    CHECK(app_recording(&A));
+    feed_tone(3, 0.25);
+    {
+        SDL_Event e;
+        SDL_zero(e);
+        e.type = SDL_EVENT_KEY_DOWN;
+        e.key.key = SDLK_SPACE;
+        e.key.down = true;
+        push(&e);                                                   /* pause */
+        e.key.repeat = true;
+        push(&e);                                                   /* held: the repeats do nothing */
+        push(&e);
+        rec_status rs;
+        recorder_status(A.rec, &rs);
+        CHECK(rs.state == REC_PAUSED);
+        e.key.repeat = false;
+        push(&e);
+        recorder_status(A.rec, &rs);
+        CHECK(rs.state == REC_RECORDING);
+    }
+    key(SDLK_S, 0);
+    CHECK(A.has_pending && A.cur == TAB_REVIEW);
+    key(SDLK_2, 0);
+    {
+        record_dock_view v;
+        record_dock_view_get(&A, &v);
+        CHECK(v.secs == 0 && drawn("left 30:00\n") && !shows("left 29:57"));
+    }
+
+    /* the tape list scrolls with the wheel: a tape lower than the rows that fit can be reached */
+    for (int i = 0; i < 14; i++) {
+        char nm[32];
+        int64_t id;
+        snprintf(nm, sizeof nm, "More %02d", i);
+        CHECK(lib_tape_create(A.lib, nm, "MC-60", &id) == TC_OK);
+    }
+    app_library_changed(&A);
+    step();
+    int last = tape_count() - 1;
+    CHECK(hit(RH_TAPE, 0) && !hit(RH_TAPE, last));
+    {
+        const ui_hitbox *h0 = hit(RH_TAPE, 0);
+        float wx = h0 ? h0->x + 20 : 0, wy = h0 ? h0->y + 5 : 0;
+        for (int i = 0; i < 20; i++) wheel(wx, wy, -1);
+    }
+    step();
+    CHECK(hit(RH_TAPE, last) != NULL);
+    lib_pending_clear(A.lib);
+    app_pending_reload(&A);
     app_shutdown(&A);
     rm_tree(ROOT_REC);
 }

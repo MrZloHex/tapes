@@ -956,7 +956,9 @@ static void dk_transport(app *a, void *st_, int action)
         else record_dock_action(a, "stop");
         break;
     case TP_PLAY:
-        if (app_recording(a)) rec->transport(a, a->state[TAB_RECORD], TP_PLAY);    /* pause or go on */
+        /* pause or go on, as on Record: during a copy it is refused there with a notice (the recorder
+         * would play on, and what it plays would be lost) */
+        if (app_recording(a)) rec->transport(a, a->state[TAB_RECORD], TP_PLAY);
         break;
     default:
         break;
