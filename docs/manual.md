@@ -1,0 +1,454 @@
+# Tapes manual
+
+Everything about using Tapes, view by view. For a shorter introduction with pictures, see the
+[user guide](https://mrzlohex.github.io/tapes/) (also `user-guide.html` in every package).
+
+- [Using Tapes](#using-tapes)
+- [Known limits](#known-limits)
+## Using Tapes
+
+### Connecting the recorder
+
+1. **Cable.** Plug a 3.5 mm audio cable into the recorder's **EAR** socket and
+   the other end into the computer's **line-in** (blue) or **microphone**
+   (pink) socket.
+   Many laptops have only one combined headset socket (headphones and
+   microphone in one, four rings on the plug). An ordinary cable in such a
+   socket often gives silence or a very weak signal. The reliable fix is a
+   small **USB sound adapter with separate microphone (or line-in) and
+   headphone sockets**; they cost a few euros. Choose it under **From** in the
+   **Input** panel of the Record view. The recorder is mono: on a stereo input its cable
+   usually feeds only one side (left on most adapters). **Channel**, beside
+   From, set to **Auto** finds that side by itself and shows which one
+   it chose in the drop-down ("Auto · left"); Left, Right and Both choose by
+   hand. On a mono input it reads "Mono".
+2. **Volume wheel** on the recorder: about the middle.
+3. **Level.** In Record, press PLAY on the recorder at a loud part of the tape.
+   The **Input** panel should say **GOOD LEVEL**; turn the wheel down when it
+   says TOO LOUD, up when it says TOO QUIET. NO SOUND means silence or a
+   loose cable: push the plugs in fully at both ends, or choose another input.
+4. **Rewind** the tape (REVIEW on the recorder), press record in Tapes
+   (the record key or `r`) first, then **PLAY** on the recorder. Tapes stops by itself after 30
+   seconds of silence at the end of the side; **Open in Review** then takes
+   the side to Review.
+
+### Recording a side
+
+In the **Record** view you first choose the tape on purpose:
+the list starts on **+ New tape**, and the tape is only made when the
+recording starts. When the tape and side you chose already have audio, a line says so
+and offers **New tape** or **Other side**, so nothing is recorded over by
+mistake. Problems with the sound (too quiet, too loud, clipping, nothing
+arriving) show in the **Input** panel; the others (lost sound, the disk
+running out, a file that cannot be written) in the status bar. Two more options: start only when the sound begins, and
+**Listen**, which plays the input through the computer's speakers: Off,
+Recording (the default: only while a side records) or Always.
+
+There is no file box and no import in this view. To bring in a sound file
+instead, drag it onto the window, use `tapes --import FILE`, or click
+**Bring in a sound file** in Review when nothing is waiting there.
+
+The L400 has **two tape speeds** (2.4 and 1.2 cm/s), switched on the recorder.
+Play a tape at the speed it was made at. If voices sound like chipmunks
+or like slow giants, the switch was in the other position: record the side
+again with the switch changed, or fix it afterwards in Review, **Clean**
+panel, "Tape was played at": **Half** for chipmunks,
+**Double** for slow giants (and the **Fine speed** knob for a recorder that
+runs a little fast or slow).
+In Record, panel **On the recorder**, also set the **cassette** length printed on
+it: 30, 60 or 90 min (both sides at 2.4 cm/s). With the speed it sets the counter and the time
+left on the side, and how much tape the little cassette shows on its reels.
+The speed switch is remembered for the next time; a new tape gets the cassette
+length of the tape chosen.
+
+While a side records, the status bar says so when less than 10 minutes of room
+are left on the disk; with one minute left the side ends by itself and waits
+in Review, before the disk is full. The recording file is kept whole as it
+grows (its length is written into it every 30 seconds), so even after a
+power cut it opens, in Tapes and in any other program. When the input gives
+exact digital silence for 10 seconds (no tape hiss at all), Input says
+where to allow the microphone: a Mac or Windows that blocks it hands the
+program silence, not an error.
+
+### The dock (optional)
+
+The ESP32 dock on the recorder's REMOTE jack is controlled in the **Dock** view
+(key `4`), next to Library, Record and Review. It has three panels: **Dock**
+across the top, and **Copy whole tape** and **On the recorder** side by side
+under it.
+
+- **Dock**: its title strip holds the recorder's keys **REVIEW**, **PLAY**,
+  **STOP** and **REC**, small icon keys like the toolbar's (hover for their
+  names). REVIEW rewinds while you hold it down; a quick click rewinds for the
+  whole Rewind time (STOP ends it). REC records over the tape, so it asks every
+  time: press it again within 5 seconds (the strip says so in red). The lit key,
+  named beside them, is what the dock sent last, not what the tape does: the
+  recorder gives no feedback. Under it: connected or not, the port, the
+  firmware, the last error, where it looked (with **Search** to look again now),
+  and **Input at the dock**: the peak the dock measures at its input, asked for
+  five times a second while the view shows (a dock whose firmware does not
+  answer `LEVEL?` simply shows no level).
+- **Copy whole tape** (key `c`): the **Rewind** time (Auto works it out from the
+  cassette, − and + set it), the button, a bar and one line that says how far the
+  copy is. The copy rewinds, presses STOP, starts the recording of the tape and
+  side chosen on Record, presses PLAY and ends on 30 seconds of silence; the side
+  then waits in Review. It also stops, keeping what was recorded, if nothing is
+  heard within 2 minutes of PLAY, or if the side's length and a margin (a tenth
+  of the side, at least 2 minutes) go by without the silence at its end. It
+  never presses REC. With auto reverse on (or not said) and side A chosen, the
+  recorder turns over at the end of side A and plays side B, and the copy goes
+  on by itself: the first silence of 4 seconds once side A has run nine tenths
+  of its length is the turn. Side A's recording ends there and side B is
+  recorded into a file of its own from its first sound, with the same limits
+  as a side of its own. Both then wait in Review, side A first, and are filed
+  as side A and side B. A copy stopped before the turn has only side A; when
+  nothing is heard on side B within 2 minutes, side A alone is kept. A command the dock does not confirm ends the copy
+  with STOP and a reason. If Tapes quits or the cable comes out, the dock stops the
+  recorder.
+- **On the recorder**: what the recorder is set to, as the dock cannot set it:
+  the cassette, the speed switch (click it once for the tape), auto reverse
+  (remembered per tape) and MAN · REMOTE (REMOTE, for the dock's keys to work).
+  The cassette, the speed switch and auto reverse are the same settings as in
+  Record's **On the recorder**.
+
+A copy records like any other side, so while it records you can switch between
+Dock and Record (and only those) to watch the input and the live text; Record's
+**Stop (S)** ends the copy as **Cancel copy** does. With a dock connected the
+Record Deck says so in one line (a click on it opens Dock); its Record (R) and
+Stop (S) stay for Tapes' own recording.
+
+The dock is found when it names itself "Tapes" on USB; any other serial port
+has to be given with `tapes --dock-port PATH` or `dock_port=` in the settings.
+Without a dock the Dock view shows "No dock" with Search, where it looked and
+how to connect it; its keys and Copy whole tape are greyed, the switches still
+work.
+
+### The window
+
+Four views, chosen at the top left: **Library**, **Record**, **Review**
+("Review · 1" when a recorded side is waiting) and **Dock**. The toolbar has the only
+transport keys (previous, play or pause, stop, next, record); they act on the
+view you are in. The sound going out shows in Review's **Meters** panel and in the
+OUT and LUFS bars beside the Library's player; Record's **Input** panel shows the
+sound coming in, and Dock the dock's own level. The bar at the bottom shows the input, the output, the recording
+format, the free disk space and the version. **?** shows the help and keys of
+the view; hovering over a control says what it does.
+
+In a window too narrow for its columns a view shows them as tabs. Record's are
+**Recorder** (Tape, On the recorder, Options), **Deck** (shown first) and **Live
+text**; where the window is also too short, the Deck column offers Deck, Side so
+far and Input as tabs, and the Recorder one Tape, Recorder and Options. The keys
+of Record (r, space, s; m for the Options) bring up the tab they act on, and
+the tab you chose is remembered. Dock needs tabs only in a window too short for
+all of it (as 640 x 480 without a dock): **Dock** (with the keys) and **Copy
+whole tape · On the recorder**; its keys w and s bring up the Dock tab, c the
+copy.
+
+| View | What it is for | Main keys |
+| --- | --- | --- |
+| **Library** | Your tapes and notes: browse tapes and tags, search, play, edit titles, tags and text, speech to text, export, move notes to another tape, delete. Click a column head to sort the notes (again: the other way, a third time: as on the tape); **No text**, **With text** and **Untitled** narrow the list. Ctrl-click (Cmd-click on a Mac) or Shift-click picks several notes: the Inspector then tags, moves, exports, turns into text or deletes them together. A note's tags show as chips (a click lists that tag's notes); typing a tag offers the ones in use (Tab takes the first). The chosen note's text is shown at every window size: under the notes where the window is tall enough, in the Inspector where it is not, with the search's words lit in it. Click a line of the text to hear the note from there; double-click it to correct it. Above the notes, the tape's two sides are drawn as lanes with each note where it sits on the side; outside a tape's own view they show the selected note's tape, its notes that are not in the list dimmed (a click on one opens the tape there). The Inspector then shows the cassette wound to where the note sits on its side, the reels turning as it plays. Right-click a note or a tape for its menu. | ↑↓ choose (shift: pick), Ctrl A pick all, esc back to one, enter play, space pause, / search, e edit, t speech to text, o original or cleaned, c copy the text, x export, del delete (twice) |
+| **Record** | Choose the tape, the side and the input, check the level, record a side. Live text shows a draft of what is said while it records. | r record, space pause, s stop and review, m listen through the speakers |
+| **Review** | The side you just recorded, or one waiting: split it into notes, clean it (hiss, hum, loudness, speed), cut, join, name, keep or drop notes, set the volume you hear, then save them to the library with the format and speech to text you choose in **Save options**. | enter play, `\` cut at the line, j join, u undo my cuts, `[` `]` start and end here, `,` `.` 5 s back and on, `+` `−` zoom, l loop, x keep or drop, e name, o original or cleaned, w save |
+| **Dock** | The dock on the recorder's REMOTE jack: the recorder's keys, Copy whole tape, the dock's state and level, and how the recorder's switches are set. | c Copy whole tape or cancel it, w rewind, s STOP |
+
+**Instruments.** Each view also shows what Tapes measures, all worked out on this
+computer from the sound it has. Review: the side as **Wave**, **Spectrum** (a
+spectrogram: time across, frequency up on a log scale from 50 Hz to 20 kHz, loud
+parts bright) or **Both** (the switch in the side's strip; with **Cleaned**, a
+note's cleaned copy once it is made), an overview of the whole side over the note
+lane, the **Spectrum** panel (the sound at the blue line, as recorded and cleaned,
+with the hiss floor, the hum lines and the speech band), **Meters** (peak, RMS,
+loudness, floor, signal to noise), each note **measured** in figures, Split's levels
+of the side, and a small graph at each Clean tool. Library: the **Note** panel (the
+chosen note's sound, spectrogram or both, with its text's lines over their times),
+tape maps under each tape in the browser, **In the library**, the Inspector's
+**Measured** readings and words the speech to text was unsure of underlined. Record: the
+level of the last 60 s, a live spectrum, diagnostics and the **Recording file**
+panel. Dock: **Link**, the **Dock log** and **Level · dock and recording**. The
+Wave / Spectrum / Both choice is kept for Review and the Note panel each.
+
+Everywhere: **1**–**4** switch views, **?** or **F1** help, **Ctrl ,**
+Preferences, **Ctrl +** / **Ctrl −** / **Ctrl 0** the interface size, and
+**Ctrl Q** quits (while recording, press it twice; the side is kept for Review).
+On a Mac these are **Cmd ,**, **Cmd +** and so on, and **Cmd V** pastes.
+
+Most settings sit beside the control they are for and are kept at once: the
+options and Live text in Record, **Language** and **Quality** for speech to
+text, **From**, **Channel** and **Play through** for the sound devices,
+**Save options** in Review for what a saved side is kept as and whether it is turned into text.
+In Review, **Keep as starting values** makes the Split and Clean values the
+ones every new side starts with (the button then reads "Starting values ✓").
+The **Volume** knob (in Review beside Original / Cleaned, and in the
+Library's player) is one volume for all playback.
+Knobs turn by dragging sideways or upwards or with the mouse wheel; a double
+click puts a knob back to its starting value.
+**The keys over the side in Review** are small picture keys in one row; hover
+over one to see its name and key. From the left, the first group changes the
+notes: **Cut at the line** (scissors, `\`), **Join** (`j`), **Undo my cuts**
+(`u`) and **Split again** (the round arrow), which does the split once more
+with the Split knobs and forgets the cuts you made, so it asks you to click it a
+second time. The second group: **Start here** and **End here** (`[` and `]`)
+make the chosen note start or end at the blue line; **Cut earlier** and **Cut
+later** (`<` and `>`, that is shift with `,` and `.`) move the cut next to the
+blue line by half a second. The two parts always stay at least half a second
+long, and **Undo my cuts** takes these edits back too. Then the things to
+hear it with: **5 s back** and **5 s on** (`,` and `.`) move the blue line, and
+the sound with it if it is playing; **Loop note** (`l`) plays the chosen note
+again and again; **Zoom out** and **Zoom in** (`−` and `+`) look closer at the
+sound (turn the mouse wheel over it to move along). At the right, the **jog
+wheel** moves the line along the side when you drag it sideways or turn the
+mouse wheel over it, and the **Speed** knob plays faster or slower, from 0.5 to
+2 times (double-click: 1 times); the pitch moves with it, like on a real deck,
+and nothing you save changes. **Keep all** and **Drop all** sit in the strip of
+the Notes panel and switch every note.
+
+The **Split** panel has a slider on top, **Fewer notes ↔ More notes**: toward
+More a shorter pause starts a new note (the pause is 4 s to begin with). The
+slider moves the knobs under it (**Pause length** and **Quiet below**); when you
+set a knob by hand, the slider's thumb turns hollow, to say the setting is your
+own. The splitter keeps speech whole and does not cut at short dips, and a
+stretch that is too short to be a note joins its neighbour, so no sound is
+dropped. The knobs are always shown. **Quiet below** says how far under the
+speech a pause is.
+Tape hiss is often only about 20 dB under the speech, so Tapes also measures the
+hiss of the side (shown at the bottom of the panel). When the hiss is that
+close, the knob works between the hiss and the speech instead: turn it up to
+cut at louder pauses, down to cut only at the quietest ones. **Pause length**
+and **Shortest** (a stretch of sound shorter than this joins its neighbour, so
+nothing is left out) are knobs too. Under them, **Levels
+of this side** shows where the hiss and the speech of the side sit and, between
+them, where a pause starts: everything left of that line counts as a pause.
+
+The **Clean** panel has four presets on top, **Off**, **Light**, **Strong** and
+**Auto** (a new install starts on Light); choosing one moves the knobs below to its
+values. When you move a knob yourself the panel says **Custom**.
+**Auto** measures the side when it is read (how far the speech stands over the
+hiss, mains hum, rumble under 80 Hz, how much of the sound over 7 kHz is hiss,
+clicks a minute) and sets each tool to suit it: more hiss reduction on a hissy
+tape (never more than Strong), little or none on a clean one; a line under the
+presets says what it chose. Kept as the starting values, Auto measures every
+side anew.
+Under them are eight tools in one rack, a row each, always shown and all alike:
+a small light at the start of the row (click the light or the tool's name to
+switch the tool on or off), the name with a few words on what it is for, a
+knob, its value and a small graph. **Hiss** (how much of the steady hiss goes),
+**Hum** (how fully the mains buzz goes), **Clicks** (mends pops and ticks),
+**Gate** (quiets the gaps between the words), **Low cut** (takes away deep
+rumble under the pitch you set), **High cut** (top-end hiss above it),
+**Clarity** (lifts what makes voices clear) and **Loudness** (evens out quiet
+and loud speech, to the loudness you set; not the **Volume** you hear it at).
+Clicks, gate, low cut, high cut and clarity start off; turning a knob switches
+its tool on, and a knob keeps its value while its tool is off. (Where Review
+shows its panels as tabs, the Clean tab lays the rack out in two columns of
+four when it is wide enough.) The row under the rack holds how fast the tape
+was played (Half, Right, Double, and a small knob for fine speed) and, at the
+right, the mains where the tape was made (50 or 60 Hz, for the hum); under it,
+**Hiss between the words** compares the hiss of the chosen note before and
+after cleaning.
+Every change makes the cleaned note again, so you can hear it with **Cleaned**.
+
+**Panel sizes.** In the Library and in Review the panels are sized by
+proportion, so they grow with the window, and the borders between them can be
+dragged (the pointer turns into a resize arrow, and a line shows which border):
+the Library's browser, middle and inspector, and Notes over Text; Review's
+waveform over the lower row, and Notes, Split and Clean side by side. A panel
+never gets smaller than what its contents need; a double click on a border puts
+that part back to its usual sizes, and **Reset layout** in Preferences all of
+them. The sizes are kept between runs.
+
+**Preferences** (the gear, or Ctrl , ; Cmd , on a Mac): five styles (Dark studio, Light desk,
+Tape deck, Classic editor and Pearlcorder L400; Tape deck is the default;
+each draws the level meters its own way: glowing tube segments, printed ink,
+a smooth bar, a slim average bar inside the peak bar, or LCD segments; the
+scale is the same in all of them),
+three interface sizes, the **library folder** (**Change folder**), the
+**recording quality** of new recordings (24 bit, or 16 bit for files a third
+smaller), **Playback** (**Play through**: the speakers or headphones the
+notes play on, the same setting as in the Library's player), which **speech to text** qualities are installed (**Open folder**
+opens the folder they are read from), and three resets: **Reset split and
+clean** puts the Split and Clean starting values back to the factory ones,
+**Reset all settings** every setting but the library folder, **Reset layout**
+the panel sizes (see below). Each reset asks for a second click; none touches
+tapes, notes or recordings. While a
+recording runs, the library folder, the recording quality and the resets stay
+as they are.
+Screenshots of every view in every style are in
+[`docs/shots/v2`](shots/v2) (`deck-library.png`, `studio-record.png`, …; the Record view is
+`record` and the Review view `review` in those file names).
+
+**Rename, move and delete.** Right-click a **note**, in the
+table or on its side's lane, for a menu with the same things the keys do (play,
+rename, speech to text, copy the text, **Export this note**, original or
+cleaned), and **Move
+to tape**, which lists the other tapes. Right-click a **tape** in the browser to
+rename it (type the new name, Enter) or delete it. **Delete note** and **Delete
+tape** ask twice: the item turns into "Click again to delete" (when it is the
+last note of its side, it says the side's recording goes too), and Esc or a
+click elsewhere takes it back. The **Del** key does the same on the chosen note
+(or on the tape, when the browser has the keys): press it twice. Deleting a tape
+deletes its notes and their sound files. Deleting the last note of a side also
+deletes that side's recording, so nothing is left on the disk that you cannot
+reach. A note that was moved keeps playing from the same file, which is never
+deleted while another tape's note still needs it. A tape with a recording
+waiting in Review cannot be deleted until you save or discard that.
+
+### Where your recordings are
+
+The library is a folder named **Tapes** in your **Documents** folder:
+
+- Windows: `Documents\Tapes` (if OneDrive backs up your Documents, it also
+  copies the recordings there: a 45-minute side takes about 390 MB, plus the
+  cleaned notes),
+- macOS: `Documents/Tapes` in your home folder,
+- Linux: `Tapes` in your documents folder (`xdg-user-dir DOCUMENTS`), or in
+  your home folder when there is none.
+
+The Library's browser shows the folder and its free space; **Change folder**
+in Preferences chooses another one. Choosing a folder that already holds a
+Tapes library opens that library. When a newer version of Tapes first opens a
+library made by an older one, it keeps a copy of the library's list as it was
+(`tapes.db.v1.bak` and so on, beside `tapes.db`) before bringing it up to date.
+
+Each recorded side is kept **untouched** as the original WAV file (24-bit, or
+16-bit if chosen in Preferences; mono, 48 kHz; sides recorded by older
+versions stay 16-bit and work the same), unless **Save options** below keeps it as
+FLAC, MP3, Opus or M4A.
+Only a constant offset from the input (DC, below 5 Hz) is taken out as it is
+recorded, because it is not sound and would upset the level reading;
+the notes are cleaned copies cut from it (16-bit). So nothing is lost if a
+cleaning setting turns out wrong, and the library can play either version (**Original** /
+**Cleaned** in the player, or **o**).
+
+**Save options**, in Review beside **Save**, is one button for everything
+that happens when you press Save, and it says it in short: "FLAC · Normal ·
+text: Auto, Quick" (or "text: off"). Click it for its panel (Esc or a click
+outside closes it; the arrow keys, Tab and Space work too). The panel has the
+**Format** the original is kept as, then **Speech to text after saving**
+with its **Language** and **Quality** (the same as the drop-downs in the
+Library; **More languages…** opens the whole list). All of it is kept for
+the next side. A side is always recorded as WAV; the format is made at Save.
+The formats:
+
+| Format | What it is | Its setting (the one first chosen in bold) |
+| --- | --- | --- |
+| **WAV** | As recorded; the same sound. | none: the depth is the recording quality in Preferences |
+| **FLAC** | A smaller file with exactly the same sound (lossless). | **Compression**: Fast, **Normal**, Smallest (they differ by about 1 %) |
+| **MP3** | Small, plays anywhere; not exactly the same sound (lossy). | **Bitrate**: 64, 96, **128**, 192 kbps, mono |
+| **Opus** | The smallest; also lossy. | **Bitrate**: 24, 32, **48**, 64, 96 kbps, mono |
+| **M4A** | Small, for Apple devices (AAC in an MP4 file, as iTunes makes); also lossy. | **Bitrate**: 48, 64, **96**, 128 kbps, mono, constant |
+
+The panel shows about how big this side will be. For a 30-minute side of
+speech over tape hiss (measured on 15 minutes): WAV 259 MB at 24 bit (173 MB
+at 16 bit), FLAC about 190 MB (104 MB), MP3 14 / 22 / 29 / 43 MB, Opus 5 / 7 /
+11 / 15 / 22 MB, M4A 11 / 15 / 22 / 29 MB. Every format stays at 48 kHz.
+
+With MP3, Opus or M4A, **Keep the full-quality copy** (on at first) keeps the
+WAV as the original and writes the smaller file beside it under the same name
+(`…-original.wav` and `…-original.mp3`); the Inspector's **Digitized** line
+names both ("WAV 24 bit + MP3 128 kbps"). Turned off, the smaller file
+becomes the original and the WAV is removed, but only after the new file has
+been read back in full and matches the WAV: no read error, the same length
+(within one codec frame) and the same level (within 1 dB). FLAC is compared sample by sample. If a check fails, the WAV
+stays the original, the side is saved anyway and an orange notice says why.
+A side brought in at a rate the format does not take (MP3: 32, 44.1 or 48 kHz;
+Opus: 48 kHz; M4A: 8 to 96 kHz, the 12 usual rates) stays WAV; the panel says
+so. An M4A file records the encoder's delay and the exact length (an edit list
+and the `iTunSMPB` tag), so Tapes reads it back sample-aligned with the WAV and
+just as long.
+
+The settings file lives in `%APPDATA%\tapes` (Windows),
+`~/Library/Application Support/tapes` (macOS) or `~/.local/share/tapes`
+(Linux).
+
+### Speech to text
+
+Tapes writes down what is said with [whisper.cpp](https://github.com/ggml-org/whisper.cpp).
+Every note and every tape has a **Speech to text** button; Review can do it
+for the notes it saves (**Speech to text after saving** in **Save options**). That needs a **speech model file**
+(`ggml-<name>.bin`). Packages built with a model have one already; otherwise
+download one from the whisper.cpp model page,
+<https://huggingface.co/ggerganov/whisper.cpp/tree/main>, make a folder named
+`models` inside your library folder and put it there (**Open folder** in
+Preferences opens that folder, making it if needed, and shows which qualities
+are installed). Tapes also looks in the
+`models` folder that comes with the program. The **Quality** drop-down chooses
+among the models found: **Quick** (base or tiny), **Balanced** (small or
+medium) and **Most careful** (large). A model file elsewhere can be given
+with `tapes --model <file>`.
+
+Which model? Bigger models write better text but take longer. Speeds measured
+on the test laptop, an AMD Ryzen 5 7530U held at 2.0 GHz (turbo off, "powersave"
+governor), with 6 threads, on continuous speech; "5× real time" means a minute
+of speech takes 12 seconds:
+
+| Model | File size | Speed on that laptop | Good for |
+| --- | --- | --- | --- |
+| `ggml-base.bin` | 148 MB | about 5× real time (4.9× on battery, 5.8× on mains power): 45 minutes of continuous speech in about 9 minutes | slow computers, a first quick pass |
+| `ggml-small-q5_1.bin` | 190 MB | about 2–3× real time (2.0× on a 10-second note, 3.3× on a minute, on battery) | **the default choice**: good text at a speed slow laptops manage |
+| `ggml-large-v3-turbo-q5_0.bin` | 574 MB | about 0.2× real time on battery: 45 minutes of speech take almost 4 hours | fast computers only |
+
+Pauses cost almost nothing (they are skipped), so sides with long silences go
+faster than this. When several models are found, Tapes uses small, then medium,
+large-v3-turbo, base, tiny. After the first note, the estimate of the time
+left is measured on your own computer.
+
+**Language.** Tapes detects the language of each note, but the small models
+guess wrong now and then on short or noisy notes (a Russian note came out in
+Polish once in the tests). If your tapes are in one language, set it with the
+**Language** drop-down.
+
+**Live text.** While a side records, Record shows a rough draft of what is
+said, in short pieces stamped with the tape time. It uses the Quick model
+(base), whatever **Quality** is set to, so that model's file has to be in the
+models folder for live text (the panel says so when it is not); it runs on two threads at low priority and is never saved as a note's text;
+when the computer falls behind it skips ahead instead of slowing the
+recording. With the language on Auto, once two of the first pieces agree the
+draft keeps that language for the following ones (the Language box then says,
+say, "Auto · Russian") and only now and then checks afresh, so one odd piece
+does not come out in another language. The draft is tidied before it is
+shown: a word said over and over by the quick model is cut short with "…", and
+characters of scripts the fonts cannot draw (Chinese, Korean, Thai and the
+like) are left out instead of showing as boxes. On the test laptop (same
+2.0 GHz power-saving mode, on battery) a draft took about 0.1–0.2 of the
+speech's length. Switch it off in the Live text panel if the computer is
+busy.
+
+### Opening the program the first time
+
+The packages are not signed with a paid developer certificate, so the systems
+warn about them once:
+
+- **macOS:** open the disk image and drag Tapes to Applications. The first
+  time, **right-click (or Control-click) Tapes and choose Open**, then Open
+  again in the dialog. If macOS only offers to move it to the bin: open System
+  Settings → Privacy & Security, scroll down to the message about Tapes and
+  click **Open Anyway**. If macOS says Tapes "is damaged", open Terminal and
+  run `xattr -dr com.apple.quarantine /Applications/Tapes.app`, then open it
+  again. macOS then asks once whether Tapes may use the microphone (that is
+  the sound input from the recorder): allow it.
+- **Windows:** unpack the ZIP into a folder of its own and start `tapes.exe`.
+  If a blue "Windows protected your PC" (SmartScreen) window appears, click
+  **More info**, then **Run anyway**.
+- **Linux:** unpack the archive anywhere and start `bin/tapes` in it. To get
+  Tapes into the application menu, copy its `bin` and `share` folders into
+  `~/.local` (in a terminal, inside the unpacked folder:
+  `cp -r bin share ~/.local/`); `~/.local/bin` must be on your `PATH`, as it
+  is on most systems.
+
+## Known limits
+
+- **Windows and macOS are new.** Every push is built and all the tests run on
+  Windows (Visual Studio 2022) and macOS (Apple silicon and Intel) by GitHub
+  Actions, headless. But nobody has used Tapes there day to day yet, with a
+  real recorder and sound input: expect rough edges.
+- The cleaning (hiss, hum, levelling) and the splitting into notes were tuned
+  on **synthetic test audio**, not on real L400 tapes. Check the first sides
+  in Review and adjust; the untouched original is always kept.
+- The speeds above are from one laptop held at a low clock; your computer may
+  be faster or slower. Large models need a fast processor.
+- Packages need a processor with AVX2 on x86-64 (most PCs from 2015 on; some
+  low-cost Celeron/Pentium Silver laptops lack it). Building from source on
+  such a computer works.
+- The packages are unsigned (see above).
+- Whisper sometimes writes things that were not said, especially in noise; the
+  speech detector removes most of that, but read transcripts with care.
