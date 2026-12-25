@@ -25,6 +25,11 @@ static char g_testdir[128];
 /* Makes name.<pid> in the current folder and goes into it; 0 on success. */
 static inline int testdir_enter(const char *name)
 {
+    /* no window and no sound device, whatever the test does: as environment variables, which
+     * (unlike SDL's hints) outlive an SDL_Quit between two apps of one test. TAPES_TEST_REAL_AUDIO=1
+     * leaves the sound to the system (to look into a fault with a real device) */
+    SDL_setenv_unsafe("SDL_VIDEO_DRIVER", "dummy", 1);
+    if (!SDL_getenv_unsafe("TAPES_TEST_REAL_AUDIO")) SDL_setenv_unsafe("SDL_AUDIO_DRIVER", "dummy", 1);
     snprintf(g_testdir, sizeof g_testdir, "%s.%ld", name, testdir_pid());
     if (!SDL_CreateDirectory(g_testdir) || testdir_cd(g_testdir) != 0) {
         printf("cannot work in the folder %s\n", g_testdir);

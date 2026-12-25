@@ -126,8 +126,9 @@ jobs:
           if [ "$RUNNER_OS" = macOS ]; then
             grep -E "Test +#[0-9]+: [A-Za-z_]+ .*Exception" "$f" | sed -E 's/.*Test +#[0-9]+: ([A-Za-z_]+) .*/\1/' |
               sort -u | head -n 2 | while read -r name; do
-                bt=$(cd build/tests && lldb --batch -o "process launch" -k "bt 40" -k "quit 1" \
-                     -- ./test_$name 2>&1 | grep -v -E "^(FAIL|PASS|ok) " | tail -n 80)
+                # with the real sound device, as the crash came with it (testdir.h)
+                bt=$(cd build/tests && TAPES_TEST_REAL_AUDIO=1 lldb --batch -o "process launch" -k "bt 40" -k "quit 1" \
+                     -- ./test_$name 2>&1 | grep -v -E "^(FAIL|PASS|ok) |test_$name\[[0-9]+:|^[[:space:]]*$" | tail -n 60)
                 ann "lldb $name" "$bt"
               done
           fi
