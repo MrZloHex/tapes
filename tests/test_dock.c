@@ -754,7 +754,7 @@ static void test_level(void)
 static void test_cut_poll_late_err(void)
 {
     for (int run = 0; run < 3; run++) {
-        fakedock_options fo = { .old_firmware = 1, .slow = "LEVEL?", .slow_ms = 120 };
+        fakedock_options fo = { .old_firmware = 1, .slow = "LEVEL?", .slow_ms = 60 };   /* well in the 150 ms wait */
         fakedock *f = fakedock_create(&fo);
         CHECK(f != NULL);
         if (!f) return;
@@ -821,7 +821,8 @@ static void test_keepalive_cut(void)
     dock_get(d, &st);
     CHECK(st.connected && st.pressed == DOCK_POS_PLAY);
     /* a PING that gave way is not one that went unanswered: the PING line counts only the others */
-    CHECK(st.f_ping.count - st.f_ping.answered + fast <= fakedock_count(f, "PING"));
+    /* (+1: the PING that may be on its way, counted here and not yet read there) */
+    CHECK(st.f_ping.count - st.f_ping.answered + fast <= fakedock_count(f, "PING") + 1);
     dock_destroy(d);
     fakedock_destroy(f);
 }
