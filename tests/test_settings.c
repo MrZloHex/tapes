@@ -897,7 +897,7 @@ static void test_long_root(void)
         char *txt = malloc((size_t)len + 64);
         int k = snprintf(txt, 64, "volume=12\nroot=/");
         memset(txt + k, 'r', (size_t)len);
-        snprintf(txt + k + len, 64, "\nvolume=34\nlanguage=de\n");
+        snprintf(txt + k + len, (size_t)(64 - k), "\nvolume=34\nlanguage=de\n");   /* what is left of it */
         CHECK(SDL_SaveFile(path, txt, strlen(txt)));
         free(txt);
         settings s;
