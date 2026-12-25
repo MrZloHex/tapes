@@ -170,7 +170,30 @@ jobs:
           ls -l dist
           pre=
           case "$GITHUB_REF_NAME" in *-*) pre=--prerelease ;; esac
+          v="${GITHUB_REF_NAME#v}"
+          u="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME"
+          cat > notes.md <<EOF
+          ## Download
+
+          | System | Package |
+          | --- | --- |
+          | **macOS**, Apple silicon (M1 and newer) | [tapes-$v-macOS-arm64.dmg]($u/tapes-$v-macOS-arm64.dmg) |
+          | **macOS**, Intel | [tapes-$v-macOS-x86_64.dmg]($u/tapes-$v-macOS-x86_64.dmg) |
+          | **Windows** 10/11, 64-bit | [tapes-$v-Windows-x86_64.zip]($u/tapes-$v-Windows-x86_64.zip) |
+          | **Linux**, x86-64 | [tapes-$v-Linux-x86_64.tar.gz]($u/tapes-$v-Linux-x86_64.tar.gz) |
+
+          ### Opening it the first time
+
+          The packages are not signed, so the system warns once:
+
+          - **macOS**: drag Tapes to Applications and open it. When macOS blocks it, open System Settings → Privacy & Security and click **Open Anyway**. If it says Tapes "is damaged", run \`xattr -dr com.apple.quarantine /Applications/Tapes.app\` in Terminal.
+          - **Windows**: unpack the ZIP into a folder of its own and start \`tapes.exe\`. On "Windows protected your PC", click **More info**, then **Run anyway**.
+          - **Linux**: unpack it anywhere and start \`bin/tapes\`.
+
+          Everything runs on your computer: nothing is uploaded. See the [README](https://github.com/$GITHUB_REPOSITORY#readme) for the full manual.
+
+          EOF
           gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
             gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-              --title "Tapes $GITHUB_REF_NAME" --generate-notes $pre
+              --title "Tapes $v" --notes-file notes.md --generate-notes $pre
           gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber

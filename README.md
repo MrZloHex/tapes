@@ -1,13 +1,95 @@
+<div align="center">
+
+<img src="assets/icon/tapes-128.png" width="96" alt="Tapes icon">
+
 # Tapes
 
-Tapes copies microcassettes from a dictaphone (made for the Olympus L400) into
-your computer, cleans up the hiss and hum, splits each side into notes and
-writes down what is said in them. You can then search the notes by title, tag
-or any word that was spoken, play them, and export them as WAV and text files.
-Everything stays on your computer: nothing is uploaded, and the transcription
-runs on your own processor.
+**Bring old microcassettes back: record them, clean them, split them into notes and read what was said.**
 
-**New to Tapes?** Read the [user guide](docs/user-guide.html): one HTML page with pictures that opens in any browser, offline.
+Made for the Olympus L400 dictaphone · runs fully offline · Linux, macOS and Windows
+
+[![Build](https://github.com/MrZloHex/tapes/actions/workflows/build.yml/badge.svg)](https://github.com/MrZloHex/tapes/actions/workflows/build.yml)
+[![Latest release](https://img.shields.io/github/v/release/MrZloHex/tapes?label=release&color=f26b1d)](https://github.com/MrZloHex/tapes/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/MrZloHex/tapes/total?color=f26b1d)](https://github.com/MrZloHex/tapes/releases)
+![Platforms](https://img.shields.io/badge/platforms-Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-555)
+![Written in C11](https://img.shields.io/badge/C11-SDL3-555)
+
+[**Download**](#download) · [**Screenshots**](#screenshots) · [**User guide**](docs/user-guide.html) · [**Build from source**](#building-from-source)
+
+<br>
+
+<img src="docs/readme/review.png" alt="Review: a side split into notes, with the spectrogram, the cleaning rack, the levels and the meters" width="100%">
+
+</div>
+
+<br>
+
+Tapes copies microcassettes from a dictaphone into your computer. It cleans up
+the hiss and hum, splits each side into notes and writes down what is said in
+them. Then you can search the notes by title, tag or any word that was spoken,
+play them, and export them as audio and text files.
+
+> [!NOTE]
+> **Everything stays on your computer.** Nothing is uploaded, there is no
+> account and no cloud. Speech to text runs on your own processor with
+> [whisper.cpp](https://github.com/ggml-org/whisper.cpp).
+
+## What it does
+
+|   |   |
+| --- | --- |
+| 🎙️ **Record** | Copies a whole side from the recorder's EAR socket. It checks the level live, shows the tape running on a cassette and stops by itself after the end of the tape. |
+| ✂️ **Split** | Finds the pauses and cuts a side into separate notes. You can move, join and drop cuts on a zoomable waveform or spectrogram before anything is saved. |
+| 🧹 **Clean** | A rack of hiss, hum, click, gate, low/high cut, clarity and loudness modules, with before/after meters. The untouched original is always kept. |
+| 📝 **Speech to text** | Offline transcription in many languages, with a live draft while you record. Click a line of text to hear it. |
+| 🔎 **Library** | Tapes, sides, tags and dates in one place. Search by any spoken word; every note has its measurements (loudness, noise floor, SNR, hum). |
+| 💾 **Export** | WAV, FLAC, MP3, Opus or M4A, plus the text. You can also bring in existing sound files. |
+| 🔌 **Dock** *(optional)* | A small ESP32 board presses the recorder's keys over USB, so a whole tape rewinds and copies by itself, both sides with auto reverse. |
+| 🛟 **Survives a power cut** | After a crash or a flat battery, the next start keeps the recording that was cut off and brings back unsaved work in Review. |
+
+## Download
+
+Get the newest version from **[Releases](https://github.com/MrZloHex/tapes/releases/latest)**:
+
+| System | File |
+| --- | --- |
+| **macOS**, Apple silicon (M1 and newer) | `tapes-<version>-macOS-arm64.dmg` |
+| **macOS**, Intel | `tapes-<version>-macOS-x86_64.dmg` |
+| **Windows** 10/11, 64-bit | `tapes-<version>-Windows-x86_64.zip` |
+| **Linux**, x86-64 | `tapes-<version>-Linux-x86_64.tar.gz` |
+
+The packages are not signed, so macOS and Windows warn about them the first
+time you open them. [Opening the program the first time](#opening-the-program-the-first-time)
+shows how to get past the warning.
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/readme/library.png" alt="Library"><br><sub><b>Library</b>: tapes, notes, measurements and the transcript</sub></td>
+    <td width="50%"><img src="docs/readme/record.png" alt="Record"><br><sub><b>Record</b>: the level, the spectrum and a live text draft</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/readme/review.png" alt="Review"><br><sub><b>Review</b>: the cuts, the cleaning rack and the meters before saving</sub></td>
+    <td width="50%"><img src="docs/readme/dock.png" alt="Dock"><br><sub><b>Dock</b>: copying a whole tape hands-free</sub></td>
+  </tr>
+</table>
+
+## How it works
+
+```
+ L400 ──EAR──▶ sound input ──▶ Record ──▶ Review ──────────────▶ Library
+ (dock presses               (level,      (split into notes,     (search, play,
+  the keys)                   live text)   clean, check)          export, text)
+                                                 │
+                                    whisper.cpp + Silero VAD, on your computer
+```
+
+---
+
+**New to Tapes?** The [user guide](docs/user-guide.html) is one HTML page with
+pictures; download it and open it in any browser, offline. The rest of this
+page is the full manual:
 
 - [Using Tapes](#using-tapes)
 - [Building from source](#building-from-source)
@@ -94,7 +176,7 @@ under it.
   recorder gives no feedback. Under it: connected or not, the port, the
   firmware, the last error, where it looked (with **Search** to look again now),
   and **Input at the dock**: the peak the dock measures at its input, asked for
-  four times a second while the view shows (a dock whose firmware does not
+  five times a second while the view shows (a dock whose firmware does not
   answer `LEVEL?` simply shows no level).
 - **Copy whole tape** (key `c`): the **Rewind** time (Auto works it out from the
   cassette, − and + set it), the button, a bar and one line that says how far the
@@ -535,20 +617,19 @@ against or newer: build Linux packages on an old distribution (the workflow
 uses Ubuntu 22.04) so that they run on most.
 
 `.github/workflows/build.yml` builds, tests and packages on Linux, Windows and
-macOS; started by hand, it can download a model from the whisper.cpp Hugging
-Face repository (checked against a pinned SHA-256) and bundle it. It has not
-run yet: expect to fix small things on its first run.
+macOS (Apple silicon and Intel) on every push; started by hand, it can download
+a model from the whisper.cpp Hugging Face repository (checked against a pinned
+SHA-256) and bundle it. A tag `v*` publishes the packages as a release.
 
 The icon is drawn by `tools/make_icons.py` (Python standard library only); its
 outputs in `assets/icon/` are committed, so a build does not need it.
 
 ## Known limits
 
-- **Windows and macOS have never run on a real machine.** The code has
-  Windows and macOS branches; the Windows programs and tests were built with a
-  cross-compiler (Zig, MinGW-style), never with Visual Studio, and never
-  started. For macOS the sources were only compiled, the app was never built.
-  Expect rough edges there.
+- **Windows and macOS are new.** Every push is built and all the tests run on
+  Windows (Visual Studio 2022) and macOS (Apple silicon and Intel) by GitHub
+  Actions, headless. But nobody has used Tapes there day to day yet, with a
+  real recorder and sound input: expect rough edges.
 - The cleaning (hiss, hum, levelling) and the splitting into notes were tuned
   on **synthetic test audio**, not on real L400 tapes. Check the first sides
   in Review and adjust; the untouched original is always kept.
