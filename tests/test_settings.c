@@ -1551,6 +1551,7 @@ static void test_pref_controls(void)
 
 int main(void)
 {
+    setvbuf(stdout, NULL, _IONBF, 0);                  /* every line out, even before a crash */
     if (testdir_enter("test_settings") != 0) return 1;
     test_clean_more();
     test_clean_auto();
