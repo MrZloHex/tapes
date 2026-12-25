@@ -5,3 +5,6 @@
 # editor and tool caches
 /.cache/
 compile_commands.json
+
+# Claude Code (local agent worktrees, settings)
+/.claude/

@@ -4,7 +4,7 @@
 
 #include "font.h"
 
-/* Colours: generated from docs/mockup/v2/skins-reference.py (the studio colours
+/* Colours: generated from docs/design/mockup/v2/skins-reference.py (the studio colours
  * mapped through each style's table; colours a style does not map stay as in the
  * studio style). The last entry is the style's "wave" colour for the input scope. */
 static const uint32_t PALETTE[STYLE_COUNT][K_COUNT] = {

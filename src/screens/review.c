@@ -1,4 +1,4 @@
-/* Review: see review_screen.h. Layout after docs/mockup/v2 (demo-*.dc.html).
+/* Review: see review_screen.h. Layout after docs/design/mockup/v2 (demo-*.dc.html).
  *
  * The side is read once in the background (speech levels for the split, waveform
  * peaks, mains hum); it is never held in memory. The view is ready after the split;

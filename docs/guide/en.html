@@ -1,0 +1,932 @@
+<div class="layout">
+{{toc}}
+<main class="doc">
+
+<section class="quick" aria-labelledby="qs">
+<h2 id="qs">Quick start</h2>
+<p class="sub">One tape side, from the recorder to the library, in six steps.</p>
+<ol class="steps compact">
+<li>Connect the recorder's <span class="ui">EAR</span> socket to the computer's sound input with an audio cable.</li>
+<li>Open Tapes and go to <span class="ui">RECORD</span> (key <kbd>2</kbd>). Press <span class="rk">PLAY</span> on the recorder at a loud part and turn its volume wheel until Tapes says <span class="ui">GOOD LEVEL</span>.</li>
+<li>Rewind the tape with <span class="rk">REVIEW</span>, then press <span class="rk">STOP</span>.</li>
+<li>Choose the tape and side in Tapes, press <span class="ui">Record (R)</span>, then press <span class="rk">PLAY</span> on the recorder.</li>
+<li>Wait. Tapes stops by itself after 30 seconds of silence at the end of the side. Click <span class="ui">Open in Review</span>.</li>
+<li>In <span class="ui">REVIEW</span>, check the notes, name them if you like, and press <span class="ui">SAVE 3 NOTES</span> (the button counts your notes). They are now in the <span class="ui">LIBRARY</span>.</li>
+</ol>
+<p class="more">Step by step with pictures: <a href="#quick-start">chapter {{n quick-start}}</a>.</p>
+</section>
+
+<div class="legend">
+<p class="lg-h">How to read this guide</p>
+<p><span class="lg-k"><span class="ui">RECORD</span></span><span>a name on the screen. The default Tape deck style writes many of them in capitals.</span></p>
+<p><span class="lg-k"><span class="rk">PLAY</span></span><span>a key on the recorder.</span></p>
+<p><span class="lg-k"><kbd>Ctrl</kbd>+<kbd>Q</kbd></span><span>keys on the computer. On a Mac, <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>.</span></p>
+</div>
+
+<!-- ============================================================ 1 -->
+<h2 class="ch first" id="what">What Tapes does</h2>
+
+<p>Tapes copies microcassettes from an Olympus L400 dictaphone into your computer. It records one side of a tape at a time, finds the pauses and splits the side into separate <strong>notes</strong>, takes away hiss and hum, and writes down what is said. You can then search your notes by title, tag or any word that was spoken, play them, and export them as sound and text files.</p>
+<p>Everything happens on your computer. Nothing is uploaded, and the speech to text runs on your own processor. The recording of each side is kept untouched, so a cleaning setting that turns out wrong never loses anything.</p>
+
+<div class="flow" aria-label="The flow of work">
+<div><b>RECORD</b><span>Play the tape into the computer. One side becomes one recording.</span></div>
+<i aria-hidden="true">&rarr;</i>
+<div><b>REVIEW</b><span>Split it into notes, clean the sound, name and keep notes, then save.</span></div>
+<i aria-hidden="true">&rarr;</i>
+<div><b>LIBRARY</b><span>Browse, search, play, tag, read the text, export.</span></div>
+</div>
+
+<p>A fourth view, <span class="ui">DOCK</span>, is for an optional little box (the "dock") that presses the recorder's keys for you, so a whole tape can be copied without you standing by. You do not need it.</p>
+
+<h3 id="window">The window at a glance</h3>
+{{img toolbar|The toolbar of Tapes|The toolbar. From the left: the four views, the transport keys (previous, play or pause, stop, next, record), the time display, the status, the gear (Preferences) and <strong>?</strong> (help).|wide}}
+<ul>
+<li><strong>Views.</strong> <span class="ui">LIBRARY</span>, <span class="ui">RECORD</span>, <span class="ui">REVIEW</span> and <span class="ui">DOCK</span>, at the top left. Keys <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd> switch between them. When a recorded side is waiting, <span class="ui">REVIEW</span> shows a small orange <strong>1</strong>.</li>
+<li><strong>Transport keys.</strong> The only play, stop and record keys in the window. They act on the view you are in. The red record key takes you to <span class="ui">RECORD</span> when you are elsewhere.</li>
+<li><strong>Time display.</strong> Shows the position of what plays or records.</li>
+<li><strong>Status bar</strong> (at the very bottom). What is happening now, the sound input (<span class="ui">IN</span>) and output (<span class="ui">OUT</span>), the recording format, the free disk space (<span class="ui">DISK</span>) and the version.</li>
+<li><strong>Help.</strong> Click <strong>?</strong> or press <kbd>?</kbd> or <kbd>F1</kbd> for the help and keys of the view you are in. <kbd>Esc</kbd> closes it. Hover over any control for a short note on what it does.</li>
+</ul>
+
+<!-- ============================================================ features -->
+<h2 class="ch" id="features">What Tapes can do</h2>
+<p>A short tour of everything Tapes does today, grouped by where you meet it. The chapters after this one explain each part step by step.</p>
+
+<div class="feat-grid">
+<section class="feat">
+<h3><span class="led"></span>Recording<a class="cnt" href="#record">chapter {{n record}}</a></h3>
+<ul>
+<li><b>Copies a whole side</b>From the recorder's EAR socket through any sound input. One side becomes one recording, kept in full quality.</li>
+<li><b>Finds the right channel</b>On a stereo input, Auto picks the side the recorder's cable feeds.</li>
+<li><b>Tells you the level</b>GOOD LEVEL, TOO QUIET, TOO LOUD or NO SOUND in large letters, with the level of the last minute, a live spectrum and readings of hiss and hum.</li>
+<li><b>Stops by itself</b>After 30 seconds of silence at the end of the side (you can make it 10 seconds to 2 minutes). It can also wait for the sound before it starts.</li>
+<li><b>Never records over anything</b>A second copy of a side goes after the first. A new tape is made only when the recording starts.</li>
+<li><b>Live text</b>A rough draft of the words while the tape plays (with the Quick speech model).</li>
+<li><b>Keeps what it got</b>A pulled cable, a nearly full disk or a power cut never lose what was already recorded.</li>
+<li><b>Brings in sound files</b>Drop a WAV, FLAC, MP3, Opus or M4A file onto the window.</li>
+</ul>
+</section>
+
+<section class="feat">
+<h3><span class="led"></span>Dock (optional)<a class="cnt" href="#dock">chapter {{n dock}}</a></h3>
+<ul>
+<li><b>Presses the recorder's keys</b><span class="rk">REVIEW</span> <span class="rk">PLAY</span> <span class="rk">STOP</span> <span class="rk">REC</span> through the REMOTE jack. REC always asks twice.</li>
+<li><b>Copy whole tape</b>Rewinds, plays, records until the side has ended and presses STOP, while you do something else. With auto reverse, side A and side B come out as two separate sides, both waiting in Review.</li>
+<li><b>Careful by design</b>Stops when nothing is heard for 2 minutes or the side runs far too long (both adjustable), never presses REC, and stops the recorder if Tapes quits or the cable comes out.</li>
+<li><b>Shows what happened</b>The link, a log of every key sent, and the level at the dock.</li>
+</ul>
+</section>
+
+<section class="feat">
+<h3><span class="led"></span>Review &amp; cleaning<a class="cnt" href="#review">chapter {{n review}}</a></h3>
+<ul>
+<li><b>Splits the side into notes</b>At the pauses. One slider from Fewer notes to More notes, and knobs for the fine points.</li>
+<li><b>Lets you correct the cuts</b>Cut, join, move where a note starts or ends, undo your cuts.</li>
+<li><b>Shows the sound</b>Waveform, spectrogram or both; zoom, jog wheel, loop, and listening at 0.5 to 2 times the speed.</li>
+<li><b>Cleaning presets</b>Off, Light, Strong and Auto. It says Custom as soon as you set a knob yourself.</li>
+<li><b>Auto<span class="new">new</span></b>Measures each side and sets every tool to suit it: hiss reduction from how far the voice stands above the hiss (off on a very clean tape, up to 60&nbsp;% on a hissy one), hum removal only when hum is found, low cut only with rumble, high cut only when the top is mostly hiss, click repair from the clicks per minute, and the loudness always evened out. A line says what it chose.</li>
+<li><b>Eight tools</b>HISS, HUM (50 or 60&nbsp;Hz), CLICKS, GATE, LOW CUT, HIGH CUT, CLARITY and LOUDNESS.</li>
+<li><b>Mends the wrong tape speed</b>Half, Right or Double, and a fine speed knob for a recorder that ran fast or slow.</li>
+<li><b>Before and after</b>Switch between Original and Cleaned at any moment. The original recording is never changed.</li>
+</ul>
+</section>
+
+<section class="feat">
+<h3><span class="led"></span>Speech to text<a class="cnt" href="#speech">chapter {{n speech}}</a></h3>
+<ul>
+<li><b>Runs on this computer</b>whisper writes down what is said on your own processor. Nothing is sent anywhere.</li>
+<li><b>Three qualities</b>Quick, Balanced and Most careful. Tapes shows which are installed and how long a side takes on your computer.</li>
+<li><b>Many languages</b>Auto finds the language of each note, or you choose one.</li>
+<li><b>Skips the pauses</b>A speech detector saves time and removes most of the made-up words whisper may write in noise.</li>
+<li><b>Works in the background</b>After saving, or at any time from the Library. You see the progress and can stop it.</li>
+<li><b>Easy to check</b>Unsure words are underlined with dots. Double-click a line to correct it.</li>
+</ul>
+</section>
+
+<section class="feat">
+<h3><span class="led"></span>Library &amp; search<a class="cnt" href="#library">chapter {{n library}}</a></h3>
+<ul>
+<li><b>Tapes, sides and tags</b>Each tape with its two sides drawn as lanes, every note where it sits. Tags, and lists of notes with or without text.</li>
+<li><b>Searches every spoken word</b>Titles, tags, your remarks and the text. Accents do not matter; the words found light up.</li>
+<li><b>Plays from any line</b>Click a line of the text to hear the note from there.</li>
+<li><b>Notes with a story</b>A title, tags (offered as you type), when it was said in your own words ("winter 1995"), and your remarks.</li>
+<li><b>Many notes at once</b>Pick several to tag, move, export, turn into text or delete together.</li>
+<li><b>Keeps things tidy</b>Rename, move notes to another tape, delete tapes and notes.</li>
+<li><b>Never loses track of the folder</b>If the library folder has been moved or its drive is not connected, Tapes asks where it is instead of starting an empty library.</li>
+</ul>
+</section>
+
+<section class="feat">
+<h3><span class="led"></span>Export &amp; formats<a class="cnt" href="#export">chapter {{n library}}</a></h3>
+<ul>
+<li><b>Originals the way you like</b>WAV, FLAC (same sound, smaller), MP3, Opus or M4A. A smaller file is checked before the full-quality copy is removed, or you keep both.</li>
+<li><b>Exports sound and text</b>The notes in the list, or just one (<span class="ui">Export this note</span>), as WAV, FLAC, MP3, Opus or M4A, with a text file that has the time of every line.</li>
+<li><b>Subtitles too</b>SRT and VTT files with each line's start and end, for a video player or editor.</li>
+<li><b>Your own file names</b>A pattern such as <code>{tape} {side} - {n} {title}</code>, and an export folder it can go straight to.</li>
+<li><b>Copies text</b>Paste a note's text into a letter or a document.</li>
+</ul>
+</section>
+
+<section class="feat">
+<h3><span class="led"></span>Safety &amp; privacy<a class="cnt" href="#files">chapter {{n files}}</a></h3>
+<ul>
+<li><b>Everything stays here</b>Recordings, notes and texts are kept in one folder on this computer. Nothing is uploaded and there is no account.</li>
+<li><b>The original stays untouched</b>The recording of every side is kept as it was; cleaning always works on a copy.</li>
+<li><b>Backups</b>Back up now, or every time Tapes closes, or once a day; the last few are kept, with or without the sound files.</li>
+<li><b>A check of the library</b>The database's own check, and whether every note's sound file is still there.</li>
+<li><b>A backup before every upgrade</b>A newer Tapes first copies the library's list (<code>tapes.db.vN.bak</code>) and does not upgrade if it cannot make the copy.</li>
+<li><b>Deleting asks twice</b>Unless you turn that off. A sound file that another note still uses is never deleted.</li>
+<li><b>Watches the disk</b>Warns when less than 10 minutes of room are left (you choose how much), and ends the side safely with one minute left.</li>
+<li><b>Survives a power cut</b>After a crash or a flat battery, the next start keeps the recording that was cut off, brings back unsaved work in REVIEW and finishes or undoes a half-done save (<a href="#sudden-stop">chapter {{n trouble}}</a>).</li>
+</ul>
+</section>
+
+<section class="feat">
+<h3><span class="led"></span>The window<a class="cnt" href="#layout">chapter {{n layout}}</a></h3>
+<ul>
+<li><b>Five styles, three sizes</b>Tape deck and Light desk (the two looks of this guide: switch at the top of the page) and three more; everything bigger or smaller with <kbd>Ctrl</kbd>+<kbd>+</kbd> and <kbd>Ctrl</kbd>+<kbd>−</kbd>.</li>
+<li><b>Panels to your taste</b>Drag the borders between panels. Small windows show panels as tabs.</li>
+<li><b>Preferences in one place</b>Eleven sections, from General to About. Every change is kept at once.</li>
+<li><b>Help where you are</b><kbd>?</kbd> or <kbd>F1</kbd> shows the keys of the view, and every control explains itself when you hover over it.</li>
+</ul>
+</section>
+</div>
+
+<!-- ============================================================ 2 -->
+<h2 class="ch" id="before">Before you start</h2>
+
+<h3 id="connect">Connecting the recorder</h3>
+<ol class="steps">
+<li><strong>Cable.</strong> Plug a 3.5&nbsp;mm audio cable into the recorder's <span class="ui">EAR</span> socket. Plug the other end into the computer's <strong>line-in</strong> (often blue) or <strong>microphone</strong> (often pink) socket.</li>
+<li><strong>A laptop with one combined headset socket</strong> (headphones and microphone in one) often gives silence or a very weak sound with an ordinary cable. The reliable fix is a small <strong>USB sound adapter with a separate microphone or line-in socket</strong>, or a USB audio interface with a line input (for example a Focusrite Scarlett).</li>
+<li><strong>Choose the input in Tapes.</strong> In <span class="ui">RECORD</span>, panel <span class="ui">Input</span>, pick the device under <span class="ui">From</span>.</li>
+<li><strong>Channel.</strong> The recorder is mono. On a stereo input its cable usually feeds only one side (left on most adapters). Leave <span class="ui">Channel</span> on <span class="ui">Auto</span>: Tapes finds the side with the sound and shows which one it chose (for example "Auto · left"). <span class="ui">Left</span>, <span class="ui">Right</span> and <span class="ui">Both</span> choose by hand. On a mono input it simply reads <span class="ui">Mono</span>.</li>
+<li><strong>Volume wheel</strong> on the recorder: start at about the middle. You will set it properly with the level meter (<a href="#levels">chapter {{n record}}</a>).</li>
+</ol>
+<aside class="callout tip"><span class="co-h">Tip</span><p><b>Mac and Windows.</b> The first time, the system may ask whether Tapes may use the microphone. That is the sound input from the recorder: allow it. If a Mac or Windows blocks it, Tapes receives pure silence. After 10 seconds of exact digital silence the <span class="ui">Input</span> panel tells you where to allow it (on a Mac: System Settings, Privacy &amp; Security, Microphone; on Windows: Settings, Privacy &amp; security, Microphone).</p></aside>
+
+<h3 id="speed">Tape speed</h3>
+<p>The L400 has two tape speeds, <strong>2.4</strong> and <strong>1.2&nbsp;cm/s</strong>, set by a switch on the recorder. Play a tape at the speed it was recorded at. If voices sound like chipmunks or like slow giants, the switch was in the other position. Either record the side again with the switch changed, or fix it later in <span class="ui">REVIEW</span> (<a href="#tape-speed-fix">Clean, "Half / Right / Double"</a>).</p>
+
+<h3 id="model-install">Getting a speech to text model</h3>
+<p>Tapes writes down what is said using a <strong>speech model file</strong> (its name looks like <code>ggml-&lt;name&gt;.bin</code>). If your copy of Tapes came with a model, you are ready. Otherwise get one inside Tapes:</p>
+<ol class="steps">
+<li>Open Preferences (the gear at the top right), section <a href="#pref-speech">Speech to text</a>. While no model is installed, the <span class="ui">LIBRARY</span>'s Inspector also has a <span class="ui">Get a model…</span> key that opens it.</li>
+<li>Press <span class="ui">Download</span> beside a model. <code>ggml-small-q5_1.bin</code>, marked <span class="ui">recommended</span>, is the usual choice; add <code>ggml-base.bin</code> too if you want the live text while recording. The row shows how far the download is, and so does the status bar at the bottom, so you can close Preferences meanwhile. <span class="ui">Cancel</span> stops it.</li>
+<li>When the download ends, Tapes checks the file and the row says <span class="ui">installed</span>. Choose it with the <span class="ui">Quality</span> drop-down (in Preferences, in the <span class="ui">LIBRARY</span>'s Inspector, or in <span class="ui">REVIEW</span>'s <span class="ui">Save options</span>).</li>
+</ol>
+{{img pref-speech|Preferences, Speech to text|Preferences, <strong>Speech to text</strong>: the models with their quality, size and state, and <strong>Download</strong> or <strong>Delete</strong> beside each. Below: <strong>Add a model file…</strong>, the models folder and <strong>Quality</strong>.|wide}}
+<p><span class="ui">Download</span> is the only time Tapes goes online. It fetches the file from whisper.cpp's models at Hugging Face and checks it (SHA-256) before using it; nothing about you is sent. Speech to text itself always runs on this computer.</p>
+<p>Already have a model file, from another computer or a browser download? Press <span class="ui">Add a model file…</span> or drop the file on the Tapes window. A known model must match its checksum; another <code>ggml-*.bin</code> is added when whisper can read it. You can also put files into the models folder yourself (<span class="ui">Open folder</span>).</p>
+<div class="tbl"><table>
+<tr><th>Quality</th><th>Model files it uses</th><th>Good for</th></tr>
+<tr><td><span class="ui">Quick</span></td><td class="wrap"><code>base</code> or <code>tiny</code>, for example <code>ggml-base.bin</code> (148&nbsp;MB)</td><td class="wrap">Slow computers, a first quick pass. Also needed for the live text while recording.</td></tr>
+<tr><td><span class="ui">Balanced</span></td><td class="wrap"><code>small</code> or <code>medium</code>, for example <code>ggml-small-q5_1.bin</code> (190&nbsp;MB)</td><td class="wrap">The usual choice: good text at a speed most laptops manage.</td></tr>
+<tr><td><span class="ui">Most careful</span></td><td class="wrap"><code>large</code>, for example <code>ggml-large-v3-turbo-q5_0.bin</code> (574&nbsp;MB)</td><td class="wrap">Fast computers only. The best text, but slow.</td></tr>
+</table></div>
+<p>A quality without a model file shows <span class="ui">not installed</span>. Choosing it tells you which kind of model to download. More on speeds and languages in <a href="#speech">chapter {{n speech}}</a>.</p>
+
+<h3 id="library-where">Where the library lives</h3>
+<p>Your recordings, notes and texts are kept together in one folder, the <strong>library folder</strong>. At first it is a folder named <strong>Tapes</strong> in your <strong>Documents</strong> folder. The <span class="ui">LIBRARY</span> view shows it at the bottom of the left column (<span class="ui">Library folder</span>), with the free disk space and about how many hours of recording still fit. Details in <a href="#files">chapter {{n files}}</a>.</p>
+
+<!-- ============================================================ 3 -->
+<h2 class="ch" id="quick-start">Quick start: one tape side</h2>
+<ol class="steps">
+<li><strong>Connect</strong> the recorder as in <a href="#connect">chapter {{n before}}</a> and open Tapes.</li>
+<li><strong>Go to <span class="ui">RECORD</span></strong> (key <kbd>2</kbd>). In the <span class="ui">Tape</span> panel the list starts on a new tape. Pick an existing tape instead if you are copying its other side. Choose <span class="ui">Side A</span> or <span class="ui">Side B</span>. Under <span class="ui">On the recorder</span>, set the <span class="ui">Cassette</span> length printed on it (30, 60 or 90&nbsp;min) and the <span class="ui">Speed switch</span> as it is on the recorder.</li>
+<li><strong>Set the level.</strong> Press <span class="rk">PLAY</span> on the recorder at a loud part of the tape. Watch the <span class="ui">Input</span> panel. Turn the recorder's volume wheel until it says <span class="ui">GOOD LEVEL</span>. Then press <span class="rk">STOP</span>.</li>
+<li><strong>Rewind</strong> the tape to its start with <span class="rk">REVIEW</span> on the recorder, then <span class="rk">STOP</span>.</li>
+<li><strong>Record.</strong> Press <span class="ui">Record (R)</span> in Tapes (or the key <kbd>R</kbd>) first, then <span class="rk">PLAY</span> on the recorder. You can watch the level and, with a Quick model installed, a rough draft of the words.</li>
+<li><strong>Let it finish.</strong> At the end of the side Tapes stops by itself after 30 seconds of silence (the usual setting) and shows <span class="ui">SIDE FINISHED</span>. Press <span class="rk">STOP</span> on the recorder if it is still running, and click <span class="ui">Open in Review</span>. (To stop earlier, press <span class="ui">Stop (S)</span> or <kbd>S</kbd>: that opens Review at once.)</li>
+<li><strong>Review and save.</strong> Tapes has already split the side into notes and cleaned them with your starting values (at first the <span class="ui">Light</span> preset). Listen to a note or two (click a note, then <kbd>Enter</kbd>), click a title to name it, and press <span class="ui">SAVE 3 NOTES</span> (the button counts the notes you keep).</li>
+<li><strong>Done.</strong> Tapes opens the <span class="ui">LIBRARY</span> at the new notes. If speech to text is switched on in <span class="ui">Save options</span>, the text appears note by note while you carry on.</li>
+</ol>
+{{img rec-deck-end|The Deck panel after a side finished|The Deck when a side has ended by itself: <strong>SIDE FINISHED</strong>, and <strong>Open in Review</strong> to go on.|small}}
+
+<!-- ============================================================ 4 -->
+<h2 class="ch" id="record">RECORD: copying a side</h2>
+{{img record|The RECORD view while a side records|RECORD while a side is being recorded. Left: <strong>Tape</strong>, <strong>On the recorder</strong>, <strong>Options</strong>. Middle: the <strong>Deck</strong>, <strong>Side A so far</strong> and <strong>Input</strong>. Right: <strong>Live text · Draft</strong> (here it waits for a Quick model).|wide}}
+
+<h3 id="choose-tape">Choosing the tape and side</h3>
+<ul>
+<li>The <span class="ui">Tape</span> list starts on a <strong>new tape</strong> (marked <span class="ui">new</span>, for example "Tape 04 new"). The tape is only made when the recording starts, so trying things out leaves no empty tapes behind. <span class="ui">+ New tape</span> goes back to a new one.</li>
+<li>Beside each tape you see what has been copied from each side (for example "A 11:08 · B 13:20").</li>
+<li>Choose <span class="ui">Side A</span> or <span class="ui">Side B</span> under the list. The line under them says "Nothing copied from side A yet", or warns you if the side already has audio: "Side A of Tape 01 already has 6:14 copied: a new copy is added after it". Nothing is ever recorded over. The two keys <span class="ui">New tape</span> and <span class="ui">Other side</span> next to the warning switch quickly if you chose by mistake.</li>
+<li>While a side records, the list is locked.</li>
+</ul>
+
+<h3 id="on-recorder">On the recorder</h3>
+<p>Tapes cannot see the recorder's switches, so you tell it how they are set. These are remembered.</p>
+<ul>
+<li><span class="ui">Cassette</span>: <span class="ui">30</span>, <span class="ui">60</span> or <span class="ui">90 min</span>, as printed on the cassette (both sides at 2.4&nbsp;cm/s). It sets the counter, the time left on the side and how full the little cassette's reels look.</li>
+<li><span class="ui">Speed switch</span>: <span class="ui">2.4 cm/s</span> or <span class="ui">1.2</span>, as on the recorder. At 1.2&nbsp;cm/s a side lasts twice as long.</li>
+<li><span class="ui">Auto reverse</span>: <span class="ui">Off</span> or <span class="ui">On</span>, as on the recorder. With it on, when side A ends the recorder turns over and side B follows. A recording you start yourself keeps both in one file; Copy whole tape keeps each side separate (<a href="#copy-whole">chapter {{n dock}}</a>).</li>
+<li>Under them: the length of one side, the tape length in metres and how much tape has passed.</li>
+</ul>
+
+<h3 id="levels">Levels and the meters</h3>
+<p>The <span class="ui">Input</span> panel shows the sound coming in. The most important part is the line in large letters under the graphs:</p>
+<div class="tbl"><table>
+<tr><th>It says</th><th>What it means and what to do</th></tr>
+<tr><td><span class="ui">GOOD LEVEL</span></td><td class="wrap">Speech peaks are between −24 and −4&nbsp;dB. Good for a tape. Leave the wheel where it is.</td></tr>
+<tr><td><span class="ui">TOO QUIET</span></td><td class="wrap">Raise the volume on the recorder.</td></tr>
+<tr><td><span class="ui">TOO LOUD</span></td><td class="wrap">Lower the volume on the recorder. Very loud sound gets cut off ("clipped") and cannot be repaired later.</td></tr>
+<tr><td><span class="ui">NO SOUND</span></td><td class="wrap">Nothing is arriving. Is the tape playing? Push the plugs in fully at both ends, or choose another input under <span class="ui">From</span>.</td></tr>
+<tr><td><span class="ui">NO INPUT</span></td><td class="wrap">The computer has no sound input at all: plug in the cable or the USB adapter.</td></tr>
+<tr><td><span class="ui">NO READING</span></td><td class="wrap">Nothing is being measured right now (for example after a side ended).</td></tr>
+</table></div>
+<p>The rest of the panel is for those who like to look closer:</p>
+<ul>
+<li><span class="ui">Level · last 60 s</span>: the input over the last minute. The dashed red line is the limit; the dashed light line is the hiss of the tape.</li>
+<li><span class="ui">Spectrum · now</span>: the sound right now, from low (left) to high (right), with the band of speech shaded. Mains hum shows as yellow lines when Tapes finds it.</li>
+<li><span class="ui">PEAK</span> and <span class="ui">RMS</span> bars: the loudest moments and the average loudness.</li>
+<li>The tiles: <span class="ui">Peak</span>, <span class="ui">Average</span>, <span class="ui">Clip</span> (how often it was too loud), <span class="ui">LUFS-S</span> (loudness), <span class="ui">Floor</span> (the hiss), <span class="ui">SNR</span> (how far the speech stands above the hiss), <span class="ui">Hum</span>, <span class="ui">DC offset</span>, <span class="ui">Silence</span> (how long it has been quiet) and <span class="ui">Lost buffers</span> (sound lost because the disk was too slow; it should stay 0).</li>
+</ul>
+
+<h3 id="start-stop">Starting, pausing and stopping</h3>
+<ul>
+<li><strong>Start:</strong> <span class="ui">Record (R)</span> on the Deck, the red key in the toolbar, or <kbd>R</kbd>. Then press <span class="rk">PLAY</span> on the recorder. The Deck shows <span class="ui">RECORDING</span>, the time, the time left on the side and when it should end.</li>
+<li><strong>Pause:</strong> <kbd>Space</kbd> or the pause key in the toolbar pauses the recording; press again to go on. During <a href="#copy-whole">Copy whole tape</a> the recorder keeps playing, so Pause is refused: <kbd>S</kbd> ends the copy and keeps what was copied.</li>
+<li><strong>Stop:</strong> <span class="ui">Stop (S)</span> or <kbd>S</kbd> stops and opens the side in <span class="ui">REVIEW</span>.</li>
+<li><strong>Stop by itself:</strong> with <span class="ui">Stop at the end</span> on (the usual setting, under <span class="ui">Options</span>), Tapes ends the side after <strong>30 seconds of silence</strong>; the counter under the option shows the silence so far ("12.0 / 30 s"). If your tapes have long pauses in the middle, make it longer in Preferences, <a href="#pref-audio">Audio</a>, <span class="ui">Silence that ends a side</span> (10&nbsp;s to 2&nbsp;minutes). Two seconds of the silence are kept. The Deck then shows <span class="ui">SIDE FINISHED</span> and <span class="ui">Open in Review</span>.</li>
+<li><span class="ui">Start with the sound</span> (under <span class="ui">Options</span>): the recording begins only when sound arrives, so you can press <span class="ui">Record (R)</span> and then take your time with <span class="rk">PLAY</span>.</li>
+<li><span class="ui">Listen</span>: hear the input through the computer's speakers: <span class="ui">Off</span>, <span class="ui">Recording</span> (only while a side records; the usual setting) or <span class="ui">Always</span>. The key <kbd>M</kbd> goes round the three.</li>
+</ul>
+<aside class="callout note"><span class="co-h">Note</span><p><b>One side at a time.</b> After a side is recorded it waits in <span class="ui">REVIEW</span>. You need to save it (or discard it) before you can record the next side. (After Copy whole tape with auto reverse, sides A and B both wait: save side A, and side B comes up next.) While a side records you can switch only between <span class="ui">RECORD</span> and <span class="ui">DOCK</span>. To quit while recording, press <kbd>Ctrl</kbd>+<kbd>Q</kbd> twice; what was recorded is kept for Review.</p></aside>
+
+<h3 id="pause-marks">Side so far and the pause marks</h3>
+<p>The <span class="ui">Side A so far</span> strip (or <span class="ui">Side B so far</span>) draws everything recorded on this side. A small orange mark ▼ appears where a pause at least as long as Review's <span class="ui">PAUSE</span> setting has happened (the strip says, for example, "3 pauses over 4 s so far"). These are the places where Review is likely to cut the side into notes.</p>
+
+<h3 id="live-text">Live text</h3>
+<p>The <span class="ui">Live text · Draft</span> panel shows a rough draft of what is said while the side records, in short pieces with the tape time. It is only a preview and is <strong>never saved</strong>; the proper text is made after you save the notes. It needs the <span class="ui">Quick</span> model, whatever Quality is set to. Without it the panel says "Live text needs the Quick model installed (it is used for live text whatever Quality says): download it in Preferences, Speech to text". When the computer cannot keep up, it skips ahead instead of slowing the recording. The light at the top right of the panel switches it on and off; switch it off if the computer is busy. The <span class="ui">Language</span> drop-down is the same setting as elsewhere (<a href="#languages">chapter {{n speech}}</a>).</p>
+
+<h3 id="disk">Disk space</h3>
+<p>Each side is kept as a full-quality WAV file while it records: about 8.6&nbsp;MB a minute at 24 bit (a 45-minute side is about 390&nbsp;MB, plus the cleaned notes later).</p>
+<ul>
+<li>The status bar always shows the free space (<span class="ui">DISK</span>). The <span class="ui">LIBRARY</span> shows it under <span class="ui">Library folder</span> with "about N hours" of room.</li>
+<li>In a large enough window, <span class="ui">RECORD</span> also shows a <span class="ui">Recording file</span> panel: the file name, format, how much is written, the free space (<span class="ui">Disk</span>) and <span class="ui">Room for</span> (how many hours still fit).</li>
+<li>When less than 10 minutes of room are left, the status bar says so (Preferences, <a href="#pref-audio">Audio</a>, <span class="ui">Low disk warning</span>, sets how much). With one minute left, the side ends by itself and waits in Review, before the disk is full.</li>
+</ul>
+{{img rec-file|The Recording file panel|The <strong>Recording file</strong> panel (shown when the window is tall enough).|tiny}}
+
+<h3 id="record-problems">If something goes wrong while recording</h3>
+<ul>
+<li><strong>The cable or adapter comes out:</strong> the recording stops, and what was recorded so far is kept for Review. The status bar says what happened.</li>
+<li><strong>The disk is nearly full:</strong> see above; the side is kept for Review.</li>
+<li><strong>The disk was too slow</strong> and some sound was lost: the status bar says how much, and <span class="ui">Lost buffers</span> counts it.</li>
+<li><strong>A crash or power cut:</strong> the file's length is written into it every 30 seconds, so the recording still opens, in Tapes and in any other program.</li>
+</ul>
+
+<h3 id="import">Bringing in a sound file</h3>
+<p>To add a side that was digitized elsewhere, drag the sound file (WAV, FLAC, MP3, Opus or M4A) onto the Tapes window, or click <span class="ui">Bring in a sound file</span> in <span class="ui">REVIEW</span> when nothing is waiting there. It goes onto the tape and side chosen in <span class="ui">RECORD</span> (a new tape if a new one is chosen) and opens in Review like a recorded side.</p>
+
+<!-- ============================================================ 5 -->
+<h2 class="ch" id="dock">DOCK: hands-free copying (optional)</h2>
+<p>The <strong>dock</strong> is a small box (built around an ESP32) that plugs into the recorder's <span class="ui">REMOTE</span> jack and into the computer by USB. It presses the recorder's keys for Tapes, so <span class="ui">Copy whole tape</span> can rewind, play and record a side while you do something else. Without a dock, use the recorder's own keys as in <a href="#record">chapter {{n record}}</a>; everything else works the same.</p>
+{{img dock|The DOCK view during Copy whole tape|DOCK during <strong>Copy whole tape</strong>. Top: the <strong>Dock</strong> panel with the recorder's keys in its title strip, the connection, <strong>Link</strong> and <strong>Input at the dock</strong>. Middle: <strong>Copy whole tape</strong> and <strong>On the recorder</strong>. Bottom: the <strong>Dock log</strong> and <strong>Level · dock and recording</strong>.|wide}}
+
+<h3 id="dock-connect">Connecting the dock</h3>
+<ol class="steps">
+<li>Plug the dock into the recorder's <span class="ui">REMOTE</span> jack and its USB cable into the computer. Tapes finds it by itself (it looks every few seconds; <span class="ui">Search</span> looks again at once). The panel then says <span class="ui">Connected</span>, with the port and the firmware.</li>
+<li>On the recorder, set the <span class="ui">MAN · REMOTE</span> switch to <strong>REMOTE</strong>. The dock's keys only work in that position, and the dock cannot move the switch.</li>
+<li>Under <span class="ui">On the recorder</span>, tell Tapes how the recorder is set: <span class="ui">Cassette</span>, <span class="ui">Speed switch</span>, <span class="ui">Auto reverse</span> and <span class="ui">MAN · REMOTE</span> (click <span class="ui">REMOTE</span>). The first three are the same settings as in <span class="ui">RECORD</span>. Auto reverse and MAN · REMOTE are remembered for each tape.</li>
+</ol>
+
+<h3 id="dock-keys">The small keys</h3>
+{{img dock-keys|The dock keys with REC asked once|The keys in the title of the Dock panel: <span class="rk">REVIEW</span>, <span class="rk">PLAY</span>, <span class="rk">STOP</span>, <span class="rk">REC</span>. Here REC has been pressed once and waits for a second press.|small}}
+<ul>
+<li><span class="rk">REVIEW</span> rewinds while you hold it down. A quick click rewinds for the whole <span class="ui">Rewind</span> time (<span class="rk">STOP</span> ends it). Keyboard: <kbd>W</kbd>.</li>
+<li><span class="rk">PLAY</span> and <span class="rk">STOP</span> do what they say. Keyboard for STOP: <kbd>S</kbd>.</li>
+<li><span class="rk">REC</span> records over what is on the tape, so it always asks: the first press only shows "Press REC again to record over the tape" in red. Press <span class="rk">REC</span> again <strong>within 5 seconds</strong> to send it. Anything else takes it back.</li>
+<li>The lit key, named beside them, is the key the dock pressed last. It is not what the tape is doing: the recorder gives no feedback.</li>
+</ul>
+
+<h3 id="copy-whole">Copy whole tape</h3>
+<p>Press <span class="ui">Copy whole tape</span> (or <kbd>C</kbd>). It copies the <strong>tape and side chosen in <span class="ui">RECORD</span></strong>:</p>
+<ol class="steps compact">
+<li>holds <span class="rk">REVIEW</span> for the <span class="ui">Rewind</span> time, then presses <span class="rk">STOP</span>;</li>
+<li>starts the recording in Tapes and presses <span class="rk">PLAY</span>;</li>
+<li>records until <strong>30 seconds of silence</strong> (the silence set in Preferences, Audio), then presses <span class="rk">STOP</span>. The side waits in <span class="ui">REVIEW</span>.</li>
+</ol>
+<p>It also stops by itself, keeping what was recorded, if <strong>nothing is heard within 2 minutes of PLAY</strong> (no cassette, a flat battery, a blank side, a loose cable), or if <strong>the side's length plus a margin</strong> (10&nbsp;%, at least 2 minutes) goes by without the silence at its end. These limits can be changed in Preferences, <a href="#pref-dock">Dock</a>. It <strong>never presses REC</strong>.</p>
+<p>While it runs, a bar and one line say how far it is ("Copying · side A · 11:24 of about 30:00 · ends after 30 s of silence"), the strip under it draws the side as it is copied, and the tiles show <span class="ui">Copying</span>, <span class="ui">Left</span>, <span class="ui">Rewound</span>, <span class="ui">Silence</span> and <span class="ui">Written</span>.</p>
+<ul>
+<li><strong>Rewind time.</strong> <span class="ui">Auto</span> works it out from the cassette (about 02:23 for a 60-minute cassette). <span class="ui">−</span> and <span class="ui">+</span> make it 10 seconds shorter or longer. Longer than needed does no harm: the tape just stops at its start.</li>
+<li><strong>Cassette type</strong> matters: it sets the Auto rewind time and the longest the copy may run. If it is not said, Tapes assumes the longest cassette.</li>
+<li><strong>Auto reverse.</strong> With <span class="ui">Auto reverse</span> on (or not said) and side A chosen, the recorder turns over at the end of side A and the copy goes on by itself. The first silence of 4 seconds after most of side A has played is taken as the turn: side A's recording ends there, and side B is recorded <strong>as a side of its own</strong> from its first sound. Each side gets its own length limit. When the copy is done, <strong>both wait in Review</strong>, side A first, and are saved as side A and side B. If nothing is heard on side B, side A alone is kept.</li>
+<li><strong>Cancel</strong> with <span class="ui">Cancel copy</span>, <kbd>C</kbd> or <kbd>S</kbd>. The dock presses STOP, and what was copied is kept for Review.</li>
+<li>A copy records like any other side, so you may switch between <span class="ui">DOCK</span> and <span class="ui">RECORD</span> to watch the input and the live text. <span class="ui">Stop (S)</span> in RECORD ends the copy too.</li>
+<li>If Tapes quits or the USB cable comes out, the dock stops the recorder by itself.</li>
+</ul>
+<aside class="callout warn"><span class="co-h">Careful</span><p><b>Before Copy whole tape will start</b>, all of these must be true. Otherwise the status bar says which one is missing:
+<ul>
+<li>a dock is connected and no copy or recording is running;</li>
+<li>no side is waiting in Review (save or discard it first);</li>
+<li>a sound input is there;</li>
+<li><span class="ui">Stop at the end</span> is on in RECORD's <span class="ui">Options</span>;</li>
+<li><span class="ui">MAN · REMOTE</span> is set to <span class="ui">REMOTE</span> and the <span class="ui">Speed switch</span> is chosen under <span class="ui">On the recorder</span>.</li>
+</ul></p></aside>
+
+<h3 id="dock-status">Status, Link and the Dock log</h3>
+<ul>
+<li><strong>Status</strong> (left of the Dock panel): connected or not, the port, the firmware, the last error and where Tapes looked for the dock.</li>
+<li><span class="ui">Link</span>: how quickly the dock answers, how many commands were sent, done and failed. A healthy dock answers in a few milliseconds and shows "0 failed".</li>
+<li><span class="ui">Input at the dock</span>: the level the dock itself measures, before the sound reaches the computer.</li>
+<li><span class="ui">Dock log</span>: every key Tapes sent and what the dock answered, and events such as "found the dock" and "recording started". Useful when something did not happen. The mouse wheel scrolls back through it.</li>
+<li><span class="ui">Level · dock and recording</span>: the dock's level and the recorded level over the last 2 minutes, on one graph.</li>
+</ul>
+
+<h3 id="dock-problems">Common dock problems</h3>
+{{img dock-none|The Dock panel with no dock found|With no dock found, the panel says <strong>No dock</strong>, where it looked, and how to connect it. The keys and Copy whole tape are greyed; the switches under On the recorder still work.|wide}}
+<dl>
+<dt>"No dock"</dt>
+<dd>Check the USB cable (some cables only charge) and click <span class="ui">Search</span>. Tapes finds a dock that names itself "Tapes" on USB. On a Mac, and for a dock that names itself otherwise, choose its port in Preferences, <a href="#pref-dock">Dock</a>, <span class="ui">Serial port</span> (or start Tapes with <code>--dock-port</code> and the port name). Ask whoever built your dock for the port name. Also check that <span class="ui">Connect automatically</span> is on there.</dd>
+<dt>The keys do nothing</dt>
+<dd>The recorder's <span class="ui">MAN · REMOTE</span> switch is probably on MAN. Set it to REMOTE.</dd>
+<dt><span class="ui">Copy whole tape</span> will not start</dt>
+<dd>See the list above. The status bar names what is missing, for example "set MAN · REMOTE to REMOTE and the Speed switch under On the recorder first".</dd>
+<dt>"nothing was heard for 120 s after PLAY"</dt>
+<dd>Check the cassette, the battery and the cable. What was recorded is kept. (The 120 s is the <span class="ui">No sound after PLAY</span> limit in Preferences, Dock.)</dd>
+<dt>"nothing was heard on side B for 120 s after the turn"</dt>
+<dd>Side B is blank, or the recorder did not turn over. Side A is kept and waits in Review.</dd>
+<dt>"the dock did not confirm STOP: press STOP on the recorder"</dt>
+<dd>Press <span class="rk">STOP</span> by hand. Then look at the <span class="ui">Dock log</span> and the cable.</dd>
+<dt>"it clipped at …: lower the volume on the recorder before the next copy"</dt>
+<dd>The sound was too loud during the copy. Turn the volume wheel down a little.</dd>
+<dt>"the dock was lost"</dt>
+<dd>The USB connection went away. The copy stops, and what was copied is kept for Review.</dd>
+</dl>
+
+<!-- ============================================================ 6 -->
+<h2 class="ch" id="review">REVIEW: notes, splitting and cleaning</h2>
+<p><span class="ui">REVIEW</span> is where a freshly recorded side becomes notes. Tapes has already split it at the pauses and cleaned it with your starting values. You check the result, change what you like, and save. The original recording is never changed.</p>
+{{img review|The REVIEW view in a wide window|REVIEW in a wide window. Top: the editor with the side as a spectrogram and waveform (<strong>Both</strong>). Under it: <strong>Notes</strong>, <strong>Split</strong> and <strong>Spectrum</strong>. Right: the <strong>Clean</strong> rack (here on <strong>Auto</strong>) and <strong>Meters</strong>. Bottom: the save bar.|wide}}
+<p>If nothing is waiting, Review says <span class="ui">Nothing to review</span> and offers <span class="ui">Record a side</span>, <span class="ui">Bring in a sound file</span> and <span class="ui">Go to the library</span>.</p>
+
+<h3 id="editor">The editor</h3>
+<ul>
+<li><strong>The sound.</strong> <span class="ui">View</span>: <span class="ui">Wave</span> (the waveform), <span class="ui">Spectrum</span> (a spectrogram: time across, pitch upwards with low sounds at the bottom, loud parts bright) or <span class="ui">Both</span>. Hiss shows as a haze over everything; hum as a steady line near the bottom.</li>
+<li><strong>The blue line</strong> is where you are. Click in the sound to put it there, or hold the mouse button and drag it along. While a note plays, a click jumps there and the note plays on from that place; a drag plays on from where you let go (between notes it stops). Paused or stopped, it stays so. Zoomed in, drag the line to the left or right edge and the view moves along with it.</li>
+<li><strong>The overview</strong> above the sound shows the whole side; when you zoom in, a box shows the part on screen (drag it, or click to move there).</li>
+<li><strong>The note lane</strong> shows each note over its stretch of the side with its number, name and length. The chosen note is orange; orange marks show the cuts.</li>
+</ul>
+{{img rv-toolrow|The row of keys over the sound|The keys over the sound. Hover over any of them to see its name and key.|wide}}
+<p>From the left:</p>
+<ul>
+<li><strong>Changing the notes:</strong> <strong>Cut at the line</strong> (scissors, <kbd>\</kbd>) cuts the chosen note in two at the blue line. <strong>Join</strong> (<kbd>J</kbd>) joins it with the next note. <strong>Undo my cuts</strong> (<kbd>U</kbd>) goes back to the cuts the split found. <strong>Split again</strong> (the round arrow) splits once more with the Split settings and forgets your own cuts, so it asks for a second click.</li>
+<li><strong>Moving a cut:</strong> <strong>Start here</strong> and <strong>End here</strong> (<kbd>[</kbd> and <kbd>]</kbd>) make the chosen note start or end at the blue line. <strong>Cut earlier</strong> and <strong>Cut later</strong> (<kbd>&lt;</kbd> and <kbd>&gt;</kbd>) move the nearest cut by half a second. A note always stays at least half a second long.</li>
+<li><strong>Listening:</strong> <strong>5 s back</strong> and <strong>5 s on</strong> (<kbd>,</kbd> and <kbd>.</kbd>), <strong>Loop note</strong> (<kbd>L</kbd>, plays the chosen note again and again).</li>
+<li><strong>Zoom:</strong> <strong>Zoom out</strong> and <strong>Zoom in</strong> (<kbd>−</kbd> and <kbd>+</kbd>), twice as far each time, until about a quarter of a second fills the view: close enough to see the sound's own waves and to put a cut to the millisecond. The ruler then counts in hundredths or thousandths of a second. To zoom by any amount, pinch with two fingers on a touchpad, or hold <kbd>Ctrl</kbd> and turn the mouse wheel (a notch: 1.4 times), over the sound, the overview or the ruler: the moment under the pointer stays where it is, and the readout between the keys shows how far in (for example 3.4×). To move along: turn the mouse wheel over the sound (down: later), <kbd>Shift</kbd>+wheel, or swipe sideways with two fingers on a touchpad.</li>
+<li>A readout of the chosen note: its number, start, end and length.</li>
+<li><strong>The jog wheel</strong>: drag it sideways or turn the mouse wheel over it, and the blue line moves along the side, like scrubbing on a tape deck.</li>
+<li><span class="ui">SPEED</span>: listen faster or slower (0.5 to 2 times; the pitch moves with it, like a real deck). Nothing you save changes. Double-click for normal speed.</li>
+<li><span class="ui">VOLUME</span>: how loud you hear it, here and in the Library. It does not change the saved notes.</li>
+<li><span class="ui">Original</span> / <span class="ui">Cleaned</span>: hear the note as recorded or as cleaned (<kbd>O</kbd>).</li>
+</ul>
+<aside class="callout tip"><span class="co-h">Tip</span><p><b>Knobs.</b> Drag sideways or upwards, or turn the mouse wheel over them. A double-click puts a knob back to its starting value.</p></aside>
+<aside class="callout tip"><span class="co-h">Touchpad</span><p>Two fingers scroll the lists, the panels, Help and Preferences smoothly; a notch of a mouse wheel moves about three rows. Over a knob or the jog wheel, a swipe turns it a step at a time. A pinch (or <kbd>Ctrl</kbd>+wheel) zooms Review's editor only; anywhere else it does nothing, and the size of Tapes stays as it is (<kbd>Ctrl</kbd>+<kbd>+</kbd>, <kbd>−</kbd>, <kbd>0</kbd> change it).</p></aside>
+
+<h3 id="notes-panel">The notes</h3>
+<ul>
+<li>The <span class="ui">Notes</span> panel lists the notes with their waveform, start, length, peak and loudness (<span class="ui">LUFS</span>).</li>
+<li><strong>Play:</strong> click a note to choose it, click it again (or press <kbd>Enter</kbd>) to play; <kbd>Space</kbd> pauses. <kbd>↑</kbd> <kbd>↓</kbd> choose the note before or after.</li>
+<li><strong>Name a note:</strong> click its title (or press <kbd>E</kbd>), type, press <kbd>Enter</kbd>. Unnamed notes are saved as "Untitled note 1", "Untitled note 2" and so on; you can name them later in the Library.</li>
+<li><strong>Keep or drop:</strong> the light in the <span class="ui">Keep</span> column (or <kbd>X</kbd>). A note that is not kept is left out of the library; the original recording of the side stays whole. <span class="ui">Keep all</span> and <span class="ui">Drop all</span> switch every note.</li>
+<li><span class="ui">Note N · measured</span> shows the chosen note in figures: start, end, length, how much of it is speech, peak, average, hiss floor, signal to noise, pauses and clicks.</li>
+</ul>
+
+<h3 id="split">Split: how the side is cut into notes</h3>
+{{img rv-split|The Split panel|The Split panel: the slider, the three knobs, two switches and the <strong>Levels of this side</strong> graph.|tiny}}
+<ul>
+<li><strong>Slider <span class="ui">Fewer notes</span> ↔ <span class="ui">More notes</span>.</strong> Towards <span class="ui">More notes</span>, a shorter pause starts a new note; towards <span class="ui">Fewer notes</span> only long pauses do. It moves the <span class="ui">PAUSE</span> and <span class="ui">QUIET BELOW</span> knobs together. When you set a knob by hand, the slider's thumb turns hollow to show the setting is your own. Double-click the slider for the usual setting.</li>
+<li><span class="ui">PAUSE</span>: how long a pause must be to start a new note (4&nbsp;s at first). Shorter breaths and dips inside speech are not cut.</li>
+<li><span class="ui">QUIET BELOW</span>: how far under the speech a sound must be to count as a pause. Tape hiss is often only about 20&nbsp;dB under the speech; on such a tape the knob works between the hiss and the speech instead: turn it up to cut at louder pauses, down to cut only at the quietest ones.</li>
+<li><span class="ui">SHORTEST</span>: the shortest note. A stretch of sound shorter than this joins its neighbouring note, so no sound is ever dropped.</li>
+<li><span class="ui">trim silence at both ends</span>: takes the silence off the start and end of each note.</li>
+<li><span class="ui">do not cut, keep the side as one note</span>: the whole side becomes one note.</li>
+<li><span class="ui">Levels of this side</span>: how often each loudness occurs on the side, with the <span class="ui">hiss</span>, the <span class="ui">pause</span> line and the <span class="ui">speech</span> marked. Everything left of the orange pause line counts as a pause.</li>
+</ul>
+<p>If you have made your own cuts and then change a Split setting, the panel says "your cuts will go" and offers <span class="ui">Split again</span> or <span class="ui">Keep my cuts</span>.</p>
+
+<h3 id="clean">Clean: taking away hiss and hum</h3>
+{{img rv-clean|The Clean rack|The <strong>Clean</strong> rack on <strong>Auto</strong>. The line under the presets says what Auto chose. Each tool has its light (on or off), its name, a knob and a small graph.|small}}
+<p>Every change makes the cleaned copy of the chosen note again, so you can hear it at once with <span class="ui">Cleaned</span>. The original recording is never changed.</p>
+<h4>The presets</h4>
+<ul>
+<li><span class="ui">Off</span>: every tool off.</li>
+<li><span class="ui">Light</span> (the setting a new install starts with): HISS at 30&nbsp;%, HUM when the side has mains hum, and LOUDNESS evened out. Gentle and safe on any tape.</li>
+<li><span class="ui">Strong</span>: HISS at 60&nbsp;%, HUM, LOW CUT at 80&nbsp;Hz, HIGH CUT at 7&nbsp;kHz, CLICKS at 40&nbsp;%, LOUDNESS evened out. Clearly less hiss.</li>
+<li><span class="ui">Auto</span>: Tapes measures the side when it is read and sets each tool to suit it:
+<ul>
+<li><span class="ui">HISS</span> from how far the voice stands above the hiss: off on a very clean tape, 30&nbsp;% (as Light) when the voice is about 30&nbsp;dB above the hiss, and up to 60&nbsp;% (as Strong, never more) on a hissy tape;</li>
+<li><span class="ui">HUM</span> only when mains hum is found, at 50 or 60&nbsp;Hz;</li>
+<li><span class="ui">LOW CUT</span> only when there is rumble below about 75&nbsp;Hz;</li>
+<li><span class="ui">HIGH CUT</span> only when the sound above 7&nbsp;kHz is mostly hiss;</li>
+<li><span class="ui">CLICKS</span> from how many clicks there are a minute: off when there are hardly any, stronger the more there are;</li>
+<li><span class="ui">LOUDNESS</span> always evened out.</li>
+</ul>
+A line under the presets says what Auto chose, for example "hiss 40 % (23 dB over the hiss) · hum 50 Hz · no clicks". Hover over it for the whole line.</li>
+<li><span class="ui">Custom</span>: shown by itself as soon as you turn a knob or switch a tool yourself. It cannot be clicked.</li>
+</ul>
+<p>Neither Light, Strong nor Auto uses GATE or CLARITY; those are a matter of taste.</p>
+<h4>The eight tools</h4>
+<p>Under each tool's name a few words say what it is for. Click a tool's light or its name to switch it on or off. Turning a knob switches its tool on. A knob keeps its value while its tool is off.</p>
+<div class="tbl"><table>
+<tr><th>Tool</th><th>What it does</th></tr>
+<tr><td><span class="ui">HISS</span><span class="tsub">steady hiss</span></td><td class="wrap">Takes away the steady hiss of the tape. More takes away more hiss, and in the end some of the voice too.</td></tr>
+<tr><td><span class="ui">HUM</span><span class="tsub">mains buzz</span></td><td class="wrap">Takes away mains hum (a low steady buzz) and its overtones. The graph says when hum was found on the side ("50 Hz found").</td></tr>
+<tr><td><span class="ui">CLICKS</span><span class="tsub">pops, ticks</span></td><td class="wrap">Mends clicks and pops. More is stronger, but may touch the voice.</td></tr>
+<tr><td><span class="ui">GATE</span><span class="tsub">quiets gaps</span></td><td class="wrap">Turns the quiet between the words further down. It can make some voices "pump".</td></tr>
+<tr><td><span class="ui">LOW CUT</span><span class="tsub">deep rumble</span></td><td class="wrap">Takes away rumble below the pitch you set (80&nbsp;Hz at first).</td></tr>
+<tr><td><span class="ui">HIGH CUT</span><span class="tsub">top-end hiss</span></td><td class="wrap">Takes away hiss above the pitch you set (7&nbsp;kHz at first).</td></tr>
+<tr><td><span class="ui">CLARITY</span><span class="tsub">clearer voices</span></td><td class="wrap">Lifts the part of the sound that makes words clear.</td></tr>
+<tr><td><span class="ui">LOUDNESS</span><span class="tsub">evens it out</span></td><td class="wrap">Evens out quiet and loud speech, so they end up about equally loud, at the loudness you set. (Not to be confused with the listening <span class="ui">VOLUME</span> knob above the sound, which changes only what you hear.)</td></tr>
+</table></div>
+<h4 id="tape-speed-fix">The row under the tools</h4>
+<ul>
+<li><span class="ui">Half</span> / <span class="ui">Right</span> / <span class="ui">Double</span>: how fast the tape was played. <span class="ui">Half</span> if voices sound like chipmunks (recorded at 1.2&nbsp;cm/s, played at 2.4), <span class="ui">Double</span> if they sound like slow giants. The small knob beside them is the fine speed, for a recorder that runs a little fast or slow.</li>
+<li><span class="ui">50 Hz</span> / <span class="ui">60 Hz</span>: the mains where the tape was recorded, for HUM: 50&nbsp;Hz in Europe and most of the world, 60&nbsp;Hz in North America.</li>
+<li><span class="ui">Hiss between the words</span>: the hiss in the quiet moments <span class="ui">before</span> and <span class="ui">after</span> cleaning.</li>
+</ul>
+<h4 id="starting-values">Starting values</h4>
+<p>The Split and Clean panels each have a button in their title strip. <span class="ui">Keep as starting values</span> makes the current settings the ones every new side starts with; the button then reads <span class="ui">Starting values ✓</span>. If you keep <span class="ui">Auto</span> as the starting value, Auto measures every new side afresh.</p>
+
+<h3 id="instruments">Spectrum and Meters</h3>
+<ul>
+<li><span class="ui">Spectrum</span>: the sound at the blue line, as recorded (grey) and cleaned (orange), with the hiss floor (dashed), the hum lines (yellow) and the band of speech shaded. Under it, a line says what hum was found.</li>
+<li><span class="ui">Meters</span>: what you hear now (peak, average and loudness), and figures for the whole side: loudness, hiss floor, signal to noise, clipped samples, DC offset and sample rate.</li>
+</ul>
+
+<h3 id="save">Save options and saving</h3>
+{{img rv-save|The Save options panel|<strong>Save options</strong>, opened from the button beside <strong>DISCARD</strong> and <strong>SAVE</strong>.|small}}
+<p>The bar at the bottom says how many notes are kept, where they go and about how big the side will be ("3 notes · 10:58 kept of 11:10 · goes to Tape 01 · side B · about 21 MB as WAV").</p>
+<p><span class="ui">Save options</span> is one button for everything that happens when you save, and it sums it up (for example "WAV · text: Auto, Balanced"). Click it to open its panel:</p>
+<ul>
+<li><strong>Format</strong> the original recording is kept in:
+<div class="tbl"><table>
+<tr><th>Format</th><th>What it is</th></tr>
+<tr><td><span class="ui">WAV</span></td><td class="wrap">As recorded. The largest file.</td></tr>
+<tr><td><span class="ui">FLAC</span></td><td class="wrap">Smaller, with exactly the same sound.</td></tr>
+<tr><td><span class="ui">MP3</span></td><td class="wrap">Small and plays anywhere; not exactly the same sound.</td></tr>
+<tr><td><span class="ui">Opus</span></td><td class="wrap">The smallest; not exactly the same sound.</td></tr>
+<tr><td><span class="ui">M4A</span></td><td class="wrap">Small, for Apple devices; not exactly the same sound.</td></tr>
+</table></div>
+For a 30-minute side: WAV about 259&nbsp;MB (24 bit), FLAC about 190&nbsp;MB, MP3 about 29&nbsp;MB at 128&nbsp;kbps. Each format has its own setting under the list (compression or bitrate), and the panel shows about how big this side will be. With MP3, Opus or M4A, <span class="ui">Keep the full-quality copy</span> (on at first) keeps the WAV as well. If you turn it off, the WAV is removed only after the smaller file has been read back and checked; if the check fails, the WAV stays and an orange notice says why.</li>
+<li><span class="ui">Speech to text after saving</span>, with its <span class="ui">Language</span> and <span class="ui">Quality</span>: when on, the saved notes are turned into text in the background.</li>
+</ul>
+<p>Your choices are kept for the next side.</p>
+<ul>
+<li><span class="ui">SAVE 3 NOTES</span> (the button counts the kept notes; key <kbd>W</kbd>) puts the kept notes into the library and opens the <span class="ui">LIBRARY</span> at them. At least one note must be kept.</li>
+<li><span class="ui">DISCARD</span> deletes this recording without saving. It asks first ("Delete the side? Click again").</li>
+</ul>
+
+<!-- ============================================================ 7 -->
+<h2 class="ch" id="library">LIBRARY: finding and using your notes</h2>
+{{img library|The LIBRARY view showing one tape|The LIBRARY with Tape 02 open. Left: the <strong>Browser</strong> (search, tapes, tags, In the library, Library folder). Middle: the tape's two sides as lanes, the <strong>Note</strong> panel, the <strong>Notes</strong> list and the <strong>Text</strong>. Right: the <strong>Inspector</strong>. Bottom: the player.|wide}}
+
+<h3 id="browse">Browsing</h3>
+<ul>
+<li><strong>Tapes:</strong> click <span class="ui">All notes</span> or a tape in the Browser. Under each tape, two thin lines show where the notes sit on sides A and B.</li>
+<li><strong>Tags:</strong> click a tag to list its notes; <span class="ui">untagged</span> lists the notes without one.</li>
+<li><strong>The sides as lanes:</strong> above the list, the tape's two sides are drawn with each note where it sits. Click a note there to choose it. Elsewhere (All notes, a tag, a search) the lanes show the chosen note's tape, with notes not in the list dimmed; clicking one of those opens that tape.</li>
+<li><strong>The list:</strong> click a column head to sort by it (again: the other way; a third time: as on the tape). <span class="ui">All</span>, <span class="ui">No text</span>, <span class="ui">With text</span> and <span class="ui">Untitled</span> narrow the list.</li>
+<li><strong>The Note panel</strong> (in a tall enough window): the chosen note as <span class="ui">Wave</span>, <span class="ui">Spectrum</span> or <span class="ui">Both</span>, with the lines of its text marked over their times.</li>
+<li><strong>The Inspector</strong>: the chosen note's title, tape and side, its <span class="ui">Details</span>, when it was digitized and in which format, the <span class="ui">Measured</span> figures, and its text controls. It also shows the little cassette wound to where the note sits on its side.</li>
+<li><span class="ui">+ New tape</span> in the Browser makes an empty tape: type a name and press <kbd>Enter</kbd>. <span class="ui">Record a side</span> takes you to RECORD.</li>
+</ul>
+
+<h3 id="search">Searching</h3>
+{{img lib-search|A search for the word garden|Searching for "garden" finds the note where the word was spoken, and lights it up in the text.|wide}}
+<p>Type in the search box at the top of the Browser (key <kbd>/</kbd>). Tapes searches the titles, tags, your own notes and the text of every note. Each word you type must appear; the last word may be the start of a word ("gard" finds "garden"). Accents do not matter. The words found are lit up in the text. <kbd>Esc</kbd> clears the search.</p>
+
+<h3 id="play">Playing</h3>
+<ul>
+<li>Click a note to choose it, click it again to play or pause. <kbd>Enter</kbd> plays, <kbd>Space</kbd> pauses whatever is playing, <kbd>S</kbd> stops, <kbd>←</kbd> <kbd>→</kbd> go 5 seconds back or forward.</li>
+<li><strong>Click a line of the text</strong> to hear the note from there.</li>
+<li>The player at the bottom: the waveform (click or drag to move in the note that is playing; clicking in the Note panel moves in the chosen note instead), <span class="ui">Original</span> / <span class="ui">Cleaned</span> (<kbd>O</kbd>), <span class="ui">Play through</span> (which speakers or headphones), <span class="ui">VOLUME</span>, and the <span class="ui">OUT</span> and <span class="ui">LUFS</span> bars.</li>
+</ul>
+
+<h3 id="details">Titles, tags and details</h3>
+<ul>
+<li>Press <kbd>E</kbd> (or click the title in the Inspector) to edit the title and the details. <kbd>Tab</kbd> goes to the next field, <kbd>Enter</kbd> saves, <kbd>Esc</kbd> cancels.</li>
+<li><span class="ui">Tags</span>: several tags separated by commas. While you type, Tapes offers the tags already in use; <kbd>Tab</kbd> takes the first. A tag shows as a chip; clicking it lists that tag's notes.</li>
+<li><span class="ui">Recorded</span>: when it was said, in your own words ("winter 1995"). It is shown in the list's <span class="ui">Date</span> column instead of the digitizing date.</li>
+<li><span class="ui">Notes</span>: your own remarks about the note. They are searched too.</li>
+</ul>
+
+<h3 id="several">Working with several notes</h3>
+<p><kbd>Ctrl</kbd>-click picks one more note (or one less); <kbd>Shift</kbd>-click picks all from the last one; <kbd>Ctrl</kbd>+<kbd>A</kbd> picks every note listed; <kbd>Esc</kbd> goes back to one. With several picked, the Inspector can tag, move, export, turn into text or delete them together.</p>
+
+<h3 id="menus">Right-click menus: rename, move, delete</h3>
+{{img menus|The right-click menus of a note, Move to tape, and a tape|Right-click a note (left) for its menu; <strong>Move to tape…</strong> lists the other tapes (middle). Right-click a tape in the Browser (right) to rename or delete it.|wide}}
+<ul>
+<li><strong>A note</strong> (in the list or on its lane): <span class="ui">Play</span>, <span class="ui">Rename</span>, <span class="ui">Speech to text</span> (or <span class="ui">Redo speech to text</span>), <span class="ui">Copy text</span>, <span class="ui">Export this note</span>, <span class="ui">Hear the original</span> (or the cleaned), <span class="ui">Move to tape…</span> and <span class="ui">Delete note</span>.</li>
+<li><strong>A tape</strong> in the Browser: <span class="ui">Rename</span> (type the new name, <kbd>Enter</kbd>) and <span class="ui">Delete tape</span>.</li>
+<li><strong>Moving</strong> a note to another tape keeps it playing from the same sound file.</li>
+</ul>
+
+<h3 id="edit-text">Reading and correcting the text</h3>
+<ul>
+<li>The chosen note's text is under the notes (or in the Inspector in a short window), one line per piece with its time. Each line shows its number of words.</li>
+<li><strong>Correct a line:</strong> double-click it, type, and press <kbd>Enter</kbd> (or click elsewhere). <kbd>Esc</kbd> cancels.</li>
+<li><strong>Unsure words:</strong> words the speech to text was unsure of are underlined with dots, and the text's title strip says "dotted: words whisper was unsure of". Check those first. Correcting a line removes its dots.</li>
+<li><kbd>C</kbd> (or <span class="ui">Copy text</span>) copies the note's text, to paste it elsewhere.</li>
+</ul>
+
+<h3 id="export">Exporting sound and text</h3>
+<p>Click <span class="ui">Export</span> at the top of the list or press <kbd>X</kbd> to export the notes listed. To export a single note, right-click it and choose <span class="ui">Export this note</span>. Then choose a folder (or, with an export folder set to <span class="ui">Go straight there</span>, the files go there at once).</p>
+<ul>
+<li>Export takes <strong>every note in the list you are looking at</strong> (a tape, a tag, a search result), or only the picked notes when you have picked several.</li>
+<li>Each note becomes a sound file, at first a WAV named with its number and title, for example <code>01 - Voice letter, part one.wav</code>. It is made from the cleaned copy when there is one, otherwise from the original.</li>
+<li>A note with text also gets a text file of the same name (<code>01 - Voice letter, part one.txt</code>) with one line per piece, each starting with its time ("00:31  We arrived on Tuesday…").</li>
+<li>The format (WAV, FLAC, MP3, Opus or M4A), subtitles (SRT, VTT), the file names and the folder are chosen in Preferences, <a href="#pref-export">Export</a>.</li>
+</ul>
+
+<h3 id="delete">Deleting</h3>
+<ul>
+<li><strong>A note:</strong> <span class="ui">Delete note</span> in its menu, or <kbd>Del</kbd>. It asks twice: the item turns into "Click again to delete" (or "press Delete again"). <kbd>Esc</kbd> or a click elsewhere takes it back. (With <span class="ui">Ask before deleting</span> turned off in Preferences, <a href="#pref-safety">Safety</a>, it goes at once.)</li>
+<li><strong>The last note of a side:</strong> deleting it also deletes that side's original recording, so nothing is left on the disk that you cannot reach. The confirmation says so ("Click again: deletes the side's recording too").</li>
+<li><strong>A tape:</strong> <span class="ui">Delete tape</span> deletes the tape, all its notes and their sound files. A tape whose recording is waiting in Review cannot be deleted until you save or discard it.</li>
+<li>A sound file still needed by a note on another tape (after a move) is never deleted.</li>
+</ul>
+<aside class="callout warn"><span class="co-h">Careful</span><p><b>There is no undo for deleting.</b> Deleted notes and sound files are gone from the library folder. Keep a backup of the folder (<a href="#files">chapter {{n files}}</a>).</p></aside>
+
+<!-- ============================================================ 8 -->
+<h2 class="ch" id="speech">Speech to text</h2>
+<p>Tapes writes down what is said with whisper, a speech recognizer that runs entirely on your computer. Nothing is sent anywhere. It needs a model file (<a href="#model-install">chapter {{n before}}</a>). A separate speech detector skips the pauses and removes most of the made-up words whisper may produce in noise.</p>
+
+<h3 id="when">When the text is made</h3>
+<ul>
+<li><strong>After saving</strong> in Review, when <span class="ui">Speech to text after saving</span> is on in <span class="ui">Save options</span>.</li>
+<li><strong>In the Library</strong> at any time: <span class="ui">Speech to text</span> in the Inspector (or <kbd>T</kbd>) for the chosen note, or for the picked notes; the button at the top of the list (for example <span class="ui">Speech to text · 7 notes</span>, or <kbd>Shift</kbd>+<kbd>T</kbd>) for every note here that has no text yet.</li>
+<li><span class="ui">Redo speech to text</span> makes the text again (for example with a better model). It replaces the old text and your corrections, so it asks for a second click ("Replace the text? Click again").</li>
+<li>While it works, the button shows the progress ("Working… 40 %"), the text appears line by line, and the toolbar status says which note it is on. Notes waiting their turn show "…" in the <span class="ui">Text</span> column. Clicking the button again stops it.</li>
+</ul>
+{{img lib-trans|Speech to text at 40 percent|A note being turned into text.|tiny}}
+<p>The <strong>live text</strong> in RECORD is a separate, rough draft made while recording with the Quick model. It is never saved (<a href="#live-text">chapter {{n record}}</a>).</p>
+
+<h3 id="models">Quality and how long it takes</h3>
+{{img ql|The Quality and Language drop-downs|The <strong>Quality</strong> drop-down (left) shows which qualities are installed; the <strong>Language</strong> drop-down (right).|small}}
+<p>Bigger models write better text but take longer. Pauses cost almost nothing, because they are skipped. As a guide, on a slow laptop held at a low speed (for continuous speech; "5× real time" means a minute of speech takes 12 seconds):</p>
+<div class="tbl"><table>
+<tr><th>Model</th><th>Speed on that laptop</th></tr>
+<tr><td>Quick (<code>base</code>)</td><td class="wrap">About 5× real time: 45 minutes of continuous speech in about 9 minutes.</td></tr>
+<tr><td>Balanced (<code>small</code>)</td><td class="wrap">About 2–3× real time.</td></tr>
+<tr><td>Most careful (<code>large-v3-turbo</code>)</td><td class="wrap">About 0.2× real time: 45 minutes of speech take almost 4 hours.</td></tr>
+</table></div>
+<p>Your computer may be faster or slower. After Tapes has turned a note into text, the <span class="ui">Quality</span> drop-down shows the time measured on your own computer, for example "about 6 min a side".</p>
+
+<h3 id="languages">Languages</h3>
+<ul>
+<li>With the language on <span class="ui">Auto</span> (the first item of the drop-down: "finds it by itself"), whisper works out the language of each note. The smaller models sometimes guess wrong on short or noisy notes.</li>
+<li>If your tapes are in one language, choose it in the <span class="ui">Language</span> drop-down. The list shows a few common languages; <span class="ui">More languages… (96)</span> opens all of them.</li>
+<li>In live text with Auto, once the first pieces agree on a language the draft keeps it (the box then says, for example, "Auto · Russian").</li>
+</ul>
+
+<h3 id="unsure">Unsure words, and reading with care</h3>
+<p>Words whisper was unsure of are underlined with dots in the Library. Whisper sometimes writes things that were not said, especially in noise, so read important transcripts against the sound: click a line to hear it, double-click to correct it.</p>
+
+<!-- ============================================================ 9 -->
+<h2 class="ch" id="layout">Layout, styles and sizes</h2>
+<ul>
+<li><strong>Resizing panels.</strong> In the <span class="ui">LIBRARY</span> and in <span class="ui">REVIEW</span> the borders between panels can be dragged: the pointer turns into a resize arrow, and a line shows which border. Panels grow and shrink with the window, and never get smaller than their contents need. A double-click on a border puts that part back to its usual size. <span class="ui">Reset layout</span> in Preferences, <a href="#pref-safety">Safety</a>, puts back all of them. Your sizes are kept between runs.</li>
+<li><strong>Tabs in narrow windows.</strong> When a window is too narrow (or too short) for all the panels side by side, a view shows some of them as tabs. REVIEW then has the tabs <span class="ui">Notes</span> · <span class="ui">Split</span> · <span class="ui">Clean</span> · <span class="ui">Spectrum</span>. RECORD has <span class="ui">Recorder</span>, <span class="ui">Deck</span> and <span class="ui">Live text</span>, and DOCK has tabs in a very short window. The keys of a view bring up the tab they act on, and the tab you chose is remembered.</li>
+<li><strong>Interface size.</strong> <kbd>Ctrl</kbd>+<kbd>+</kbd> makes everything bigger, <kbd>Ctrl</kbd>+<kbd>−</kbd> smaller, <kbd>Ctrl</kbd>+<kbd>0</kbd> back to normal. There are three sizes. A size that does not fit the window is refused; and if the window gets smaller than the chosen size needs (a narrow tile, say), Tapes draws everything a little smaller until there is room again, without changing your setting.</li>
+<li><strong>Styles.</strong> Tapes has five visual styles. The pictures in this guide show the default, Tape deck, in its dark look and Light desk in its light look (the Dark / Light switch at the top of this page). The style is chosen in Preferences, <a href="#pref-general">General</a>.</li>
+</ul>
+{{img rv-tabs|The tabs of REVIEW in a narrow window|REVIEW's tabs in a narrower window, with <strong>Keep all</strong> and <strong>Drop all</strong> at the right.|wide}}
+
+<!-- ============================================================ 10 -->
+<h2 class="ch" id="preferences">Preferences</h2>
+<p>Open Preferences with the gear button at the right of the toolbar, or <kbd>Ctrl</kbd>+<kbd>,</kbd>. The sections are listed down the left side (in a narrow window, in a drop-down at the top). Every change is kept at once: there is no Save or OK. <kbd>Tab</kbd> goes to the next section, and <kbd>Esc</kbd> or <span class="ui">Close</span> closes the window. At the bottom of the list, <span class="ui">Kept in</span> names the settings file. A few settings cannot change while a side records; they are greyed until it ends.</p>
+<p>Most people never need more than a handful of these. The ones worth knowing about are the export settings, the backups and the dock's copy limits.</p>
+
+<h3 id="pref-general">General</h3>
+<div class="tbl"><table class="prefs">
+<tr><th>Setting</th><th>What it does</th><th>At first</th></tr>
+<tr><td><span class="ui">Style</span></td><td class="wrap">The look of the whole window: <span class="ui">Dark studio</span>, <span class="ui">Light desk</span>, <span class="ui">Tape deck</span>, <span class="ui">Classic editor</span> or <span class="ui">Pearlcorder L400</span>. The arrow keys step through them.</td><td class="wrap">Tape deck</td></tr>
+<tr><td><span class="ui">Size</span></td><td class="wrap"><span class="ui">Normal</span>, <span class="ui">Bigger</span> or <span class="ui">Biggest</span>. The same as <kbd>Ctrl</kbd>+<kbd>+</kbd>, <kbd>Ctrl</kbd>+<kbd>−</kbd> and <kbd>Ctrl</kbd>+<kbd>0</kbd>.</td><td class="wrap">Normal</td></tr>
+<tr><td><span class="ui">Lengths past an hour</span></td><td class="wrap">How a long time reads: <span class="ui">62:03</span> (minutes and seconds) or <span class="ui">1:02:03</span> (with hours).</td><td class="wrap">62:03</td></tr>
+<tr><td><span class="ui">Reduce motion</span></td><td class="wrap">On: the jog wheel does not turn as a note plays, and the cassette's reels stand still.</td><td class="wrap">Off</td></tr>
+</table></div>
+
+<h3 id="pref-audio">Audio</h3>
+<div class="tbl"><table class="prefs">
+<tr><th>Setting</th><th>What it does</th><th>At first</th></tr>
+<tr><td><span class="ui">Recording device</span></td><td class="wrap">The sound input the recorder is plugged into: the same as <span class="ui">From</span> in RECORD's Input panel.</td><td class="wrap">the system's input</td></tr>
+<tr><td><span class="ui">Channel</span></td><td class="wrap">For a stereo input: <span class="ui">Auto</span> takes the side with the sound, <span class="ui">Both</span> mixes them, or <span class="ui">Left</span> / <span class="ui">Right</span>.</td><td class="wrap">Auto</td></tr>
+<tr><td><span class="ui">Recording quality</span></td><td class="wrap"><span class="ui">24 bit</span> or <span class="ui">16 bit</span> for new recordings. 16 bit takes a third less room; for a dictaphone tape you will not hear a difference. The line beside it says how big 30 minutes will be.</td><td class="wrap">24 bit</td></tr>
+<tr><td><span class="ui">Listen</span></td><td class="wrap">Hear the input through the speakers: <span class="ui">Off</span>, <span class="ui">Recording</span> or <span class="ui">Always</span> (<kbd>M</kbd> in RECORD).</td><td class="wrap">Recording</td></tr>
+<tr><td><span class="ui">Stop at the end</span></td><td class="wrap">The side ends by itself after the silence below.</td><td class="wrap">On</td></tr>
+<tr><td><span class="ui">Silence that ends a side</span></td><td class="wrap">How long it must be quiet (under −50&nbsp;dB, after the first sound) before the side ends: 10&nbsp;s, 20&nbsp;s, 30&nbsp;s, 1 or 2&nbsp;minutes. Longer if your tapes have long pauses in the middle. Copy whole tape uses it too.</td><td class="wrap">30 s</td></tr>
+<tr><td><span class="ui">Start with the sound</span></td><td class="wrap">The recording begins when the sound does.</td><td class="wrap">Off</td></tr>
+<tr><td><span class="ui">Low disk warning</span></td><td class="wrap">Warns when the disk has room for less recording than this (5 to 60&nbsp;minutes). With one minute left the side always ends by itself.</td><td class="wrap">10 min</td></tr>
+<tr><td><span class="ui">Play through</span></td><td class="wrap">The speakers or headphones that the Library, Review and listening use.</td><td class="wrap">the system's output</td></tr>
+</table></div>
+
+<h3 id="pref-clean">Cleaning &amp; split</h3>
+<p>What every new side starts with in Review. <span class="ui">Keep as starting values</span> in Review sets the same values.</p>
+<div class="tbl"><table class="prefs">
+<tr><th>Setting</th><th>What it does</th><th>At first</th></tr>
+<tr><td><span class="ui">Starting preset</span></td><td class="wrap"><span class="ui">Off</span>, <span class="ui">Light</span>, <span class="ui">Strong</span> or <span class="ui">Auto</span> (measures each side). <span class="ui">Custom</span> shows when the starting values were kept by hand in Review.</td><td class="wrap">Light</td></tr>
+<tr><td><span class="ui">Mains hum</span></td><td class="wrap"><span class="ui">Auto</span> (whatever each side has), <span class="ui">50 Hz</span> (Europe and most of the world) or <span class="ui">60 Hz</span> (the Americas).</td><td class="wrap">Auto</td></tr>
+<tr><td><span class="ui">Starting knobs</span></td><td class="wrap">The split's <span class="ui">Pause</span>, <span class="ui">Quiet below</span> and <span class="ui">Shortest</span>, as in Review. A double-click gives a knob its factory value.</td><td class="wrap">4&nbsp;s · −30&nbsp;dB · 5&nbsp;s</td></tr>
+<tr><td><span class="ui">Trim silence</span></td><td class="wrap">Takes the silence off both ends of each note.</td><td class="wrap">On</td></tr>
+<tr><td><span class="ui">One note</span></td><td class="wrap">Do not cut: each side stays one note.</td><td class="wrap">Off</td></tr>
+<tr><td><span class="ui">Reset split and clean</span></td><td class="wrap">Puts these back as a fresh install has them. It asks once (<span class="ui">Reset? Click again</span>).</td><td class="wrap"></td></tr>
+</table></div>
+
+<h3 id="pref-speech">Speech to text</h3>
+<div class="tbl"><table class="prefs">
+<tr><th>Setting</th><th>What it does</th><th>At first</th></tr>
+<tr><td><span class="ui">Models</span></td><td class="wrap">The known models, one row each: quality, file, size, state (<span class="ui">not installed</span>, <span class="ui">downloading</span>, <span class="ui">installed</span>, <span class="ui">in use</span>, <span class="ui">comes with Tapes</span>) and a key. <span class="ui">Download</span> fetches and checks the file (<a href="#model-install">chapter {{n before}}</a>), <span class="ui">Cancel</span> stops it, <span class="ui">Delete</span> removes a model from the models folder (click twice). Other <code>ggml-*.bin</code> files found are listed too.</td><td class="wrap"></td></tr>
+<tr><td><span class="ui">Your own file</span></td><td class="wrap"><span class="ui">Add a model file…</span> copies a model you already have into the models folder; dropping the file on the window does the same.</td><td class="wrap"></td></tr>
+<tr><td><span class="ui">Models folder</span></td><td class="wrap">Where the models are kept. <span class="ui">Open folder</span> opens it.</td><td class="wrap"></td></tr>
+<tr><td><span class="ui">Quality</span></td><td class="wrap">The model used for the text (the same drop-down as beside the text in the Library).</td><td class="wrap"></td></tr>
+<tr><td><span class="ui">Language</span></td><td class="wrap">What your tapes are spoken in. <span class="ui">Auto</span> finds out by itself, and can guess wrong on short notes.</td><td class="wrap">Auto</td></tr>
+<tr><td><span class="ui">Live text while recording</span></td><td class="wrap">The rough draft in RECORD (needs the Quick model).</td><td class="wrap">On</td></tr>
+<tr><td><span class="ui">Speech to text after saving</span></td><td class="wrap">Saved notes get their text in the background.</td><td class="wrap">On</td></tr>
+<tr><td><span class="ui">Processor threads</span></td><td class="wrap">How much of the processor speech to text uses. More is faster, fewer leaves the computer freer for other work.</td><td class="wrap">Auto</td></tr>
+<tr><td><span class="ui">Mark words as unsure</span></td><td class="wrap">How unsure whisper must be before a word gets the dotted underline (30 to 70&nbsp;%). Applies to text made from now on.</td><td class="wrap">50 %</td></tr>
+</table></div>
+
+<h3 id="pref-export">Export</h3>
+<p>What Export in the Library writes for each note, how the files are named, and where they go.</p>
+{{img pref-export|Preferences, Export|Preferences, <strong>Export</strong>: the sound format, the text files, the file name with its example, and the export folder.|wide}}
+<div class="tbl"><table class="prefs">
+<tr><th>Setting</th><th>What it does</th><th>At first</th></tr>
+<tr><td><span class="ui">Format</span></td><td class="wrap">The sound of each exported note: <span class="ui">WAV</span> (as recorded), <span class="ui">FLAC</span> (smaller, the same sound), <span class="ui">MP3</span> (small, plays anywhere), <span class="ui">Opus</span> (smallest) or <span class="ui">M4A</span> (small, for Apple devices). For a phone or an email, MP3 is the easy choice.</td><td class="wrap">WAV</td></tr>
+<tr><td><span class="ui">Quality</span></td><td class="wrap">The compression (FLAC) or bitrate (MP3, Opus, M4A), with about how big a minute will be. WAV is 16 bit at the note's own rate.</td><td class="wrap"></td></tr>
+<tr><td><span class="ui">Files</span></td><td class="wrap">Text files beside the sound, for notes that have text: <span class="ui">TXT</span> (plain text, each line with its time, "00:31  We arrived…"), <span class="ui">SRT</span> (SubRip) and <span class="ui">VTT</span> (WebVTT). SRT and VTT are subtitles with each line's start and end: a video player or editor shows them under the sound. Any combination.</td><td class="wrap">TXT</td></tr>
+<tr><td><span class="ui">File name</span></td><td class="wrap">A pattern for the names. These fields are filled in, and anything else is kept as you type it:
+<code>{n}</code> the number in the export (01, 02…), <code>{title}</code>, <code>{tape}</code>, <code>{side}</code> (A or B), <code>{date}</code> (2026-12-24) and <code>{time}</code> (14-05), both from when the note was digitized, and <code>{length}</code> (03m42s). Click the field to change it. <kbd>Enter</kbd> or a click elsewhere keeps it, and <span class="ui">Default</span> puts it back. Signs a file name cannot have are replaced, and without <code>{n}</code> two notes with the same name get "(2)", "(3)". <span class="ui">Example</span> shows a name as it will come out, with the text files' names under it.</td><td class="wrap"><code>{n} - {title}</code></td></tr>
+<tr><td><span class="ui">Export folder</span></td><td class="wrap">Where exports go: <span class="ui">Choose folder</span>, or <span class="ui">Clear</span> to have none.</td><td class="wrap">none</td></tr>
+<tr><td><span class="ui">Choosing the folder</span></td><td class="wrap">Once there is an export folder: <span class="ui">Ask each time</span> opens the folder dialog at the export folder, so you can still pick another; <span class="ui">Go straight there</span> exports at once without asking.</td><td class="wrap">Ask each time</td></tr>
+</table></div>
+<p>For example, the pattern <code>{tape} {side} - {n} {title}</code> gives names like <code>Tape 01 A - 03 Voice letter, part one.mp3</code>.</p>
+
+<h3 id="pref-dock">Dock</h3>
+<p>Only needed with the dock (<a href="#dock">chapter {{n dock}}</a>).</p>
+{{img pref-dock|Preferences, Dock|Preferences, <strong>Dock</strong>: the link, the serial port, connecting, and when a copy gives up by itself.|wide}}
+<div class="tbl"><table class="prefs">
+<tr><th>Setting</th><th>What it does</th><th>At first</th></tr>
+<tr><td><span class="ui">Status</span>, <span class="ui">Dock</span></td><td class="wrap">Connected or still looking, and where. Below that: the firmware, the port, how long it has been connected, how fast it answers, the commands sent and the last problem. <span class="ui">Search</span> (or <span class="ui">Connect now</span>) looks for the dock at once.</td><td class="wrap"></td></tr>
+<tr><td><span class="ui">Serial port</span></td><td class="wrap"><span class="ui">Auto</span> finds a dock that calls itself "Tapes" on USB. For a dock that names itself otherwise (and on a Mac) choose its port from the list. <span class="ui">List again</span> looks for ports anew. Nothing is opened just by listing.</td><td class="wrap">Auto</td></tr>
+<tr><td><span class="ui">Connect automatically</span></td><td class="wrap">On: Tapes looks for the dock every few seconds. Off: only after <span class="ui">Search</span> in DOCK or <span class="ui">Connect now</span>.</td><td class="wrap">On</td></tr>
+<tr><td><span class="ui">No sound after PLAY</span></td><td class="wrap">A copy that hears nothing for this long stops (no cassette, a flat battery, a loose cable): 30&nbsp;s to 10&nbsp;minutes.</td><td class="wrap">2 min</td></tr>
+<tr><td><span class="ui">Longer than the side</span></td><td class="wrap">A copy stops if the side's length plus this margin goes by without the silence at its end: +0 to +30&nbsp;%. A tape a little longer than its label still fits.</td><td class="wrap">+10 %</td></tr>
+<tr><td><span class="ui">At least</span></td><td class="wrap">The margin is never shorter than this (<span class="ui">none</span>, 1, 2 or 5&nbsp;minutes). The line beside it works it out, for example "a 30 min side stops by 33:00 at the latest".</td><td class="wrap">2 min</td></tr>
+</table></div>
+
+<h3 id="pref-library">Library</h3>
+<p>Where your notes are kept, and keeping them safe.</p>
+{{img pref-library|Preferences, Library|Preferences, <strong>Library</strong>: the folder and what it takes on the disk, backups, the check, and how originals are stored.|wide}}
+<div class="tbl"><table class="prefs">
+<tr><th>Setting</th><th>What it does</th><th>At first</th></tr>
+<tr><td><span class="ui">Library folder</span></td><td class="wrap">Where the library is. <span class="ui">Change folder</span> moves to another folder: one that already holds a Tapes library opens it, an empty one starts a new library there. Nothing is copied or deleted.</td><td class="wrap">Documents/Tapes</td></tr>
+<tr><td><span class="ui">Storage</span></td><td class="wrap">What the library takes on the disk: the sound, the database, the backups, and the free space with about how many hours still fit.</td><td class="wrap"></td></tr>
+<tr><td><span class="ui">Back up now</span></td><td class="wrap">Makes a copy of the library's database (<code>tapes.db</code>: tapes, notes, titles, tags and texts) in the <code>backups</code> folder of the library, and checks the copy. <span class="ui">Open folder</span> shows the backups.</td><td class="wrap"></td></tr>
+<tr><td><span class="ui">With the sound files</span></td><td class="wrap">On: Back up now and the daily backup copy the <code>audio</code> folder too. That takes as much room again as your recordings.</td><td class="wrap">Off</td></tr>
+<tr><td><span class="ui">Automatic backup</span></td><td class="wrap"><span class="ui">Off</span>, <span class="ui">On quit</span> (a copy of the database each time Tapes closes) or <span class="ui">Daily</span> (once a day while it runs). The newest backup is named beside it. A good habit: On quit.</td><td class="wrap">Off</td></tr>
+<tr><td><span class="ui">Keep the last</span></td><td class="wrap">How many backups to keep (3, 5, 10 or 20). Older ones go once a new one is made.</td><td class="wrap">5</td></tr>
+<tr><td><span class="ui">Check the library</span></td><td class="wrap"><span class="ui">Check library</span> runs the database's own check and looks for every note's sound file. The result shows under it: whether the database is fine, and any recordings or cleaned copies that are missing, by name.</td><td class="wrap"></td></tr>
+<tr><td><span class="ui">Store originals as</span></td><td class="wrap">The format the recording of each side is kept in, the same setting as Review's Save options, with <span class="ui">Keep the full-quality copy</span> for MP3, Opus and M4A.</td><td class="wrap">WAV</td></tr>
+</table></div>
+<aside class="callout tip"><span class="co-h">Tip</span><p><b>Backups protect the list, not the sound.</b> A database backup is small and quick, and keeps your titles, tags and corrected texts. The recordings themselves are only in the backup when <span class="ui">With the sound files</span> is on. Either way, keep a copy of the whole library folder on another disk now and then (<a href="#files">chapter {{n files}}</a>).</p></aside>
+<p>If the check says the database has faults, restore a backup: close Tapes, rename <code>tapes.db</code> in the library folder (for example to <code>tapes-faulty.db</code>; if <code>tapes.db-wal</code> and <code>tapes.db-shm</code> are beside it, rename those the same way), copy the newest file from <code>backups</code> (named like <code>tapes-20261224-140501.db</code>) into the library folder and rename it <code>tapes.db</code>. Then open Tapes again.</p>
+
+<h3 id="pref-display">Display</h3>
+{{img pref-display|Preferences, Display|Preferences, <strong>Display</strong>: the spectrogram's colours and range, and which view each panel starts with.|wide}}
+<div class="tbl"><table class="prefs">
+<tr><th>Setting</th><th>What it does</th><th>At first</th></tr>
+<tr><td><span class="ui">Colours</span></td><td class="wrap">The spectrogram's colours, from the quietest to the loudest: <span class="ui">Tapes</span>, <span class="ui">Grey</span>, <span class="ui">Ice</span> or <span class="ui">Green</span>. A scale under it shows them.</td><td class="wrap">Tapes</td></tr>
+<tr><td><span class="ui">Range</span></td><td class="wrap">How far below the loudest sound the colours reach: 60 to 120&nbsp;dB. Less hides the hiss and makes the speech stand out; more shows the quiet detail.</td><td class="wrap">84 dB</td></tr>
+<tr><td><span class="ui">Review editor</span></td><td class="wrap">Whether Review shows the side as <span class="ui">Wave</span>, <span class="ui">Spectrum</span> or <span class="ui">Both</span>.</td><td class="wrap">Both</td></tr>
+<tr><td><span class="ui">Library Note panel</span></td><td class="wrap">The same for the Library's Note panel. The Wave / Spectrum / Both switch on each panel changes it too.</td><td class="wrap">Both</td></tr>
+</table></div>
+
+<h3 id="pref-safety">Safety</h3>
+<div class="tbl"><table class="prefs">
+<tr><th>Setting</th><th>What it does</th><th>At first</th></tr>
+<tr><td><span class="ui">Ask before deleting</span></td><td class="wrap">On: deleting a note or a tape takes a second press (<kbd>Del</kbd> twice, or <span class="ui">Click again</span> in the menu). Off: it goes at once, and cannot be undone. Leave it on.</td><td class="wrap">On</td></tr>
+<tr><td><span class="ui">Reset all settings</span></td><td class="wrap">Every setting back as a fresh install has it. The library folder stays.</td><td class="wrap"></td></tr>
+<tr><td><span class="ui">Reset layout</span></td><td class="wrap">Every view's panels back to their first sizes.</td><td class="wrap"></td></tr>
+</table></div>
+<p>Each Reset key asks once: it turns into <span class="ui">Reset? Click again</span>.</p>
+
+<h3 id="pref-keyboard">Keyboard</h3>
+<p>Every key, view by view: the same lists as the help (<kbd>?</kbd> or <kbd>F1</kbd>) and <a href="#keys">chapter {{n keys}}</a>.</p>
+
+<h3 id="pref-about">About</h3>
+<p>The version of Tapes and of the speech recognizer, a reminder that everything runs on this computer, and <span class="ui">Where things are</span>: the settings file, the library, the speech models and the program, each of which can be opened. <span class="ui">Third-party notices</span> opens the licences of the parts Tapes is built from.</p>
+
+<!-- ============================================================ 11 -->
+<h2 class="ch" id="keys">Keyboard shortcuts</h2>
+<p>Press <kbd>?</kbd> or <kbd>F1</kbd> in any view to see its keys on screen. On a Mac, use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>.</p>
+{{img help|The help window of the LIBRARY|The help window (here for the LIBRARY): the view's keys, and under the line the keys that work everywhere.|small}}
+
+<h3 id="keys-all">Everywhere</h3>
+<div class="tbl"><table class="keys">
+<tr><th>Key</th><th>Does</th></tr>
+<tr><td><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd></td><td class="wrap">LIBRARY, RECORD, REVIEW, DOCK</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>,</kbd></td><td class="wrap">Preferences</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>+</kbd> <kbd>−</kbd> <kbd>0</kbd></td><td class="wrap">bigger, smaller, normal size</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>Q</kbd></td><td class="wrap">quit (while recording, or while a save, import, export or backup is still writing: press it twice; a recorded side is kept for Review)</td></tr>
+<tr><td><kbd>?</kbd> <kbd>F1</kbd> &nbsp;/ <kbd>Esc</kbd></td><td class="wrap">open / close the help</td></tr>
+</table></div>
+
+<h3 id="keys-library">LIBRARY</h3>
+<div class="tbl"><table class="keys">
+<tr><th>Key</th><th>Does</th></tr>
+<tr><td>click</td><td class="wrap">pick a note; click it again to play or pause</td></tr>
+<tr><td>click a text line</td><td class="wrap">hear from there; double-click to correct it</td></tr>
+<tr><td><kbd>/</kbd></td><td class="wrap">search titles, tags and text; <kbd>Esc</kbd> clears it</td></tr>
+<tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td class="wrap">move in the list; with <kbd>Shift</kbd>, pick the notes on the way</td></tr>
+<tr><td><kbd>Ctrl</kbd>-click</td><td class="wrap">pick one more note, or one less; <kbd>Shift</kbd>-click: all from the last one</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>A</kbd></td><td class="wrap">pick every note listed; <kbd>Esc</kbd>: back to one</td></tr>
+<tr><td><kbd>Home</kbd> <kbd>End</kbd></td><td class="wrap">the first or the last note (in the Browser: row; in the text: line)</td></tr>
+<tr><td><kbd>PgUp</kbd> <kbd>PgDn</kbd></td><td class="wrap">a page up or down, the same way</td></tr>
+<tr><td>wheel</td><td class="wrap">scroll the Browser, the notes, the Inspector and the text (a touchpad smoothly); over the player bar: 5 s back or on</td></tr>
+<tr><td><kbd>Tab</kbd></td><td class="wrap">the next panel: Browser, notes, Inspector, text; <kbd>Shift</kbd>+<kbd>Tab</kbd>: back</td></tr>
+<tr><td>column head</td><td class="wrap">sort by it; again: the other way; a third time: as on the tapes</td></tr>
+<tr><td><kbd>Enter</kbd></td><td class="wrap">play</td></tr>
+<tr><td><kbd>Space</kbd> &nbsp;<kbd>S</kbd></td><td class="wrap">play, or pause what is playing; stop</td></tr>
+<tr><td><kbd>←</kbd> <kbd>→</kbd></td><td class="wrap">5 seconds back or forward</td></tr>
+<tr><td><kbd>E</kbd></td><td class="wrap">edit the title and details</td></tr>
+<tr><td><kbd>T</kbd></td><td class="wrap">speech to text for the note (or the picked ones); <kbd>Shift</kbd>+<kbd>T</kbd>: for every note here</td></tr>
+<tr><td><kbd>O</kbd></td><td class="wrap">original or cleaned sound</td></tr>
+<tr><td><kbd>C</kbd></td><td class="wrap">copy the text</td></tr>
+<tr><td><kbd>X</kbd></td><td class="wrap">export the notes as sound files with their text</td></tr>
+<tr><td>right-click</td><td class="wrap">a menu for the note (move it to another tape, delete it) or the tape (rename, delete it)</td></tr>
+<tr><td><kbd>Del</kbd></td><td class="wrap">delete the note, or the tape when the Browser has the keys; press it twice</td></tr>
+</table></div>
+
+<h3 id="keys-record">RECORD</h3>
+<div class="tbl"><table class="keys">
+<tr><th>Key</th><th>Does</th></tr>
+<tr><td><kbd>R</kbd></td><td class="wrap">record</td></tr>
+<tr><td><kbd>Space</kbd></td><td class="wrap">pause or go on (not during a dock copy)</td></tr>
+<tr><td><kbd>S</kbd></td><td class="wrap">stop and review (during a dock copy: end the copy)</td></tr>
+<tr><td><kbd>M</kbd></td><td class="wrap">listen to the input: off, while recording, always</td></tr>
+</table></div>
+
+<h3 id="keys-review">REVIEW</h3>
+<div class="tbl"><table class="keys">
+<tr><th>Key</th><th>Does</th></tr>
+<tr><td>click, drag</td><td class="wrap">in the sound: move the blue line (playing, it plays on from there); zoomed in, drag to an edge to move along</td></tr>
+<tr><td><kbd>Enter</kbd></td><td class="wrap">play the note</td></tr>
+<tr><td><kbd>Space</kbd></td><td class="wrap">play or pause</td></tr>
+<tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td class="wrap">the note before or after</td></tr>
+<tr><td><kbd>Home</kbd> <kbd>End</kbd></td><td class="wrap">the first note, the last note</td></tr>
+<tr><td><kbd>←</kbd> <kbd>→</kbd></td><td class="wrap">move the line 1 s; with <kbd>Shift</kbd> 10 s</td></tr>
+<tr><td><kbd>,</kbd> <kbd>.</kbd></td><td class="wrap">5 s back, 5 s on</td></tr>
+<tr><td><kbd>+</kbd> <kbd>−</kbd></td><td class="wrap">zoom in (down to about a quarter of a second), zoom out; to move along: drag the box in the overview, or the mouse wheel over the sound</td></tr>
+<tr><td>pinch, <kbd>Ctrl</kbd>+wheel</td><td class="wrap">over the sound, the overview or the ruler: zoom in or out by any amount; the moment under the pointer stays put</td></tr>
+<tr><td>wheel, <kbd>Shift</kbd>+wheel</td><td class="wrap">zoomed in, over the sound: move along (a sideways two-finger swipe too)</td></tr>
+<tr><td><kbd>L</kbd></td><td class="wrap">play the note again and again</td></tr>
+<tr><td><kbd>[</kbd> <kbd>]</kbd></td><td class="wrap">the note starts, ends at the line (Start here, End here)</td></tr>
+<tr><td><kbd>&lt;</kbd> <kbd>&gt;</kbd></td><td class="wrap">(<kbd>Shift</kbd> with <kbd>,</kbd> and <kbd>.</kbd>) the cut next to the line 0.5 s earlier, later</td></tr>
+<tr><td><kbd>\</kbd></td><td class="wrap">cut at the line</td></tr>
+<tr><td><kbd>J</kbd></td><td class="wrap">join with the next note</td></tr>
+<tr><td><kbd>U</kbd></td><td class="wrap">undo my cuts</td></tr>
+<tr><td><kbd>X</kbd></td><td class="wrap">keep or drop the note</td></tr>
+<tr><td><kbd>E</kbd></td><td class="wrap">name the note; while naming, <kbd>Tab</kbd> goes to the next note's title (<kbd>Shift</kbd>+<kbd>Tab</kbd>: the one before)</td></tr>
+<tr><td><kbd>O</kbd></td><td class="wrap">original / cleaned</td></tr>
+<tr><td><kbd>W</kbd></td><td class="wrap">save</td></tr>
+</table></div>
+
+<h3 id="keys-dock">DOCK</h3>
+<div class="tbl"><table class="keys">
+<tr><th>Key</th><th>Does</th></tr>
+<tr><td><kbd>C</kbd></td><td class="wrap">Copy whole tape, or cancel it</td></tr>
+<tr><td><kbd>W</kbd></td><td class="wrap">rewind for the Rewind time (<span class="rk">STOP</span> ends it)</td></tr>
+<tr><td><kbd>S</kbd></td><td class="wrap"><span class="rk">STOP</span> on the recorder; during a copy: end it; while Tapes records by hand: end the recording (the tape plays on)</td></tr>
+<tr><td><kbd>Space</kbd></td><td class="wrap">while Tapes records: pause or go on (not during a copy)</td></tr>
+</table></div>
+
+<!-- ============================================================ 12 -->
+<h2 class="ch" id="trouble">Troubleshooting and questions</h2>
+<h3 id="sudden-stop">If the computer stops suddenly</h3>
+<p>A power cut, a flat laptop battery, a frozen computer or Tapes closing by itself costs you very little. While recording, Tapes puts the sound on the disk every two seconds, and every change you make in the library reaches the disk a moment after you make it. When Tapes starts again after such a stop, it puts right what was left half done and says what it did in one message at the bottom of the window, for example <span class="ui">Tapes closed unexpectedly while recording: Tape 03 side A: 23:41 recovered, waiting in Review</span>.</p>
+<div class="tbl"><table>
+<tr><th>What was going on</th><th>What you find when Tapes starts again</th></tr>
+<tr><td>Recording, paused, or waiting for the sound</td><td class="wrap">The side is kept up to the last two seconds or so before the stop, and waits in REVIEW as usual. If nothing had been recorded yet, it is dropped, and so is a new tape that was made just for it.</td></tr>
+<tr><td><span class="ui">Copy whole tape</span></td><td class="wrap">The same for the side being copied; with auto reverse, side A waits in REVIEW and side B behind it. The message says which side was cut off and how much of it was recovered. Copy the rest again.</td></tr>
+<tr><td>Working in REVIEW</td><td class="wrap">Your cuts, titles (also one you were still typing), <span class="ui">Keep</span> switches, Split and Clean settings and the zoom come back, and REVIEW says <span class="ui">restored after an unexpected stop</span>. Quitting Tapes the normal way keeps the side but not this work, as before: save the side first.</td></tr>
+<tr><td>Saving in REVIEW</td><td class="wrap">Either the save was finished (the notes are in the LIBRARY, each once), or none of it counts: the side still waits in REVIEW with your work, and the half-made files are removed. Save it again.</td></tr>
+<tr><td>Typing in the LIBRARY</td><td class="wrap">Everything you confirmed (<kbd>Enter</kbd>, or leaving the field) is kept, as are moves, renames and deletions. Only the text still being typed in a field can be lost.</td></tr>
+<tr><td>Speech to text</td><td class="wrap">Notes that were waiting for their text or being transcribed start again by themselves. Without a model they show that they have no text yet; <kbd>T</kbd> in the LIBRARY starts it.</td></tr>
+<tr><td>Import, export, backup</td><td class="wrap">Nothing half done is left: a file half imported is removed (import it again), a half-written exported file never gets its name, and an unfinished backup is removed. Your earlier backups stay.</td></tr>
+</table></div>
+<p>If the library's list itself (<code>tapes.db</code>) was damaged, Tapes says so and does not try to repair it. Restore the newest backup as Preferences, <a href="#pref-library">Library</a> describes, after keeping a copy of the whole library folder. With <span class="ui">Automatic backup</span> on there is always a recent one.</p>
+<aside class="callout tip"><span class="co-h">Tip</span><p>Two copies of Tapes open on the same library work as before. The second leaves what the first is doing alone, and only a start with no other copy running puts things right.</p></aside>
+
+<h3 id="questions">Questions</h3>
+<dl class="faq">
+<dt>Nothing is recorded, or the Input panel says NO SOUND.</dt>
+<dd>Is the tape playing, with the volume wheel up? Push both plugs in fully. The cable must come from the recorder's <span class="ui">EAR</span> socket. Check <span class="ui">From</span> in the Input panel: is it the right device? On a laptop with one combined headset socket, use a USB sound adapter (<a href="#connect">chapter {{n before}}</a>). On a Mac or Windows, allow microphone access for Tapes. On a stereo input, leave <span class="ui">Channel</span> on <span class="ui">Auto</span>. Also check that the input is not muted in the computer's sound settings.</dd>
+
+<dt>The level says TOO QUIET or TOO LOUD.</dt>
+<dd>Turn the recorder's volume wheel up or down until the Input panel says <span class="ui">GOOD LEVEL</span> at a loud part of the tape. Too quiet is better than too loud: a quiet recording can be lifted later (Clean's LOUDNESS tool), but sound that was clipped cannot be repaired.</dd>
+
+<dt>Voices sound like chipmunks, or very slow and deep.</dt>
+<dd>The recorder's speed switch was not at the speed the tape was made at. Fix it in Review with <span class="ui">Half</span> or <span class="ui">Double</span> (<a href="#tape-speed-fix">chapter {{n review}}</a>), or record the side again with the switch changed.</dd>
+
+<dt>The side was cut into too many or too few notes.</dt>
+<dd>Move the <span class="ui">Fewer notes</span> ↔ <span class="ui">More notes</span> slider in Review's Split panel, or cut and join notes by hand (<kbd>\</kbd> and <kbd>J</kbd>).</dd>
+
+<dt>The recording did not stop at the end of the side.</dt>
+<dd>Is <span class="ui">Stop at the end</span> on? Tapes waits for 30 seconds of silence (Preferences, <a href="#pref-audio">Audio</a>); loud hiss or hum between the end of the speech and the end of the tape may not count as silence. Press <span class="ui">Stop (S)</span> yourself.</dd>
+
+<dt>The recording stopped in the middle of the side.</dt>
+<dd>The tape has a pause longer than the silence that ends a side. Make it longer in Preferences, <a href="#pref-audio">Audio</a>, <span class="ui">Silence that ends a side</span>, and record the rest of the side: it is added after what was recorded.</dd>
+
+<dt>I cannot record: "a side is waiting in Review".</dt>
+<dd>Only one recorded side can wait at a time. Go to REVIEW and save or discard it.</dd>
+
+<dt>The dock is not found.</dt>
+<dd>See <a href="#dock-problems">Common dock problems</a>.</dd>
+
+<dt>There is no text, or "No speech model installed".</dt>
+<dd>Download a model (<span class="ui">Get a model…</span> in the Inspector, or Preferences, Speech to text; <a href="#model-install">chapter {{n before}}</a>) and choose it under <span class="ui">Quality</span>. Check that <span class="ui">Speech to text after saving</span> is on in Save options, or start it in the Library with <kbd>T</kbd>. Live text in RECORD needs the <span class="ui">Quick</span> model in particular.</dd>
+
+<dt>Speech to text is very slow.</dt>
+<dd>Choose a smaller <span class="ui">Quality</span> (Quick or Balanced). Most careful is meant for fast computers. Switch off live text while recording if the computer is busy. A laptop runs faster on mains power.</dd>
+
+<dt>The text is in the wrong language.</dt>
+<dd>Choose the language in the <span class="ui">Language</span> drop-down instead of Auto, then use <span class="ui">Redo speech to text</span>.</dd>
+
+<dt>I moved or renamed my library folder, and Tapes shows an empty library.</dt>
+<dd>Tapes remembers where the library was. If the folder is not there when it starts (moved, renamed, or on a drive that is not connected), it asks, with three buttons:
+<ul>
+<li><span class="ui">Choose folder…</span>: show it where the folder is now. Choosing a folder that holds a Tapes library opens it, notes and all.</li>
+<li><span class="ui">Make a new empty library there</span>: start afresh in the old place (your old library is not touched wherever it is).</li>
+<li><span class="ui">Quit</span>: for example to connect the drive first, then start Tapes again.</li>
+</ul>
+Your notes are not lost. Later you can switch folders in Preferences, <a href="#pref-library">Library</a>, <span class="ui">Change folder</span>.</dd>
+
+<dt>The disk is full.</dt>
+<dd>Tapes warns when less than 10 minutes of room are left, and ends the side by itself with one minute left; what was recorded is kept for Review. Free some space, or choose a library folder on a bigger disk. Saving originals as FLAC (same sound) or MP3 / Opus / M4A (much smaller) in <span class="ui">Save options</span> (or Preferences, Library) also saves space.</dd>
+
+<dt>What are the files <code>tapes.db.v1.bak</code>, <code>tapes.db.v2.bak</code> … in my library folder?</dt>
+<dd>When a newer version of Tapes first opens a library made by an older one, it first keeps a copy of the library's list as it was (<code>tapes.db.vN.bak</code>, beside <code>tapes.db</code>), then brings it up to date. The copy lets an older version still open the library, and lets a failed upgrade be undone. If Tapes cannot make the copy (for example because the disk is full), it does not upgrade, and tells you how much free space it needs. You may delete old copies once the new version has worked well for a while.</dd>
+
+<dt>How do I back up my library?</dt>
+<dd>For the titles, tags and texts: Preferences, <a href="#pref-library">Library</a>, <span class="ui">Back up now</span>, or set <span class="ui">Automatic backup</span> to <span class="ui">On quit</span>. For everything, the recordings too: close Tapes and copy the whole library folder to another disk (<a href="#files">chapter {{n files}}</a>).</dd>
+
+<dt>Tapes says "Tapes closed unexpectedly".</dt>
+<dd>Last time Tapes did not quit the normal way (a power cut, a flat battery, a crash). The rest of the message says what it found and put right: see <a href="#sudden-stop">If the computer stops suddenly</a>. Listen to the side in REVIEW before you save it.</dd>
+
+<dt>Tapes says the library database is damaged.</dt>
+<dd>Do not delete anything in the library folder. Quit Tapes, copy the whole library folder to another disk, then restore the newest backup from <code>backups</code> as Preferences, <a href="#pref-library">Library</a> describes. The message says when the newest backup was made. Your recordings in <code>audio/</code> are not in <code>tapes.db</code> and are not touched.</dd>
+
+<dt>Tapes says "cannot read the settings file".</dt>
+<dd>Tapes then runs with its default settings and does not overwrite your settings file, so your settings (and the library folder) are still there next time.</dd>
+
+<dt>Can I undo a cleaning setting after saving?</dt>
+<dd>The original recording of every side is kept untouched, and the Library can always play it (<span class="ui">Original</span>, or <kbd>O</kbd>). The saved notes themselves are cleaned copies made with the settings you saved with.</dd>
+</dl>
+
+<!-- ============================================================ 13 -->
+<h2 class="ch" id="files">Where your files are</h2>
+<h3 id="library-folder">The library folder</h3>
+<p>Everything Tapes keeps about your tapes is in the library folder: at first <strong>Tapes</strong> in your <strong>Documents</strong> folder.</p>
+<ul>
+<li>Windows: <code>Documents\Tapes</code></li>
+<li>macOS: <code>Documents/Tapes</code> in your home folder</li>
+<li>Linux: <code>Tapes</code> in your documents folder, or in your home folder when there is none</li>
+</ul>
+<p>Inside it:</p>
+<div class="tbl"><table>
+<tr><th>Name</th><th>What it is</th></tr>
+<tr><td><code>tapes.db</code></td><td class="wrap">The library's list: tapes, notes, titles, tags, details and texts.</td></tr>
+<tr><td><code>backups/</code></td><td class="wrap">Backups made in Preferences, Library: <code>tapes-20261224-140501.db</code> (the date and time it was made), and with the sound files a folder <code>tapes-20261224-140501-audio</code> beside it.</td></tr>
+<tr><td><code>tapes.db-wal</code>, <code>tapes.db-shm</code></td><td class="wrap">Changes not yet folded into <code>tapes.db</code>, only while Tapes is open: they go when it closes. Left after a crash, they are folded in the next time Tapes opens the library; do not delete them.</td></tr>
+<tr><td><code>.tapes-running-1234</code></td><td class="wrap">Only while Tapes is open (a hidden file, the number changes): it tells the next start whether Tapes quit normally (<a href="#sudden-stop">If the computer stops suddenly</a>). Do not delete it while Tapes runs.</td></tr>
+<tr><td><code>tapes.db.v1.bak</code> …</td><td class="wrap">Copies of the list made before an upgrade (see <a href="#trouble">chapter {{n trouble}}</a>).</td></tr>
+<tr><td><code>audio/</code></td><td class="wrap">The sound. One folder per tape (<code>tape-</code> and a number Tapes uses internally).</td></tr>
+<tr><td><code>audio/tape-3/side-A-20261224-101500-original.wav</code></td><td class="wrap">The original recording of a side, untouched (named by side, date and time). With FLAC, MP3, Opus or M4A chosen, a file of that kind with the same name.</td></tr>
+<tr><td><code>audio/tape-3/side-A-20261224-101500-note-01.wav</code></td><td class="wrap">The cleaned copy of each saved note.</td></tr>
+<tr><td><code>models/</code></td><td class="wrap">Speech to text model files (<code>ggml-*.bin</code>): the ones downloaded or added in Preferences.</td></tr>
+<tr><td><code>dock.txt</code></td><td class="wrap">What you told Tapes about the recorder's switches, for each tape (only with a dock).</td></tr>
+</table></div>
+<p>Recordings are mono, 48&nbsp;kHz, 24 bit (or 16 bit if chosen in Preferences, Audio). The cleaned notes are 16 bit WAV files.</p>
+<aside class="callout tip"><span class="co-h">Tip</span><p><b>Backing up.</b> Close Tapes and copy the whole library folder to another disk. Keep the folder together: the list in <code>tapes.db</code> and the files in <code>audio/</code> belong together. If OneDrive or a similar service backs up your Documents, it will copy the recordings too (a 45-minute side is about 390&nbsp;MB).</p></aside>
+
+<h3 id="settings-file">The settings file</h3>
+<p>Your settings (the library folder, devices, Split and Clean starting values, panel sizes and so on) are kept in a small text file named <code>settings.txt</code>:</p>
+<ul>
+<li>Windows: <code>%APPDATA%\tapes\settings.txt</code></li>
+<li>macOS: <code>~/Library/Application Support/tapes/settings.txt</code></li>
+<li>Linux: <code>~/.local/share/tapes/settings.txt</code></li>
+</ul>
+<p>It holds no recordings. Preferences names it at the bottom of its list (<span class="ui">Kept in</span>), and About opens it. Deleting it gives you the factory settings; Tapes then uses the library in <code>Documents/Tapes</code> again.</p>
+
+<footer class="doc-foot">
+<p>Tapes user guide. Everything described here runs on your own computer; Tapes sends nothing anywhere.</p>
+<p>Typefaces: Inter, Barlow and JetBrains Mono, under the SIL Open Font License 1.1.</p>
+</footer>
+
+</main>
+</div>

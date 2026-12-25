@@ -1,4 +1,4 @@
-/* Record: see record_screen.h. Layout after docs/mockup/v2 (demo-*.dc.html). */
+/* Record: see record_screen.h. Layout after docs/design/mockup/v2 (demo-*.dc.html). */
 #include "record_screen.h"
 
 #include <math.h>

@@ -272,9 +272,8 @@ the panel sizes (see below). Each reset asks for a second click; none touches
 tapes, notes or recordings. While a
 recording runs, the library folder, the recording quality and the resets stay
 as they are.
-Screenshots of every view in every style are in
-[`docs/shots/v2`](shots/v2) (`deck-library.png`, `studio-record.png`, …; the Record view is
-`record` and the Review view `review` in those file names).
+Screenshots of the views are on the [front page](../README.md#screenshots) and in the
+[user guide](https://mrzlohex.github.io/tapes/) (there in the Tape deck and Light desk styles).
 
 **Rename, move and delete.** Right-click a **note**, in the
 table or on its side's lane, for a menu with the same things the keys do (play,

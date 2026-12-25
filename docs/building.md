@@ -95,3 +95,9 @@ SHA-256) and bundle it. A tag `v*` publishes the packages as a release.
 
 The icon is drawn by `tools/make_icons.py` (Python standard library only); its
 outputs in `assets/icon/` are committed, so a build does not need it.
+
+## The user guide
+
+`docs/user-guide.html` is built from `docs/guide/` (the English and Russian text,
+the screenshots and the fonts) with `python3 docs/guide/build.py`; see
+`docs/guide/README.md`.

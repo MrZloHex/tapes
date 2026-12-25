@@ -1,5 +1,5 @@
 /* The five styles: one table of colours, faces and finishes per style, after the
- * approved mockups (docs/mockup/v2: demo-*.dc.html and skins-reference.py). Every
+ * approved mockups (docs/design/mockup/v2: demo-*.dc.html and skins-reference.py). Every
  * screen draws through it; nothing on a screen picks a colour of its own. */
 #ifndef UI_THEME_H
 #define UI_THEME_H
