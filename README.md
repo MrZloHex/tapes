@@ -13,6 +13,7 @@ Made for the Olympus L400 dictaphone · runs fully offline · Linux, macOS and W
 [![Downloads](https://img.shields.io/github/downloads/MrZloHex/tapes/total?color=f26b1d)](https://github.com/MrZloHex/tapes/releases)
 ![Platforms](https://img.shields.io/badge/platforms-Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-555)
 ![Written in C11](https://img.shields.io/badge/C11-SDL3-555)
+[![License: MIT](https://img.shields.io/badge/license-MIT-555)](LICENSE)
 
 [**Download**](#download) · [**Screenshots**](#screenshots) · [**User guide**](https://mrzlohex.github.io/tapes/) · [**Build from source**](#building-from-source)
 
@@ -111,5 +112,5 @@ The options, the tests and how the packages are made: [docs/building.md](docs/bu
 - [Full manual](docs/manual.md): every view, button and key, where the
   recordings are kept, the speech models and their speeds, known limits.
 - [Building from source](docs/building.md): options, tests, packages.
-- [Third-party notices](THIRD-PARTY-NOTICES.txt): the licences of the libraries,
+- [Licence](LICENSE): MIT. [Third-party notices](THIRD-PARTY-NOTICES.txt): the licences of the libraries,
   the speech models and the typefaces.

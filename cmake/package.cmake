@@ -4,18 +4,18 @@
 #              bin/tapes, bin/tapes-cli
 #              share/tapes/<speech detector>, share/tapes/models/
 #              share/applications/tapes.desktop, share/icons/hicolor/<n>x<n>/apps/tapes.png
-#              README.md, user-guide.html, THIRD-PARTY-NOTICES.txt
+#              README.md, LICENSE, user-guide.html, THIRD-PARTY-NOTICES.txt
 #   Windows  tapes-<version>-Windows-<arch>.zip
-#              tapes.exe, tapes-cli.exe, <speech detector>, models/, README.md, user-guide.html, THIRD-PARTY-NOTICES.txt
+#              tapes.exe, tapes-cli.exe, <speech detector>, models/, README.md, LICENSE, user-guide.html, THIRD-PARTY-NOTICES.txt
 #   macOS    tapes-<version>-macOS-<arch>.dmg
 #              Tapes.app (Contents/MacOS/Tapes and tapes-cli, Contents/Resources/<speech
-#              detector>, models/, tapes.icns), README.md, user-guide.html, THIRD-PARTY-NOTICES.txt
+#              detector>, models/, tapes.icns), README.md, LICENSE, user-guide.html, THIRD-PARTY-NOTICES.txt
 #
 # The program finds its files from its own directory in each layout (tc_resource
 # in src/core/tcfile.c). TAPES_BUNDLE_MODEL=<ggml file>[;<ggml file>...] adds speech models to models/.
 
 set(_c COMPONENT tapes)
-set(_docs README.md docs/user-guide.html THIRD-PARTY-NOTICES.txt)
+set(_docs README.md LICENSE docs/user-guide.html THIRD-PARTY-NOTICES.txt)
 
 if(APPLE)
   set(_res Tapes.app/Contents/Resources)

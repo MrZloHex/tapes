@@ -2087,7 +2087,7 @@ static void draw_live(app *a, recscreen *s, float x, float y, float w, float h, 
     if (!on) state = "off";
     else if (no_model)
         state = "Live text needs the Quick model installed (it is used for live text whatever Quality says): "
-                "put it in the models folder";
+                "download it in Preferences, Speech to text";
     else if (ls.state == LIVE_FAILED) state = "the quick model would not load";
     else if (st->state == REC_RECORDING) {
         if (ls.skipped_s >= 1) {
