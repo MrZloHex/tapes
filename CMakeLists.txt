@@ -106,6 +106,7 @@ add_library(tapecore STATIC
   src/core/library.c
   src/core/libcare.c
   src/core/textout.c
+  src/core/sha256.c
   src/core/tcfile.c)
 target_include_directories(tapecore PUBLIC src/core)
 target_compile_definitions(tapecore PRIVATE _POSIX_C_SOURCE=200809L)
@@ -466,6 +467,7 @@ add_library(tapesapp STATIC
   src/screens/record.c
   src/screens/review.c
   src/speech/live.c
+  src/speech/models.c
   src/speech/transcribe.c
   ${FONT_SOURCES})
 target_include_directories(tapesapp PUBLIC src/app src/ui src/audio src/screens)

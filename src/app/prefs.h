@@ -32,6 +32,8 @@ const char *prefs_section_key(int section);
 const char *prefs_section_name(int section);
 int prefs_section_find(const char *key);        /* -1: none */
 
+/* Opens Preferences (if it is not open) at a section, PS_*. */
+void prefs_open_at(app *a, int section);
 void prefs_draw(app *a);
 /* Every event while Preferences is open: its menus and knobs, clicks, the wheel and keys. 1 = used
  * (all are, but for those that are not for a dialog at all). */

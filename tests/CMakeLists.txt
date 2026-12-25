@@ -1,4 +1,4 @@
-foreach(name wav flac lossy dsp split peaks library analysis spectro textout libcare)
+foreach(name wav flac lossy dsp split peaks library analysis spectro textout libcare sha256)
   add_executable(test_${name} test_${name}.c)
   target_link_libraries(test_${name} PRIVATE tapecore)
   target_compile_definitions(test_${name} PRIVATE _POSIX_C_SOURCE=200809L)
@@ -172,3 +172,12 @@ target_compile_definitions(test_missing_lib PRIVATE _POSIX_C_SOURCE=200809L)  # 
 project_warnings(test_missing_lib)
 add_test(NAME missing_lib COMMAND test_missing_lib)
 set_tests_properties(missing_lib PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 120)
+
+# The whisper model files, never online: the catalog, adding a file, downloading with a fake curl
+# (TAPES_CURL, a shell script: POSIX only), and Preferences' model list driven headless.
+add_executable(test_models test_models.c)
+target_link_libraries(test_models PRIVATE tapesapp)
+target_compile_definitions(test_models PRIVATE _POSIX_C_SOURCE=200809L)  # testdir.h: getpid, chdir
+project_warnings(test_models)
+add_test(NAME models COMMAND test_models)
+set_tests_properties(models PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 300)

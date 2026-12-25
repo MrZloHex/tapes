@@ -1158,6 +1158,129 @@ void app_set_language(app *a, const char *code)
     if (a->live) live_set_language(a->live, a->set.language);
 }
 
+/* ---- model files ---- */
+
+int app_model_download(app *a, const char *file)
+{
+    char why[400];
+    if (models_download(a->models, a->model_dirs[0], file, app_disk_free(a), why, sizeof why) != 0) {
+        app_notice(a, K_ORANGE, 10000, "%s", why);
+        return -1;
+    }
+    const mdl_entry *e = mdl_find(file);
+    char sz[32];
+    fmt_size(sz, sizeof sz, e ? e->size : 0);
+    app_notice(a, K_TEXT, 6000, "downloading %s (%s) from huggingface.co", file, sz);
+    app_wake_in(a, 200);
+    return 0;
+}
+
+int app_model_add(app *a, const char *path)
+{
+    char why[400];
+    if (models_add_file(a->models, path, a->model_dirs[0], app_disk_free(a), why, sizeof why) != 0) {
+        app_notice(a, K_ORANGE, 10000, "%s", why);
+        return -1;
+    }
+    app_notice(a, K_TEXT, 6000, "adding %s to the models folder" ELLIPSIS, path_name(path));
+    app_wake_in(a, 200);
+    return 0;
+}
+
+static void SDLCALL model_file_chosen(void *ud, const char *const *list, int filter)
+{
+    app *a = ud;
+    (void)filter;
+    if (!list || !list[0]) return;                  /* cancelled or failed */
+    SDL_Event e;
+    SDL_zero(e);
+    e.type = a->ev_model_file;
+    e.user.data1 = SDL_strdup(list[0]);
+    if (!SDL_PushEvent(&e)) SDL_free(e.user.data1);
+}
+
+void app_model_choose_file(app *a)
+{
+    static const SDL_DialogFileFilter filters[2] = { { "Whisper models (ggml-*.bin)", "bin" }, { "All files", "*" } };
+    if (a->win) SDL_ShowOpenFileDialog(model_file_chosen, a, a->win, filters, 2, NULL, false);
+}
+
+int app_model_delete(app *a, const char *file)
+{
+    char path[1200], why[400];
+    snprintf(path, sizeof path, "%s/%s", a->model_dirs[0], file);
+    int in_use = !strcmp(path, a->model_path), quick = 0;
+    char qp[1200];
+    if (app_quality_model(a, Q_QUICK, qp, sizeof qp)) quick = !strcmp(qp, path);
+    if ((in_use || quick) && app_recording(a)) {
+        app_notice(a, K_ORANGE, 8000, "%s stays: a recording is running", file);
+        return -1;
+    }
+    if (in_use && tr_busy(a->tr, NULL, NULL, NULL)) {
+        app_notice(a, K_ORANGE, 8000, "%s stays: speech to text is using it", file);
+        return -1;
+    }
+    if (models_delete(a->model_dirs[0], file, why, sizeof why) != 0) {
+        app_notice(a, K_RED, 8000, "%s", why);
+        return -1;
+    }
+    app_model_refresh(a);
+    app_notice(a, K_TEXT, 6000, "%s is deleted%s", file, in_use && a->model_path[0] ? "; another model is in use" : "");
+    app_library_changed(a);
+    return 0;
+}
+
+void app_model_cancel(app *a)
+{
+    mdl_status st;
+    models_get_status(a->models, &st);
+    if (models_cancel(a->models))
+        app_notice(a, K_TEXT, 5000, "%s: %s", st.file, st.job == MJ_ADD ? "not added" : "download cancelled");
+}
+
+int app_model_page(app *a, const char *file)
+{
+    char url[600];
+    mdl_page_url(file, url, sizeof url);
+    if (!a->win) return 0;              /* headless: nothing to show it in */
+    if (!SDL_OpenURL(url)) {
+        app_notice(a, K_RED, 8000, "cannot open %s: %s", url, SDL_GetError());
+        return -1;
+    }
+    app_notice(a, K_TEXT, 10000, "the page of %s is open: once downloaded, drop the file on this window", file);
+    return 0;
+}
+
+/* Each frame: a job that ended is said, and a model put in is used (Quality, live text) at once. */
+static void models_tick(app *a)
+{
+    mdl_result r;
+    while (a->models && models_poll(a->models, &r)) {
+        if (r.kind == MR_INSTALLED) {
+            int had = app_has_model(a);
+            app_model_refresh(a);
+            int q = app_quality_of(r.file);
+            app_notice(a, K_GREEN, 10000, "%s is installed%s%s" DOT "%s%s", r.file, q >= 0 ? ": " : "",
+                       q >= 0 ? quality_names[q] : "",
+                       r.checked ? "checked" : "not checked: not one of the known models",
+                       !had && app_has_model(a) ? DOT "speech to text uses it" : "");
+            app_library_changed(a);
+        } else {
+            app_notice(a, K_RED, 12000, "%s: %s", r.file, r.msg);
+        }
+    }
+    mdl_status st;
+    models_get_status(a->models, &st);
+    if (st.job != MJ_NONE) app_wake_in(a, 250);     /* its progress */
+}
+
+/* A file dropped on the window: a .bin is a model to add; anything else is left as it was. */
+static int ends_bin(const char *path)
+{
+    size_t n = path ? strlen(path) : 0;
+    return n > 4 && !SDL_strcasecmp(path + n - 4, ".bin");
+}
+
 int app_transcribe(app *a, int64_t note_id)
 {
     if (!a->tr || !app_has_model(a)) return -1;
@@ -1264,11 +1387,19 @@ void app_choose_library(app *a)
     if (a->win) SDL_ShowOpenFolderDialog(library_chosen, a, a->win, a->root, false);
 }
 
+static int model_job(app *a)
+{
+    mdl_status st;
+    models_get_status(a->models, &st);
+    return st.job != MJ_NONE;
+}
+
 const char *app_library_locked(app *a)
 {
     return app_recording(a) ? "a recording is running"
          : a->has_pending ? "a side is waiting in Review: save or discard it first"
          : tr_busy(a->tr, NULL, NULL, NULL) ? "speech to text is running"
+         : model_job(a) ? "a model file is being downloaded or added into it"
          : app_busy(a) ? "the library is busy, try again in a moment" : NULL;
 }
 
@@ -1684,13 +1815,14 @@ int app_init(app *a, const app_options *o)
     int saved_root = !(o->library && *o->library) && a->set.root[0];    /* not the first run's default folder */
     if (choose_root(a, o) != 0) return -1;
 
-    Uint32 ev = SDL_RegisterEvents(5);
+    Uint32 ev = SDL_RegisterEvents(6);
     if (ev == 0) { fprintf(stderr, "tapes: no user events\n"); return -1; }
     a->ev_wake = ev;
     a->ev_folder = ev + 1;
     a->ev_file = ev + 2;
     a->ev_library = ev + 3;
     a->ev_export_dir = ev + 4;
+    a->ev_model_file = ev + 5;
 
     if (create_target(a, o) != 0) {
         fprintf(stderr, "tapes: cannot create the %s: %s\n", o->headless ? "surface" : "window", SDL_GetError());
@@ -1735,7 +1867,8 @@ int app_init(app *a, const app_options *o)
     a->rec = recorder_create();
     a->tr = tr_create(a->ev_wake);
     a->live = live_create(a->ev_wake);
-    if (!a->jobs || !a->pl || !a->rec || !a->tr || !a->live) { fprintf(stderr, "tapes: out of memory\n"); return -1; }
+    a->models = models_create(a->ev_wake);
+    if (!a->jobs || !a->pl || !a->rec || !a->tr || !a->live || !a->models) { fprintf(stderr, "tapes: out of memory\n"); return -1; }
     a->spec = sg_create(a->ren, a->ev_wake);       /* none: the views show the waveform only */
     if (o->dock_port) snprintf(a->dock_cli_port, sizeof a->dock_cli_port, "%s", o->dock_port);
     if (o->fake_dock) {
@@ -1786,6 +1919,8 @@ void app_shutdown(app *a)
     if (a->lib) save_settings(a);
     a->care.stop = 1;                /* a backup or a check under way gives up */
     if (a->tr) tr_cancel_all(a->tr); /* quitting cancels the transcription; nothing is stored */
+    models_destroy(a->models);       /* our curl is killed; its .part stays for the next Download */
+    a->models = NULL;
     if (a->n_screens && a->state[TAB_RECORD]) record_stop_keep(a);   /* a recording is never lost */
     dock_destroy(a->dock);           /* presses STOP: the recorder is not left running */
     a->dock = NULL;
@@ -1994,6 +2129,12 @@ void app_handle_event(app *a, SDL_Event *e)
         SDL_free(path);
         return;
     }
+    if (e->type == a->ev_model_file) {
+        char *path = e->user.data1;
+        if (path) app_model_add(a, path);
+        SDL_free(path);
+        return;
+    }
     if (e->type == a->ev_library) {
         char *path = e->user.data1;
         if (path) app_set_library(a, path);
@@ -2010,6 +2151,12 @@ void app_handle_event(app *a, SDL_Event *e)
     case SDL_EVENT_WINDOW_MOUSE_LEAVE:
         u->mouse_in = 0;
         return;
+    case SDL_EVENT_DROP_FILE:
+        if (ends_bin(e->drop.data)) {
+            app_model_add(a, e->drop.data);
+            return;
+        }
+        break;
     case SDL_EVENT_AUDIO_DEVICE_ADDED: case SDL_EVENT_AUDIO_DEVICE_REMOVED:
     case SDL_EVENT_AUDIO_DEVICE_FORMAT_CHANGED:
         if (e->adevice.recording) app_refresh_inputs(a);
@@ -2417,13 +2564,30 @@ static void draw_status(app *a, const view_info *vi)
     char inn[64], outn[64];
     fmt_middle(inn, sizeof inn, a->input_ok ? a->input_name : "none", 30);
     fmt_middle(outn, sizeof outn, a->output_sel >= 0 ? a->output_name : "none", 30);
-    const char *keys[4] = { "Disk", "48 kHz", "Out", "In" };
-    const char *vals[4] = { disk, a->set.rec_bits == 16 ? "16 bit \xC2\xB7 mono" : "24 bit \xC2\xB7 mono", outn, inn };
+    const char *keys[5] = { "Disk", "48 kHz", "Out", "In" };
+    const char *vals[5] = { disk, a->set.rec_bits == 16 ? "16 bit \xC2\xB7 mono" : "24 bit \xC2\xB7 mono", outn, inn };
+    int nkv = 4;
+    /* a model being downloaded or added shows here too, first, with Preferences closed */
+    char mjob[300];
+    mdl_status ms;
+    models_get_status(a->models, &ms);
+    if (ms.job != MJ_NONE) {
+        int pct = ms.total > 0 ? (int)(ms.done * 100 / ms.total) : 0;
+        char name[64];
+        fmt_middle(name, sizeof name, ms.file, 28);
+        snprintf(mjob, sizeof mjob, "%s %d %%" DOT "%s", ms.job == MJ_DOWNLOAD ? "downloading" : ms.job == MJ_CHECK
+                 ? "checking" : "adding", pct, name);
+        memmove(keys + 1, keys, 4 * sizeof *keys);
+        memmove(vals + 1, vals, 4 * sizeof *vals);
+        keys[0] = "Model";
+        vals[0] = mjob;
+        nkv = 5;
+    }
     /* at the full width the status text keeps 360 px, as it always had; narrower, what it needs to say something */
     float min_left = w >= 1100 ? x + 360 : left_end + 150;
     int shown = 0;
     float used = w >= 1100 ? verw + 16 : 0;
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < nkv; i++) {
         float need = ui_str_w(u, f, vals[i]) + 5 + ui_str_w(u, lb, keys[i]) + 16;
         if (w - 12 - used - need + 16 < min_left) break;
         used += need;
@@ -2438,7 +2602,7 @@ static void draw_status(app *a, const view_info *vi)
     for (int i = 0; i < shown; i++) {
         float vw = ui_str_w(u, f, vals[i]), kw = ui_str_w(u, lb, keys[i]);
         r -= vw;
-        ui_str(u, f, r, cy, vals[i], UK(u, K_DIM));
+        ui_str(u, f, r, cy, vals[i], nkv == 5 && i == 0 ? UK(u, K_ACCENT) : UK(u, K_DIM));
         r -= 5 + kw;
         ui_str(u, lb, r, cy, keys[i], UK(u, K_HEAD));
         r -= 16;
@@ -2486,6 +2650,7 @@ void app_draw(app *a)
     care_tick(a);                    /* the daily backup, when it is due */
     sg_frame(a->spec);
     transcribe_poll(a);
+    models_tick(a);
     if (a->n_screens && a->screens[a->cur]->tick) a->screens[a->cur]->tick(a, a->state[a->cur]);
     if (a->n_screens > TAB_RECORD && a->cur != TAB_RECORD) record_background_tick(a);   /* the dock and a copy go on */
     rcv_frame(a);                    /* what was written goes to the disk, off this thread */

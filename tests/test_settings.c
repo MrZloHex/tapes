@@ -326,7 +326,8 @@ static void check_prefs_layout(const char *where)
         { PS_SPEECH, HIT_PREF_MODELS, 0 }, { PS_SPEECH, HIT_PREF_INFO, 1 }, { PS_SPEECH, HIT_PREF_DD, PD_QUALITY },
         { PS_SPEECH, HIT_PREF_DD, PD_LANG }, { PS_SPEECH, HIT_PREF_PICK + PC_LIVE, 1 },
         { PS_SPEECH, HIT_PREF_PICK + PC_AFTER, 1 }, { PS_SPEECH, HIT_PREF_PICK + PC_THREADS, 1 },
-        { PS_SPEECH, HIT_PREF_PICK + PC_UNSURE, 4 },
+        { PS_SPEECH, HIT_PREF_PICK + PC_UNSURE, 4 }, { PS_SPEECH, HIT_PREF_MODEL, 0 }, { PS_SPEECH, HIT_PREF_MODEL, 5 },
+        { PS_SPEECH, HIT_PREF_MODEL_ADD, 0 },
         { PS_LIBRARY, HIT_PREF_LIBRARY, 0 }, { PS_LIBRARY, HIT_PREF_INFO, 0 },
         { PS_DISPLAY, HIT_PREF_PICK + PC_CMAP, 3 }, { PS_DISPLAY, HIT_PREF_PICK + PC_RANGE, 4 },
         { PS_DISPLAY, HIT_PREF_PICK + PC_VIEW_REVIEW, 2 }, { PS_DISPLAY, HIT_PREF_PICK + PC_VIEW_LIBRARY, 2 },
@@ -377,7 +378,7 @@ static void check_prefs_layout(const char *where)
         /* nothing of the section is drawn over the side bar or past the dialog */
         for (int i = 0; i < A.ui.n_hits; i++) {
             const ui_hitbox *h = &A.ui.hits[i];
-            int mine = (h->id >= HIT_PREF_STYLE && h->id <= HIT_PREF_ACT) ||
+            int mine = (h->id >= HIT_PREF_STYLE && h->id <= HIT_PREF_MODEL_ADD) ||
                        (h->id >= HIT_PREF_PICK && h->id < HIT_PREF_PICK + PC_COUNT);
             if (!mine) continue;
             CHECK(h->x >= dlg.x && h->x + h->w <= dlg.x + dlg.w + 0.5f);
@@ -486,15 +487,15 @@ static void test_prefs(void)
     CHECK(A.set.rec_bits == 24 && file_has("rec_bits=24\n"));
     pref_section(PS_SPEECH);
 
-    /* Speech to text: the three qualities; Open folder makes the folder (headless
-     * it shows nothing); a file put there shows as installed, with its size, and
-     * is used once Preferences closes */
+    /* Speech to text: the model list with the three qualities; Open folder makes the folder (headless
+     * it shows nothing); a file put there shows as installed (this one not the size of the known
+     * file), and is used once Preferences closes */
     SDL_PathInfo info;
     int had_model = app_has_model(&A);
     CHECK(!SDL_GetPathInfo(ROOT "/models", NULL));
     step();
     CHECK(drawn("Quick\n") && drawn("Balanced\n") && drawn("Most careful\n"));
-    if (!had_model) CHECK(drawn_n("not installed\n") == 3);
+    if (!had_model) CHECK(drawn_n("not installed\n") == mdl_count());
     click(HIT_PREF_MODELS, 0);
     CHECK(SDL_GetPathInfo(ROOT "/models", &info) && info.type == SDL_PATHTYPE_DIRECTORY && A.dialog == DLG_PREFS);
     {
@@ -503,8 +504,8 @@ static void test_prefs(void)
         free(fake);
     }
     step();
-    CHECK(drawn("installed \xC2\xB7 3 MB \xC2\xB7 not measured yet\n"));
-    if (!had_model) CHECK(drawn_n("not installed\n") == 2);
+    CHECK(drawn("installed \xC2\xB7 not the known size\n") && drawn("3 MB\n"));
+    if (!had_model) CHECK(drawn_n("not installed\n") == mdl_count() - 1);
     key(SDLK_ESCAPE, 0);
     CHECK(A.dialog == DLG_NONE && app_has_model(&A) && strstr(A.model_path, "ggml-base.bin"));
 
@@ -1283,11 +1284,13 @@ static void test_pref_controls(void)
     key(SDLK_1, 0);
     key(SDLK_COMMA, T_KMOD_CMD);
 
-    /* Speech to text: threads and the unsure threshold reach the transcriber, live text and the language */
+    /* Speech to text: threads and the unsure threshold reach the transcriber, live text and the language
+     * (under the model list: scrolled to them) */
     pref_section(PS_SPEECH);
     {
         int v[8], n = prefs_thread_choices(v, 8);
         CHECK(n >= 2 && v[0] == 0 && v[1] == 1);
+        CHECK(pref_find(HIT_PREF_PICK + PC_THREADS, 1) != NULL);
         click(HIT_PREF_PICK + PC_THREADS, 1);
         CHECK(A.set.tr_threads == 1 && tr_threads(A.tr) == 1 && file_has("speech_threads=1\n"));
         click(HIT_PREF_PICK + PC_THREADS, n - 1);
@@ -1296,16 +1299,20 @@ static void test_pref_controls(void)
         CHECK(A.set.tr_threads == 0 && tr_threads(A.tr) == speech_threads() && file_has("speech_threads=0\n"));
     }
     CHECK_NEAR(tr_unsure(A.tr), 0.5, 1e-6);
+    CHECK(pref_find(HIT_PREF_PICK + PC_UNSURE, 4) != NULL);
     click(HIT_PREF_PICK + PC_UNSURE, 4);
     CHECK(A.set.unsure_pct == 70 && file_has("unsure_pct=70\n"));
     CHECK_NEAR(tr_unsure(A.tr), 0.7, 1e-6);
     click(HIT_PREF_PICK + PC_UNSURE, 2);
+    CHECK(pref_find(HIT_PREF_PICK + PC_LIVE, 0) != NULL);
     click(HIT_PREF_PICK + PC_LIVE, 0);
     CHECK(!A.set.live_text && file_has("live_text=0\n"));
     click(HIT_PREF_PICK + PC_LIVE, 1);
+    CHECK(pref_find(HIT_PREF_PICK + PC_AFTER, 0) != NULL);
     click(HIT_PREF_PICK + PC_AFTER, 0);
     CHECK(!A.set.tr_after_save && file_has("transcribe_after_save=0\n"));
     click(HIT_PREF_PICK + PC_AFTER, 1);
+    CHECK(pref_find(HIT_PREF_DD, PD_LANG) != NULL);
     click(HIT_PREF_DD, PD_LANG);                         /* the language list, the same as everywhere */
     CHECK(A.ui.menu.open && A.ui.menu.id == MENU_LANG);
     A.ui.menu.hover = 0;

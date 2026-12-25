@@ -17,6 +17,7 @@
 #include "libcare.h"
 #include "library.h"
 #include "live.h"
+#include "models.h"
 #include "player.h"
 #include "recorder.h"
 #include "layout.h"
@@ -89,6 +90,8 @@ enum {
     HIT_PREF_DD,                /* a drop-down of Preferences: arg PD_* */
     HIT_PREF_KNOB,              /* a knob of Preferences: arg PK_* */
     HIT_PREF_ACT,               /* a key of Preferences: arg PA_* */
+    HIT_PREF_MODEL,             /* the key of a row of the model list: arg the row */
+    HIT_PREF_MODEL_ADD,         /* Add a model file... */
     HIT_PREF_PICK = 5000        /* a choice of Preferences: HIT_PREF_PICK + PC_*, arg the cell */
 };
 
@@ -166,6 +169,7 @@ struct app {
     Uint32 ev_file;             /* user event: WAV file chosen, data1 = SDL_strdup'd path */
     Uint32 ev_library;          /* user event: library folder chosen, data1 = SDL_strdup'd path */
     Uint32 ev_export_dir;       /* user event: Preferences' export folder chosen, data1 = SDL_strdup'd path */
+    Uint32 ev_model_file;       /* user event: a model file chosen to add, data1 = SDL_strdup'd path */
     Uint64 wake_at;             /* views may ask for a redraw at this tick (0 = none) */
     int text_input;
     int quit;
@@ -174,6 +178,7 @@ struct app {
     int pref_confirm;           /* Preferences: a Reset key clicked once (1 + its arg), 0 none */
     Uint64 pref_confirm_until;
     int pref_section;           /* Preferences: the section shown, PS_* (prefs.h) */
+    char pref_model_ask[256];   /* Preferences: Delete clicked once for this model file (with pref_confirm) */
     unsigned notice_gen, dialog_notice_gen;   /* notices so far; at the dialog's opening */
     float dlg_scroll, dlg_max;  /* a dialog taller than the window: how far it is scrolled, and the most it can be */
 
@@ -245,6 +250,7 @@ struct app {
     char model_path[1100];
     char model_dirs[2][1100];   /* where models are looked for: <library>/models, the program's */
     char vad_path[1100];
+    models *models;             /* downloading or adding a model file (models.h) */
 
     /* notes measured in the background (app_measure), one at a time */
     int64_t meas_q[64];
@@ -416,6 +422,16 @@ void app_set_language(app *a, const char *code);
 void app_set_save_format(app *a, int format);
 void app_set_save_value(app *a, int format, int value);
 void app_set_save_keep_full(app *a, int on);
+/* The model files (models.h), Preferences' list. Download: a model of the catalog from Hugging
+ * Face into <library>/models (the one thing the app goes online for), refused when the disk has no
+ * room. Add: a file the user has, copied there. Delete: a file there (not one beside the program).
+ * Once one is in, the models are looked for again. 0 if started or done; else a notice says why. */
+int app_model_download(app *a, const char *file);
+int app_model_add(app *a, const char *path);
+void app_model_choose_file(app *a);           /* the file dialog, then app_model_add (not headless) */
+int app_model_delete(app *a, const char *file);
+void app_model_cancel(app *a);
+int app_model_page(app *a, const char *file); /* its page at Hugging Face in the browser (not headless) */
 /* Queues a note (its cleaned version if it has one). 0 if queued. */
 int app_transcribe(app *a, int64_t note_id);
 int app_transcribe_cancel(app *a, int64_t note_id);

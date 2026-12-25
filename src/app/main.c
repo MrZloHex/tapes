@@ -22,7 +22,8 @@ static int usage(void)
           "              [--feed-wav FILE.wav] [--feed-end] [--dock-demo idle|copy|rec]\n"
           "             [--fake-dock] [--dock-port PATH]\n"
           "              [--cleaned] [--review-zoom TIMES[@SECONDS]] [--transcribing-demo PERCENT] [--menu NAME] [--help-overlay]\n"
-          "              [--preferences [SECTION] [--reset-asking 0|1]] [--dialog-scroll PX] [--tip]]\n"
+          "              [--preferences [SECTION] [--reset-asking 0|1]] [--dialog-scroll PX] [--tip]\n"
+          "              [--downloading-demo PERCENT]]\n"
           "--size is the logical window size; a screenshot is size x scale x interface\n"
           "size pixels. --style (studio, light, deck, classic, l400) and --ui-size\n"
           "(0 normal, 1 bigger, 2 biggest) apply to this run only; without them the\n"
@@ -54,7 +55,9 @@ static int usage(void)
           "--help-overlay and --preferences\n"
           "open those (--preferences SECTION: general, audio, clean, speech, export, dock, library,\n"
           "display, safety, keyboard or about; --reset-asking: a Reset key of Preferences clicked once, 0 split\n"
-          "and clean, 1 all settings); --tip shows the tooltip of the play key.\n", stderr);
+          "and clean, 1 all settings); --tip shows the tooltip of the play key;\n"
+          "--downloading-demo shows ggml-small-q5_1.bin as being downloaded at PERCENT (nothing\n"
+          "is downloaded, nothing runs).\n", stderr);
     return 2;
 }
 
@@ -72,6 +75,7 @@ int main(int argc, char **argv)
     const char *import = NULL, *feed_wav = NULL, *dock_demo = NULL;
     int feed_end = 0;
     float dlg_scroll = 0;
+    int dl_demo = -1;
     int tab = -1, cleaned = 0, listen = 0, tr_demo = -1, help = 0, prefs = 0, tip = 0, asking = -1, pref_sec = -1;
     for (int i = 1; i < argc; i++) {
         const char *k = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
@@ -128,6 +132,11 @@ int main(int argc, char **argv)
         else if (!strcmp(k, "--transcribing-demo") && v) {
             tr_demo = atoi(v);
             if (tr_demo < 0 || tr_demo > 100) return usage();
+            i++;
+        }
+        else if (!strcmp(k, "--downloading-demo") && v) {
+            dl_demo = atoi(v);
+            if (dl_demo < 0 || dl_demo > 100) return usage();
             i++;
         }
         else if (!strcmp(k, "--menu") && v) { menu = v; i++; }
@@ -242,6 +251,10 @@ int main(int argc, char **argv)
         /* what a section looks at in the background (the library's storage, the serial ports by name) */
         app_draw(&a);
         while (app_busy(&a) && SDL_GetTicks() < deadline) app_step(&a, 20);
+    }
+    if (dl_demo >= 0) {
+        const mdl_entry *e = mdl_find("ggml-small-q5_1.bin");
+        if (e) models_demo(a.models, e->file, (e->size * dl_demo + 99) / 100);
     }
     if (tip) app_show_tip(&a, HIT_TP, TP_PLAY);
     app_draw(&a);

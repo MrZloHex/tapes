@@ -37,7 +37,8 @@ enum {  /* hit ids */
     LH_GROUP,                 /* an action on the picked notes, arg = GA_* */
     LH_UNTAG,                 /* takes a tag off the picked notes, arg = index */
     LH_TEXTPANE,              /* the text panel under the notes */
-    LH_VIEW                   /* the Note panel's WAVE | SPECTRUM | BOTH, arg 0..2 */
+    LH_VIEW,                  /* the Note panel's WAVE | SPECTRUM | BOTH, arg 0..2 */
+    LH_GET_MODEL              /* no speech model: Preferences at Speech to text */
 };
 
 enum { LF_LEFT, LF_CENTRE, LF_RIGHT, LF_SEARCH };            /* focus */

@@ -365,16 +365,48 @@ The settings file lives in `%APPDATA%\tapes` (Windows),
 Tapes writes down what is said with [whisper.cpp](https://github.com/ggml-org/whisper.cpp).
 Every note and every tape has a **Speech to text** button; Review can do it
 for the notes it saves (**Speech to text after saving** in **Save options**). That needs a **speech model file**
-(`ggml-<name>.bin`). Packages built with a model have one already; otherwise
-download one from the whisper.cpp model page,
-<https://huggingface.co/ggerganov/whisper.cpp/tree/main>, make a folder named
-`models` inside your library folder and put it there (**Open folder** in
-Preferences opens that folder, making it if needed, and shows which qualities
-are installed). Tapes also looks in the
-`models` folder that comes with the program. The **Quality** drop-down chooses
-among the models found: **Quick** (base or tiny), **Balanced** (small or
-medium) and **Most careful** (large). A model file elsewhere can be given
-with `tapes --model <file>`.
+(`ggml-<name>.bin`). Packages built with a model have one already. Otherwise
+get one in **Preferences → Speech to text** (the Library's text panel has a
+**Get a model…** key that opens it when no model is installed). The **Models**
+list there has a row for each of whisper.cpp's official models: its quality,
+file name, size, what it is good for (`ggml-small-q5_1.bin` is the recommended
+one; `ggml-base.bin` is also what live text uses) and its status: not
+installed, downloading with the percent and megabytes so far, checking,
+installed (and in use), or comes with Tapes; with the measured speed once a
+model has run. Every other `ggml-*.bin` found shows in the list too.
+
+- **Download** fetches the file from whisper.cpp's model page at Hugging Face
+  (<https://huggingface.co/ggerganov/whisper.cpp>, always the same pinned
+  revision) with the computer's own `curl` (part of macOS, of Windows 10 1803
+  and later, and of almost every Linux), checks its size and SHA-256 and only
+  then puts it into the `models` folder inside your library folder. Only one
+  model downloads at a time (the other Download keys wait), and Tapes refuses
+  before it starts when the disk has no room for the file. The status bar
+  shows the download too, so it is still visible with Preferences closed.
+  **Cancel** stops it and removes what came so far; a download that is
+  damaged is removed and says "download damaged, try again". Quitting during
+  a download keeps the part already fetched, and the next **Download** goes
+  on from there. **This is the only time Tapes goes online**, and only when you
+  press Download; nothing about you is sent. Without `curl` the row offers
+  **Open download page** instead: download the file in the browser, then add
+  it as below.
+- **Add a model file…** (or dropping a `.bin` file on the Tapes window, from
+  any view) copies a model you already have into the `models` folder. One of
+  the official models is checked by its SHA-256 and refused if it differs.
+  Another file is taken if it is named `ggml-<name>.bin` and is a whisper.cpp
+  model inside; Tapes says it is not checked, not being one of the known
+  models. A model already in the folder is never replaced: delete it first.
+  Other files dropped on the window are ignored.
+- **Delete** (click it twice to confirm) removes a model you put in the
+  library's `models` folder. Models that come with the program have no
+  Delete.
+
+**Open folder** opens the models folder (making it if needed); files put there
+by hand are found too. Tapes also looks in the `models` folder that comes with
+the program. The **Quality** drop-down chooses among the models found:
+**Quick** (base or tiny), **Balanced** (small or medium) and **Most careful**
+(large). A model just installed is used at once. A model file elsewhere can be
+given with `tapes --model <file>`.
 
 Which model? Bigger models write better text but take longer. Speeds measured
 on the test laptop, an AMD Ryzen 5 7530U held at 2.0 GHz (turbo off, "powersave"

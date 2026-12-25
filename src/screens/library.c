@@ -11,6 +11,7 @@
 #include "common.h"
 #include "instr.h"
 #include "peaks.h"
+#include "prefs.h"
 #include "record_screen.h"
 #include "recovery.h"
 #include "speech.h"
@@ -2915,6 +2916,11 @@ static void draw_text(app *a, libscreen *s, const lib_note *n, float x, float w,
                         : !app_has_model(a) ? "No speech model installed: choose Quality"
                         : n->transcript_at ? "No speech found" : "No text";
         ui_str_fit(u, b, cx, cy + 8, cw, msg, UK(u, K_DIM));
+        if (ts == TR_NONE && !app_has_model(a) && bottom - cy >= 56) {
+            /* the way to the model list (Preferences, Speech to text) */
+            ui_key(u, cx, cy + 22, 0, 26, "Get a model" ELLIPSIS, KEY_PLAIN, 0, LH_GET_MODEL, 0);
+            ui_tip(u, "Preferences, Speech to text: download one, or add a file you have");
+        }
         return;
     }
     int playing_seg = -1;
@@ -4170,6 +4176,7 @@ static int on_click_item(app *a, libscreen *s, const SDL_MouseButtonEvent *bt, i
         }
         break;
     case LH_TX: text_button(a, s); break;
+    case LH_GET_MODEL: prefs_open_at(a, PS_SPEECH); break;
     case LH_DD_LANG: open_dd(a, LH_DD_LANG, &s->r_lang, 0, 0); break;
     case LH_DD_QUALITY: open_dd(a, LH_DD_QUALITY, &s->r_quality, 0, 0); break;
     case LH_DD_OUT: open_dd(a, LH_DD_OUT, &s->r_out, 1, 1); break;

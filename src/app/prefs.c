@@ -64,6 +64,12 @@ static void set_section(app *a, int s)
     ui_menu_close(&a->ui);
 }
 
+void prefs_open_at(app *a, int s)
+{
+    if (a->dialog != DLG_PREFS) app_dialog(a, DLG_PREFS);
+    set_section(a, s);
+}
+
 /* ---- the choices ---- */
 
 static const char *const OFF_ON[2] = { "Off", "On" };
@@ -852,34 +858,234 @@ static void draw_clean(pf *p)
     pf_next(p);
 }
 
+/* ---- the model list ---- */
+
+enum { MW_NONE, MW_LIBRARY, MW_PROGRAM, MW_ELSEWHERE };     /* where a model's file is */
+#define PREF_ASK_MODEL 100      /* pref_confirm: Delete clicked once for pref_model_ask */
+#define MODEL_ROWS 24
+
+typedef struct {
+    const mdl_entry *e;         /* NULL: a file not in the catalog */
+    char name[256];
+    char path[1200];            /* "" not installed */
+    int64_t size;               /* the file's, or the catalog's */
+    int where;                  /* MW_* */
+} model_row;
+
+static int where_of(int dir) { return dir == 0 ? MW_LIBRARY : dir == 1 ? MW_PROGRAM : MW_ELSEWHERE; }
+
+static void row_from(model_row *r, const tr_model *m)
+{
+    snprintf(r->path, sizeof r->path, "%s", m->path);
+    r->size = m->size;
+    r->where = where_of(m->dir);
+}
+
+/* One row per model of the catalog (in its order: Quick to Most careful), then every other model
+ * found, then a file being added that is not in the list yet. */
+static int model_rows(app *a, model_row *r, int max)
+{
+    tr_model *m = NULL;
+    int n = 0, k = 0;
+    app_model_list(a, &m, &n);
+    for (int i = 0; i < mdl_count() && k < max; i++) {
+        const mdl_entry *e = mdl_at(i);
+        model_row *w = &r[k++];
+        memset(w, 0, sizeof *w);
+        w->e = e;
+        snprintf(w->name, sizeof w->name, "%s", e->file);
+        w->size = e->size;
+        int best = -1;              /* the library's copy before the program's before one elsewhere */
+        for (int j = 0; j < n; j++)
+            if (!strcmp(m[j].name, e->file) && (best < 0 || where_of(m[j].dir) < where_of(m[best].dir))) best = j;
+        if (best >= 0) row_from(w, &m[best]);
+    }
+    for (int j = 0; j < n && k < max; j++) {
+        int seen = 0;
+        for (int i = 0; i < k && !seen; i++) seen = !strcmp(r[i].name, m[j].name);
+        if (seen) continue;
+        model_row *w = &r[k++];
+        memset(w, 0, sizeof *w);
+        snprintf(w->name, sizeof w->name, "%s", m[j].name);
+        row_from(w, &m[j]);
+    }
+    free(m);
+    mdl_status st;
+    models_get_status(a->models, &st);
+    if (st.job != MJ_NONE && k < max) {
+        int seen = 0;
+        for (int i = 0; i < k && !seen; i++) seen = !strcmp(r[i].name, st.file);
+        if (!seen) {
+            model_row *w = &r[k++];
+            memset(w, 0, sizeof *w);
+            snprintf(w->name, sizeof w->name, "%s", st.file);
+            w->size = st.total;
+        }
+    }
+    return k;
+}
+
+static int asking_delete(const app *a, const char *name)
+{
+    return a->pref_confirm == PREF_ASK_MODEL && !strcmp(a->pref_model_ask, name);
+}
+
+/* The list: quality, file (what to know about it under it), size, status, and a key at the right:
+ * Download, Cancel, Delete (asking first) or Open download page. */
+static void draw_model_list(pf *p)
+{
+    app *a = p->a;
+    ui *u = p->u;
+    model_row rows[MODEL_ROWS];
+    int n = model_rows(a, rows, MODEL_ROWS);
+    mdl_status st;
+    models_get_status(a->models, &st);
+    char quick_path[1200];              /* the live text's model */
+    int quick = app_quality_model(a, Q_QUICK, quick_path, sizeof quick_path);
+    float x = p->x, w = p->w;
+    int wide = w >= 640;                /* else the quality goes into the line under the file */
+    float qw = wide ? 104 : 0, fx = x + qw, fw = wide ? 200 : 176, sw = 62;
+    float sx = fx + fw, tx = sx + sw + 16;
+    /* the keys' column: as wide as the widest key shown */
+    float kw = fmaxf(ui_key_w(u, "Download"), ui_key_w(u, "Delete? Click again"));
+    for (int i = 0; i < n; i++) {
+        int nc = 0;
+        models_last_error(a->models, rows[i].name, &nc);
+        if (nc && !rows[i].path[0]) kw = fmaxf(kw, ui_key_w(u, "Open download page"));
+    }
+    float kx = x + w - kw, tw = kx - 12 - tx;
+    ui_font body = ui_body(u), mono = f_mono(11), nf = f_note();
+    float y = p->y;
+    if (wide) ui_label(u, x, y + 7, "Quality", UK(u, K_DIM));
+    ui_label(u, fx, y + 7, "File", UK(u, K_DIM));
+    ui_label(u, sx + sw - ui_label_w(u, "Size"), y + 7, "Size", UK(u, K_DIM));
+    ui_label(u, tx, y + 7, "Status", UK(u, K_DIM));
+    y += 16;
+    ui_rect(u, x, y, w, 1, UK(u, K_ROWLINE));
+    y += 1;
+    for (int i = 0; i < n; i++) {
+        const model_row *r = &rows[i];
+        const float rh = 38, c1 = y + 13, c2 = y + 28;
+        int installed = r->path[0] != 0, in_use = installed && !strcmp(r->path, a->model_path);
+        int q = r->e ? r->e->quality : app_quality_of(r->name);
+        const char *qn = q >= 0 && q < Q_COUNT ? quality_names[q] : "Other";
+        if (in_use) ui_rect(u, x, y, 2, rh, UK(u, K_ACCENT));
+        if (wide) {
+            ui_led(u, x + 8, c1, installed, UK(u, K_GREEN), 1);
+            ui_str_fit(u, body, x + 20, c1, qw - 24, qn, installed ? UK(u, K_TEXT) : UK(u, K_DIM));
+        }
+        ui_str_fit(u, mono, fx, c1, fw - 8, r->name, installed ? UK(u, K_TEXT) : UK(u, K_DIM));
+        /* under the file: what to know about it (and, narrow, its quality first) */
+        char note[200];
+        const char *about = r->e ? r->e->note : installed ? "not one of the known models" : "";
+        snprintf(note, sizeof note, "%s%s%s", wide ? "" : qn, !wide && about[0] ? DOT : "", about);
+        int rec = r->e && !strcmp(about, "recommended");
+        ui_str_fit(u, nf, fx, c2, tx - fx - 12, note, rec ? UK(u, K_ACCENT) : UK(u, K_DIM));
+        char sz[32];
+        fmt_size(sz, sizeof sz, r->size > 0 ? r->size : 0);
+        ui_str_r(u, mono, sx + sw, c1, r->size > 0 ? sz : "?", UK(u, K_DIM));
+
+        /* the status, a second line under it, and the key */
+        char s1[300], s2[120] = "", mbs[64] = "";
+        int k1 = K_DIM, kind = KEY_PLAIN, dim = 0;
+        const char *key = NULL, *tip = NULL;
+        int mine = st.job != MJ_NONE && !strcmp(st.file, r->name), no_curl = 0;
+        const char *err = models_last_error(a->models, r->name, &no_curl);
+        float frac = -1;
+        if (mine) {
+            int pct = st.total > 0 ? (int)(st.done * 100 / st.total) : 0;
+            frac = st.total > 0 ? (float)((double)st.done / (double)st.total) : 0;
+            if (st.job == MJ_DOWNLOAD) {
+                /* the megabytes beside the percent, or after the bar where they do not fit there */
+                snprintf(mbs, sizeof mbs, "%.0f of %.0f MB", (double)st.done / 1e6, (double)st.total / 1e6);
+                snprintf(s1, sizeof s1, "downloading %d %%" DOT "%s", pct, mbs);
+                if (ui_str_w(u, nf, s1) <= tw) mbs[0] = 0;
+                else snprintf(s1, sizeof s1, "downloading %d %%", pct);
+            } else snprintf(s1, sizeof s1, "%s %d %%", st.job == MJ_CHECK ? "checking" ELLIPSIS : "adding" ELLIPSIS, pct);
+            k1 = K_ACCENT;
+            key = "Cancel";
+            tip = "Stops it; what came so far is removed";
+        } else if (installed) {
+            const char *wh = r->where == MW_PROGRAM ? "comes with Tapes" : r->where == MW_ELSEWHERE ? "chosen file"
+                           : "installed";
+            int odd = r->e && r->size != r->e->size;
+            snprintf(s1, sizeof s1, "%s%s%s", wh, in_use ? DOT "in use" : "", odd ? DOT "not the known size" : "");
+            k1 = odd ? K_ORANGE : in_use ? K_ACCENT : K_TEXT;
+            double v = app_model_speed(a, r->path);
+            if (v > 0) fmt_speed(s2, sizeof s2, v);
+            if (quick && !strcmp(r->path, quick_path))
+                snprintf(s2 + strlen(s2), sizeof s2 - strlen(s2), "%slive text uses it", s2[0] ? DOT : "");
+            if (r->where == MW_LIBRARY) {
+                int ask = asking_delete(a, r->name);
+                key = ask ? "Delete? Click again" : "Delete";
+                kind = ask ? KEY_REC : KEY_PLAIN;
+                tip = "Removes the file from the library's models folder";
+            }
+        } else {
+            if (err[0]) {
+                snprintf(s1, sizeof s1, "%s", err);
+                k1 = K_ORANGE;
+            } else {
+                int64_t part = models_part_size(a->model_dirs[0], r->name);
+                if (part > 0 && r->e)
+                    snprintf(s1, sizeof s1, "not installed" DOT "%.0f of %.0f MB here", (double)part / 1e6,
+                             (double)r->e->size / 1e6);
+                else snprintf(s1, sizeof s1, "not installed");
+            }
+            if (r->e) {
+                key = no_curl ? "Open download page" : "Download";
+                dim = !no_curl && st.job != MJ_NONE;    /* one at a time */
+                tip = no_curl ? "Opens the file's page at Hugging Face in the browser; drop the file on the window then"
+                              : "From whisper.cpp's models at huggingface.co, checked by its SHA-256: the only time "
+                                "Tapes goes online";
+            }
+        }
+        if (tw > 30) {
+            ui_str_fit(u, nf, tx, c1, tw, s1, UK(u, k1));
+            if (frac >= 0) {
+                float mw = mbs[0] ? ui_str_w(u, nf, mbs) + 8 : 0, bw = tw - mw;
+                if (bw < 20) {
+                    bw = tw;
+                    mw = 0;
+                }
+                ui_rrect(u, tx, c2 - 2, bw, 4, 2, UK(u, K_WELL));
+                ui_rrect(u, tx, c2 - 2, fmaxf(4, bw * fminf(frac, 1)), 4, 2, UK(u, K_ACCENT));
+                if (mw > 0) ui_str_r(u, nf, tx + tw, c2, mbs, UK(u, K_DIM));
+            } else if (s2[0]) {
+                ui_str_fit(u, nf, tx, c2, tw, s2, UK(u, K_DIM));
+            }
+        }
+        if (key) {
+            ui_key(u, kx, y + 6, kw, 26, key, kind, dim, HIT_PREF_MODEL, i);
+            ui_tip(u, tip);
+        }
+        y += rh;
+        ui_rect(u, x, y, w, 1, UK(u, K_ROWLINE));
+        y += 1;
+    }
+    /* what Download does, and the qualities */
+    static const char *const say = "Download fetches the file from whisper.cpp's models at Hugging Face and checks "
+                                   "its SHA-256: the only time Tapes goes online. Quick has more mistakes, Most "
+                                   "careful the fewest; each runs only here.";
+    ui_span sp[3];
+    int nl = ui_wrap(u, nf, say, w, sp, 3);
+    if (nl > 3) nl = 3;
+    for (int k = 0; k < nl; k++) ui_strn(u, nf, x, y + 12 + k * 14, say + sp[k].start, sp[k].len, UK(u, K_DIM));
+    p->y = y + 12 + nl * 14 + ROW_GAP;
+}
+
 static void draw_speech(pf *p)
 {
     app *a = p->a;
     ui *u = p->u;
-    char line[200], sz[32];
+    char line[200];
 
     pf_group(p, "Models", "whisper.cpp, on this computer");
-    int64_t qs[Q_COUNT];
-    app_quality_sizes(a, qs);
-    pf_row(p, "Installed", "Quick has more mistakes, Most careful the fewest; each runs only here", Q_COUNT * 24);
-    for (int q = 0; q < Q_COUNT; q++) {
-        float ly = p->cy + 12 + q * 24;
-        int on = qs[q] >= 0;
-        ui_led(u, p->cx, ly, on, UK(u, K_GREEN), 1);
-        ui_str(u, ui_body(u), p->cx + 17, ly, quality_names[q], on ? UK(u, K_TEXT) : UK(u, K_DIM));
-        if (on) {
-            char path[1200], sp[48];
-            fmt_size(sz, sizeof sz, qs[q]);
-            double v = app_quality_model(a, q, path, sizeof path) ? app_model_speed(a, path) : 0;
-            fmt_speed(sp, sizeof sp, v);
-            snprintf(line, sizeof line, "installed" DOT "%s" DOT "%s", sz, sp);
-        } else {
-            snprintf(line, sizeof line, "not installed");
-        }
-        float right = p->cx + fminf(p->cw, 460);
-        ui_str_r(u, f_mono(11), right, ly, line, UK(u, K_DIM));
-        if (q == app_quality(a)) ui_str(u, f_note(), p->cx + 120, ly, "in use", UK(u, K_ACCENT));
-    }
+    draw_model_list(p);
+    pf_row(p, "Your own file", "A ggml-*.bin you have already; dropping it on the window does the same", 30);
+    ui_key(u, p->cx, p->cy, ui_key_w(u, "Add a model file" ELLIPSIS), 30, "Add a model file" ELLIPSIS, KEY_PLAIN, 0,
+           HIT_PREF_MODEL_ADD, 0);
+    ui_tip(u, "Copied into the models folder; one of the known models is checked by its SHA-256");
     pf_next(p);
     pf_row(p, "Models folder", "Put ggml-*.bin files here", 30);
     float ow = ui_key_w(u, "Open folder"), fw = fminf(p->cw, 460);
@@ -1680,6 +1886,38 @@ static void open_dd(app *a, const ui_hitbox *h)
     }
 }
 
+/* The key of a row of the model list: Cancel, Delete (asking first), Download or the page. */
+static void model_key(app *a, int row)
+{
+    model_row rows[MODEL_ROWS];
+    int n = model_rows(a, rows, MODEL_ROWS);
+    if (row < 0 || row >= n) return;
+    const model_row *r = &rows[row];
+    mdl_status st;
+    models_get_status(a->models, &st);
+    Uint64 now = SDL_GetTicks();
+    int asked = asking_delete(a, r->name) && now < a->pref_confirm_until;
+    a->pref_confirm = 0;
+    if (st.job != MJ_NONE && !strcmp(st.file, r->name)) {
+        app_model_cancel(a);
+    } else if (r->path[0]) {
+        if (r->where != MW_LIBRARY) return;
+        if (asked) {
+            app_model_delete(a, r->name);
+            return;
+        }
+        a->pref_confirm = PREF_ASK_MODEL;
+        snprintf(a->pref_model_ask, sizeof a->pref_model_ask, "%s", r->name);
+        a->pref_confirm_until = now + 5000;
+        app_wake_in(a, 5001);
+    } else if (r->e) {
+        int no_curl = 0;
+        models_last_error(a->models, r->name, &no_curl);
+        if (no_curl) app_model_page(a, r->name);
+        else app_model_download(a, r->name);
+    }
+}
+
 static void click(app *a, const ui_hitbox *h)
 {
     ui *u = &a->ui;
@@ -1688,7 +1926,7 @@ static void click(app *a, const ui_hitbox *h)
         return;
     }
     name_end(a, 1);                                     /* a click elsewhere keeps what was typed */
-    if (a->pref_confirm && !(h && h->id == HIT_PREF_RESET)) {
+    if (a->pref_confirm && !(h && (h->id == HIT_PREF_RESET || h->id == HIT_PREF_MODEL))) {
         /* a click anywhere else takes the question back; outside, that is all it does */
         a->pref_confirm = 0;
         if (!h || !h->id) return;
@@ -1708,6 +1946,8 @@ static void click(app *a, const ui_hitbox *h)
     case HIT_PREF_LIBRARY: change_folder(a); break;
     case HIT_PREF_BITS: app_set_rec_bits(a, h->arg ? 16 : 24); break;
     case HIT_PREF_MODELS: app_open_models_folder(a); break;
+    case HIT_PREF_MODEL: model_key(a, h->arg); break;
+    case HIT_PREF_MODEL_ADD: app_model_choose_file(a); break;
     case HIT_PREF_RESET: reset_key(a, h->arg); break;
     case HIT_PREF_OUTPUT:
         if (ui_menu_is_open(u, MENU_OUTPUT)) ui_menu_close(u);
