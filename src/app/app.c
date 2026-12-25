@@ -1648,6 +1648,14 @@ int app_init(app *a, const app_options *o)
     if (!o->headless && !SDL_getenv("SDL_VIDEO_DRIVER") && !SDL_getenv("SDL_VIDEODRIVER"))
         SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "wayland,x11");
 #endif
+    /* a driver named in the process environment (SDL_AUDIO_DRIVER=dummy, say), as a hint again at
+     * every start: SDL reads its own copy of the environment, taken once, which misses a variable
+     * set later in the process and a hint SDL_Quit reset (the tests start several apps) */
+    {
+        const char *ad = SDL_getenv_unsafe("SDL_AUDIO_DRIVER"), *vd = SDL_getenv_unsafe("SDL_VIDEO_DRIVER");
+        if (ad && *ad) SDL_SetHint(SDL_HINT_AUDIO_DRIVER, ad);
+        if (vd && *vd) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, vd);
+    }
     Uint32 flags = SDL_INIT_EVENTS | SDL_INIT_AUDIO | (o->headless ? 0 : SDL_INIT_VIDEO);
     if (!SDL_Init(flags)) {
         /* without audio the library still works; playback reports the error */
