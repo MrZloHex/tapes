@@ -96,7 +96,17 @@ static void start_app(int w, int h)
     step();
 }
 
-static char *file_text(void) { return SDL_LoadFile(SETTINGS, NULL); }
+/* Windows: the app's background sync holds the file open for writing for a moment, and
+ * SDL_LoadFile cannot open it then: tried again */
+static char *file_text(void)
+{
+    char *t = SDL_LoadFile(SETTINGS, NULL);
+    for (int k = 0; !t && k < 50 && SDL_GetPathInfo(SETTINGS, NULL); k++) {
+        SDL_Delay(10);
+        t = SDL_LoadFile(SETTINGS, NULL);
+    }
+    return t;
+}
 
 static int file_has(const char *s)
 {
@@ -233,7 +243,7 @@ static void test_library(void)
     /* Preferences' Reset layout asks first; it works even in a view that has no splitters of its own */
     drag_border(LAY_LIBRARY, 0, 0, 50, 0);
     CHECK(file_has("layout_library="));
-    key(SDLK_COMMA, SDL_KMOD_LCTRL);
+    key(SDLK_COMMA, T_KMOD_CMD);
     CHECK(A.dialog == DLG_PREFS);
     A.pref_section = PS_SAFETY;                     /* where Reset layout is */
     step();
@@ -497,7 +507,7 @@ static void test_narrow_chrome(void)
                         *gear = find_hit(HIT_GEAR, 0);
         CHECK(dk && pv && rc && gear && dk->x + dk->w <= pv->x && rc->x + rc->w + 60 <= gear->x);
     }
-    key(SDLK_COMMA, SDL_KMOD_LCTRL);
+    key(SDLK_COMMA, T_KMOD_CMD);
     CHECK(A.dialog == DLG_PREFS);
     step();
     check_hits_inside(APP_MIN_W, APP_MIN_H, "preferences");

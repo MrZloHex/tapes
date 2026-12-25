@@ -363,7 +363,11 @@ int main(void)
     check_dock(0);
     dock_status st;
     dock_get(A.dock, &st);
+#ifdef __APPLE__
+    CHECK(!st.connected && strstr(st.searched, "port you name") != NULL);    /* macOS: no search */
+#else
     CHECK(!st.connected && strstr(st.searched, "Tapes") != NULL);
+#endif
     CHECK(record_dock_action(&A, "copy") == -1 && record_dock_action(&A, "play") == -1);
     key(SDLK_C);                                             /* no dock: the key does nothing */
     CHECK(record_dock_copy_state(&A) == CT_IDLE);

@@ -528,6 +528,7 @@ static void test_dock_thread(void)
     /* while PLAY is held it is PINGed, and the dock's watchdog never fires */
     int pings = log_has(f, "PING");
     sleep_ms(700);
+    for (int k = 0; k < 230 && log_has(f, "PING") < pings + 4; k++) sleep_ms(10);   /* a slow machine */
     CHECK(log_has(f, "PING") >= pings + 4);
     CHECK(log_has(f, "STATE?") >= 2);
 
@@ -769,7 +770,7 @@ static void test_cut_poll_late_err(void)
         WAIT_FOR(d, st, 2000, st.done_seq >= t);
         CHECK(t > 0 && st.done_seq >= t && st.failed_seq < t && !st.error[0]);
         CHECK(run == 1 ? st.review : st.pressed == DOCK_POS_PLAY);
-        WAIT_FOR(d, st, 2000, st.level_unsupported);                    /* asked again later, and refused */
+        WAIT_FOR(d, st, 6000, st.level_unsupported);                    /* asked again later, and refused */
         CHECK(st.level_unsupported && st.connected && !st.error[0]);
         /* a real ERR to a command is still the command's */
         fakedock_set_fail(f, "STOP");

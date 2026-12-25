@@ -188,7 +188,13 @@ static const char *settings_file = SETTINGS;
 
 static int file_has(const char *s)
 {
+    /* Windows: the app's background sync holds the file open for writing for a moment, and
+     * SDL_LoadFile cannot open it then; that is no answer, so it tries again */
     char *txt = SDL_LoadFile(settings_file, NULL);
+    for (int k = 0; !txt && k < 50 && SDL_GetPathInfo(settings_file, NULL); k++) {
+        SDL_Delay(10);
+        txt = SDL_LoadFile(settings_file, NULL);
+    }
     int ok = txt && strstr(txt, s) != NULL;
     if (!ok) printf("settings file without \"%s\"\n", s);
     SDL_free(txt);
@@ -421,26 +427,26 @@ static void test_prefs(void)
     /* the smallest window, a narrow one and one at 1100 x 700, at Normal and at Biggest: everything inside,
      * nothing overlapping (narrow: the sections in a drop-down) */
     start_app_at(PREFS, APP_MIN_W, APP_MIN_H, 0);
-    key(SDLK_COMMA, SDL_KMOD_LCTRL);
+    key(SDLK_COMMA, T_KMOD_CMD);
     step();
     CHECK(!has_hit(HIT_PREF_SECTION, 0) && has_hit(HIT_PREF_DD, PD_SECTION));
     check_prefs_layout("640 x 480");
     app_shutdown(&A);
     start_app_at(PREFS, 800, 940, 0);
-    key(SDLK_COMMA, SDL_KMOD_LCTRL);
+    key(SDLK_COMMA, T_KMOD_CMD);
     step();
     CHECK(has_hit(HIT_PREF_SECTION, 0));
     check_prefs_layout("800 x 940");
     app_shutdown(&A);
     start_app_at(PREFS, 1100, 700, 0);
-    key(SDLK_COMMA, SDL_KMOD_LCTRL);
+    key(SDLK_COMMA, T_KMOD_CMD);
     check_prefs_layout("1100 x 700");
     app_shutdown(&A);
     start_app_at(PREFS, 1100, 700, 2);
     CHECK(A.set.size == 2);
     CHECK_NEAR(A.lw, 1100, 0.01);
     CHECK_NEAR(A.lh, 700, 0.01);
-    key(SDLK_COMMA, SDL_KMOD_LCTRL);
+    key(SDLK_COMMA, T_KMOD_CMD);
     check_prefs_layout("1100 x 700, Biggest");
     app_shutdown(&A);
 
@@ -532,7 +538,7 @@ static void test_prefs(void)
     CHECK(wait_for(review_idle, 5000));
     step();
     CHECK(drawn("5.5 s\n") && drawn("35 %\n"));
-    key(SDLK_COMMA, SDL_KMOD_LCTRL);
+    key(SDLK_COMMA, T_KMOD_CMD);
     pref_section(PS_CLEAN);
     click(HIT_PREF_RESET, 0);
     CHECK(A.pref_confirm == 1 && A.set.split.pause_s == 5.0);
@@ -555,7 +561,7 @@ static void test_prefs(void)
 
     /* Reset all settings: asks first; then a fresh install's settings, applied at
      * once, the library folder and its recent notes kept; the dialog stays */
-    key(SDLK_COMMA, SDL_KMOD_LCTRL);
+    key(SDLK_COMMA, T_KMOD_CMD);
     pref_section(PS_GENERAL);
     click(HIT_PREF_STYLE, STYLE_LIGHT);
     click(HIT_PREF_SIZE, 1);
@@ -616,7 +622,7 @@ static void test_prefs(void)
     CHECK(A.pref_confirm == 0 && A.dialog == DLG_PREFS);
     click_at(4, A.lh - 4, 1);
     CHECK(A.dialog == DLG_NONE);
-    key(SDLK_COMMA, SDL_KMOD_LCTRL);
+    key(SDLK_COMMA, T_KMOD_CMD);
     CHECK(A.pref_section == PS_SAFETY);
     click(HIT_PREF_RESET, 2);
     CHECK(A.pref_confirm == 3);
@@ -624,7 +630,7 @@ static void test_prefs(void)
     CHECK(A.pref_confirm == 0 && A.dialog == DLG_PREFS);
     key(SDLK_ESCAPE, 0);
     CHECK(A.dialog == DLG_NONE);
-    key(SDLK_COMMA, SDL_KMOD_LCTRL);
+    key(SDLK_COMMA, T_KMOD_CMD);
     A.set.volume = 33;
     click(HIT_PREF_RESET, 2);
     click(HIT_PREF_RESET, 1);
@@ -649,7 +655,7 @@ static void test_prefs(void)
     click(VH_DISCARD, 0);
     click(VH_DISCARD, 0);
     CHECK(!A.has_pending);
-    key(SDLK_COMMA, SDL_KMOD_LCTRL);
+    key(SDLK_COMMA, T_KMOD_CMD);
     pref_section(PS_AUDIO);
     click(HIT_PREF_BITS, 1);
     key(SDLK_ESCAPE, 0);
@@ -664,7 +670,7 @@ static void test_prefs(void)
     }
     step();
     CHECK(drawn("48 kHz \xC2\xB7 16 bit \xC2\xB7 mono \xC2\xB7 ") && pending_bits() == 16);   /* the file on disk */
-    key(SDLK_COMMA, SDL_KMOD_LCTRL);
+    key(SDLK_COMMA, T_KMOD_CMD);
     CHECK(A.dialog == DLG_PREFS && A.pref_section == PS_AUDIO);
     click(HIT_PREF_BITS, 0);
     CHECK(A.set.rec_bits == 16 && strstr(A.notice, "the recording quality stays: a recording is running"));
@@ -1175,7 +1181,7 @@ static int64_t note_of_tape(int64_t tape, int i)
 static void test_pref_controls(void)
 {
     start_app_at(PREFS, 1440, 900, 0);
-    key(SDLK_COMMA, SDL_KMOD_LCTRL);
+    key(SDLK_COMMA, T_KMOD_CMD);
     char t[32];
 
     /* General: the time past an hour, and reduce motion */
@@ -1220,7 +1226,7 @@ static void test_pref_controls(void)
     step();
     CHECK(A.cur == TAB_RECORD && drawn(DOT "10 s of silence\n"));      /* Record says it as well */
     key(SDLK_1, 0);
-    key(SDLK_COMMA, SDL_KMOD_LCTRL);
+    key(SDLK_COMMA, T_KMOD_CMD);
 
     /* Cleaning & split: the starting preset, the mains, the knobs (wheel, double-click) */
     pref_section(PS_CLEAN);
@@ -1275,7 +1281,7 @@ static void test_pref_controls(void)
     click(VH_DISCARD, 0);
     CHECK(!A.has_pending);
     key(SDLK_1, 0);
-    key(SDLK_COMMA, SDL_KMOD_LCTRL);
+    key(SDLK_COMMA, T_KMOD_CMD);
 
     /* Speech to text: threads and the unsure threshold reach the transcriber, live text and the language */
     pref_section(PS_SPEECH);
@@ -1392,7 +1398,7 @@ static void test_pref_controls(void)
         push(&e);
     }
     CHECK(!strcmp(A.set.export_name, "{n} - {side}{title}X2?s"));
-    key(SDLK_Q, SDL_KMOD_CTRL);                             /* Ctrl+Q is not for the text: it asks to quit */
+    key(SDLK_Q, T_KMOD_CMD);                             /* Ctrl+Q is not for the text: it asks to quit */
     CHECK(A.quit && !strstr(A.set.export_name, "q") && !strstr(A.set.export_name, "Q"));
     A.quit = 0;
     step();                                                 /* what the quitting step left in the queue */
@@ -1400,19 +1406,19 @@ static void test_pref_controls(void)
     CHECK(!prefs_editing(&A) && A.dialog == DLG_PREFS && !strcmp(A.set.export_name, "{n} - {side}{title}") &&
           file_has("export_name={n} - {side}{title}\n"));
     /* Ctrl +, Ctrl - and Ctrl 0 work with Preferences open, and with Help open; F1 opens Help while typing */
-    key(SDLK_EQUALS, SDL_KMOD_CTRL);
+    key(SDLK_EQUALS, T_KMOD_CMD);
     CHECK(A.dialog == DLG_PREFS && A.set.size == 1 && A.scale == 1.15f);
-    key(SDLK_0, SDL_KMOD_CTRL);
+    key(SDLK_0, T_KMOD_CMD);
     CHECK(A.dialog == DLG_PREFS && A.set.size == 0 && A.scale == 1);
     click(HIT_PREF_ACT, PA_NAME_FIELD);
     CHECK(prefs_editing(&A));
     key(SDLK_F1, 0);
     CHECK(A.dialog == DLG_HELP && !prefs_editing(&A) && !strcmp(A.set.export_name, "{n} - {side}{title}"));
-    key(SDLK_KP_PLUS, SDL_KMOD_CTRL);
+    key(SDLK_KP_PLUS, T_KMOD_CMD);
     CHECK(A.dialog == DLG_HELP && A.set.size == 1);
-    key(SDLK_MINUS, SDL_KMOD_CTRL);
+    key(SDLK_MINUS, T_KMOD_CMD);
     CHECK(A.dialog == DLG_HELP && A.set.size == 0);
-    key(SDLK_COMMA, SDL_KMOD_CTRL);
+    key(SDLK_COMMA, T_KMOD_CMD);
     CHECK(A.dialog == DLG_PREFS);
     /* the greyed "Go straight there" (no export folder) is refused, and leaves Ask each time */
     click(HIT_PREF_ACT, PA_EXPORT_DIR_CLEAR);
@@ -1513,7 +1519,7 @@ static void test_pref_controls(void)
     CHECK(A.set.rec_autostop_s == 10 && A.set.disk_warn_min == 30 && A.set.split.shortest_s == 10 &&
           A.set.spec_cmap == SPEC_CMAP_GREY && A.set.spec_range_db == 60 && !A.set.ask_delete &&
           tr_threads(A.tr) == speech_threads());
-    key(SDLK_COMMA, SDL_KMOD_LCTRL);
+    key(SDLK_COMMA, T_KMOD_CMD);
     pref_section(PS_SAFETY);
     click(HIT_PREF_RESET, 1);
     click(HIT_PREF_RESET, 1);
@@ -1563,7 +1569,7 @@ int main(void)
     CHECK(drawn("Library\n") && drawn("Record\n") && drawn("Review\n") && drawn("Dock\n"));
 
     /* ---- Preferences ---- */
-    key(SDLK_COMMA, SDL_KMOD_LCTRL);
+    key(SDLK_COMMA, T_KMOD_CMD);
     CHECK(A.dialog == DLG_PREFS);
     step();
     CHECK(drawn("Preferences") && drawn("Dark studio") && drawn("Light desk") && drawn("Tape deck") &&

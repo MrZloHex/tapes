@@ -351,7 +351,7 @@ static void ctrl_q(void)
     SDL_zero(e);
     e.type = SDL_EVENT_KEY_DOWN;
     e.key.key = SDLK_Q;
-    e.key.mod = SDL_KMOD_LCTRL;
+    e.key.mod = T_KMOD_CMD;
     e.key.down = true;
     SDL_PushEvent(&e);
 }

@@ -54,4 +54,11 @@ static inline void testdir_leave(void)
     g_testdir[0] = 0;
 }
 
+/* The app's shortcut key as a test presses it (one key of UI_KMOD_CMD): Cmd on macOS, Ctrl elsewhere. */
+#ifdef __APPLE__
+#define T_KMOD_CMD SDL_KMOD_LGUI
+#else
+#define T_KMOD_CMD SDL_KMOD_LCTRL
+#endif
+
 #endif

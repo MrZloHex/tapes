@@ -107,10 +107,21 @@ jobs:
           f="$RUNNER_TEMP/step.log"
           [ -f "$f" ] || { echo "::error title=log::no step.log"; exit 0; }
           errs=$(grep -n -i -E "error|fail" "$f" | grep -v -i -E "Performing Test|warning" | tail -n 40)
-          for part in "$errs" "$(tail -n 60 "$f")"; do
-            msg=$(printf '%s\n' "$part" | cut -c1-300 | awk '{ gsub(/%/, "%25"); gsub(/\r/, ""); printf "%s%%0A", $0 }')
-            echo "::error title=log::$msg"
-          done
+          ann() {    # an annotation: title, text (lines cut to 300 characters)
+            msg=$(printf '%s\n' "$2" | cut -c1-300 | awk '{ gsub(/%/, "%25"); gsub(/\r/, ""); printf "%s%%0A", $0 }')
+            echo "::error title=$1::$msg"
+          }
+          ann log "$errs"
+          ann log "$(tail -n 60 "$f")"
+          # each failed test's own output (ctest's log; at most 6 of them)
+          t=build/Testing/Temporary
+          if [ -f "$t/LastTestsFailed.log" ] && [ -f "$t/LastTest.log" ]; then
+            cut -d: -f2 "$t/LastTestsFailed.log" | head -n 6 | while read -r name; do
+              out=$(awk -v n="$name" '$0 ~ ("Testing: " n "$") { on = 1; next }
+                                      on && /^<end of output>/ { exit } on' "$t/LastTest.log" | tail -n 70)
+              ann "test $name" "$out"
+            done
+          fi
 
       # packaged even when a test failed, so the program can still be tried (the job stays failed)
       - name: Package

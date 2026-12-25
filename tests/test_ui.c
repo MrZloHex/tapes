@@ -1966,7 +1966,7 @@ int main(void)
     SDL_zero(q);
     q.type = SDL_EVENT_KEY_DOWN;
     q.key.key = SDLK_Q;
-    q.key.mod = SDL_KMOD_LCTRL;
+    q.key.mod = T_KMOD_CMD;
     q.key.down = true;
     SDL_PushEvent(&q);
     CHECK(app_step(&A, 0) == 0 && A.quit);
