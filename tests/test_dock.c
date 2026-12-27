@@ -587,6 +587,39 @@ static void test_dock_stop_on_destroy(void)
     fakedock_destroy(f);
 }
 
+/* While the dock's firmware is updated: STOP, the port let go of, nothing looked for (not an error);
+ * then found again at once. */
+static void test_dock_pause(void)
+{
+    fakedock *f = fakedock_create(NULL);
+    CHECK(f != NULL);
+    if (!f) return;
+    const char *ports[1] = { fakedock_path(f) };
+    dock_options o = { .ports = ports, .n_ports = 1, .rescan_ms = 100, .keepalive_ms = 100 };
+    dock *d = dock_create(&o);
+    dock_status st;
+    WAIT_FOR(d, st, 3000, st.connected && st.pressed_known);
+    dock_send(d, DOCK_CMD_PLAY, 0);
+    WAIT_FOR(d, st, 2000, st.pressed == DOCK_POS_PLAY);
+    dock_pause(d, "the dock's firmware is being updated");
+    WAIT_FOR(d, st, 2000, !st.connected);
+    CHECK(st.paused && !strcmp(st.paused_why, "the dock's firmware is being updated") && !st.error[0]);
+    char name[8];
+    fakedock_state(f, name, sizeof name, NULL);
+    CHECK(!strcmp(name, "STOP"));                               /* the recorder is not left running */
+    CHECK(dock_send(d, DOCK_CMD_PLAY, 0) == -1);
+    int pings = fakedock_count(f, "PING");
+    sleep_ms(400);                                              /* four rescans' time: none */
+    CHECK(fakedock_count(f, "PING") == pings);
+    dock_get(d, &st);
+    CHECK(!st.connected && st.paused);
+    dock_pause(d, NULL);
+    WAIT_FOR(d, st, 2000, st.connected);
+    CHECK(!st.paused && !st.paused_why[0]);
+    dock_destroy(d);
+    fakedock_destroy(f);
+}
+
 static void test_dock_errors(void)
 {
     fakedock_options fo = { .fail = "PLAY", .slow = "REVIEW ON" };
@@ -976,6 +1009,7 @@ int main(void)
     test_find();
     test_dock_thread();
     test_dock_stop_on_destroy();
+    test_dock_pause();
     test_dock_errors();
     test_tickets();
     test_firmware_watchdog_model();

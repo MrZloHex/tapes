@@ -92,6 +92,11 @@ enum {
     HIT_PREF_ACT,               /* a key of Preferences: arg PA_* */
     HIT_PREF_MODEL,             /* the key of a row of the model list: arg the row */
     HIT_PREF_MODEL_ADD,         /* Add a model file... */
+    HIT_FLASH_PORT,             /* Firmware update (flashdlg.h): the port's drop-down */
+    HIT_FLASH_REFRESH,          /* list the ports again */
+    HIT_FLASH_FILE,             /* Choose file... */
+    HIT_FLASH_GO,               /* Flash (twice) / Cancel */
+    HIT_FLASH_INFO,             /* only carries a tooltip */
     HIT_PREF_PICK = 5000        /* a choice of Preferences: HIT_PREF_PICK + PC_*, arg the cell */
 };
 
@@ -117,6 +122,8 @@ typedef struct {
     const char *dock_port;      /* --dock-port: a serial port to try for the dock besides those that name themselves
                                    (the settings' dock_port does the same); NULL none */
     int fake_dock;              /* --fake-dock: a pseudo-terminal that plays the dock (POSIX) */
+    const char *serial_dev_dir; /* where Firmware update lists the serial ports (tests: a folder of their own);
+                                   NULL: the system's (/dev) */
     int missing_library;        /* the library folder kept in the settings is not there: 0 ask (headless: quit,
                                    never waits), else what the answer would be (APP_MISSING_*; tests) */
     const char *missing_library_dir;    /* APP_MISSING_CHOOSE: the folder the dialog would return */
@@ -134,7 +141,7 @@ typedef struct {
     float full[PLAYER_PEAKS];
 } app_peak_entry;
 
-enum { DLG_NONE, DLG_HELP, DLG_PREFS };
+enum { DLG_NONE, DLG_HELP, DLG_PREFS, DLG_FLASH /* Firmware update (flashdlg.h) */ };
 
 /* Library care (care.h): the one job under way, its progress, and what the last ones found. */
 enum { CARE_NONE, CARE_USAGE, CARE_BACKUP, CARE_CHECK };
@@ -170,6 +177,7 @@ struct app {
     Uint32 ev_library;          /* user event: library folder chosen, data1 = SDL_strdup'd path */
     Uint32 ev_export_dir;       /* user event: Preferences' export folder chosen, data1 = SDL_strdup'd path */
     Uint32 ev_model_file;       /* user event: a model file chosen to add, data1 = SDL_strdup'd path */
+    Uint32 ev_flash_file;       /* user event: a firmware file chosen (Firmware update), data1 = SDL_strdup'd path */
     Uint64 wake_at;             /* views may ask for a redraw at this tick (0 = none) */
     int text_input;
     int quit;
@@ -231,6 +239,8 @@ struct app {
     app_care care;
     void *pref_name;            /* Preferences, Export: the name pattern being typed (prefs.c; NULL: not) */
     fakedock *fake_dock;        /* --fake-dock */
+    struct flashdlg *flash;     /* Firmware update: the dialog and its flash (flashdlg.c; NULL until first opened) */
+    char serial_dev_dir[256];   /* app_options.serial_dev_dir, "" the system's */
     live *live;                 /* draft speech to text while recording */
     int quit_armed;             /* Ctrl+Q once while recording: the next one stops and quits */
     Uint64 quit_busy_until;     /* Ctrl+Q once while the library is being written to (a Save): the next one,

@@ -7,7 +7,8 @@
  * Dock: its title strip holds the recorder's keys REVIEW / PLAY / STOP / REC as icon keys like the
  * toolbar's transport (the names in their tooltips; REVIEW is held while pressed and a quick click
  * rewinds to the start by the Counter, REC asks twice and says so beside the keys), the key the dock
- * pressed last (lit, and in a word beside them) and Search. Under it: connected or not, port,
+ * pressed last (lit, and in a word beside them), Firmware update... (always there: a blank or broken
+ * board can be flashed too; flashdlg.h) and Search. Under it: connected or not, port,
  * firmware, the last error and where it looked, and the input level the dock measures, asked for
  * with LEVEL? while this view shows. Copy whole tape: the Counter (what the recorder's counter shows,
  * typed or stepped: the copy rewinds by it), Copy whole tape / Cancel copy, a bar and one line about
@@ -36,7 +37,8 @@ enum {  /* hit ids */
     DH_SPEED,               /* arg 0 2.4 cm/s, 1 1.2 */
     DH_AUTOREV,             /* arg 0 off, 1 on */
     DH_REMOTE,              /* arg 0 MAN, 1 REMOTE */
-    DH_NONE_TIP             /* only carries a tooltip */
+    DH_NONE_TIP,            /* only carries a tooltip */
+    DH_FIRMWARE             /* Firmware update...: the dialog (flashdlg.h), there with a dock or without */
 };
 
 #endif

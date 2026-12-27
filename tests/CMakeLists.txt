@@ -1,4 +1,4 @@
-foreach(name wav flac lossy dsp split peaks library analysis spectro textout libcare sha256)
+foreach(name wav flac lossy dsp split peaks library analysis spectro textout libcare sha256 md5)
   add_executable(test_${name} test_${name}.c)
   target_link_libraries(test_${name} PRIVATE tapecore)
   target_compile_definitions(test_${name} PRIVATE _POSIX_C_SOURCE=200809L)
@@ -28,6 +28,25 @@ add_executable(test_wrap test_wrap.c)
 target_link_libraries(test_wrap PRIVATE tapesapp)
 project_warnings(test_wrap)
 add_test(NAME wrap COMMAND test_wrap)
+
+# The dock's firmware updater: the firmware files it takes and those it refuses (everywhere), and
+# the flash against a pseudo-terminal that plays the ESP32-S3's ROM loader (POSIX; skipped
+# elsewhere). The firmware build's own image is copied in and looked at when it is there.
+file(GLOB _dock_fw "${CMAKE_SOURCE_DIR}/../firmware/build/tapes-dock-*.bin")
+list(SORT _dock_fw)
+set(_dock_fw_one "")
+if(_dock_fw)
+  list(GET _dock_fw -1 _dock_fw_one)
+endif()
+add_executable(test_espflash test_espflash.c)
+target_link_libraries(test_espflash PRIVATE tapedock SDL3::SDL3)
+target_compile_definitions(test_espflash PRIVATE TAPES_TEST_DOCK_FW="${_dock_fw_one}")
+if(NOT WIN32)
+  target_compile_definitions(test_espflash PRIVATE _POSIX_C_SOURCE=200809L)  # testdir.h: getpid, chdir
+endif()
+project_warnings(test_espflash)
+add_test(NAME espflash COMMAND test_espflash)
+set_tests_properties(espflash PROPERTIES TIMEOUT 300)
 
 # Library driven headless through synthetic SDL events (dummy video and audio).
 add_executable(test_ui test_ui.c)
@@ -144,6 +163,15 @@ if(NOT WIN32)
 project_warnings(test_dock_ui)
   add_test(NAME dock_ui COMMAND test_dock_ui)
   set_tests_properties(dock_ui PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 180)
+
+  # Firmware update from the Dock view, with no dock: the dialog, the port (a link to a fake ROM
+  # loader's pseudo-terminal in a folder of its own, never /dev), the file, Flash twice, done.
+  add_executable(test_flash_ui test_flash_ui.c)
+  target_link_libraries(test_flash_ui PRIVATE tapesapp)
+  target_compile_definitions(test_flash_ui PRIVATE _POSIX_C_SOURCE=200809L TAPES_TEST_DOCK_FW="${_dock_fw_one}")
+  project_warnings(test_flash_ui)
+  add_test(NAME flash_ui COMMAND test_flash_ui)
+  set_tests_properties(flash_ui PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 180)
 
   # After an unexpected stop: the app killed (SIGKILL) while recording, copying with the fake dock,
   # editing in Review, saving, editing the library, transcribing, importing, exporting; then started

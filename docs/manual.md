@@ -136,6 +136,50 @@ Without a dock the Dock view shows "No dock" with Search, where it looked and
 how to connect it; its keys and Copy whole tape are greyed, the switches still
 work.
 
+#### Updating the dock's firmware
+
+A new firmware comes as one file, `tapes-dock-<version>.bin` (the firmware's
+build writes it: bootloader, partition table and app in one image for address
+0x0). Tapes writes it into the dock's ESP32-S3 by itself, talking to the chip's
+ROM loader as esptool does; nothing else needs to be installed. It works with no
+dock connected too, so a blank or broken board is flashed the same way.
+
+1. Plug the board's **COM** socket into the computer. The board has two USB
+   sockets: COM (a USB-to-serial bridge, CP210x or CH34x) is for flashing; USB
+   is the one the dock uses for sound and commands.
+2. In the Dock view, click **Firmware update…** at the right of the Dock
+   panel's title (it is there with a dock or without).
+3. **Port**: the COM socket's port (Linux usually `/dev/ttyUSB0`, Windows a
+   `COMn`, macOS `/dev/cu.usbserial-…` or `/dev/cu.wchusbserial-…`). The ports
+   are only listed by name, none is opened until Flash; **Refresh** lists them
+   again. A single USB-to-serial port is chosen by itself.
+4. **File**: **Choose file…**, or drop the `.bin` on the window while the
+   dialog is open (with the dialog closed a dropped `.bin` is still taken as a
+   speech model). The dialog says what the file is ("Tapes dock firmware 0.3.4 ·
+   391 KB · whole image (bootloader, partitions, app)"; an app alone,
+   `tapes_dock.bin`, is written at 0x10000) and which firmware the dock has, or
+   why the file is refused: not an ESP32 image, made for another chip, not the
+   dock's firmware (its project is not `tapes_dock`), or too big for its
+   partition.
+5. **Flash**, then **Flash** again to confirm. Tapes resets the board into its
+   loader (DTR and RTS), checks it is an ESP32-S3, goes up to 460800 baud,
+   erases, writes in 1 KB blocks, has the chip read it back (MD5, against the
+   file's) and restarts it. The dialog shows the stages, a bar, the speed, the
+   chip, what is written, the time, and a log of what was sent and answered.
+   It ends with "Done: firmware 0.3.4 written and checked; the dock restarts";
+   when the dock is back on its USB socket the panel shows the new version.
+
+While it flashes the dialog stays open, Tapes lets go of the dock's port (it
+looks for no port until the flash ends) and asks before it quits. **Cancel**
+before writing begins leaves the dock as it was; once the erase has begun it
+asks again, as the dock then has no working firmware until it is flashed again.
+Flashing is refused while a recording or Copy whole tape runs.
+
+If there is no answer ("No answer from the ESP32"): check that the cable is in
+the COM socket, not USB, and the port; then hold **BOOT**, tap **RST**, let go
+of BOOT and press Flash again. `tapes-cli flash-dock PORT FILE` does the same
+from a terminal.
+
 ### The window
 
 Four views, chosen at the top left: **Library**, **Record**, **Review**

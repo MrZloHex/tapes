@@ -10,6 +10,7 @@
 
 #include "cassette.h"
 #include "common.h"
+#include "flashdlg.h"
 #include "instr.h"
 #include "record_screen.h"
 #include "textfield.h"
@@ -84,11 +85,16 @@ static void draw_head(app *a, const record_dock_view *v, float x, float y, float
     int conn = d->connected, run = v->running, off = !conn;
     float cy = y + HEAD_H / 2 + 0.5f, right = x + w - 6;
     if (v->searching) {
-        right -= ui_hb(u, right, cy, "Search", conn ? UK(u, K_DIM) : UK(u, K_ACCENT), conn ? 0 : DH_SCAN, 0);
-        if (!conn)
+        int paused = d->paused;
+        right -= ui_hb(u, right, cy, "Search", conn || paused ? UK(u, K_DIM) : UK(u, K_ACCENT), conn || paused ? 0 : DH_SCAN, 0);
+        if (!conn && !paused)
             ui_tip(u, v->looking ? "Look for the dock again now (it is looked for every few seconds anyway)"
                                  : "Look for the dock now: Connect automatically is off, so it is not looked for by itself");
     }
+    /* always there: a blank or broken board is flashed without a dock connected */
+    right -= 4;
+    right -= ui_hb(u, right, cy, "Firmware update" ELLIPSIS, UK(u, K_ACCENT), DH_FIRMWARE, 0);
+    ui_tip(u, "Write a firmware file (tapes-dock-<version>.bin) into the dock through the board's COM socket");
     right -= 12;
     if (conn && d->last_key_ms > 0 && w > 700) {
         /* when a key last went to the recorder */
@@ -417,6 +423,7 @@ static const char *hint_of(const app *a, const record_dock_view *v)
 static const char *looked_in(const app *a, const record_dock_view *v)
 {
     (void)a;
+    if (v->st.paused) return v->st.paused_why[0] ? v->st.paused_why : "nowhere: paused";
     if (waiting(v)) return "nowhere yet: Connect automatically is off";
     return v->looking ? (v->st.searched[0] ? v->st.searched : "no port") : "nowhere";
 }
@@ -605,7 +612,8 @@ static void draw_status(app *a, const record_dock_view *v, float px, float cy, f
     const dock_status *d = &v->st;
     int conn = d->connected;
     ui_led(u, px, cy + 10, conn, UK(u, K_GREEN), 1);
-    float nw = ui_str(u, ui_f(T_SEMI, 13), px + 14, cy + 10, conn ? "Connected" : "No dock", conn ? UK(u, K_TEXT) : UK(u, K_DIM));
+    float nw = ui_str(u, ui_f(T_SEMI, 13), px + 14, cy + 10, conn ? "Connected" : d->paused ? "Paused" : "No dock",
+                      conn ? UK(u, K_TEXT) : d->paused ? UK(u, K_ORANGE) : UK(u, K_DIM));
     if (conn && d->connected_ms > 0) {
         char t[48], ago[24];
         double secs = (double)(d->at_ms - d->connected_ms) / 1000;
@@ -1231,6 +1239,7 @@ static int on_click(app *a, dockscreen *s, const SDL_MouseButtonEvent *b)
     case DH_CNT_START: record_dock_action(a, "counter-start"); break;
     case DH_COUNTER: counter_begin(a, s); break;
     case DH_SCAN: record_dock_action(a, "scan"); break;
+    case DH_FIRMWARE: flashdlg_open(a); break;
     case DH_CASSETTE: record_dock_switch(a, RSW_CASSETTE, arg); break;
     case DH_SPEED: record_dock_switch(a, RSW_SPEED, arg); break;
     case DH_AUTOREV: record_dock_switch(a, RSW_AUTOREV, arg); break;
@@ -1300,6 +1309,10 @@ static void dk_info(app *a, void *st_, view_info *vi)
         snprintf(vi->status, sizeof vi->status, "connected on %.120s" DOT "firmware %.30s", d->port,
                  d->version[0] ? d->version : "?");
         if (d->error[0]) snprintf(vi->status_sub, sizeof vi->status_sub, DOT "%.110s", d->error);
+    } else if (d->paused) {
+        snprintf(vi->chip, sizeof vi->chip, "No dock");
+        vi->chip_k = K_ORANGE;
+        snprintf(vi->status, sizeof vi->status, "paused: %.150s", d->paused_why);
     } else {
         snprintf(vi->chip, sizeof vi->chip, "No dock");
         vi->chip_k = K_DIM;
@@ -1359,6 +1372,7 @@ static help_row dk_help[] = {
     { "3", "Under Copy whole tape, say what the recorder's counter shows now (click the number to type it; At start says 000). The rewind is as long as the counter says, so the counter must count from the start of the tape: with the tape at its start, open and close the recorder's lid. The number is asked for again each time the tape has moved." },
     { "4", copy_help },
     { "keys", "The keys in the Dock panel's title press the recorder's: REVIEW rewinds while held down, a quick click rewinds to the start of the tape by the Counter (without one it presses nothing); PLAY; STOP; REC records over the tape, so it asks twice. The lit key, named beside them, is the one the dock pressed last: the recorder gives no feedback." },
+    { "firmware", "Firmware update" ELLIPSIS " in the Dock panel's title writes a firmware file (tapes-dock-<version>.bin) into the dock, also with no dock connected: the board's COM socket (USB-to-serial, not the USB socket for sound), its port, the file, Flash twice. No answer: hold BOOT, tap RST, let go of BOOT, Flash again." },
     { "level", "Input at the dock is the peak the dock measures, before the sound reaches this computer." },
     { "log", "Link: how fast the dock answers; Dock log: what was sent and what came back (the wheel scrolls back through it); Level \xC2\xB7 dock and recording: both levels over the last 2 minutes." },
     { "c", "Copy whole tape, or cancel it" },

@@ -340,6 +340,25 @@
 <li><span class="ui">Level · dock and recording</span>: the dock's level and the recorded level over the last 2 minutes, on one graph.</li>
 </ul>
 
+<h3 id="dock-firmware">Updating the dock's firmware</h3>
+<p>A new firmware comes as one file, <code>tapes-dock-&lt;version&gt;.bin</code> (for example <code>tapes-dock-0.3.4.bin</code>). Tapes writes it into the dock by itself: nothing else needs to be installed. It works with no dock connected too, so a blank or broken board is flashed the same way.</p>
+<ol>
+<li>Plug the board's <strong>COM</strong> socket into the computer. The dock's board has two USB sockets: COM (a USB-to-serial chip) is for flashing; <strong>USB</strong> is the one the dock uses for sound and commands every day.</li>
+<li>In DOCK, click <span class="ui">Firmware update…</span> at the right of the Dock panel's title.</li>
+<li><span class="ui">Port</span>: choose the COM socket's port (on Linux usually /dev/ttyUSB0, on Windows a COM port, on a Mac /dev/cu.usbserial-… or /dev/cu.wchusbserial-…). <span class="ui">Refresh</span> lists the ports again after you plug the board in. Tapes only lists them by name; none is opened until you flash.</li>
+<li><span class="ui">File</span>: <span class="ui">Choose file…</span>, or drop the .bin onto the window while the dialog is open. The dialog says what the file is ("Tapes dock firmware 0.3.4 · 391 KB · whole image") and which firmware the dock has now, or why the file is refused (made for another chip, not the dock's firmware, too big).</li>
+<li>Press <span class="ui">Flash</span>, then press it again to confirm. Tapes resets the board into its loader, erases, writes, has the board read it back to check it, and restarts it. It takes about half a minute. Keep the cable in until it says "Done: firmware 0.3.4 written and checked; the dock restarts".</li>
+<li>The dock restarts by itself. With its USB socket connected, Tapes finds it again and the panel shows the new firmware.</li>
+</ol>
+<p><span class="ui">Cancel</span> before writing begins leaves the dock as it was. Once writing has begun, Cancel asks again: the dock then has no working firmware until it is flashed again. Flashing is refused while a recording or Copy whole tape runs, because it restarts the dock.</p>
+<dl>
+<dt>"No answer from the ESP32"</dt>
+<dd>Check that the cable is in the COM socket, not USB, and that the right port is chosen. If it still does not answer: hold the board's <strong>BOOT</strong> button, tap <strong>RST</strong>, let go of BOOT, and press <span class="ui">Flash</span> again (twice).</dd>
+<dt>It stopped halfway</dt>
+<dd>The dock does not work until the firmware is written completely. Press <span class="ui">Flash</span> again; if there is no answer, use BOOT and RST as above.</dd>
+</dl>
+<p>Without the program window, <code>tapes-cli flash-dock PORT FILE</code> does the same.</p>
+
 <h3 id="dock-problems">Common dock problems</h3>
 {{img dock-none|The Dock panel with no dock found|With no dock found, the panel says <strong>No dock</strong>, where it looked, and how to connect it. The keys and Copy whole tape are greyed; the switches under On the recorder still work.|wide}}
 <dl>

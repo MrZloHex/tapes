@@ -107,6 +107,7 @@ add_library(tapecore STATIC
   src/core/libcare.c
   src/core/textout.c
   src/core/sha256.c
+  src/core/md5.c
   src/core/tcfile.c)
 target_include_directories(tapecore PUBLIC src/core)
 target_compile_definitions(tapecore PRIVATE _POSIX_C_SOURCE=200809L)
@@ -116,18 +117,21 @@ if(NOT WIN32)
 endif()
 project_warnings(tapecore)
 
-# ---- the dock: serial port, its command protocol and the copy-a-tape steps (no SDL) ----
+# ---- the dock: serial port, its command protocol, the copy-a-tape steps and the firmware
+# updater (no SDL) ----
 add_library(tapedock STATIC
   src/dock/serial.c
   src/dock/dock.c
   src/dock/docklog.c
   src/dock/copy_tape.c
-  src/dock/fakedock.c)
+  src/dock/espflash.c
+  src/dock/fakedock.c
+  src/dock/fakerom.c)
 target_include_directories(tapedock PUBLIC src/dock)
 if(NOT WIN32)
   target_compile_definitions(tapedock PRIVATE _POSIX_C_SOURCE=200809L)
 endif()
-target_link_libraries(tapedock PUBLIC Threads::Threads)
+target_link_libraries(tapedock PUBLIC Threads::Threads tapecore)   # tapecore: md5
 if(WIN32)
   target_link_libraries(tapedock PUBLIC advapi32)          # the COM ports are listed from the registry
 endif()
@@ -350,7 +354,7 @@ target_compile_definitions(tapespeech PUBLIC TAPES_VAD_FILE="${VAD_FILE}"
 project_warnings(tapespeech)
 
 add_executable(tapes-cli src/cli/main.c src/cli/seed.c)
-target_link_libraries(tapes-cli PRIVATE tapecore tapespeech)
+target_link_libraries(tapes-cli PRIVATE tapecore tapespeech tapedock)
 target_compile_definitions(tapes-cli PRIVATE _POSIX_C_SOURCE=200809L)
 if(WIN32)
   target_link_libraries(tapes-cli PRIVATE shell32)         # CommandLineToArgvW
@@ -443,6 +447,7 @@ endforeach()
 add_library(tapesapp STATIC
   src/app/app.c
   src/app/care.c
+  src/app/flashdlg.c
   src/app/help.c
   src/app/jobs.c
   src/app/prefs.c

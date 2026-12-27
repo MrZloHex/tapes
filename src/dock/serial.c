@@ -27,6 +27,7 @@ struct serial {
     HANDLE h;
     char buf[LINE_MAX_BYTES * 2];
     size_t len;
+    int dtr, rts;                       /* the levels set last (the raw port) */
 };
 
 serial *serial_open(const char *path, char *err, size_t errcap)
@@ -97,6 +98,118 @@ void serial_flush_input(serial *s)
 {
     s->len = 0;
     PurgeComm(s->h, PURGE_RXCLEAR);
+}
+
+/* ---- raw bytes and the modem lines (the ESP32's loader) ---- */
+
+serial *serial_open_raw(const char *path, int baud, char *err, size_t errcap)
+{
+    char full[SERIAL_PATH + 8];
+    if (strncmp(path, "\\\\.\\", 4)) snprintf(full, sizeof full, "\\\\.\\%s", path);
+    else snprintf(full, sizeof full, "%s", path);
+    HANDLE h = CreateFileA(full, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) {
+        if (err) snprintf(err, errcap, "cannot open %s (error %lu)", path, (unsigned long)GetLastError());
+        return NULL;
+    }
+    DCB dcb;
+    memset(&dcb, 0, sizeof dcb);
+    dcb.DCBlength = sizeof dcb;
+    if (!GetCommState(h, &dcb)) {
+        if (err) snprintf(err, errcap, "%s is not a serial port (error %lu)", path, (unsigned long)GetLastError());
+        CloseHandle(h);
+        return NULL;
+    }
+    dcb.BaudRate = (DWORD)baud;
+    dcb.ByteSize = 8;
+    dcb.Parity = NOPARITY;
+    dcb.StopBits = ONESTOPBIT;
+    dcb.fBinary = TRUE;
+    dcb.fParity = FALSE;
+    dcb.fOutxCtsFlow = FALSE;
+    dcb.fOutxDsrFlow = FALSE;
+    dcb.fDsrSensitivity = FALSE;
+    dcb.fDtrControl = DTR_CONTROL_ENABLE;       /* both high, as any program opens it: no reset */
+    dcb.fRtsControl = RTS_CONTROL_ENABLE;
+    dcb.fOutX = FALSE;
+    dcb.fInX = FALSE;
+    dcb.fNull = FALSE;
+    dcb.fAbortOnError = FALSE;
+    if (!SetCommState(h, &dcb)) {
+        if (err) snprintf(err, errcap, "cannot set up %s (error %lu)", path, (unsigned long)GetLastError());
+        CloseHandle(h);
+        return NULL;
+    }
+    serial *s = calloc(1, sizeof *s);
+    if (!s) {
+        CloseHandle(h);
+        if (err) snprintf(err, errcap, "out of memory");
+        return NULL;
+    }
+    s->h = h;
+    s->dtr = s->rts = 1;
+    PurgeComm(h, PURGE_RXCLEAR | PURGE_TXCLEAR);
+    return s;
+}
+
+int serial_read(serial *s, void *buf, size_t cap, int timeout_ms)
+{
+    if (s->len) {                               /* what a line read left */
+        size_t n = s->len < cap ? s->len : cap;
+        memcpy(buf, s->buf, n);
+        memmove(s->buf, s->buf + n, s->len - n);
+        s->len -= n;
+        return (int)n;
+    }
+    COMMTIMEOUTS to;
+    memset(&to, 0, sizeof to);
+    to.ReadIntervalTimeout = MAXDWORD;          /* returns at once when bytes are there, */
+    to.ReadTotalTimeoutMultiplier = MAXDWORD;   /* else waits for the first one */
+    to.ReadTotalTimeoutConstant = (DWORD)(timeout_ms < 1 ? 1 : timeout_ms);
+    SetCommTimeouts(s->h, &to);
+    DWORD got = 0;
+    if (!ReadFile(s->h, buf, (DWORD)cap, &got, NULL)) return SERIAL_GONE;
+    return got ? (int)got : SERIAL_TIMEOUT;
+}
+
+int serial_set_baud(serial *s, int baud)
+{
+    DCB dcb;
+    memset(&dcb, 0, sizeof dcb);
+    dcb.DCBlength = sizeof dcb;
+    if (!GetCommState(s->h, &dcb)) return -1;
+    dcb.BaudRate = (DWORD)baud;
+    return SetCommState(s->h, &dcb) ? 0 : -1;
+}
+
+int serial_set_dtr(serial *s, int on)
+{
+    if (!EscapeCommFunction(s->h, on ? SETDTR : CLRDTR)) return -1;
+    s->dtr = on != 0;
+    return 0;
+}
+
+int serial_set_rts(serial *s, int on)
+{
+    if (!EscapeCommFunction(s->h, on ? SETRTS : CLRRTS)) return -1;
+    s->rts = on != 0;
+    /* adapters on usbser.sys send the new RTS only with a change of DTR: DTR set again as it is (esptool) */
+    EscapeCommFunction(s->h, s->dtr ? SETDTR : CLRDTR);
+    return 0;
+}
+
+int serial_set_dtr_rts(serial *s, int dtr, int rts)
+{
+    DCB dcb;
+    memset(&dcb, 0, sizeof dcb);
+    dcb.DCBlength = sizeof dcb;
+    if (!GetCommState(s->h, &dcb)) return -1;
+    dcb.fDtrControl = dtr ? DTR_CONTROL_ENABLE : DTR_CONTROL_DISABLE;
+    dcb.fRtsControl = rts ? RTS_CONTROL_ENABLE : RTS_CONTROL_DISABLE;
+    if (!SetCommState(s->h, &dcb)) return -1;
+    s->dtr = dtr != 0;
+    s->rts = rts != 0;
+    return 0;
 }
 
 static int take_line(serial *s, char *out, size_t cap)
@@ -354,6 +467,151 @@ int serial_read_line(serial *s, char *out, size_t cap, int timeout_ms)
         }
     }
 }
+
+/* ---- raw bytes and the modem lines (the ESP32's loader) ---- */
+
+#if defined(__APPLE__) && !defined(IOSSIOSPEED) && defined(_IOW)
+#define IOSSIOSPEED _IOW('T', 2, speed_t)       /* <IOKit/serial/ioss.h>: any speed, after tcsetattr */
+#endif
+
+/* The termios speed for baud, 0 when there is none (macOS has no 460800: IOSSIOSPEED). */
+static speed_t speed_of(int baud)
+{
+    switch (baud) {
+    case 115200: return B115200;
+#ifdef B230400
+    case 230400: return B230400;
+#endif
+#ifdef B460800
+    case 460800: return B460800;
+#endif
+#ifdef B921600
+    case 921600: return B921600;
+#endif
+    default: return 0;
+    }
+}
+
+static int apply_baud(int fd, struct termios *t, int baud)
+{
+    speed_t sp = speed_of(baud);
+#if defined(__APPLE__) && defined(IOSSIOSPEED)
+    if (!sp) {
+        cfsetispeed(t, B115200);
+        cfsetospeed(t, B115200);
+        if (tcsetattr(fd, TCSANOW, t) != 0) return -1;
+        speed_t any = (speed_t)baud;
+        return ioctl(fd, IOSSIOSPEED, &any) == 0 ? 0 : -1;
+    }
+#endif
+    if (!sp) return -1;
+    cfsetispeed(t, sp);
+    cfsetospeed(t, sp);
+    return tcsetattr(fd, TCSANOW, t) == 0 ? 0 : -1;
+}
+
+serial *serial_open_raw(const char *path, int baud, char *err, size_t errcap)
+{
+    int fd = open(path, O_RDWR | O_NOCTTY | O_NONBLOCK);
+    if (fd < 0) {
+        if (err) snprintf(err, errcap, "cannot open %s: %s", path, strerror(errno));
+        return NULL;
+    }
+    struct termios t;
+    if (tcgetattr(fd, &t) != 0) {
+        if (err) snprintf(err, errcap, "%s is not a serial port: %s", path, strerror(errno));
+        close(fd);
+        return NULL;
+    }
+    t.c_iflag &= (tcflag_t)~(IGNBRK | BRKINT | PARMRK | ISTRIP | INLCR | IGNCR | ICRNL | IXON | IXOFF);
+#ifdef IXANY
+    t.c_iflag &= (tcflag_t)~IXANY;
+#endif
+    t.c_oflag &= (tcflag_t)~OPOST;
+    t.c_lflag &= (tcflag_t)~(ECHO | ECHONL | ICANON | ISIG | IEXTEN);
+    t.c_cflag &= (tcflag_t)~(CSIZE | PARENB | CSTOPB);
+    t.c_cflag |= CS8 | CLOCAL | CREAD;
+#ifdef CRTSCTS
+    t.c_cflag &= (tcflag_t)~CRTSCTS;
+#endif
+    t.c_cc[VMIN] = 0;
+    t.c_cc[VTIME] = 0;
+    if (apply_baud(fd, &t, baud) != 0) {
+        if (err) snprintf(err, errcap, "cannot set up %s at %d baud: %s", path, baud, strerror(errno));
+        close(fd);
+        return NULL;
+    }
+#ifdef TIOCEXCL
+    ioctl(fd, TIOCEXCL);                /* nobody else opens it while we have it (best effort) */
+#endif
+    tcflush(fd, TCIOFLUSH);
+    serial *s = calloc(1, sizeof *s);
+    if (!s) {
+        close(fd);
+        if (err) snprintf(err, errcap, "out of memory");
+        return NULL;
+    }
+    s->fd = fd;
+    return s;
+}
+
+int serial_read(serial *s, void *buf, size_t cap, int timeout_ms)
+{
+    if (s->len) {                               /* what a line read left */
+        size_t n = s->len < cap ? s->len : cap;
+        memcpy(buf, s->buf, n);
+        memmove(s->buf, s->buf + n, s->len - n);
+        s->len -= n;
+        return (int)n;
+    }
+    long long end = now_ms() + (timeout_ms < 0 ? 0 : timeout_ms);
+    for (;;) {
+        long long left = end - now_ms();
+        if (left < 0) left = 0;
+        struct pollfd p = { s->fd, POLLIN, 0 };
+        int r = poll(&p, 1, (int)left);
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            return SERIAL_GONE;
+        }
+        if (r == 0) return SERIAL_TIMEOUT;
+        if (p.revents & POLLIN) {
+            ssize_t g = read(s->fd, buf, cap);
+            if (g > 0) return (int)g;
+            if (g == 0 || (errno != EAGAIN && errno != EINTR)) return SERIAL_GONE;
+        } else if (p.revents & (POLLERR | POLLHUP | POLLNVAL)) {
+            return SERIAL_GONE;
+        }
+    }
+}
+
+int serial_set_baud(serial *s, int baud)
+{
+    struct termios t;
+    if (tcgetattr(s->fd, &t) != 0) return -1;
+    return apply_baud(s->fd, &t, baud);
+}
+
+#if defined(TIOCMBIS) && defined(TIOCMBIC) && defined(TIOCMGET) && defined(TIOCMSET)
+/* one line on (TIOCMBIS) or off (TIOCMBIC); a pseudo-terminal has none and says so */
+static int modem_bit(serial *s, int bit, int on) { return ioctl(s->fd, on ? TIOCMBIS : TIOCMBIC, &bit) == 0 ? 0 : -1; }
+int serial_set_dtr(serial *s, int on) { return modem_bit(s, TIOCM_DTR, on); }
+int serial_set_rts(serial *s, int on) { return modem_bit(s, TIOCM_RTS, on); }
+
+int serial_set_dtr_rts(serial *s, int dtr, int rts)
+{
+    int st = 0;
+    if (ioctl(s->fd, TIOCMGET, &st) != 0) return -1;
+    st = dtr ? st | TIOCM_DTR : st & ~TIOCM_DTR;
+    st = rts ? st | TIOCM_RTS : st & ~TIOCM_RTS;
+    return ioctl(s->fd, TIOCMSET, &st) == 0 ? 0 : -1;
+}
+#else
+/* a system without the modem-line calls: never reset, only asked */
+int serial_set_dtr(serial *s, int on) { (void)s; (void)on; return -1; }
+int serial_set_rts(serial *s, int on) { (void)s; (void)on; return -1; }
+int serial_set_dtr_rts(serial *s, int dtr, int rts) { (void)s; (void)dtr; (void)rts; return -1; }
+#endif
 
 /* The same device by another name (/dev/serial/by-id/... is a link to /dev/ttyACM0). */
 static int same_device(const char *a, const char *b)

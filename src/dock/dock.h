@@ -59,6 +59,8 @@ int dock_find(const char *const *paths, size_t n, int reply_ms, char *version, s
 
 typedef struct {
     int connected;
+    int paused;                     /* dock_pause: it has let go of the port and does not look */
+    char paused_why[120];
     char port[SERIAL_PATH];         /* the port in use, or "" */
     char version[32];               /* firmware version, or "" */
     char searched[200];             /* where it looks while not connected */
@@ -124,6 +126,10 @@ void dock_get(dock *d, dock_status *out);
 long dock_send(dock *d, dock_cmd c, int arg);
 /* Writes one of Tapes' own events into the dock log ("copy started", detail "Tape 01 · side A"). */
 void dock_log_event(dock *d, const char *what, const char *detail);
+/* While the dock's firmware is updated (espflash.h): presses STOP, lets go of the port and looks for
+ * no port at all (the board is reset into its loader and back, and a port the user named may be the
+ * very one being flashed). why: said in the status (paused_why); NULL looks again at once. */
+void dock_pause(dock *d, const char *why);
 /* Searches again now instead of at the next rescan (a no-op while connected). */
 void dock_rescan(dock *d);
 /* Asks the dock for its input level (LEVEL?) every DOCK_LEVEL_EVERY_MS while on, and only when nothing

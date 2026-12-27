@@ -10,6 +10,7 @@
 #endif
 
 #include "dsp.h"
+#include "espflash.h"
 #include "resample.h"
 #include "speech.h"
 #include "split.h"
@@ -28,7 +29,10 @@ static int usage(void)
           "  tapes-cli transcribe <model.bin> <in.wav> [--lang xx] [--vad FILE] [--threads N]\n"
           "      prints \"mm:ss  text\" lines and the language; --lang auto (default) detects it;\n"
           "      --threads defaults to the physical cores, at most 8.\n"
-          "      The speech detector " TAPES_VAD_FILE " is looked for next to tapes-cli.\n",
+          "      The speech detector " TAPES_VAD_FILE " is looked for next to tapes-cli.\n"
+          "  tapes-cli flash-dock <port> <tapes-dock-version.bin>\n"
+          "      writes the dock's firmware through the board's COM socket (the USB-to-serial one),\n"
+          "      as Firmware update in the Dock view does; prints what was sent and answered.\n",
           stderr);
     return 2;
 }
@@ -207,6 +211,63 @@ static int cmd_transcribe(int argc, char **argv, const char *argv0)
     return 0;
 }
 
+static void nap_ms(int ms)
+{
+#ifdef _WIN32
+    Sleep((DWORD)ms);
+#else
+    struct timespec t = { ms / 1000, (long)(ms % 1000) * 1000000L };
+    nanosleep(&t, NULL);
+#endif
+}
+
+/* The dock's firmware through the COM socket (espflash.h): the log as it comes, and the end. */
+static int cmd_flash_dock(const char *port, const char *file)
+{
+    uint8_t *data;
+    espf_image im;
+    if (espf_load(file, &data, &im) != 0) {
+        fprintf(stderr, "tapes-cli: %s: %s\n", file, im.why);
+        return 1;
+    }
+    printf("%s: Tapes dock firmware %s, %lu KB, %s\n", file, im.version, (unsigned long)((im.size + 512) / 1024),
+           espf_kind_text(im.kind));
+    char err[240];
+    espflash *f = espflash_start(port, data, im.size, NULL, err, sizeof err);
+    free(data);
+    if (!f) {
+        fprintf(stderr, "tapes-cli: %s\n", err);
+        return 1;
+    }
+    static espf_status st;
+    long shown = 0;
+    int last_pct = -1;
+    for (;;) {
+        int end = espflash_finished(f);
+        espflash_get(f, &st);
+        /* the lines not shown yet (the FLASH_DATA line is folded: shown as a percent instead) */
+        long first = st.log_total - st.n_log;
+        for (long i = shown > first ? shown : first; i < st.log_total; i++) {
+            const espf_line *l = &st.log[i - first];
+            if (!strncmp(l->text, "FLASH_DATA", 10) && i == st.log_total - 1 && !end) break;
+            const char *mark = l->kind == ESPF_L_SENT ? "->" : l->kind == ESPF_L_ANSWER ? "<-" : l->kind == ESPF_L_ERROR ? "!!" : "  ";
+            printf("%7.2f %s %s\n", (double)l->t_ms / 1000, mark, l->text);
+            shown = i + 1;
+        }
+        int pct = st.total ? (int)(100 * st.done / st.total) : 0;
+        if (st.stage == ESPF_WRITING && pct / 10 != last_pct / 10) {
+            printf("        writing %d %%\n", pct);
+            last_pct = pct;
+        }
+        fflush(stdout);
+        if (end) break;
+        nap_ms(100);
+    }
+    espflash_destroy(f);
+    printf("%s\n", st.message);
+    return st.stage == ESPF_DONE ? 0 : 1;
+}
+
 static int run(int argc, char **argv)
 {
     if (argc >= 3 && !strcmp(argv[1], "info") && argc == 3) return cmd_info(argv[2]);
@@ -214,6 +275,7 @@ static int run(int argc, char **argv)
     if (argc >= 3 && !strcmp(argv[1], "split")) return cmd_split(argc - 2, argv + 2);
     if (argc == 3 && !strcmp(argv[1], "seed-demo")) return cmd_seed_demo(argv[2]);
     if (argc >= 4 && !strcmp(argv[1], "transcribe")) return cmd_transcribe(argc - 2, argv + 2, argv[0]);
+    if (argc == 4 && !strcmp(argv[1], "flash-dock")) return cmd_flash_dock(argv[2], argv[3]);
     return usage();
 }
 

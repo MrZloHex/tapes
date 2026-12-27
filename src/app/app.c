@@ -15,6 +15,7 @@
 
 #include "common.h"
 #include "dock_screen.h"
+#include "flashdlg.h"
 #include "help.h"
 #include "prefs.h"
 #include "recovery.h"
@@ -1638,6 +1639,10 @@ static void dock_start(app *a)
 
 int app_dock_restart(app *a)
 {
+    if (flashdlg_busy(a)) {
+        app_notice(a, K_ORANGE, 6000, "the dock stays as it is: its firmware is being written");
+        return -1;
+    }
     int cs = a->n_screens > TAB_RECORD ? (int)record_dock_copy_state(a) : CT_IDLE;
     if (app_recording(a) || (cs != CT_IDLE && cs != CT_DONE && cs != CT_CANCELLED && cs != CT_FAILED)) {
         app_notice(a, K_ORANGE, 6000, "the dock stays as it is: %s", app_recording(a) ? "a recording is running"
@@ -1815,7 +1820,7 @@ int app_init(app *a, const app_options *o)
     int saved_root = !(o->library && *o->library) && a->set.root[0];    /* not the first run's default folder */
     if (choose_root(a, o) != 0) return -1;
 
-    Uint32 ev = SDL_RegisterEvents(6);
+    Uint32 ev = SDL_RegisterEvents(7);
     if (ev == 0) { fprintf(stderr, "tapes: no user events\n"); return -1; }
     a->ev_wake = ev;
     a->ev_folder = ev + 1;
@@ -1823,6 +1828,7 @@ int app_init(app *a, const app_options *o)
     a->ev_library = ev + 3;
     a->ev_export_dir = ev + 4;
     a->ev_model_file = ev + 5;
+    a->ev_flash_file = ev + 6;
 
     if (create_target(a, o) != 0) {
         fprintf(stderr, "tapes: cannot create the %s: %s\n", o->headless ? "surface" : "window", SDL_GetError());
@@ -1871,6 +1877,7 @@ int app_init(app *a, const app_options *o)
     if (!a->jobs || !a->pl || !a->rec || !a->tr || !a->live || !a->models) { fprintf(stderr, "tapes: out of memory\n"); return -1; }
     a->spec = sg_create(a->ren, a->ev_wake);       /* none: the views show the waveform only */
     if (o->dock_port) snprintf(a->dock_cli_port, sizeof a->dock_cli_port, "%s", o->dock_port);
+    if (o->serial_dev_dir) snprintf(a->serial_dev_dir, sizeof a->serial_dev_dir, "%s", o->serial_dev_dir);
     if (o->fake_dock) {
         fakedock_options fo;
         memset(&fo, 0, sizeof fo);
@@ -1922,6 +1929,7 @@ void app_shutdown(app *a)
     models_destroy(a->models);       /* our curl is killed; its .part stays for the next Download */
     a->models = NULL;
     if (a->n_screens && a->state[TAB_RECORD]) record_stop_keep(a);   /* a recording is never lost */
+    flashdlg_free(a);                /* a flash under way stops (Ctrl+Q asked first) */
     dock_destroy(a->dock);           /* presses STOP: the recorder is not left running */
     a->dock = NULL;
     fakedock_destroy(a->fake_dock);
@@ -2003,6 +2011,17 @@ int app_set_tab(app *a, int tab)
  * stopped and kept as the side waiting for review. */
 static void request_quit(app *a)
 {
+    if (flashdlg_busy(a) && !a->quit) {
+        /* quitting stops the flash: the dock then has no working firmware until it is flashed again */
+        Uint64 now = SDL_GetTicks();
+        if (!a->quit_busy_until || now > a->quit_busy_until) {
+            a->quit_busy_until = now + 8000;
+            app_notice(a, K_ORANGE, 8000, "the dock's firmware is being written \xC2\xB7 press " UI_CMD "+Q again to stop it and quit");
+            return;
+        }
+        a->quit = 1;
+        return;
+    }
     if (app_recording(a) && !a->quit_armed) {
         a->quit_armed = 1;
         app_notice(a, K_ORANGE, 8000, "recording \xC2\xB7 press " UI_CMD "+Q again to stop and quit");
@@ -2035,8 +2054,9 @@ static void transport(app *a, int action)
 /* Shows Help or Preferences, or (which = the one open, or DLG_NONE) closes it. */
 static void open_dialog(app *a, int which)
 {
-    ui_menu_close(&a->ui);
     int next = a->dialog == which ? DLG_NONE : which;
+    if (a->dialog == DLG_FLASH && next != DLG_FLASH && flashdlg_busy(a)) return;     /* it stays while it flashes */
+    ui_menu_close(&a->ui);
     if (a->dialog == DLG_PREFS && next != DLG_PREFS && !app_has_model(a)) {
         /* speech to text files put into the folder meanwhile are used now */
         app_model_refresh(a);
@@ -2076,6 +2096,7 @@ static int dialog_event(app *a, SDL_Event *e)
 {
     if (!a->dialog) return 0;
     if (a->dialog == DLG_PREFS) return prefs_event(a, e);
+    if (a->dialog == DLG_FLASH) return flashdlg_event(a, e);
     switch (e->type) {
     case SDL_EVENT_MOUSE_BUTTON_DOWN: {
         const ui_hitbox *h = ui_hit_at(&a->ui, e->button.x, e->button.y);
@@ -2135,6 +2156,12 @@ void app_handle_event(app *a, SDL_Event *e)
         SDL_free(path);
         return;
     }
+    if (e->type == a->ev_flash_file) {
+        char *path = e->user.data1;
+        if (path) flashdlg_set_file(a, path);
+        SDL_free(path);
+        return;
+    }
     if (e->type == a->ev_library) {
         char *path = e->user.data1;
         if (path) app_set_library(a, path);
@@ -2152,6 +2179,10 @@ void app_handle_event(app *a, SDL_Event *e)
         u->mouse_in = 0;
         return;
     case SDL_EVENT_DROP_FILE:
+        if (a->dialog == DLG_FLASH) {               /* Firmware update is open: the file is for it */
+            flashdlg_set_file(a, e->drop.data);
+            return;
+        }
         if (ends_bin(e->drop.data)) {
             app_model_add(a, e->drop.data);
             return;
@@ -2683,6 +2714,9 @@ void app_draw(app *a)
         } else if (a->dialog == DLG_PREFS) {
             dim_all(a);
             prefs_draw(a);
+        } else if (a->dialog == DLG_FLASH) {
+            dim_all(a);
+            flashdlg_draw(a);
         }
     }
     ui_end(u);

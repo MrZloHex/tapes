@@ -7,6 +7,7 @@
 #include <SDL3/SDL_main.h>
 
 #include "app.h"
+#include "flashdlg.h"
 #include "prefs.h"
 #include "library_screen.h"
 #include "record_screen.h"
@@ -23,7 +24,7 @@ static int usage(void)
           "             [--fake-dock] [--dock-port PATH]\n"
           "              [--cleaned] [--review-zoom TIMES[@SECONDS]] [--transcribing-demo PERCENT] [--menu NAME] [--help-overlay]\n"
           "              [--preferences [SECTION] [--reset-asking 0|1]] [--dialog-scroll PX] [--tip]\n"
-          "              [--downloading-demo PERCENT]]\n"
+          "              [--downloading-demo PERCENT] [--firmware-dialog [FILE]] [--flash-demo PERCENT]]\n"
           "--size is the logical window size; a screenshot is size x scale x interface\n"
           "size pixels. --style (studio, light, deck, classic, l400) and --ui-size\n"
           "(0 normal, 1 bigger, 2 biggest) apply to this run only; without them the\n"
@@ -58,7 +59,8 @@ static int usage(void)
           "display, safety, keyboard or about; --reset-asking: a Reset key of Preferences clicked once, 0 split\n"
           "and clean, 1 all settings); --tip shows the tooltip of the play key;\n"
           "--downloading-demo shows ggml-small-q5_1.bin as being downloaded at PERCENT (nothing\n"
-          "is downloaded, nothing runs).\n", stderr);
+          "is downloaded, nothing runs); --firmware-dialog opens Firmware update (with FILE chosen),\n"
+          "--flash-demo shows it writing the dock's firmware at PERCENT (no port is opened).\n", stderr);
     return 2;
 }
 
@@ -76,7 +78,8 @@ int main(int argc, char **argv)
     const char *import = NULL, *feed_wav = NULL, *dock_demo = NULL;
     int feed_end = 0, dock_counter = -1;
     float dlg_scroll = 0;
-    int dl_demo = -1;
+    int dl_demo = -1, fw_dialog = 0, flash_demo = -1;
+    const char *fw_file = NULL;
     int tab = -1, cleaned = 0, listen = 0, tr_demo = -1, help = 0, prefs = 0, tip = 0, asking = -1, pref_sec = -1;
     for (int i = 1; i < argc; i++) {
         const char *k = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
@@ -143,6 +146,18 @@ int main(int argc, char **argv)
         else if (!strcmp(k, "--downloading-demo") && v) {
             dl_demo = atoi(v);
             if (dl_demo < 0 || dl_demo > 100) return usage();
+            i++;
+        }
+        else if (!strcmp(k, "--firmware-dialog")) {
+            fw_dialog = 1;
+            if (v && strncmp(v, "--", 2)) {             /* the file chosen in it */
+                fw_file = v;
+                i++;
+            }
+        }
+        else if (!strcmp(k, "--flash-demo") && v) {
+            flash_demo = atoi(v);
+            if (flash_demo < 0 || flash_demo > 100) return usage();
             i++;
         }
         else if (!strcmp(k, "--menu") && v) { menu = v; i++; }
@@ -262,6 +277,14 @@ int main(int argc, char **argv)
     if (dl_demo >= 0) {
         const mdl_entry *e = mdl_find("ggml-small-q5_1.bin");
         if (e) models_demo(a.models, e->file, (e->size * dl_demo + 99) / 100);
+    }
+    if (fw_dialog || flash_demo >= 0) {
+        /* Firmware update: the ports listed by name (none opened), the file looked at */
+        if (fw_file && flashdlg_set_file(&a, fw_file) != 0) fprintf(stderr, "tapes: %s is not a firmware for the dock\n", fw_file);
+        flashdlg_open(&a);
+        app_draw(&a);
+        while (app_busy(&a) && SDL_GetTicks() < deadline) app_step(&a, 20);
+        if (flash_demo >= 0) flashdlg_demo(&a, flash_demo);
     }
     if (tip) app_show_tip(&a, HIT_TP, TP_PLAY);
     app_draw(&a);

@@ -367,6 +367,7 @@ struct dock {
     sync_t sy;
     volatile int quit;
     int rescan_now;
+    int paused;                         /* dock_pause: no port open, none looked for */
     queued q[QUEUE];
     int qn;
     dock_status st;
@@ -480,7 +481,11 @@ static void finish_ticket(dock *d, long seq, int ok, const char *why)
     changed(d);
 }
 
-static void disconnect(dock *d, const char *why)
+static void disconnect_as(dock *d, const char *why, int problem);
+static void disconnect(dock *d, const char *why) { disconnect_as(d, why, 1); }
+
+/* Closes the port. problem: why is an error (the dock was lost), else only an event (paused). */
+static void disconnect_as(dock *d, const char *why, int problem)
 {
     if (d->port) serial_close(d->port);
     d->port = NULL;
@@ -505,8 +510,8 @@ static void disconnect(dock *d, const char *why)
     d->st.has_level = 0;
     d->st.level_unsupported = 0;
     d->st.connected_ms = 0;
-    put_error(d, why);
-    log_event(d, "lost the dock", why);
+    if (problem) put_error(d, why);
+    log_event(d, problem ? "lost the dock" : "let go of the dock", why);
     changed(d);
     unlock(&d->sy);
     notify(d);
@@ -717,6 +722,19 @@ static void thread_run(void *arg)
     long long next_poll = 0, next_level = 0;
     lock(&d->sy);
     while (!d->quit) {
+        if (d->paused) {
+            if (d->port) {                      /* let go of the recorder (STOP) and of the port */
+                unlock(&d->sy);
+                dock_reply r;
+                for (int t = 0; t < 2; t++)
+                    if (exchange(d->port, "STOP", FINAL_STOP_MS, &r, NULL, &d->owed, 50) == 0 && r.ok) break;
+                disconnect_as(d, "the dock's firmware is being updated", 0);
+                lock(&d->sy);
+                continue;
+            }
+            wait_ms(&d->sy, 200);
+            continue;
+        }
         if (!d->port) {
             unlock(&d->sy);
             if (!d->o.offline) search(d);
@@ -904,6 +922,28 @@ void dock_watch_level(dock *d, int on)
         wake(&d->sy);
     }
     unlock(&d->sy);
+}
+
+void dock_pause(dock *d, const char *why)
+{
+    if (!d) return;
+    lock(&d->sy);
+    int on = why != NULL;
+    if (on != d->paused) {
+        d->paused = on;
+        d->st.paused = on;
+        if (on) {
+            snprintf(d->st.paused_why, sizeof d->st.paused_why, "%s", why);
+            d->level_cut = 1;                   /* a LEVEL? or a keepalive waiting for its answer gives way */
+        } else {
+            d->st.paused_why[0] = 0;
+            d->rescan_now = 1;                  /* looks again at once */
+        }
+        changed(d);
+        wake(&d->sy);
+    }
+    unlock(&d->sy);
+    notify(d);
 }
 
 void dock_rescan(dock *d)
