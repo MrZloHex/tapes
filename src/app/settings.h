@@ -103,6 +103,9 @@ typedef struct {
     int dock_hear_s;            /* Copy whole tape: nothing heard this long after PLAY ends it (120) */
     int dock_margin_pct;        /* and it ends past the side's length and this much more (10 %) ... */
     int dock_margin_min_s;      /* ... at least this much more (120 s) */
+    int totape_level_db;        /* Copy to tape: the level to tape, dB (SET_TOTAPE_LEVEL_DEF) */
+    int totape_header;          /* Copy to tape writes a tape header first (1) */
+    int totape_leadin_s;        /* Copy to tape: the silence after REC, before the sound, seconds (2) */
     /* library care */
     int backup_auto;            /* SET_BACKUP_*: copies of tapes.db by themselves */
     int backup_keep;            /* the newest this many backups stay (5) */
@@ -123,6 +126,11 @@ enum { SET_TIME_MMSS, SET_TIME_HMS };          /* "62:03" or "1:02:03" */
 #define SET_UNSURE_MIN 5
 #define SET_UNSURE_MAX 95
 enum { SET_BACKUP_OFF, SET_BACKUP_QUIT, SET_BACKUP_DAILY };
+#define SET_TOTAPE_LEVEL_MIN (-30)  /* the level to tape, dB: the DAC's full scale is about 21 mV at the MIC jack */
+#define SET_TOTAPE_LEVEL_MAX 0
+#define SET_TOTAPE_LEVEL_DEF (-6)
+#define SET_LEADIN_MIN 1
+#define SET_LEADIN_MAX 10
 #define SET_HEAR_MIN 10
 #define SET_HEAR_MAX 3600
 #define SET_MARGIN_MAX 100

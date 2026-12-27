@@ -207,4 +207,8 @@ void library_note_rect(app *a, float r[4]);
  * "move") or the viewed tape ("tape"). 1 if there is one. */
 int library_open_menu(app *a, const char *name);
 
+/* Copy to tape (totape.h) takes what the Library has: the tape (tape_id > 0), else the picked notes in
+ * the list's order, else the chosen note, else the tape shown; then the Dock view shows it. 0, or -1. */
+int library_copy_to_tape(app *a, int64_t tape_id);
+
 #endif

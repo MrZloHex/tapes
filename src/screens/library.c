@@ -1,4 +1,6 @@
 #include "library_screen.h"
+#include "dock_screen.h"
+#include "totape.h"
 
 #include <math.h>
 #include <stdarg.h>
@@ -2110,8 +2112,8 @@ static void grouptag_end(app *a, libscreen *s, int save)
 
 /* The menus: a row's index is what it does. A row asked once (ctx_ask) is shown
  * as "Click again", so the menu is opened anew at the same place. */
-enum { CT_RENAME, CT_DOC, CT_PROPOSED, CT_DELETE };
-enum { CN_PLAY, CN_RENAME, CN_PROPOSED, CN_TEXT, CN_COPY, CN_EXPORT, CN_VERSION, CN_MOVE, CN_DELETE };
+enum { CT_RENAME, CT_DOC, CT_PROPOSED, CT_TOTAPE, CT_DELETE };
+enum { CN_PLAY, CN_RENAME, CN_PROPOSED, CN_TEXT, CN_COPY, CN_EXPORT, CN_VERSION, CN_MOVE, CN_TOTAPE, CN_DELETE };
 
 /* The notes of a tape (0: the picked ones) that have a proposed title: their ids (malloc'd, *n of them).
  * The picked ones by their ids: no walk over the whole library for each. */
@@ -2152,6 +2154,7 @@ static void tape_menu(app *a, libscreen *s)
     ui_menu_add(u, "Rename", "", 0);
     ui_menu_add(u, "Export as one document", textout_doc_label(a->set.export_doc), 0);
     if (np) ui_menu_add(u, "Use proposed titles", pc, 0);
+    ui_menu_add(u, "Copy to tape" ELLIPSIS, "", 0);
     ui_menu_add(u, s->ctx_ask == CT_DELETE ? "Click again to delete" : "Delete tape", "del", s->ctx_ask == CT_DELETE);
 }
 
@@ -2210,22 +2213,24 @@ static void note_menu(app *a, libscreen *s)
     ui_menu_add(u, "Export this note", "", 0);     /* x and the Export button: the whole list */
     ui_menu_add(u, cleaned ? "Hear the original" : "Hear the cleaned", n->cleaned_path ? "o" : "not cleaned", 0);
     ui_menu_add(u, "Move to tape" ELLIPSIS, "", 0);
+    ui_menu_add(u, "Copy to tape" ELLIPSIS, "", 0);
     ui_menu_add(u, s->ctx_ask == CN_DELETE ? (last_of_side(a, n) ? "Click again: deletes the side's recording too"
                                                                   : "Click again to delete")
                                            : "Delete note", "del", s->ctx_ask == CN_DELETE);
 }
 
-enum { CG_TEXT, CG_EXPORT, CG_DOC, CG_PROPOSED, CG_MOVE, CG_DELETE, CG_CLEAR };
+enum { CG_TEXT, CG_EXPORT, CG_DOC, CG_PROPOSED, CG_MOVE, CG_TOTAPE, CG_DELETE, CG_CLEAR };
 
 /* The menu for the picked notes. */
 static void group_menu(app *a, libscreen *s)
 {
     ui *u = &a->ui;
-    char t[64], e[64], m[64], d[96];
+    char t[64], e[64], m[64], c[64], d[96];
     int need = group_need(a, s);
     snprintf(t, sizeof t, "Speech to text" DOT "%d note%s", need, need == 1 ? "" : "s");
     snprintf(e, sizeof e, "Export %u notes", (unsigned)s->n_picks);
     snprintf(m, sizeof m, "Move %u notes to tape" ELLIPSIS, (unsigned)s->n_picks);
+    snprintf(c, sizeof c, "Copy %u notes to tape" ELLIPSIS, (unsigned)s->n_picks);
     if (s->ctx_ask == CG_DELETE) snprintf(d, sizeof d, "Click again to delete %u notes", (unsigned)s->n_picks);
     else snprintf(d, sizeof d, "Delete %u notes", (unsigned)s->n_picks);
     ui_menu_open(u, MENU_LIB_NOTE, 0, s->ctx_x, s->ctx_y, 0, 0, 0, 0);
@@ -2238,6 +2243,7 @@ static void group_menu(app *a, libscreen *s)
     ui_menu_add(u, pt, "p", 0);
     if (!np) ui_menu_dim_last(u);       /* greyed, as the Inspector's key */
     ui_menu_add(u, m, "", 0);
+    ui_menu_add(u, c, "", 0);
     ui_menu_add(u, d, "del", s->ctx_ask == CG_DELETE);
     ui_menu_add(u, "Unpick", "esc", 0);
 }
@@ -2320,6 +2326,8 @@ static void ctx_choose(app *a, libscreen *s, int menu, int index)
             doc_ask(a, s, s->ctx_id);
         } else if (index == CT_PROPOSED) {
             take_all(a, s, s->ctx_id);
+        } else if (index == CT_TOTAPE) {
+            library_copy_to_tape(a, s->ctx_id);
         } else if (index == CT_DELETE) {
             if (s->ctx_ask != CT_DELETE && a->set.ask_delete) {
                 s->ctx_ask = CT_DELETE;
@@ -2344,6 +2352,7 @@ static void ctx_choose(app *a, libscreen *s, int menu, int index)
         case CG_DOC: doc_ask(a, s, 0); break;
         case CG_PROPOSED: take_all(a, s, 0); break;
         case CG_MOVE: move_menu(a, s); break;
+        case CG_TOTAPE: library_copy_to_tape(a, 0); break;
         case CG_DELETE:
             if (s->ctx_ask != CG_DELETE && a->set.ask_delete) {
                 s->ctx_ask = CG_DELETE;
@@ -2389,6 +2398,12 @@ static void ctx_choose(app *a, libscreen *s, int menu, int index)
         else app_set_cleaned(a, !note_cleaned(a, n));
         break;
     case CN_MOVE: move_menu(a, s); break;
+    case CN_TOTAPE:
+        if (totape_set_notes(a, &n->id, 1) == 0) {
+            app_set_tab(a, TAB_DOCK);
+            dock_show_totape(a);
+        }
+        break;
     case CN_DELETE:
         if (s->ctx_ask != CN_DELETE && a->set.ask_delete) {
             s->ctx_ask = CN_DELETE;
@@ -5014,6 +5029,33 @@ const screen library_screen = {
 };
 
 /* ---- scripted selection (screenshot mode) ---- */
+
+int library_copy_to_tape(app *a, int64_t tape_id)
+{
+    libscreen *s = a->n_screens > TAB_LIBRARY ? a->state[TAB_LIBRARY] : NULL;
+    if (!s) return -1;
+    int rc = -1;
+    if (tape_id > 0) {
+        rc = totape_set_tape(a, tape_id);
+    } else if (group(s)) {
+        /* the picked notes, in the list's order */
+        int64_t *ids = malloc(s->n_picks * sizeof *ids);
+        size_t k = 0;
+        for (size_t i = 0; ids && i < s->n_notes && k < s->n_picks; i++)
+            if (picked(s, s->notes[i].id)) ids[k++] = s->notes[i].id;
+        if (ids && k) rc = totape_set_notes(a, ids, k);
+        free(ids);
+    } else if (s->n_notes && s->cur >= 0 && (size_t)s->cur < s->n_notes) {
+        rc = totape_set_notes(a, &s->notes[s->cur].id, 1);
+    } else if (s->view == LV_TAPE && s->view_tape) {
+        rc = totape_set_tape(a, s->view_tape);
+    } else {
+        app_notice(a, K_ORANGE, 6000, "Copy to tape: choose a note or a tape in the Library first");
+    }
+    if (rc == 0 && a->cur != TAB_DOCK) app_set_tab(a, TAB_DOCK);
+    if (rc == 0) dock_show_totape(a);
+    return rc;
+}
 
 void library_select(app *a, int tape, int note, const char *search)
 {

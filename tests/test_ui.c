@@ -1037,11 +1037,12 @@ static void test_context(void)
 
     /* a note: the menu opens at the mouse, selects the row, closes with Esc or a click outside */
     CHECK(rclick(LH_ROW, 2));
-    CHECK(menu_is(MENU_LIB_NOTE, 8) && s->cur == 2 && s->focus == LF_CENTRE);
+    CHECK(menu_is(MENU_LIB_NOTE, 9) && s->cur == 2 && s->focus == LF_CENTRE);
     const ui_menu *m = &A.ui.menu;
     CHECK(!strcmp(m->item[0].name, "Play") && !strcmp(m->item[1].name, "Rename") &&
-          !strcmp(m->item[2].name, "Speech to text") && !strcmp(m->item[7].name, "Delete note") &&
-          !strcmp(m->item[2].info, "t") && !strcmp(m->item[7].info, "del"));
+          !strcmp(m->item[2].name, "Speech to text") && !strcmp(m->item[8].name, "Delete note") &&
+          !strcmp(m->item[2].info, "t") && !strcmp(m->item[8].info, "del") &&
+          !strcmp(m->item[7].name, "Copy to tape\xE2\x80\xA6"));
     /* a note with no cleaned copy: the row says so, and choosing it changes nothing */
     CHECK(!s->notes[2].cleaned_path && !strcmp(m->item[5].name, "Hear the cleaned") &&
           !strcmp(m->item[5].info, "not cleaned"));
@@ -1054,7 +1055,7 @@ static void test_context(void)
 
     /* a note's clip on the side lane too */
     CHECK(rclick(LH_CLIP, 0));
-    CHECK(menu_is(MENU_LIB_NOTE, 8) && s->cur == 0);
+    CHECK(menu_is(MENU_LIB_NOTE, 9) && s->cur == 0);
     key(SDLK_ESCAPE, 0);
 
     /* the text row says what it will do */
@@ -1110,19 +1111,19 @@ static void test_context(void)
 
     /* Delete asks twice; Esc takes it back; the note that plays stops first */
     CHECK(rclick(LH_ROW, 0));
-    pick(7);
-    CHECK(menu_is(MENU_LIB_NOTE, 8) && !strcmp(m->item[7].name, "Click again to delete") && note_there(ids[0]));
+    pick(8);
+    CHECK(menu_is(MENU_LIB_NOTE, 9) && !strcmp(m->item[8].name, "Click again to delete") && note_there(ids[0]));
     key(SDLK_ESCAPE, 0);
     CHECK(!m->open && note_there(ids[0]) && s->n_notes == 2);
     CHECK(rclick(LH_ROW, 0));
-    CHECK(!strcmp(m->item[7].name, "Delete note"));                    /* asking starts over */
-    pick(7);
-    pick(7);
+    CHECK(!strcmp(m->item[8].name, "Delete note"));                    /* asking starts over */
+    pick(8);
+    pick(8);
     CHECK(!m->open && !note_there(ids[0]) && s->n_notes == 1 && s->notes[0].id == ids[1]);
     CHECK(exists(ROOT "/audio/a.wav"));                                 /* the other notes of the side play from it */
     CHECK(rclick(LH_ROW, 0) && app_now_id(&A) == ids[1]);
-    pick(7);
-    pick(7);
+    pick(8);
+    pick(8);
     CHECK(!note_there(ids[1]) && s->n_notes == 0 && app_now_id(&A) == 0 && player_state(A.pl) == PL_IDLE);
     CHECK(!exists(ROOT "/audio/a2-clean.wav"));                         /* its cleaned copy went with it */
     CHECK(exists(ROOT "/audio/a.wav"));                                 /* the moved note still plays from it */
@@ -1130,9 +1131,10 @@ static void test_context(void)
 
     /* a tape: Rename in the browser's row (Enter keeps it, Esc and an empty name do not change it) */
     CHECK(rclick(LH_TAPE, 1));
-    CHECK(menu_is(MENU_LIB_TAPE, 3) && s->view_tape == s->tapes[1].id && s->focus == LF_LEFT &&
+    CHECK(menu_is(MENU_LIB_TAPE, 4) && s->view_tape == s->tapes[1].id && s->focus == LF_LEFT &&
           !strcmp(m->item[0].name, "Rename") && !strcmp(m->item[1].name, "Export as one document") &&
-          !strcmp(m->item[2].name, "Delete tape"));     /* no "Use proposed titles": none of its notes has one */
+          !strcmp(m->item[2].name, "Copy to tape\xE2\x80\xA6") &&
+          !strcmp(m->item[3].name, "Delete tape"));     /* no "Use proposed titles": none of its notes has one */
     pick(0);
     CHECK(s->edit == LE_RENAME && !strcmp(s->newtape.s, "Beta") && A.text_input);
     step();
@@ -1198,15 +1200,15 @@ static void test_context(void)
     /* a menu stays on the screen where the mouse is near the edge, at the biggest interface size too */
     key(SDLK_END, 0);
     step();
-    CHECK(rclick(LH_ROW, s->cur) && menu_is(MENU_LIB_NOTE, 8));
+    CHECK(rclick(LH_ROW, s->cur) && menu_is(MENU_LIB_NOTE, 9));
     key(SDLK_ESCAPE, 0);
     app_set_size(&A, 2);
     step();
     key(SDLK_END, 0);
     step();
-    CHECK(rclick(LH_ROW, s->cur) && menu_is(MENU_LIB_NOTE, 8));
+    CHECK(rclick(LH_ROW, s->cur) && menu_is(MENU_LIB_NOTE, 9));
     key(SDLK_ESCAPE, 0);
-    CHECK(rclick(LH_TAPE, 1) && menu_is(MENU_LIB_TAPE, 3));
+    CHECK(rclick(LH_TAPE, 1) && menu_is(MENU_LIB_TAPE, 4));
     key(SDLK_ESCAPE, 0);
     app_set_size(&A, 0);
     step();
@@ -1225,8 +1227,8 @@ static void test_context(void)
         CHECK(!note_there(first) && s->n_notes == had - 1 && s->del_kind == DEL_NONE);
         step();
         int64_t next = s->notes[s->cur].id;
-        CHECK(rclick(LH_ROW, s->cur) && menu_is(MENU_LIB_NOTE, 8));
-        pick(7);
+        CHECK(rclick(LH_ROW, s->cur) && menu_is(MENU_LIB_NOTE, 9));
+        pick(8);
         CHECK(!note_there(next) && s->n_notes == had - 2);
     }
     A.set.ask_delete = 1;
@@ -1235,23 +1237,23 @@ static void test_context(void)
     A.has_pending = 1;
     A.pending.tape_id = s->tapes[1].id;
     CHECK(rclick(LH_TAPE, 1));
-    pick(2);
-    pick(2);
+    pick(3);
+    pick(3);
     CHECK(tape_named("Long") && exists(ROOT "/audio/long.wav"));
     A.has_pending = 0;
 
     /* the tape by its menu: asked twice, its notes and sound file go, the view moves to the one left */
     CHECK(rclick(LH_TAPE, 1));
-    pick(2);
-    CHECK(menu_is(MENU_LIB_TAPE, 3) && !strcmp(m->item[2].name, "Click again to delete") && tape_named("Long"));
-    pick(2);
+    pick(3);
+    CHECK(menu_is(MENU_LIB_TAPE, 4) && !strcmp(m->item[3].name, "Click again to delete") && tape_named("Long"));
+    pick(3);
     CHECK(!tape_named("Long") && s->n_tapes == 1 && !exists(ROOT "/audio/long.wav") && s->view == LV_TAPE &&
           s->view_tape == s->tapes[0].id);
 
     /* Preferences, Safety: with "Ask before deleting" off, the menu deletes a tape at the first click */
     A.set.ask_delete = 0;
     CHECK(s->n_tapes == 1 && rclick(LH_TAPE, 0));
-    pick(2);
+    pick(3);
     CHECK(s->n_tapes == 0);
     A.set.ask_delete = 1;
 
@@ -1550,7 +1552,7 @@ int main(void)
     A.jobs = jq;
     CHECK(!s->exporting && !strcmp(s->status, "cannot export: out of memory"));
     /* a note's menu: Export this note exports that note alone, not the list */
-    CHECK(rclick(LH_ROW, 1) && menu_is(MENU_LIB_NOTE, 8) && !strcmp(A.ui.menu.item[4].name, "Export this note"));
+    CHECK(rclick(LH_ROW, 1) && menu_is(MENU_LIB_NOTE, 9) && !strcmp(A.ui.menu.item[4].name, "Export this note"));
     pick(4);
     CHECK(!A.ui.menu.open && s->export_one == s->notes[1].id);
     CHECK(SDL_CreateDirectory(ROOT "/export1"));

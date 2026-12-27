@@ -395,9 +395,9 @@ static const struct {
     /* left | centre | right; the centre: Deck, Side so far, Input; the left: Tape, On the recorder, Options,
      * Recording file */
     [LAY_RECORD] = { "layout_record", 3, { 3, 3, 4 } },
-    /* the Dock panel, the middle row and the lower row; the middle row: Copy whole tape, On the recorder;
-     * the lower row: Dock log, Level · dock and recording */
-    [LAY_DOCK] = { "layout_dock", 3, { 3, 2, 2 } },
+    /* the Dock panel, the middle row and the lower part; the middle row: Copy whole tape, On the recorder;
+     * the lower row: Dock log, Level · dock and recording; the lower part: Copy to tape, the lower row */
+    [LAY_DOCK] = { "layout_dock", 4, { 3, 2, 2, 2 } },
 };
 
 const char *lay_view_key(int view) { return view >= 0 && view < LAY_VIEWS ? SHAPE[view].key : NULL; }

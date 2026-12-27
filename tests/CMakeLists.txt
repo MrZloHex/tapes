@@ -1,4 +1,4 @@
-foreach(name wav flac lossy dsp split peaks library analysis spectro textout libcare sha256 md5)
+foreach(name wav flac lossy dsp split peaks library analysis spectro textout libcare sha256 md5 tapehdr)
   add_executable(test_${name} test_${name}.c)
   target_link_libraries(test_${name} PRIVATE tapecore)
   target_compile_definitions(test_${name} PRIVATE _POSIX_C_SOURCE=200809L)
@@ -258,3 +258,27 @@ target_compile_definitions(test_doc_ui PRIVATE _POSIX_C_SOURCE=200809L)  # testd
 project_warnings(test_doc_ui)
 add_test(NAME doc_ui COMMAND test_doc_ui)
 set_tests_properties(doc_ui PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 300)
+
+# Copy to tape without hardware: the state machine on a clock of the test's own, the program it
+# plays, and the output on SDL's dummy audio driver (never a real device).
+add_executable(test_to_tape test_to_tape.c)
+target_link_libraries(test_to_tape PRIVATE tapesapp)
+if(NOT WIN32)
+  target_compile_definitions(test_to_tape PRIVATE _POSIX_C_SOURCE=200809L)  # testdir.h: getpid, chdir
+endif()
+project_warnings(test_to_tape)
+add_test(NAME to_tape COMMAND test_to_tape)
+set_tests_properties(to_tape PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 120)
+
+# Copy to tape through the app with the fake dock (a pseudo-terminal: POSIX) and a list of playback
+# devices of its own, played on SDL's dummy driver only: asked twice, what is sent, the endings; a side
+# with a header read back in Review (found, the speed, the first note after it); the Library's action.
+if(NOT WIN32)
+  add_executable(test_totape_ui test_totape_ui.c)
+  target_link_libraries(test_totape_ui PRIVATE tapesapp)
+  target_compile_definitions(test_totape_ui PRIVATE _POSIX_C_SOURCE=200809L)  # testdir.h: getpid, chdir
+  project_warnings(test_totape_ui)
+  add_test(NAME totape_ui COMMAND test_totape_ui)
+  set_tests_properties(totape_ui PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy"
+                       SKIP_RETURN_CODE 77 TIMEOUT 300)
+endif()

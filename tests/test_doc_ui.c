@@ -240,9 +240,9 @@ int main(void)
     key(SDLK_P, 0);
     CHECK(strstr(s->status, "no text") && stored_title(ids[2], "Untitled note 3"));
     /* the note's menu has Use proposed title only where there is one */
-    CHECK(click_button(LH_ROW, 2, SDL_BUTTON_RIGHT) && m->open && m->id == MENU_LIB_NOTE && m->n == 8);
+    CHECK(click_button(LH_ROW, 2, SDL_BUTTON_RIGHT) && m->open && m->id == MENU_LIB_NOTE && m->n == 9);
     key(SDLK_ESCAPE, 0);
-    CHECK(click_button(LH_ROW, 0, SDL_BUTTON_RIGHT) && m->open && m->n == 9 &&
+    CHECK(click_button(LH_ROW, 0, SDL_BUTTON_RIGHT) && m->open && m->n == 10 &&
           !strcmp(m->item[2].name, "Use proposed title") && !strcmp(m->item[3].name, "Redo speech to text"));
     key(SDLK_ESCAPE, 0);
 
@@ -251,7 +251,7 @@ int main(void)
     A.set.export_doc = TEXTOUT_DOC_MD;
     A.set.export_ask = 0;
     CHECK(app_set_export_dir(&A, ROOT "/docs") == 0);
-    CHECK(click_button(LH_TAPE, 0, SDL_BUTTON_RIGHT) && m->open && m->id == MENU_LIB_TAPE && m->n == 4 &&
+    CHECK(click_button(LH_TAPE, 0, SDL_BUTTON_RIGHT) && m->open && m->id == MENU_LIB_TAPE && m->n == 5 &&
           !strcmp(m->item[1].name, "Export as one document") && !strcmp(m->item[1].info, "Markdown") &&
           !strcmp(m->item[2].name, "Use proposed titles") && !strcmp(m->item[2].info, "1"));
     pick(1);
@@ -349,11 +349,11 @@ int main(void)
     step();
     CHECK(hit(LH_PROPOSE, 0) == NULL && !strstr(s->status, "not saved"));
     /* and the tape's menu has no Use proposed titles any more */
-    CHECK(click_button(LH_TAPE, 0, SDL_BUTTON_RIGHT) && m->open && m->n == 3);
+    CHECK(click_button(LH_TAPE, 0, SDL_BUTTON_RIGHT) && m->open && m->n == 4);
     key(SDLK_ESCAPE, 0);
 
     /* a tape's menu takes all of its notes' proposed titles */
-    CHECK(click_button(LH_TAPE, 1, SDL_BUTTON_RIGHT) && m->open && m->n == 4 &&
+    CHECK(click_button(LH_TAPE, 1, SDL_BUTTON_RIGHT) && m->open && m->n == 5 &&
           !strcmp(m->item[2].name, "Use proposed titles") && !strcmp(m->item[2].info, "1"));
     pick(2);
     CHECK(stored_title(ids[3], FENCE) && strstr(s->status, "1 note took the title proposed"));

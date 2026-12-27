@@ -106,6 +106,9 @@ void settings_default(settings *s)
     s->dock_hear_s = 120;               /* CT_HEAR_MS */
     s->dock_margin_pct = 10;
     s->dock_margin_min_s = 120;
+    s->totape_level_db = SET_TOTAPE_LEVEL_DEF;
+    s->totape_header = 1;
+    s->totape_leadin_s = 2;               /* TT_LEADIN_S */
     s->backup_keep = 5;
 }
 
@@ -426,6 +429,15 @@ int settings_load(settings *s, const char *path)
             s->dock_margin_pct = whole_in(v, 0, SET_MARGIN_MAX, 10);
         } else if (!strcmp(k, "dock_margin_min_s")) {
             s->dock_margin_min_s = whole_in(v, 0, SET_MARGIN_MIN_MAX, 120);
+        } else if (!strcmp(k, "totape_level_db")) {
+            char *end;                          /* dB: at or below 0, so not a whole() */
+            long db = strtol(v, &end, 10);
+            s->totape_level_db = end != v && !*end && db >= SET_TOTAPE_LEVEL_MIN && db <= SET_TOTAPE_LEVEL_MAX
+                                     ? (int)db : SET_TOTAPE_LEVEL_DEF;
+        } else if (!strcmp(k, "totape_header")) {
+            s->totape_header = atoi(v) != 0;
+        } else if (!strcmp(k, "totape_leadin_s")) {
+            s->totape_leadin_s = whole_in(v, SET_LEADIN_MIN, SET_LEADIN_MAX, 2);
         } else if (!strcmp(k, "backup_auto")) {
             s->backup_auto = SET_BACKUP_OFF;
             for (int i = 0; i < 3; i++)
@@ -529,6 +541,11 @@ int settings_save(const settings *s, const char *path)
                 s->dock_hear_s >= SET_HEAR_MIN && s->dock_hear_s <= SET_HEAR_MAX ? s->dock_hear_s : 120,
                 s->dock_margin_pct >= 0 && s->dock_margin_pct <= SET_MARGIN_MAX ? s->dock_margin_pct : 10,
                 s->dock_margin_min_s >= 0 && s->dock_margin_min_s <= SET_MARGIN_MIN_MAX ? s->dock_margin_min_s : 120);
+        fprintf(f, "totape_level_db=%d\ntotape_header=%d\ntotape_leadin_s=%d\n",
+                s->totape_level_db >= SET_TOTAPE_LEVEL_MIN && s->totape_level_db <= SET_TOTAPE_LEVEL_MAX
+                    ? s->totape_level_db : SET_TOTAPE_LEVEL_DEF,
+                s->totape_header ? 1 : 0,
+                s->totape_leadin_s >= SET_LEADIN_MIN && s->totape_leadin_s <= SET_LEADIN_MAX ? s->totape_leadin_s : 2);
         fprintf(f, "backup_auto=%s\nbackup_keep=%d\nbackup_audio=%d\n",
                 BACKUPS[s->backup_auto >= 0 && s->backup_auto < 3 ? s->backup_auto : 0],
                 s->backup_keep >= 1 && s->backup_keep <= SET_KEEP_MAX ? s->backup_keep : 5, s->backup_audio ? 1 : 0);

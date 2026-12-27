@@ -10,12 +10,15 @@
  * (always a WAV while it waits) as FLAC, MP3 or Opus instead, or put an MP3 or
  * Opus copy beside it (Save options; store.h). */
 #include "review_screen.h"
+#include "tapehdr.h"
+#include "totape.h"
 
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "common.h"
 #include "dsp.h"
@@ -85,6 +88,14 @@ struct review {
     lib_pending p;
     int has_p;
     char tape_name[256];
+    /* a tape header found at the start (or end) of the side (tapehdr.h): shown, and offered: the tape and
+     * side it names (when they differ), the speed it measured; no note is made of it */
+    th_found hdr;
+    int has_hdr;
+    int hdr_end;                        /* it is at the end of the side (said so, or found there): notes before it */
+    char hdr_tape[256];                 /* the name of the tape it names, "" when that tape is not in the library */
+    int hdr_other;                      /* the library has a tape of its id, but not the one it names (another
+                                           label, or made after the header was written: ids come again) */
     char orig[1100];                    /* absolute path of the original */
     char stem[700];                     /* relative path of the side without the suffix */
     char err[1300];
@@ -1174,6 +1185,9 @@ typedef struct {
     SDL_AtomicInt permille;             /* how far, 0..1000 */
     SDL_AtomicInt *stopping;            /* the app is quitting: stop reading */
     jobs *jq;
+    th_found hdr;                       /* a tape header in the first or the last TH_LOOK_S seconds */
+    int has_hdr;
+    int hdr_end;                        /* found in the last ones (or said to be at the end) */
 } load_job;
 
 /* The side is read in blocks of pieces; while one block is read, the one before goes to the
@@ -1241,6 +1255,69 @@ static void load_part(void *d, int part)
     }
 }
 
+/* Is t the tape the header names? Its id alone is not enough: the library gives a deleted tape's id to the
+ * next one made. So the label it gives must be the header's (when the header has one), and it must have
+ * been made by the day the header was written (a day of slack for the clock and time zones). */
+static int header_names(const th_info *h, const lib_tape *t)
+{
+    if (h->label[0]) {
+        char l[TH_LABEL + 1];
+        totape_label_of(t->name ? t->name : "", l);
+        if (strcmp(l, h->label)) return 0;
+    }
+    if (h->year && t->created_at > 0) {
+        time_t c = (time_t)t->created_at;
+        struct tm *tm = localtime(&c);
+        if (tm && th_days(tm->tm_year + 1900, tm->tm_mon + 1, tm->tm_mday) > th_days(h->year, h->month, h->day) + 1)
+            return 0;
+    }
+    return 1;
+}
+
+/* A tape header (Copy to tape writes one) in the first TH_LOOK_S seconds of the side, else in the last. */
+static void find_header(load_job *j)
+{
+    int64_t look = (int64_t)TH_LOOK_S * j->sr;
+    for (int end = 0; end < 2 && !j->has_hdr; end++) {
+        int64_t a = end ? j->n - look : 0, b = end ? j->n : (look < j->n ? look : j->n);
+        if (end && a <= 0) break;                       /* a short side: its start was all of it */
+        if (a < 0) a = 0;
+        float *x = NULL;
+        int64_t n = 0;
+        int sr = 0;
+        if (wav_read_range(j->path, a, b, &x, &n, &sr) == TC_OK && n > 0) {
+            th_found f;
+            if (th_find(x, n, sr, &f) == 1) {
+                f.start += a;
+                f.end += a;
+                j->hdr = f;
+                j->has_hdr = 1;
+                /* where it is decides which way the notes are cut, whatever it says of itself */
+                j->hdr_end = f.info.at_end || end || f.start > j->n / 2;
+            }
+        }
+        free(x);
+    }
+}
+
+/* The header is no note: a note inside it goes, one that runs into it is cut at its edge (a header
+ * at the start: the note begins after it; at the end: it ends before it). Returns how many are left. */
+static int64_t header_cut(const th_found *h, int at_end, int sr, split_note *v, int64_t n)
+{
+    int64_t k = 0, min = sr / 4;
+    for (int64_t i = 0; i < n; i++) {
+        split_note x = v[i];
+        if (x.end_frame > h->start && x.start_frame < h->end) {
+            if (x.start_frame >= h->start && x.end_frame <= h->end) continue;
+            if (x.start_frame < h->start && (at_end || x.end_frame <= h->end)) x.end_frame = h->start;
+            else x.start_frame = h->end;
+        }
+        if (x.end_frame - x.start_frame < min) continue;
+        v[k++] = x;
+    }
+    return k;
+}
+
 static void load_run(void *d)
 {
     load_job *j = d;
@@ -1300,6 +1377,7 @@ static void load_run(void *d)
         j->nq = meas_quiet_starts(&j->ms, SPEC_N, QUIET_STRETCHES, j->qst);
         j->nl = meas_loud_starts(&j->ms, meas_auto_fft(j->sr), MEAS_LOUD_COUNT, j->lst);
     }
+    if (j->rc == TC_OK) find_header(j);
 }
 
 static void free_load_job(load_job *j)
@@ -1610,6 +1688,24 @@ static void load_done(void *ctx, void *d)
     s->zoom = 1;
     s->view_a = 0;
     measure_side(a, s, j);
+    s->hdr = j->hdr;
+    s->has_hdr = j->has_hdr;
+    s->hdr_end = j->hdr_end;
+    s->hdr_tape[0] = 0;
+    s->hdr_other = 0;
+    if (s->has_hdr && s->hdr.info.tape_id) {
+        lib_tape *t;
+        size_t nt;
+        if (lib_tapes_list(a->lib, &t, &nt) == TC_OK) {
+            for (size_t i = 0; i < nt; i++)
+                if (t[i].id == (int64_t)s->hdr.info.tape_id) {
+                    if (header_names(&s->hdr.info, &t[i])) snprintf(s->hdr_tape, sizeof s->hdr_tape, "%s", t[i].name);
+                    else s->hdr_other = 1;
+                }
+            lib_tapes_free(t, nt);
+        }
+    }
+    if (s->has_hdr) j->nnotes = header_cut(&s->hdr, s->hdr_end, s->sr, j->notes, j->nnotes);
     install_split(a, s, j->notes, j->nnotes);
     free_load_job(j);
     s->jr_edit = jr_edit_key(s);                /* as read: nothing to keep until something changes */
@@ -1638,6 +1734,7 @@ static void split_done(void *ctx, void *d)
     review *s = a ? self(a) : NULL;
     if (s && j->gen == s->split_gen && s->state == RV_READY) {     /* stale results are dropped */
         s->split_done_gen = j->gen;
+        if (j->rc == TC_OK && s->has_hdr) j->count = header_cut(&s->hdr, s->hdr_end, s->sr, j->notes, j->count);
         if (j->rc == TC_OK) install_split(a, s, j->notes, j->count);
         else say(a, s, K_RED, 8000, "cannot split: %s", tc_strerror(j->rc));
     }
@@ -1694,6 +1791,9 @@ static void reset(app *a, review *s)
     s->nfine = 0;
     if (s->has_p) lib_pending_free(&s->p);
     s->has_p = 0;
+    s->has_hdr = 0;
+    s->hdr_end = 0;
+    s->hdr_other = 0;
     s->state = RV_NONE;
     s->confirm = CF_NONE;
     if (s->renaming) s->type_guard = 1;  /* the side went away under the title box: what was typed next is not a shortcut */
@@ -2862,6 +2962,140 @@ static void fmt_ruler(char *out, size_t cap, double t, int dec)
     else snprintf(out, cap, "%s.%03d", w, f);
 }
 
+static int editable(app *a, review *s);
+static void clean_changed(app *a, review *s);
+
+#define HDR_FINE_MAX 10.0               /* the fine rest a header may set, per cent */
+
+/* What a speed fix the header's speed needs: the coarse step nearest to it and the fine rest, in per cent.
+ * 0 when the rest is more than HDR_FINE_MAX (between the steps: the fix cannot say it). */
+static int header_fix(double speed, double *coarse, double *fine)
+{
+    *coarse = speed < 0.75 ? 0.5 : speed > 1.5 ? 2 : 1;
+    *fine = round((speed / *coarse - 1) * 10000) / 100;    /* to 0.01 % */
+    return fabs(*fine) <= HDR_FINE_MAX;
+}
+
+/* The speed fix is not yet what the header measured (to 0.05 %), and it is worth fixing (0.3 % or more). */
+static int header_fix_offered(const review *s)
+{
+    if (!s->has_hdr || fabs(th_speed_pct(s->hdr.speed)) < 0.3) return 0;
+    double f = s->cs.speed_on ? s->cs.speed_coarse * (1 + s->cs.speed_fine_pct / 100) : 1;
+    return fabs(f / s->hdr.speed - 1) > 0.0005;
+}
+
+/* The header names a tape of the library and a side other than the ones the side is filed under. */
+static int header_file_offered(const review *s)
+{
+    if (!s->has_hdr || !s->hdr_tape[0]) return 0;
+    return (int64_t)s->hdr.info.tape_id != s->p.tape_id || (s->hdr.info.side && s->hdr.info.side != s->p.side);
+}
+
+/* In the editor's strip from x to right: "Header T07 side A, written 2026-12-27 · speed +2.3 %", and its
+ * keys File under ... and Fix speed. Returns where it ends. */
+static float header_strip(app *a, review *s, float x, float cy, float right)
+{
+    ui *u = &a->ui;
+    if (right - x < 80) return x;
+    float r = right;
+    static char file[300], tip[800];
+    if (header_fix_offered(s)) {
+        double co, fi;
+        int can = header_fix(s->hdr.speed, &co, &fi);
+        float kw = ui_key_w(u, "Fix speed");
+        if (r - kw > x + 60) {
+            r -= kw;
+            int dim = s->saving || !can;
+            ui_key(u, r, cy - 10, kw, 20, "Fix speed", KEY_PLAIN, dim, dim ? 0 : VH_HDR_SPEED, 0);
+            if (!can) ui_hit(u, r, cy - 10, kw, 20, VH_HDR, 0);
+            ui_tip(u, can ? "Sets Clean's speed fix (Played at, Fine speed) to the speed the header's pilot tone measured"
+                          : "The speed measured is too far between Half, Right and Double for the speed fix (its fine "
+                            "speed goes 10 % either way): set Played at and Fine speed by hand");
+            r -= 6;
+        }
+    }
+    if (header_file_offered(s)) {
+        snprintf(file, sizeof file, "File under %.60s" DOT "%c", s->hdr_tape, s->hdr.info.side ? s->hdr.info.side : s->p.side);
+        float kw = ui_key_w(u, file);
+        if (r - kw > x + 60) {
+            r -= kw;
+            ui_key(u, r, cy - 10, kw, 20, file, KEY_PLAIN, s->saving, s->saving ? 0 : VH_HDR_FILE, 0);
+            ui_tip(u, "The header says this is another tape or side than the one the side was recorded for: file it there");
+            r -= 6;
+        }
+    }
+    char d[96], t[200], who[48], date[24] = "";
+    th_describe(&s->hdr.info, d, sizeof d);
+    double pct = th_speed_pct(s->hdr.speed);
+    /* the tape and side, the speed, then the date: what matters most first, as the strip may cut the end */
+    th_info w = s->hdr.info;
+    w.year = 0;
+    th_describe(&w, who, sizeof who);
+    if (s->hdr.info.year) snprintf(date, sizeof date, DOT "written %04d-%02d-%02d", s->hdr.info.year, s->hdr.info.month,
+                                   s->hdr.info.day);
+    snprintf(t, sizeof t, "Header %s" DOT "speed %s%.1f %%%s", who, pct < -0.05 ? MINUS : "+", fabs(pct), date);
+    float tw = ui_str_fit(u, f_hint(), x, cy + 0.5f, r - x - 4, t, UK(u, K_ACCENT));
+    snprintf(tip, sizeof tip, "A tape header (Copy to tape writes one) at %.1f s .. %.1f s: %s; tape id %lu%s. Its pilot tone "
+             "measured the speed: %.2f %% %s than it was written. It is no note: %s",
+             secs(s, s->hdr.start), secs(s, s->hdr.end), d, (unsigned long)s->hdr.info.tape_id,
+             s->hdr_other ? " (the library's tape of that id is another one: it is not offered)"
+                          : !s->hdr_tape[0] ? " (not in this library)" : "",
+             fabs(pct), pct >= 0 ? "faster" : "slower",
+             s->hdr_end ? "the last note ends before it" : "the first note starts after it");
+    ui_hit(u, x, cy - 9, tw, 18, VH_HDR, 0);
+    ui_tip(u, tip);
+    return x + tw;
+}
+
+int review_header_file(app *a)
+{
+    review *s = self(a);
+    if (!s || !header_file_offered(s) || s->saving) return -1;
+    lib_pending p;
+    if (lib_pending_get(a->lib, &p) != TC_OK) return -1;
+    p.tape_id = (int64_t)s->hdr.info.tape_id;
+    if (s->hdr.info.side) p.side = s->hdr.info.side;
+    int rc = lib_pending_set(a->lib, &p);
+    char side = p.side;
+    lib_pending_free(&p);
+    if (rc != TC_OK) {
+        say(a, s, K_RED, 8000, "cannot write to the library: %s", lib_errmsg(a->lib));
+        return -1;
+    }
+    app_pending_reload(a);
+    s->pending_gen = a->pending_gen;                    /* the same side: not read again */
+    s->p.tape_id = (int64_t)s->hdr.info.tape_id;
+    s->p.side = side;
+    snprintf(s->tape_name, sizeof s->tape_name, "%s", s->hdr_tape);
+    say(a, s, K_GREEN, 6000, "filed under %s" DOT "side %c, as its header says", s->hdr_tape, side);
+    app_library_changed(a);
+    return 0;
+}
+
+int review_header_speed(app *a)
+{
+    review *s = self(a);
+    if (!s || !s->has_hdr || !editable(a, s)) return -1;
+    double coarse, fine;
+    if (!header_fix(s->hdr.speed, &coarse, &fine)) {
+        say(a, s, K_ORANGE, 8000, "the speed measured (%.3f) is beyond what the speed fix can set: set it by hand",
+            s->hdr.speed);
+        return -1;
+    }
+    s->cs.speed_coarse = coarse;
+    s->cs.speed_fine_pct = fine;
+    clean_changed(a, s);
+    say(a, s, K_GREEN, 6000, "speed fix: played at %s, fine %s%.2f %%, as the header measured",
+        coarse < 1 ? "half" : coarse > 1 ? "double" : "right", fine < 0 ? MINUS : "+", fabs(fine));
+    return 0;
+}
+
+const th_found *review_header_found(app *a)
+{
+    review *s = self(a);
+    return s && s->has_hdr && s->state == RV_READY ? &s->hdr : NULL;
+}
+
 /* The editor: its strip (title, View), the tool row (one or two lines), then the side. */
 static float tools_h(ui *u, review *s, float w, int *two);
 
@@ -2880,12 +3114,13 @@ static void draw_editor(app *a, review *s, float x, float y, float w, float h)
     float top = panel_head(u, x, y, w, h, title, meta, &after);
     ui_hit(u, x, y, w, h, VH_PANEL, 0);
 
-    /* in the strip, at the right: View WAVE | SPECTRUM | BOTH */
+    /* in the strip, at the right: View WAVE | SPECTRUM | BOTH; before it a tape header found */
     int vmode = a->set.view_review;
     {
         static const char *const vm[3] = { "Wave", "Spectrum", "Both" };
         float sw = ui_seg_w(u, vm, 3, 9), sx = x + w - 6 - sw, cy = y + UI_STRIP / 2.0f;
         float vw = ui_str_w(u, f_hint(), "View");
+        if (s->has_hdr && s->state == RV_READY) after = header_strip(a, s, after + 14, cy, sx - 8 - vw - 12);
         if (sx - 8 - vw > after + 8) ui_str(u, f_hint(), sx - 8 - vw, cy + 0.5f, "View", UK(u, K_DIM));
         ui_seg(u, sx, cy - 11, sw, 22, vm, 3, vmode, 0, VH_VIEW);
         ui_tip(u, "Wave: the sound \xC2\xB7 Spectrum: its frequencies over time, low at the bottom, loud ones bright "
@@ -4288,7 +4523,8 @@ static void speed_row(ui *u, review *s, float x, float cy, float w)
     snprintf(fv, sizeof fv, "%s%.1f %%", fine < -0.04 ? MINUS : "+", fabs(fine));
     const char *hz[2] = { "50 Hz", "60 Hz" };
     float hzw = ui_seg_w(u, hz, 2, 9), fx = x + plw + 10;
-    ui_knob_sized(u, fx, cy - 11, 22, (float)((fine + 5) / 10), 100, VH_KNOB, KN_FINE);
+    float kv = (float)((fine + 5) / 10);
+    ui_knob_sized(u, fx, cy - 11, 22, kv < 0 ? 0 : kv > 1 ? 1 : kv, 100, VH_KNOB, KN_FINE);   /* a header may set more */
     ui_tip(u, "Fine speed: a little faster (voices sound higher) or slower (lower) \xC2\xB7 drag or turn; double-click: 0");
     float vx = fx + 22 + 6;
     ui_str(u, f_mono(11.5f), vx, cy, fv, UK(u, K_TEXT));
@@ -5293,6 +5529,9 @@ static int on_click(app *a, review *s, const SDL_MouseButtonEvent *b)
     case VH_GO_RECORD: app_set_tab(a, TAB_RECORD); break;
     case VH_IMPORT: record_choose_import(a); break;
     case VH_GO_LIBRARY: app_set_tab(a, TAB_LIBRARY); break;
+    case VH_HDR_FILE: review_header_file(a); break;
+    case VH_HDR_SPEED: review_header_speed(a); break;
+    case VH_HDR: break;
     case VH_PANEL: break;
     default: return 0;
     }

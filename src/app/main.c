@@ -12,6 +12,8 @@
 #include "library_screen.h"
 #include "record_screen.h"
 #include "review_screen.h"
+#include "totape.h"
+#include "dock_screen.h"
 
 static int usage(void)
 {
@@ -21,7 +23,8 @@ static int usage(void)
           "              [--pick-notes FIRST-LAST]\n"
           "              [--search TEXT] [--playing-at SECONDS] [--feed-demo SECONDS [--listen]]\n"
           "              [--feed-wav FILE.wav] [--feed-end] [--dock-demo idle|copy|rec] [--dock-counter N]\n"
-          "             [--fake-dock] [--dock-port PATH] [--fake-inputs NAME;NAME...]\n"
+          "             [--fake-dock] [--dock-port PATH] [--fake-inputs NAME;NAME...] [--fake-outputs NAME;NAME...]\n"
+          "              [--totape-demo idle|copy] [--totape-file FILE]\n"
           "              [--cleaned] [--review-zoom TIMES[@SECONDS]] [--transcribing-demo PERCENT] [--menu NAME] [--help-overlay]\n"
           "              [--preferences [SECTION] [--reset-asking 0|1]] [--dialog-scroll PX] [--tip]\n"
           "              [--downloading-demo PERCENT] [--firmware-dialog [FILE]] [--flash-demo PERCENT]]\n"
@@ -36,7 +39,11 @@ static int usage(void)
           "switches ticked), copy (Copy whole tape recording), rec (REC asked once); --dock-counter says\n"
           "what the recorder's counter shows (0..999).\n"
           "--fake-inputs lists these recording devices instead of the system's (the first is the\n"
-          "default); none is opened (\"Tapes Dock Mono\" plays the dock's sound).\n"
+          "default); none is opened (\"Tapes Dock Mono\" plays the dock's sound). --fake-outputs does the\n"
+          "same for the playback devices (Copy to tape plays to the dock's among them only on SDL's dummy\n"
+          "audio driver). With --screenshot, --totape-demo shows Copy to tape on the Dock view: idle (what\n"
+          "the Library has chosen, ready) or copy (writing, in the sound; nothing plays); --totape-file\n"
+          "chooses a sound file for it.\n"
           "--import copies an audio file (WAV, FLAC, MP3, Opus, M4A) in as a side for the\n"
           "chosen tape and opens Review.\n"
           "--model is the whisper model (ggml-*.bin) for this run; without it the one\n"
@@ -77,7 +84,7 @@ int main(int argc, char **argv)
     int tape = -1, note = 0, pick0 = 0, pick1 = 0;
     double playing_at = -1, feed = 0, rv_line = -1;
     double rv_zoom = 0;
-    const char *import = NULL, *feed_wav = NULL, *dock_demo = NULL;
+    const char *import = NULL, *feed_wav = NULL, *dock_demo = NULL, *totape_demo_name = NULL, *totape_file = NULL;
     int feed_end = 0, dock_counter = -1;
     float dlg_scroll = 0;
     int dl_demo = -1, fw_dialog = 0, flash_demo = -1;
@@ -117,6 +124,13 @@ int main(int argc, char **argv)
         else if (!strcmp(k, "--feed-end")) feed_end = 1;
         else if (!strcmp(k, "--fake-dock")) o.fake_dock = 1;
         else if (!strcmp(k, "--fake-inputs") && v) { o.fake_inputs = v; i++; }
+        else if (!strcmp(k, "--fake-outputs") && v) { o.fake_outputs = v; i++; }
+        else if (!strcmp(k, "--totape-file") && v) { totape_file = v; i++; }
+        else if (!strcmp(k, "--totape-demo") && v) {
+            totape_demo_name = v;
+            if (strcmp(v, "idle") && strcmp(v, "copy")) return usage();
+            i++;
+        }
         else if (!strcmp(k, "--dock-port") && v) {
             o.dock_port = v;
             i++;
@@ -248,6 +262,31 @@ int main(int argc, char **argv)
         else if (rc > 0) fed = 1;
     }
     if (dock_counter >= 0) record_dock_set_counter(&a, dock_counter);
+    if (totape_demo_name || totape_file) {
+        /* what is copied: the file, else what the Library has chosen (the first tape's notes) */
+        if (totape_file) totape_set_file(&a, totape_file);
+        else if (a.n_screens > TAB_LIBRARY) {
+            lib_tape *tv;
+            size_t nt;
+            if (lib_tapes_list(a.lib, &tv, &nt) == TC_OK) {
+                if (nt) library_copy_to_tape(&a, tv[nt > 1 ? 1 : 0].id);
+                lib_tapes_free(tv, nt);
+            }
+        }
+        app_set_tab(&a, TAB_DOCK);
+        for (Uint64 end = SDL_GetTicks() + 5000; SDL_GetTicks() < end;) {    /* the dock, and the sound measured */
+            dock_status st;
+            totape_view tv;
+            totape_view_get(&a, &tv);
+            if (a.dock) dock_get(a.dock, &st);
+            if (a.dock && st.connected && tv.source_s >= 0) break;
+            app_step(&a, 20);
+        }
+        record_dock_switch(&a, RSW_REMOTE, 1);          /* MAN · REMOTE said to be on REMOTE */
+        dock_show_totape(&a);                           /* its tab, where the window shows tabs (laid out by now) */
+        if (totape_demo_name && totape_demo(&a, totape_demo_name) != 0)
+            fprintf(stderr, "tapes: no dock to show (--fake-dock needs a POSIX system)\n");
+    }
     app_draw(&a);                         /* requests the waveforms of the visible notes */
     while ((app_busy(&a) || review_working(&a)) && SDL_GetTicks() < deadline) app_step(&a, 20);
     if (a.cur == TAB_REVIEW && review_ready(&a)) {

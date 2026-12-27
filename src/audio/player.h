@@ -44,6 +44,10 @@ const char *player_error(const player *p);
 void player_pause(player *p, int paused);   /* PL_ENDED + unpause restarts from 0 */
 void player_seek(player *p, double s);
 void player_set_volume(player *p, int volume);   /* 0..100 */
+/* While on, nothing the player plays is heard (gain 0; what plays is paused): Copy to tape records what
+ * the dock's output gets, and that may be the system's default output too. */
+void player_set_blocked(player *p, int on);
+int player_blocked(const player *p);
 /* Playback speed 0.5..2 (1 = as recorded), by resampling: the pitch goes with
  * it, as on a tape deck. Positions and lengths stay in seconds of the audio.
  * Every load starts at the speed it asks for (player_src.speed). */

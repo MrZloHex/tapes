@@ -1,5 +1,6 @@
 /* Firmware update: see flashdlg.h. */
 #include "flashdlg.h"
+#include "totape.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -216,6 +217,7 @@ static const char *refused(app *a, flashdlg *s)
     if (dock_socket(a, s, s->port))
         return "This is the dock's USB socket (sound and commands); flashing goes through the board's COM socket.";
     if (app_recording(a)) return "A recording is running: flashing restarts the dock. Stop the recording first.";
+    if (totape_running(a)) return "Copy to tape is running: flashing restarts the dock. Cancel it first.";
     int cs = a->n_screens > TAB_RECORD ? (int)record_dock_copy_state(a) : CT_IDLE;
     if (cs != CT_IDLE && cs != CT_DONE && cs != CT_CANCELLED && cs != CT_FAILED)
         return "Copy whole tape is running: flashing restarts the dock. Cancel the copy first.";
@@ -345,6 +347,10 @@ void flashdlg_open(app *a)
 {
     flashdlg *s = get(a);
     if (!s) return;
+    if (totape_running(a) && !running(s)) {
+        app_notice(a, K_ORANGE, 6000, "Firmware update: Copy to tape is running (flashing restarts the dock): cancel it first");
+        return;
+    }
     if (!running(s)) {
         s->ports_state = 0;                     /* listed anew */
         s->note[0] = 0;

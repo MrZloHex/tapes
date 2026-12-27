@@ -74,6 +74,8 @@ Instructions read: "Record → Start, then press PLAY on the recorder."
 - **Tape header**: a short, slow, repeated data burst (FSK) written on blank tape
   at the start (or end) of a side through the DAC: the tape's ID, and known tones
   that give the exact playback speed. This is what *Copy to tape* is first for.
+  First version written (2026-12-27), not yet tried on the hardware: Copy to tape
+  in the Dock view, the header format in docs/manual.md, read back in Review.
 - **Speed from mains hum** (50 Hz heard at 100 or 25 Hz), where there is hum.
 - **Space**: originals stored as FLAC (still editable); "freeze" a tape to drop
   its original (no more editing, said plainly).

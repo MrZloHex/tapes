@@ -124,6 +124,8 @@ typedef struct {
     int fake_dock;              /* --fake-dock: a pseudo-terminal that plays the dock (POSIX) */
     const char *serial_dev_dir; /* where Firmware update lists the serial ports (tests: a folder of their own);
                                    NULL: the system's (/dev) */
+    const char *fake_outputs;   /* --fake-outputs: the playback devices are these names, as fake_inputs (Copy to
+                                   tape plays to the dock's among them only on SDL's dummy driver) */
     const char *fake_inputs;    /* --fake-inputs: the recording devices are these names (separated by ';', the
                                    first the system default) instead of SDL's, and none is opened (virtual_input);
                                    NULL: SDL's (tests, screenshots) */
@@ -177,6 +179,7 @@ struct app {
     Uint32 ev_wake;             /* user event: background work finished */
     Uint32 ev_folder;           /* user event: folder chosen, data1 = SDL_strdup'd path */
     Uint32 ev_file;             /* user event: WAV file chosen, data1 = SDL_strdup'd path */
+    Uint32 ev_totape_file;      /* user event: Copy to tape's file chosen, data1 = SDL_strdup'd path */
     Uint32 ev_library;          /* user event: library folder chosen, data1 = SDL_strdup'd path */
     Uint32 ev_export_dir;       /* user event: Preferences' export folder chosen, data1 = SDL_strdup'd path */
     Uint32 ev_model_file;       /* user event: a model file chosen to add, data1 = SDL_strdup'd path */
@@ -245,6 +248,13 @@ struct app {
     int n_outputs, output_sel;
     char output_missing[256];
     char output_name[256];
+    /* the dock's playback device (its USB OUT: what Copy to tape plays to, and nothing else does) */
+    int output_dock;            /* outputs[] index, -1 none */
+    char output_dock_raw[256];  /* its name in the system's list */
+    int fake_out_on;            /* app_options.fake_outputs: these instead of SDL's list (ids 2001 on) */
+    int fake_out_n;
+    char fake_out[APP_MAX_INPUTS][128];
+    struct totape *totape;      /* Copy to tape (totape.h) */
     recorder *rec;
     dock *dock;                 /* the dock on the recorder's REMOTE jack (NULL: none looked for) */
     char dock_cli_port[256];    /* --dock-port */
@@ -312,6 +322,12 @@ int app_use_dock_input(app *a);
 void app_set_fake_inputs(app *a, const char *names);
 void app_refresh_outputs(app *a);
 void app_choose_output(app *a, int index);    /* playback and play-through; remembered */
+/* Tests and screenshots: the playback devices are these names (as app_set_fake_inputs; ids 2001 on); NULL:
+ * SDL's again. */
+void app_set_fake_outputs(app *a, const char *names);
+/* The SDL device to play to the dock's output (Copy to tape): 0 and *dev, or -1 and why (it is not there;
+ * a fake list plays only on SDL's dummy driver, never on a real device). */
+int app_dock_output(app *a, SDL_AudioDeviceID *dev, char *why, size_t cap);
 void app_pending_reload(app *a);              /* after the pending side changed */
 void app_notice(app *a, int k, Uint32 ms, const char *fmt, ...);
 const char *app_notice_text(app *a);          /* NULL when none or expired */

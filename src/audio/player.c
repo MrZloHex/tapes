@@ -32,6 +32,7 @@ struct player {
     int stream_rate;            /* input rate configured on the stream */
     SDL_AudioDeviceID dev;      /* 0 = the default */
     float gain;
+    int blocked;                /* player_set_blocked: silent (gain 0) and nothing starts */
     double speed;               /* 0.5..2 */
     /* the audio being played; guarded by the stream lock, read by feed() */
     float *buf;
@@ -305,8 +306,18 @@ void player_set_volume(player *p, int volume)
     if (volume > 100) volume = 100;
     float g = (float)volume / 100.0f;
     p->gain = g * g;                /* closer to perceived loudness */
-    if (p->stream) SDL_SetAudioStreamGain(p->stream, p->gain);
+    if (p->stream) SDL_SetAudioStreamGain(p->stream, p->blocked ? 0.0f : p->gain);
 }
+
+void player_set_blocked(player *p, int on)
+{
+    if (!p) return;
+    p->blocked = on != 0;
+    if (on) player_pause(p, 1);
+    if (p->stream) SDL_SetAudioStreamGain(p->stream, p->blocked ? 0.0f : p->gain);
+}
+
+int player_blocked(const player *p) { return p && p->blocked; }
 
 void player_set_speed(player *p, double speed)
 {
@@ -324,7 +335,7 @@ int player_set_device(player *p, SDL_AudioDeviceID dev)
     SDL_AudioSpec spec = { SDL_AUDIO_F32, 1, p->stream_rate > 0 ? p->stream_rate : 48000 };
     SDL_AudioStream *ns = SDL_OpenAudioDeviceStream(dev ? dev : SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, feed, p);
     if (!ns) return -1;
-    SDL_SetAudioStreamGain(ns, p->gain);
+    SDL_SetAudioStreamGain(ns, p->blocked ? 0.0f : p->gain);
     SDL_SetAudioStreamFrequencyRatio(ns, (float)p->speed);
     SDL_AudioStream *old = p->stream;
     int64_t pos = 0;

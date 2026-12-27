@@ -1178,6 +1178,13 @@ int main(void)
         if (sizes[k][1] >= 700) {
             check_dock(1);                                   /* with a dock all of it fits */
             CHECK(!lay_tabbed(&A.set.layout[LAY_DOCK], 0));
+            /* and Copy to tape: over the log, alone where the log gives way, or a tab beside it */
+            if (!has_hit(DH_TT_GO, 0) && lay_tabbed(&A.set.layout[LAY_DOCK], 3)) {
+                lay_select(&A.lay, &A.set.layout[LAY_DOCK], 3, 0);
+                step();
+                check_dock(1);
+            }
+            CHECK(has_hit(DH_TT_GO, 0) && has_hit(DH_TT_LIBRARY, 0) && has_hit(DH_TT_LEVEL_INC, 0));
         } else {
             check_dock_tabs();                               /* 640 x 480: tabs, every control on one of them */
         }

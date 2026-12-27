@@ -14,6 +14,7 @@
 #include "resample.h"
 #include "speech.h"
 #include "split.h"
+#include "tapehdr.h"
 #include "tcfile.h"
 #include "wav.h"
 
@@ -33,7 +34,11 @@ static int usage(void)
           "      The speech detector " TAPES_VAD_FILE " is looked for next to tapes-cli.\n"
           "  tapes-cli flash-dock <port> <tapes-dock-version.bin>\n"
           "      writes the dock's firmware through the board's COM socket (the USB-to-serial one),\n"
-          "      as Firmware update in the Dock view does; prints what was sent and answered.\n",
+          "      as Firmware update in the Dock view does; prints what was sent and answered.\n"
+          "  tapes-cli tape-header out.wav [--label T07] [--side A|B] [--tape ID] [--date YYYY-MM-DD]\n"
+          "      writes a tape header (48 kHz, 16 bit) as Copy to tape puts it onto a tape\n"
+          "  tapes-cli read-header in.wav\n"
+          "      looks for a tape header in the first and the last 30 s: what it says, the speed\n",
           stderr);
     return 2;
 }
@@ -226,6 +231,74 @@ static void nap_ms(int ms)
 }
 
 /* The dock's firmware through the COM socket (espflash.h): the log as it comes, and the end. */
+/* A tape header as a WAV file. */
+static int cmd_tape_header(int argc, char **argv)
+{
+    th_info h;
+    memset(&h, 0, sizeof h);
+    h.side = 'A';
+    h.speed10 = 24;
+    snprintf(h.label, sizeof h.label, "T01");
+    time_t now = time(NULL);
+    struct tm *tm = localtime(&now);
+    if (tm) {
+        h.year = tm->tm_year + 1900;
+        h.month = tm->tm_mon + 1;
+        h.day = tm->tm_mday;
+    }
+    for (int i = 1; i < argc; i++) {
+        const char *k = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
+        if (!v) return usage();
+        if (!strcmp(k, "--label")) snprintf(h.label, sizeof h.label, "%.9s", v);
+        else if (!strcmp(k, "--side") && (v[0] == 'A' || v[0] == 'B') && !v[1]) h.side = v[0];
+        else if (!strcmp(k, "--tape")) h.tape_id = (uint32_t)strtoul(v, NULL, 10);
+        else if (!strcmp(k, "--date")) {
+            if (sscanf(v, "%d-%d-%d", &h.year, &h.month, &h.day) != 3) return usage();
+        } else return usage();
+        i++;
+    }
+    float *x;
+    int64_t n;
+    if (th_encode(&h, 48000, &x, &n) != 0) return fail("tape header", TC_E_NOMEM);
+    int rc = wav_write(argv[0], x, n, 48000);
+    free(x);
+    if (rc != TC_OK) return fail(argv[0], rc);
+    char d[96];
+    th_describe(&h, d, sizeof d);
+    printf("%s: %s, %.2f s\n", argv[0], d, (double)n / 48000);
+    return 0;
+}
+
+/* Looks for a header where Tapes does: the first and the last TH_LOOK_S seconds. */
+static int cmd_read_header(const char *path)
+{
+    wav_info info;
+    int rc = wav_probe(path, &info);
+    if (rc != TC_OK) return fail(path, rc);
+    float *x;
+    int64_t n;
+    int sr;
+    if ((rc = wav_read(path, &x, &n, &sr)) != TC_OK) return fail(path, rc);
+    int64_t look = (int64_t)TH_LOOK_S * sr;
+    int found = 0;
+    for (int end = 0; end < 2 && !found; end++) {
+        int64_t a = end ? (n > look ? n - look : 0) : 0, len = n - a < look ? n - a : look;
+        if (end && a == 0) break;
+        th_found f;
+        if (th_find(x + a, len, sr, &f) == 1) {
+            char d[96];
+            th_describe(&f.info, d, sizeof d);
+            printf("header: %s (tape id %lu)\nat %.3f .. %.3f s\nspeed %.4f (%+.2f %%), pilot %.2f Hz, %d of %d copies right\n",
+                   d, (unsigned long)f.info.tape_id, (double)(a + f.start) / sr, (double)(a + f.end) / sr, f.speed,
+                   th_speed_pct(f.speed), f.pilot_hz, f.copies, TH_COPIES);
+            found = 1;
+        }
+    }
+    free(x);
+    if (!found) printf("no header in the first or the last %d s\n", TH_LOOK_S);
+    return found ? 0 : 1;
+}
+
 static int cmd_flash_dock(const char *port, const char *file)
 {
     uint8_t *data;
@@ -280,6 +353,8 @@ static int run(int argc, char **argv)
     if (argc == 3 && !strcmp(argv[1], "seed-demo")) return cmd_seed_demo(argv[2]);
     if (argc >= 4 && !strcmp(argv[1], "transcribe")) return cmd_transcribe(argc - 2, argv + 2, argv[0]);
     if (argc == 4 && !strcmp(argv[1], "flash-dock")) return cmd_flash_dock(argv[2], argv[3]);
+    if (argc >= 3 && !strcmp(argv[1], "tape-header")) return cmd_tape_header(argc - 2, argv + 2);
+    if (argc == 3 && !strcmp(argv[1], "read-header")) return cmd_read_header(argv[2]);
     return usage();
 }
 

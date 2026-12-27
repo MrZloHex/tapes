@@ -102,6 +102,8 @@ add_library(tapecore STATIC
   src/core/spectro.c
   src/core/resample.c
   src/core/split.c
+  src/core/tapehdr.c
+  src/core/tapeprog.c
   src/core/peaks.c
   src/core/library.c
   src/core/libcare.c
@@ -125,6 +127,7 @@ add_library(tapedock STATIC
   src/dock/dock.c
   src/dock/docklog.c
   src/dock/copy_tape.c
+  src/dock/to_tape.c
   src/dock/espflash.c
   src/dock/fakedock.c
   src/dock/fakerom.c)
@@ -558,12 +561,14 @@ add_library(tapesapp STATIC
   src/ui/cassette.c
   src/audio/player.c
   src/audio/recorder.c
+  src/audio/tapeout.c
   src/screens/common.c
   src/screens/dock.c
   src/screens/instr.c
   src/screens/library.c
   src/screens/record.c
   src/screens/review.c
+  src/screens/totape.c
   src/speech/live.c
   src/speech/models.c
   src/speech/transcribe.c
