@@ -307,6 +307,43 @@ static void test_program(const char *f48, const char *f44)
     free(ex);
     free(got);
     tprog_free(p);
+    /* another rate goes through a low-pass: from 96 kHz a 30 kHz tone does not come back as 18 kHz, a 1 kHz
+     * one passes as it is; and 44.1 kHz up to 48 kHz keeps a 10 kHz tone clean of images at 34.1 kHz */
+    {
+        int64_t n96 = 96000;
+        float *x = calloc((size_t)n96, sizeof *x);
+        add_sine(x, 0, n96, 30000, 0.5, 96000);
+        add_sine(x, 0, n96, 1000, 0.25, 96000);
+        CHECK(wav_write("tones96.wav", x, n96, 96000) == TC_OK);
+        free(x);
+        int64_t m;
+        CHECK(tprog_measure("tones96.wav", 0, -1, SR, &m) == TC_OK && m == SR);
+        tprog *q = tprog_new(SR);
+        tprog_file(q, "tones96.wav", 0, -1, m);
+        float *y = malloc((size_t)m * sizeof *y);
+        CHECK(tprog_read(q, y, m) == m);
+        double alias = tone_db(y, SR / 10, m - SR / 10, 18000, SR), pass = tone_db(y, SR / 10, m - SR / 10, 1000, SR);
+        printf("96 kHz to 48 kHz: 1 kHz at %.1f dB (in: -12.0), its 30 kHz as 18 kHz at %.1f dB\n", pass, alias);
+        CHECK(alias < -60 && fabs(pass - -12.04) < 0.3);
+        free(y);
+        tprog_free(q);
+        int64_t n44 = 44100;
+        x = calloc((size_t)n44, sizeof *x);
+        add_sine(x, 0, n44, 10000, 0.5, 44100);
+        CHECK(wav_write("tone44.wav", x, n44, 44100) == TC_OK);
+        free(x);
+        CHECK(tprog_measure("tone44.wav", 0, -1, SR, &m) == TC_OK && m == SR);
+        q = tprog_new(SR);
+        tprog_file(q, "tone44.wav", 0, -1, m);
+        y = malloc((size_t)m * sizeof *y);
+        CHECK(tprog_read(q, y, m) == m);
+        double img = tone_db(y, SR / 10, m - SR / 10, 48000 - 34100, SR);    /* 44.1 - 10 kHz, folded at 48 */
+        double sig = tone_db(y, SR / 10, m - SR / 10, 10000, SR);
+        printf("44.1 kHz to 48 kHz: 10 kHz at %.1f dB, its image at 13.9 kHz %.1f dB\n", sig, img);
+        CHECK(img < -60 && fabs(sig - -6.02) < 0.3);
+        free(y);
+        tprog_free(q);
+    }
     /* a file that is not there: the read fails when its part comes */
     p = tprog_new(SR);
     tprog_silence(p, 10);
@@ -327,6 +364,13 @@ static void SDLCALL tap(void *ud, const float *x, int64_t n)
     if (g_nsent + n > g_cap) return;
     memcpy(g_sent + g_nsent, x, (size_t)n * sizeof *x);
     g_nsent += n;
+}
+
+static SDL_AtomicInt g_ended;
+static void on_end(void *ud)
+{
+    (void)ud;
+    SDL_AddAtomicInt(&g_ended, 1);
 }
 
 static void test_output(const char *f48, const char *f44)
@@ -357,7 +401,7 @@ static void test_output(const char *f48, const char *f44)
     g_nsent = 0;
     tapeout_set_tap(tap, NULL);
     char err[200];
-    tapeout *t = tapeout_start(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, p, SR, err, sizeof err);
+    tapeout *t = tapeout_start(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, p, SR, on_end, NULL, err, sizeof err);
     CHECK(t != NULL);
     if (!t) printf("tapeout: %s\n", err);
     Uint64 start = SDL_GetTicks(), end = start + 30000;
@@ -370,6 +414,8 @@ static void test_output(const char *f48, const char *f44)
     }
     Uint64 took = SDL_GetTicks() - start;
     CHECK(t && tapeout_state(t) == 1);
+    SDL_Delay(50);
+    CHECK(SDL_GetAtomicInt(&g_ended) == 1);             /* the end, said once from tapeout's own thread */
     CHECK(monotonic && tapeout_played(t) == total);
     /* it plays in real time on the dummy device, not faster */
     CHECK(took + 300 >= (Uint64)(total * 1000 / SR));
@@ -388,16 +434,18 @@ static void test_output(const char *f48, const char *f44)
     /* stopped halfway: what played is less than all of it, and it stops at once */
     g_nsent = 0;
     p = make_program(f48, f44, hd, hn, lens);
-    t = tapeout_start(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, p, SR, err, sizeof err);
+    t = tapeout_start(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, p, SR, on_end, NULL, err, sizeof err);
     SDL_Delay(300);
     int64_t half = tapeout_played(t);
     CHECK(half > 0 && half < total && tapeout_state(t) == 0);
+    SDL_SetAtomicInt(&g_ended, 0);
     Uint64 t0 = SDL_GetTicks();
     tapeout_stop(t);
     CHECK(SDL_GetTicks() - t0 < 500);
+    CHECK(SDL_GetAtomicInt(&g_ended) == 0);             /* stopped before its end: no end said */
     /* no device: refused with a reason */
     p = make_program(f48, f44, hd, hn, lens);
-    t = tapeout_start(0, p, SR, err, sizeof err);
+    t = tapeout_start(0, p, SR, NULL, NULL, err, sizeof err);
     CHECK(t == NULL && strstr(err, "could not be opened"));
     tapeout_set_tap(NULL, NULL);
     free(g_sent);

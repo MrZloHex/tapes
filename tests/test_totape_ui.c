@@ -16,6 +16,7 @@
 #include "app.h"
 #include "common.h"
 #include "dock_screen.h"
+#include "flashdlg.h"
 #include "library_screen.h"
 #include "record_screen.h"
 #include "review_screen.h"
@@ -30,10 +31,13 @@
 #define SETTINGS ROOT "/settings.txt"
 #define OUTPUTS "Built-in Audio Analog Stereo;Tapes Dock Mono"
 #define SR 48000
+#define TAB_COPY_TO_TAPE 0                      /* the lower part's tabs: Copy to tape, the log */
 
 static app A;
 
 static void rm_tree(const char *path) { (void)testdir_rm(NULL, "", path); }
+
+static int g_w = 1440, g_h = 900;
 
 static void start_app(const char *outputs)
 {
@@ -42,8 +46,8 @@ static void start_app(const char *outputs)
     o.library = ROOT;
     o.settings_path = SETTINGS;
     o.headless = 1;
-    o.width = 1440;
-    o.height = 900;
+    o.width = g_w;
+    o.height = g_h;
     o.scale = 1;
     o.save_settings = 1;
     o.virtual_input = 1;
@@ -336,6 +340,7 @@ static void test_copy(void)
 static void test_header_and_tone(void)
 {
     sent_reset();
+    CHECK(record_dock_set_counter(&A, 600) == 0);       /* past the middle of the side: a header at its end */
     totape_press(&A, TTM_HEADER);
     CHECK(totape_press(&A, TTM_HEADER) == 1);
     CHECK(wait_for(done, 20000));
@@ -345,7 +350,10 @@ static void test_header_and_tone(void)
     int64_t lead = (int64_t)(0.3 * SR), hn = th_length(SR), tail = (int64_t)(0.4 * SR);
     CHECK(n == lead + hn + tail);
     th_found f;
-    CHECK(th_find(g_sent, n, SR, &f) == 1 && f.info.side == 'A');
+    CHECK(th_find(g_sent, n, SR, &f) == 1 && f.info.side == 'A' && f.info.at_end);
+    totape_view tv;
+    totape_view_get(&A, &tv);
+    CHECK(!tv.room_known);                              /* REC moved the tape: the counter is asked again */
     CHECK(wait_for(fake_stop, 3000));
     /* the test tone: 10 s of 1 kHz at the level, no header */
     sent_reset();
@@ -454,9 +462,10 @@ static void test_library(void)
 
 /* ---- a recorded side that starts with a header ---- */
 
-/* A side as it comes off a tape that plays 3 % fast: the header of tape `id` side B, then speech-like
- * sound, as a WAV whose rate says 3 % more (the app's feed resamples it to 48 kHz: 3 % faster). */
-static void write_side(const char *path, uint32_t id, const char *label)
+/* A side as it comes off a tape that plays `speed` fast: the header of tape `id` side B and 20 s of
+ * speech-like sound (the header first, or with end: after the sound), as a WAV whose rate says `speed`
+ * times more (the app's feed resamples it to 48 kHz: that much faster). */
+static void write_side(const char *path, uint32_t id, const char *label, int end, double speed)
 {
     th_info h;
     memset(&h, 0, sizeof h);
@@ -470,20 +479,21 @@ static void write_side(const char *path, uint32_t id, const char *label)
     float *hd;
     int64_t hn;
     CHECK(th_encode(&h, SR, &hd, &hn) == 0);
-    int64_t lead = SR, speech = 20 * SR, n = lead + hn + SR + speech;
+    int64_t lead = SR, speech = 20 * SR, n = lead + hn + SR + speech + (end ? SR : 0);
+    int64_t h0 = end ? lead + speech + SR : lead, s0 = end ? lead : lead + hn + SR;
     float *x = calloc((size_t)n, sizeof *x);
     add_noise(x, 0, n, -60);
-    for (int64_t i = 0; i < hn; i++) x[lead + i] += hd[i] * 1.6f;
+    for (int64_t i = 0; i < hn; i++) x[h0 + i] += hd[i] * 1.6f;
     double ph = 0;
-    for (int64_t i = lead + hn + SR; i < n; i++) {
-        double t = (double)(i - lead - hn - SR) / SR;
+    for (int64_t i = s0; i < s0 + speech; i++) {
+        double t = (double)(i - s0) / SR;
         ph += 2 * TPI * (130 + 30 * sin(t * 1.7)) / SR;
         double env = fmax(0, sin(t * 2 * TPI / 0.5)) * (t < 9 || t > 11 ? 1 : 0);
         double v = 0;
         for (int k = 1; k <= 6; k++) v += sin(k * ph) / k;
         x[i] += (float)(0.35 * v * env);
     }
-    CHECK(wav_write(path, x, n, (int)lround(SR * 1.03)) == TC_OK);
+    CHECK(wav_write(path, x, n, (int)lround(SR * speed)) == TC_OK);
     free(x);
     free(hd);
 }
@@ -493,7 +503,7 @@ static int review_is_ready(void) { return A.cur == TAB_REVIEW && review_ready(&A
 static void test_reading(void)
 {
     int64_t alpha = tape_named("Alpha"), beta = tape_named("Beta");
-    write_side("side.wav", (uint32_t)beta, "T02");
+    write_side("side.wav", (uint32_t)beta, "Beta", 0, 1.03);
     key(SDLK_2);
     record_select(&A, alpha, 'A', 2.4);
     CHECK(record_start(&A) == 0);
@@ -509,13 +519,13 @@ static void test_reading(void)
     printf("header read in Review: tape %lu side %c, speed %.4f (+%.2f %%), at %.2f .. %.2f s\n",
            (unsigned long)f->info.tape_id, f->info.side, f->speed, th_speed_pct(f->speed), (double)f->start / SR,
            (double)f->end / SR);
-    CHECK(f->info.tape_id == (uint32_t)beta && f->info.side == 'B' && !strcmp(f->info.label, "T02"));
+    CHECK(f->info.tape_id == (uint32_t)beta && f->info.side == 'B' && !strcmp(f->info.label, "Beta"));
     CHECK_NEAR(f->speed, 1.03, 0.003);
     CHECK_NEAR((double)f->start / SR, 1.0 / 1.03, 0.03);
     /* no note of it: the first note starts after it */
     CHECK(review_note_count(&A) >= 1);
     CHECK(review_note(&A, 0)->a >= f->end);
-    CHECK(drawn("Header T02 side B") && drawn("speed +3.0 %"));
+    CHECK(drawn("Header Beta side B") && drawn("speed +3.0 %"));
     step();
     CHECK(has_hit(VH_HDR_FILE, 0) && has_hit(VH_HDR_SPEED, 0));
     /* filed under the tape and side it names */
@@ -532,6 +542,176 @@ static void test_reading(void)
     step();
     CHECK(!has_hit(VH_HDR_SPEED, 0));
     record_discard(&A);
+}
+
+/* A header at the end of a side (written there after the sound), played 30 % fast, naming the id of a
+ * tape that is another one now (its label differs): the notes before it are whole and end before it;
+ * File under is not offered; Fix speed cannot say 30 % and is not offered as a key. */
+static void test_reading_end(void)
+{
+    int64_t alpha = tape_named("Alpha"), beta = tape_named("Beta");
+    write_side("side-end.wav", (uint32_t)beta, "T09", 1, 1.3);
+    key(SDLK_2);
+    record_select(&A, alpha, 'A', 2.4);
+    CHECK(record_start(&A) == 0);
+    CHECK(record_feed_wav(&A, "side-end.wav", 0) == 0);
+    record_feed_end(&A);
+    CHECK(A.has_pending);
+    key(SDLK_3);
+    CHECK(wait_for(review_is_ready, 30000));
+    pump(200);
+    const th_found *f = review_header_found(&A);
+    CHECK(f != NULL);
+    if (!f) return;
+    printf("header at the end: %.2f .. %.2f s, speed %.4f; %d notes, the last ends at %.2f s\n", (double)f->start / SR,
+           (double)f->end / SR, f->speed, review_note_count(&A),
+           review_note_count(&A) ? (double)review_note(&A, review_note_count(&A) - 1)->b / SR : 0.0);
+    CHECK_NEAR(f->speed, 1.3, 0.005);
+    int n = review_note_count(&A);
+    CHECK(n >= 1);
+    if (n >= 1) {
+        CHECK(review_note(&A, n - 1)->b <= f->start);               /* the sound before it is kept, up to it */
+        CHECK(review_note(&A, 0)->a < SR * 1.5 / 1.3);              /* and from its start: nothing cut there */
+        double kept = 0;
+        for (int i = 0; i < n; i++) kept += (double)(review_note(&A, i)->b - review_note(&A, i)->a) / SR;
+        CHECK(kept > 12.0 / 1.3);                                   /* 20 s with a 2 s pause, less the trim */
+    }
+    step();
+    CHECK(!has_hit(VH_HDR_FILE, 0));                                /* tape id 2 is "Beta" here, not T09 */
+    CHECK(!has_hit(VH_HDR_SPEED, 0) && review_header_speed(&A) == -1);
+    CHECK(review_header_file(&A) == -1);
+    record_discard(&A);
+}
+
+/* What else must not happen during a run: Tapes' own sound (the player, Listen), quitting at once, the
+ * dock restarted or flashed; and the end of the program presses STOP without any frame being drawn. Then
+ * a source that has a header of its own: it is left out, only the new header is written. */
+static void test_during_run(void)
+{
+    key(SDLK_4);
+    record_dock_switch(&A, RSW_REMOTE, 1);              /* said per tape: the tape chosen now is Alpha */
+    write_sine("short.wav", 3.0, 500);
+    CHECK(totape_set_file(&A, "short.wav") == 0);
+    CHECK(wait_for(measured, 5000));
+    totape_set_times(&A, 0.3, 0.3);
+    totape_press(&A, TTM_COPY);
+    CHECK(totape_press(&A, TTM_COPY) == 1);
+    CHECK(wait_for(playing, 3000));
+    CHECK(player_blocked(A.pl));
+    int64_t one = 0;
+    lib_note *nv;
+    size_t nn;
+    if (lib_notes_all(A.lib, &nv, &nn) == TC_OK) {
+        if (nn) one = nv[0].id;
+        lib_notes_free(nv, nn);
+    }
+    app_play(&A, &one, 1, 0, 0);
+    CHECK(strstr(notice(), "nothing plays") && !A.has_now);
+    CHECK(app_dock_restart(&A) == -1 && strstr(notice(), "Copy to tape is running"));
+    flashdlg_open(&A);
+    CHECK(A.dialog != DLG_FLASH && strstr(notice(), "Copy to tape is running"));
+    /* Ctrl+Q asks first */
+    SDL_Event e;
+    SDL_zero(e);
+    e.type = SDL_EVENT_KEY_DOWN;
+    e.key.key = SDLK_Q;
+    e.key.mod = T_KMOD_CMD;
+    e.key.down = true;
+    push(&e);
+    CHECK(!A.quit && totape_running(&A) && strstr(notice(), "again to stop it and quit"));
+    A.quit_busy_until = 0;                              /* the question is let go */
+    /* no frame drawn from here: the output's own thread presses STOP when the program has played */
+    int stops = fakedock_count(A.fake_dock, "STOP");
+    totape_view v;
+    totape_view_get(&A, &v);
+    Uint64 left = (Uint64)((double)(tt_total(&v.plan) - v.played) * 1000 / SR);
+    SDL_Delay((Uint32)(left + 1500));
+    CHECK(fake_stop() && fakedock_count(A.fake_dock, "STOP") == stops + 1);
+    CHECK(totape_state(&A) == TT_PLAYING);              /* the steps have not seen it yet: no frame */
+    CHECK(wait_for(done, 3000));
+    pump(300);
+    CHECK(fakedock_count(A.fake_dock, "STOP") == stops + 1);        /* pressed once */
+    CHECK(!player_blocked(A.pl));                       /* and Tapes' own sound is back */
+    /* a source with a header of its own: left out */
+    {
+        th_info h;
+        memset(&h, 0, sizeof h);
+        h.tape_id = 77;
+        h.side = 'A';
+        snprintf(h.label, sizeof h.label, "OLD");
+        float *hd;
+        int64_t hn;
+        CHECK(th_encode(&h, SR, &hd, &hn) == 0);
+        int64_t n = SR / 2 + hn + SR + 2 * SR;
+        float *x = calloc((size_t)n, sizeof *x);
+        memcpy(x + SR / 2, hd, (size_t)hn * sizeof *x);
+        add_sine(x, SR / 2 + hn + SR, n, 440, 0.5, SR);
+        CHECK(wav_write("with-header.wav", x, n, SR) == TC_OK);
+        free(x);
+        free(hd);
+    }
+    CHECK(totape_set_file(&A, "with-header.wav") == 0);
+    CHECK(wait_for(measured, 20000));
+    totape_view_get(&A, &v);
+    printf("a source with a header of its own: %.2f s of %.2f s kept (%s)\n", v.source_s,
+           (double)(SR / 2 + th_length(SR) + 3 * SR) / SR, v.source);
+    CHECK(v.source_s > 2.9 && v.source_s < 3.3 && strstr(v.source, "old header left out"));
+    sent_reset();
+    totape_press(&A, TTM_COPY);
+    CHECK(totape_press(&A, TTM_COPY) == 1);
+    CHECK(wait_for(done, 20000));
+    SDL_LockMutex(g_mu);
+    int64_t sn = g_nsent;
+    SDL_UnlockMutex(g_mu);
+    th_found f;
+    CHECK(th_find(g_sent, sn, SR, &f) == 1 && f.info.tape_id != 77);
+    int64_t after = f.end;
+    CHECK(after < sn && th_find(g_sent + after, sn - after, SR, &f) == 0);      /* only the new one */
+    CHECK(wait_for(fake_stop, 3000));
+}
+
+/* The view at 1280 x 800 and at the smallest window: Copy to tape can be reached; the tab chosen for it is
+ * kept over a restart. */
+static void test_sizes(void)
+{
+    const int sz[2][2] = { { 1280, 800 }, { APP_MIN_W, APP_MIN_H } };
+    for (int k = 0; k < 2; k++) {
+        app_shutdown(&A);
+        g_w = sz[k][0];
+        g_h = sz[k][1];
+        start_app(OUTPUTS);
+        key(SDLK_4);
+        CHECK(wait_for(connected, 5000));
+        step();
+        lay_state *ls = &A.set.layout[LAY_DOCK];
+        if (!has_hit(DH_TT_GO, 0) && lay_tabbed(ls, 0)) {
+            lay_select(&A.lay, ls, 0, 2);                   /* the lower part's tab */
+            step();
+        }
+        if (!has_hit(DH_TT_GO, 0) && lay_tabbed(ls, 3)) {
+            lay_select(&A.lay, ls, 3, 0);                   /* Copy to tape beside the log */
+            step();
+        }
+        printf("%d x %d: Copy to tape %s (view in tabs %d, lower part in tabs %d)\n", g_w, g_h,
+               has_hit(DH_TT_GO, 0) ? "there" : "NOT THERE", lay_tabbed(ls, 0), lay_tabbed(ls, 3));
+        CHECK(has_hit(DH_TT_GO, 0) && has_hit(DH_TT_HEADER, 1) && has_hit(DH_TT_LEVEL_DEC, 0));
+        for (int i = 0; i < A.ui.n_hits; i++) {
+            const ui_hitbox *h = &A.ui.hits[i];
+            CHECK(h->x >= -0.5f && h->y >= -0.5f && h->x + h->w <= A.lw + 0.5f && h->y + h->h <= A.lh + 0.5f);
+        }
+        int t3 = lay_tabbed(ls, 3), sel = ls->tab[3];
+        app_save_settings(&A);
+        app_shutdown(&A);
+        start_app(OUTPUTS);
+        key(SDLK_4);
+        step();
+        if (t3) CHECK(A.set.layout[LAY_DOCK].tab[3] == sel && sel == 1 + TAB_COPY_TO_TAPE);      /* kept */
+        CHECK(has_hit(DH_TT_GO, 0) || lay_tabbed(&A.set.layout[LAY_DOCK], 0));
+    }
+    app_shutdown(&A);
+    g_w = 1440;
+    g_h = 900;
+    start_app(OUTPUTS);
 }
 
 int main(void)
@@ -592,7 +772,10 @@ int main(void)
         test_no_output();
     }
     test_reading();
+    test_reading_end();
     test_library();
+    test_during_run();
+    test_sizes();
     app_shutdown(&A);
     tapeout_set_tap(NULL, NULL);
     free(g_sent);

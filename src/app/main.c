@@ -13,6 +13,7 @@
 #include "record_screen.h"
 #include "review_screen.h"
 #include "totape.h"
+#include "dock_screen.h"
 
 static int usage(void)
 {
@@ -282,6 +283,7 @@ int main(int argc, char **argv)
             app_step(&a, 20);
         }
         record_dock_switch(&a, RSW_REMOTE, 1);          /* MAN · REMOTE said to be on REMOTE */
+        dock_show_totape(&a);                           /* its tab, where the window shows tabs (laid out by now) */
         if (totape_demo_name && totape_demo(&a, totape_demo_name) != 0)
             fprintf(stderr, "tapes: no dock to show (--fake-dock needs a POSIX system)\n");
     }

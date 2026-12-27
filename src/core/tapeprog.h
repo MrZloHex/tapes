@@ -1,7 +1,8 @@
 /* What Copy to tape plays, as one stream of mono float frames at one rate (the dock's 48 kHz):
  * parts one after another, each silence, samples held in memory (the header, the test tone) or a
- * stretch of a sound file (any format wav.h reads, at any rate: resampled on the way, linearly; the
- * tape takes 300 Hz to 5 kHz anyway). The gain (the level to tape) is applied to everything but the
+ * stretch of a sound file (any format wav.h reads, at any rate: resampled on the way by a windowed sinc,
+ * 32 taps, cut off below the lower of the two Nyquists, so nothing aliases; at the program's own rate it
+ * is taken as it is). The gain (the level to tape) is applied to everything but the
  * silences. Files are opened when their part begins and read in pieces, so a whole side never sits
  * in memory. Each part is exactly as long as it says (a file that turns out shorter is padded with
  * silence, a longer one cut), so the plan of the program and what plays agree to the frame. No SDL. */

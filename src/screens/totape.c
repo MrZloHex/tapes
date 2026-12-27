@@ -13,6 +13,7 @@
 #include "tapeout.h"
 #include "tapeprog.h"
 #include "utf8.h"
+#include "wav.h"
 
 typedef struct {
     char path[1100];                    /* absolute */
@@ -37,6 +38,8 @@ typedef struct totape {
     char target[96];
     int told;                           /* the end of the run was said */
     int demo;                           /* screenshot: a run that only looks like one */
+    int quiet;                          /* Tapes' own sound is held off for the run (player, play-through) */
+    SDL_AtomicInt stopped;              /* the output's thread pressed STOP at the end of the program */
     double leadin_s, tail_s;            /* totape_set_times; < 0: the settings' */
 } totape;
 
@@ -69,8 +72,11 @@ void totape_quit(app *a)
     t->out = NULL;
     tprog_free(t->prog);
     t->prog = NULL;
-    if (tt_running(&t->m)) tt_cancel(&t->m, now_ms());
-    t->m.qn = 0;                                        /* the dock presses STOP as it closes */
+    if (tt_running(&t->m)) {
+        tt_cancel(&t->m, now_ms());
+        if (a->dock) dock_send(a->dock, DOCK_CMD_STOP, 0);     /* and the dock presses STOP again as it closes */
+    }
+    t->m.qn = 0;
 }
 
 void totape_free(app *a)
@@ -102,15 +108,46 @@ static int level_db(app *a)
 
 typedef struct {
     int gen, n, rc;
+    int skipped;                        /* old tape headers left out */
     tt_item *items;
     char err[300];
 } measure_job;
+
+/* A tape header already in the sound (a side copied off a tape that had one) is not copied again: one in
+ * its first or last TH_LOOK_S seconds is left out of the stretch. Returns 1 if one was. */
+static int skip_header(tt_item *it)
+{
+    wav_info info;
+    int64_t len;
+    if (wav_probe(it->path, &info) != TC_OK || info.sample_rate < 8000) return 0;
+    int sr = info.sample_rate;
+    if (tprog_measure(it->path, it->a, it->b, sr, &len) != TC_OK || len <= 0) return 0;
+    int64_t a = it->a < 0 ? 0 : it->a, b = a + len, look = (int64_t)TH_LOOK_S * sr, a2 = a, b2 = b;
+    for (int end = 0; end < 2; end++) {
+        int64_t from = end ? (b - look > a2 ? b - look : a2) : a, to = end ? b : (a + look < b ? a + look : b);
+        if (to - from < sr) continue;
+        float *x = NULL;
+        int64_t n = 0;
+        int xr = 0;
+        th_found f;
+        if (wav_read_range(it->path, from, to, &x, &n, &xr) == TC_OK && th_find(x, n, xr, &f) == 1) {
+            if (end) b2 = from + f.start;
+            else a2 = from + f.end;
+        }
+        free(x);
+    }
+    if (a2 == a && b2 == b) return 0;
+    it->a = a2;
+    it->b = b2 > a2 ? b2 : a2;
+    return 1;
+}
 
 static void measure_run(void *d)
 {
     measure_job *j = d;
     for (int i = 0; i < j->n && j->rc == TC_OK; i++) {
         tt_item *it = &j->items[i];
+        j->skipped += skip_header(it);
         int rc = tprog_measure(it->path, it->a, it->b, TT_RATE, &it->frames);
         if (rc != TC_OK) {
             j->rc = rc;
@@ -131,10 +168,15 @@ static void measure_done(void *ctx, void *d)
         } else {
             double s = 0;
             for (int i = 0; i < j->n; i++) {
-                t->items[i].frames = j->items[i].frames;
+                t->items[i] = j->items[i];                  /* with an old header left out */
                 s += (double)j->items[i].frames / TT_RATE + (i ? TT_BETWEEN_S : 0);
             }
             t->secs = s > 0 ? s : 0;
+            if (j->skipped) {
+                size_t l = strlen(t->name);
+                snprintf(t->name + l, sizeof t->name - l, DOT "old header left out");
+                app_notice(a, K_TEXT, 8000, "Copy to tape: a tape header already in the sound is left out (a new one is written)");
+            }
             if (t->secs == 0) app_notice(a, K_ORANGE, 6000, "Copy to tape: %s has no sound in it", t->name);
         }
     }
@@ -317,7 +359,7 @@ void totape_set_times(app *a, double leadin, double tail)
 /* ---- the header ---- */
 
 /* The label a tape's name gives: "Tape 07" is "T07"; any other name its first characters (ASCII). */
-static void label_of(const char *name, char *out)
+void totape_label_of(const char *name, char *out)
 {
     memset(out, 0, TH_LABEL + 1);
     const char *d = name + 5;
@@ -341,7 +383,7 @@ static void header_for(const record_target_info *rt, th_info *h)
     memset(h, 0, sizeof *h);
     h->tape_id = rt->tape_id > 0 && rt->tape_id <= 0xFFFFFFFF ? (uint32_t)rt->tape_id : 0;
     h->side = rt->side;
-    label_of(rt->name, h->label);
+    totape_label_of(rt->name, h->label);
     time_t now = time(NULL);
     struct tm *tm = localtime(&now);
     if (tm) {
@@ -350,6 +392,9 @@ static void header_for(const record_target_info *rt, th_info *h)
         h->day = tm->tm_mday;
     }
     h->speed10 = rt->speed < 1.8 ? 12 : 24;
+    /* written in the second half of the side by the counter as said: a header at the end, after the sound
+     * (Write header only; one Copy to tape writes ahead of its sound is at a start) */
+    h->at_end = rt->counter >= 0 && rt->counter_max > 0 && rt->counter * 2 > rt->counter_max;
 }
 
 /* ---- the run ---- */
@@ -461,6 +506,15 @@ static void log_event(app *a, const char *what, const char *detail)
     dock_log_event(a->dock, what, d);
 }
 
+/* The output's thread, at the end of the program: STOP now, whatever the UI is doing (a minimised window,
+ * a dialog). The steps press it again when they see the end: a second STOP does nothing. */
+static void SDLCALL sound_ended(void *ud)
+{
+    app *a = ud;
+    totape *t = self(a);
+    if (a->dock && dock_send(a->dock, DOCK_CMD_STOP, 0) > 0 && t) SDL_SetAtomicInt(&t->stopped, 1);
+}
+
 /* Does what the steps ask of the dock and of the sound. */
 static void drain(app *a, totape *t)
 {
@@ -492,7 +546,8 @@ static void drain(app *a, totape *t)
             }
             tprog *p = t->prog;
             t->prog = NULL;
-            t->out = p ? tapeout_start(dev, p, TT_RATE, why, sizeof why) : NULL;
+            SDL_SetAtomicInt(&t->stopped, 0);
+            t->out = p ? tapeout_start(dev, p, TT_RATE, sound_ended, a, why, sizeof why) : NULL;
             if (!t->out) tt_sound_failed(&t->m, now, p ? why : "nothing to play");
             break;
         }
@@ -503,6 +558,7 @@ static void drain(app *a, totape *t)
             t->prog = NULL;
             break;
         case TTA_STOP:
+            if (t->m.state == TT_DONE && SDL_GetAtomicInt(&t->stopped)) break;    /* pressed at the end already */
             if (!a->dock || dock_send(a->dock, DOCK_CMD_STOP, 0) < 0)
                 app_notice(a, K_RED, 30000, "STOP could not be sent to the dock: press STOP on the recorder");
             break;
@@ -534,6 +590,7 @@ int totape_press(app *a, int mode)
             record_target(a, &rt);
         }
         header_for(&rt, &t->hdr);
+        if (mode != TTM_HEADER) t->hdr.at_end = 0;      /* before the sound it copies: a header at the start */
         tt_plan plan;
         tprog_free(t->prog);
         t->prog = build(a, t, mode, &plan);
@@ -552,6 +609,10 @@ int totape_press(app *a, int mode)
         }
         t->told = 0;
         t->demo = 0;
+        /* nothing of Tapes' own may reach the tape: the dock's output may be the system's too */
+        player_set_blocked(a->pl, 1);
+        record_sound_follow(a, 1);
+        t->quiet = 1;
         char det[200], len[16];
         fmt_mmss(len, sizeof len, (double)tt_total(&plan) / TT_RATE);
         snprintf(det, sizeof det, "%s" DOT "%s" DOT "%s at %d dB", MODE_NAME[mode], t->target, len, level_db(a));
@@ -630,6 +691,11 @@ void totape_tick(app *a)
         drain(a, t);
         app_wake_in(a, 100);
     }
+    if (t->quiet && !tt_running(&t->m)) {
+        t->quiet = 0;
+        player_set_blocked(a->pl, 0);
+        record_sound_follow(a, 0);
+    }
     if ((t->m.state == TT_DONE || t->m.state == TT_FAILED || t->m.state == TT_CANCELLED) && !t->told) {
         t->told = 1;
         const char *what = MODE_NAME[t->mode];
@@ -669,7 +735,7 @@ void totape_view_get(app *a, totape_view *v)
     th_info h;
     header_for(&rt, &h);
     if (v->running || t->demo) h = t->hdr;
-    if (!h.label[0] && rt.tape_id == 0) label_of(rt.name, h.label);     /* the new tape: as it will be named */
+    if (!h.label[0] && rt.tape_id == 0) totape_label_of(rt.name, h.label);     /* the new tape: as it will be named */
     th_describe(&h, v->header_text, sizeof v->header_text);
     v->leadin_s = leadin_s(a, t);
     v->tail_s = tail_s(t);

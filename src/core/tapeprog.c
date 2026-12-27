@@ -18,6 +18,9 @@ typedef struct {
 } part;
 
 #define SRC_CHUNK 8192
+#define TAPS 16                         /* the resampler: taps either side of a sample */
+#define PHASES 512                      /* and the fractional positions its kernel is made for */
+#define KEEP (2 * TAPS + 8)             /* frames kept behind when the window moves on */
 
 struct tprog {
     int rate;
@@ -36,6 +39,7 @@ struct tprog {
     float *buf;                 /* src frames [buf0, buf0 + nbuf) of the stretch */
     int64_t buf0, nbuf;
     int src_end;
+    float *kern;                /* PHASES x 2 TAPS: a windowed sinc low-passed below the lower Nyquist */
 };
 
 tprog *tprog_new(int rate)
@@ -55,6 +59,8 @@ static void close_file(tprog *p)
     free(p->buf);
     p->buf = NULL;
     p->nbuf = p->buf0 = 0;
+    free(p->kern);
+    p->kern = NULL;
 }
 
 void tprog_free(tprog *p)
@@ -137,28 +143,55 @@ static int open_file(tprog *p, const part *t)
     }
     p->src_rate = info.sample_rate > 0 ? info.sample_rate : p->rate;
     p->src_left = t->b >= 0 ? t->b - t->a : INT64_MAX;
-    p->buf = malloc((size_t)SRC_CHUNK * 2 * sizeof *p->buf);
+    p->buf = malloc((size_t)(SRC_CHUNK + KEEP + 8) * sizeof *p->buf);
     if (!p->buf) {
         close_file(p);
         return TC_E_NOMEM;
     }
     p->buf0 = p->nbuf = 0;
     p->src_end = 0;
+    if (p->src_rate != p->rate) {
+        /* the kernel: a sinc cut off a little below the lower of the two Nyquists (no aliasing going down,
+         * no images going up), Blackman-windowed over 2 TAPS, each phase summing to 1 */
+        p->kern = malloc((size_t)PHASES * 2 * TAPS * sizeof *p->kern);
+        if (!p->kern) {
+            close_file(p);
+            return TC_E_NOMEM;
+        }
+        double fc = 0.9 * (p->rate < p->src_rate ? (double)p->rate / p->src_rate : 1.0);
+        for (int ph = 0; ph < PHASES; ph++) {
+            double d = (double)ph / PHASES, sum = 0;
+            float *k = p->kern + ph * 2 * TAPS;
+            for (int i = 0; i < 2 * TAPS; i++) {
+                double x = d + TAPS - 1 - i;            /* from source frame j - TAPS + 1 + i to the point */
+                double sx = 3.14159265358979 * fc * x, sinc = fabs(x) < 1e-9 ? 1 : sin(sx) / sx;
+                double wt = (x + TAPS) / (2.0 * TAPS);  /* 0..1 across the window */
+                double win = wt <= 0 || wt >= 1 ? 0
+                           : 0.42 - 0.5 * cos(2 * 3.14159265358979 * wt) + 0.08 * cos(4 * 3.14159265358979 * wt);
+                k[i] = (float)(sinc * win);
+                sum += k[i];
+            }
+            for (int i = 0; i < 2 * TAPS; i++) k[i] = (float)(k[i] / sum);
+        }
+    }
     return TC_OK;
 }
 
-/* Makes sure source frames [i, i + 1] are in the window (unless the stretch ended). */
-static int window_has(tprog *p, int64_t i)
+/* Makes sure source frames up to hi are in the window (unless the stretch ended), keeping lo and on. */
+static int window_has(tprog *p, int64_t lo, int64_t hi)
 {
-    while (!p->src_end && i + 1 >= p->buf0 + p->nbuf) {
-        /* keep the last frame, read more after it */
-        if (p->nbuf > 1) {
-            p->buf[0] = p->buf[p->nbuf - 1];
-            p->buf0 += p->nbuf - 1;
-            p->nbuf = 1;
+    while (!p->src_end && hi >= p->buf0 + p->nbuf) {
+        /* drop what is no longer needed, keep the rest at the front, read more after it */
+        int64_t drop = lo - p->buf0;
+        if (drop > p->nbuf) drop = p->nbuf;
+        if (drop > 0) {
+            memmove(p->buf, p->buf + drop, (size_t)(p->nbuf - drop) * sizeof *p->buf);
+            p->buf0 += drop;
+            p->nbuf -= drop;
         }
-        int64_t want = SRC_CHUNK;
+        int64_t want = SRC_CHUNK + KEEP - p->nbuf;
         if (want > p->src_left) want = p->src_left;
+        if (want <= 0 && p->src_left > 0) return TC_E_NOMEM;   /* cannot be: the window holds KEEP at most */
         int64_t got = want > 0 ? wav_reader_read(p->r, p->buf + p->nbuf, want) : 0;
         if (got < 0) return (int)got;
         if (got == 0) p->src_end = 1;
@@ -168,6 +201,7 @@ static int window_has(tprog *p, int64_t i)
     return TC_OK;
 }
 
+/* Source frame i of the stretch (0 before its start and past its end). */
 static float src_at(const tprog *p, int64_t i)
 {
     int64_t k = i - p->buf0;
@@ -190,14 +224,25 @@ int64_t tprog_read(tprog *p, float *out, int64_t n)
                 int rc = open_file(p, t);
                 if (rc != TC_OK) return rc;
             }
-            double step = (double)p->src_rate / p->rate;
-            for (int64_t i = 0; i < k; i++) {
-                double at = (double)(p->in_part + i) * step;
-                int64_t j = (int64_t)at;
-                int rc = window_has(p, j);
-                if (rc != TC_OK) return rc;
-                float f = (float)(at - (double)j), v = src_at(p, j) * (1 - f) + src_at(p, j + 1) * f;
-                out[done + i] = v * p->gain;
+            if (!p->kern) {                     /* at the program's rate: as it is */
+                for (int64_t i = 0; i < k; i++) {
+                    int64_t j = p->in_part + i;
+                    int rc = window_has(p, j, j);
+                    if (rc != TC_OK) return rc;
+                    out[done + i] = src_at(p, j) * p->gain;
+                }
+            } else {
+                double step = (double)p->src_rate / p->rate;
+                for (int64_t i = 0; i < k; i++) {
+                    double at = (double)(p->in_part + i) * step;
+                    int64_t j = (int64_t)at;
+                    int rc = window_has(p, j - TAPS + 1, j + TAPS);
+                    if (rc != TC_OK) return rc;
+                    const float *kw = p->kern + (int)((at - (double)j) * PHASES) * 2 * TAPS;
+                    float v = 0;
+                    for (int t = 0; t < 2 * TAPS; t++) v += src_at(p, j - TAPS + 1 + t) * kw[t];
+                    out[done + i] = v * p->gain;
+                }
             }
         }
         done += k;

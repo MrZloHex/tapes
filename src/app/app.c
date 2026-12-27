@@ -1053,8 +1053,17 @@ static int start_note(app *a, double start_s)
     return 1;
 }
 
+/* Copy to tape is writing: nothing of Tapes' own is played (it could reach the tape). 1 if refused. */
+static int play_refused(app *a)
+{
+    if (!totape_running(a)) return 0;
+    app_notice(a, K_ORANGE, 5000, "nothing plays while Copy to tape writes onto the tape");
+    return 1;
+}
+
 void app_play_src(app *a, const player_src *src)
 {
+    if (play_refused(a)) return;
     if (a->has_now) lib_note_clear(&a->now);
     a->has_now = 0;
     a->queue_n = a->queue_i = 0;
@@ -1063,7 +1072,7 @@ void app_play_src(app *a, const player_src *src)
 
 void app_play(app *a, const int64_t *ids, size_t n, size_t index, double start_s)
 {
-    if (!n || index >= n) return;
+    if (!n || index >= n || play_refused(a)) return;
     int64_t *q = malloc(n * sizeof *q);
     if (!q) return;
     memcpy(q, ids, n * sizeof *q);
@@ -1087,6 +1096,7 @@ void app_play_drop(app *a, int64_t note_id, int64_t tape_id)
 void app_play_pause(app *a)
 {
     if (!a->has_now) return;
+    if (player_state(a->pl) != PL_PLAYING && play_refused(a)) return;
     switch (player_state(a->pl)) {
     case PL_PLAYING: player_pause(a->pl, 1); break;
     case PL_PAUSED: case PL_ENDED: player_pause(a->pl, 0); break;
@@ -1812,6 +1822,10 @@ int app_dock_restart(app *a)
         app_notice(a, K_ORANGE, 6000, "the dock stays as it is: its firmware is being written");
         return -1;
     }
+    if (totape_running(a)) {
+        app_notice(a, K_ORANGE, 6000, "the dock stays as it is: Copy to tape is running");
+        return -1;
+    }
     int cs = a->n_screens > TAB_RECORD ? (int)record_dock_copy_state(a) : CT_IDLE;
     if (app_recording(a) || (cs != CT_IDLE && cs != CT_DONE && cs != CT_CANCELLED && cs != CT_FAILED)) {
         app_notice(a, K_ORANGE, 6000, "the dock stays as it is: %s", app_recording(a) ? "a recording is running"
@@ -2197,6 +2211,18 @@ static void request_quit(app *a)
         a->quit = 1;
         return;
     }
+    if (totape_running(a) && !a->quit) {
+        /* Copy to tape writes onto the tape: quitting stops it (the sound stops, the dock presses STOP) */
+        Uint64 now = SDL_GetTicks();
+        if (!a->quit_busy_until || now > a->quit_busy_until) {
+            a->quit_busy_until = now + 8000;
+            app_notice(a, K_ORANGE, 8000, "Copy to tape is writing onto the tape \xC2\xB7 press " UI_CMD "+Q again to stop it and quit");
+            return;
+        }
+        totape_cancel(a);                                       /* the sound stops, STOP goes to the dock now */
+        a->quit = 1;
+        return;
+    }
     if (app_recording(a) && !a->quit_armed) {
         a->quit_armed = 1;
         app_notice(a, K_ORANGE, 8000, "recording \xC2\xB7 press " UI_CMD "+Q again to stop and quit");
@@ -2496,6 +2522,7 @@ int app_step(app *a, int timeout)
     }
     if (a->wake_at && SDL_GetTicks() >= a->wake_at) a->wake_at = 0;
     flashdlg_tick(a);               /* not in drawing: a minimised window still ends a flash */
+    totape_tick(a);                 /* nor Copy to tape: its STOP comes whether a frame is drawn or not */
     if (a->quit) return 0;
     app_draw(a);
     return 1;
@@ -2866,7 +2893,6 @@ void app_draw(app *a)
     models_tick(a);
     if (a->n_screens && a->screens[a->cur]->tick) a->screens[a->cur]->tick(a, a->state[a->cur]);
     if (a->n_screens > TAB_RECORD && a->cur != TAB_RECORD) record_background_tick(a);   /* the dock and a copy go on */
-    totape_tick(a);                  /* Copy to tape goes on whatever the view */
     rcv_frame(a);                    /* what was written goes to the disk, off this thread */
 
     ui *u = &a->ui;

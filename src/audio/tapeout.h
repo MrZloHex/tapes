@@ -16,8 +16,16 @@
 typedef struct tapeout tapeout;
 
 /* Starts playing prog (tapeout owns it from here: freed with tapeout_stop) on dev at the program's
- * rate. NULL, and why in err, when the device cannot be opened. */
-tapeout *tapeout_start(SDL_AudioDeviceID dev, tprog *prog, int rate, char *err, size_t cap);
+ * rate. on_end (may be NULL) is called once, on tapeout's own thread, when all of it has played: so the
+ * end is known (and the dock's STOP can be sent) whether or not the UI gets round to it. NULL, and why
+ * in err, when the device cannot be opened.
+ *
+ * What has played is what was handed to the stream less what it still holds as input
+ * (SDL_GetAudioStreamQueued counts input bytes, before any conversion to the device's rate); once
+ * all is handed over and less than 10 ms is left (a resampler may hold a few frames back even after a
+ * flush) it counts as all played, so the end never waits on those. */
+tapeout *tapeout_start(SDL_AudioDeviceID dev, tprog *prog, int rate, void (*on_end)(void *ud), void *ud, char *err,
+                       size_t cap);
 /* Stops at once (what was not played is not) and frees it. NULL: nothing. */
 void tapeout_stop(tapeout *t);
 /* Frames the device has taken so far. */

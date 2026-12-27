@@ -50,7 +50,7 @@ typedef enum {
 #define TT_CONFIRM_MS 5000      /* as the REC key (DOCK_REC_CONFIRM_MS) */
 #define TT_REC_WAIT_MS 3000     /* the dock says it pressed REC within this */
 #define TT_STALL_MS 3000        /* playing, but nothing more played for this long: the sound failed */
-#define TT_LEADIN_S 2.0         /* the usual lead-in (Preferences can change it) */
+#define TT_LEADIN_S 2.0         /* the usual lead-in (totape_leadin_s= in the settings file changes it) */
 #define TT_TAIL_S 1.5
 #define TT_HEADER_GAP_S 1.0     /* silence after the header, before the sound */
 #define TT_QUEUE 8

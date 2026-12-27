@@ -209,6 +209,9 @@ typedef struct {
 void record_target(app *a, record_target_info *t);
 /* Makes the new tape (when the chosen one is new: a header needs its id) and chooses it. 0, or -1. */
 int record_target_make(app *a);
+/* Copy to tape: quiet 1 turns the input's play-through off now (it could reach the tape); either way
+ * Record sets it again as its switch says at its next tick. */
+void record_sound_follow(app *a, int quiet);
 /* The tape moved under the dock's keys (Copy to tape's REC): the counter as said is forgotten. */
 void record_tape_moved(app *a);
 

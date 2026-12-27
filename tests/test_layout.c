@@ -322,10 +322,12 @@ static void test_text(void)
         lay_state ds;
         memset(&ds, 0, sizeof ds);
         CHECK(!strcmp(lay_view_key(LAY_DOCK), "layout_dock"));
-        CHECK(lay_state_parse(&ds, LAY_DOCK, "0;3,1;0") && ds.w[1][0] == 3 && ds.w[1][1] == 1);
-        CHECK(lay_state_parse(&ds, LAY_DOCK, "0;3,1;2,1") && ds.w[2][0] == 2);
-        CHECK(!lay_state_parse(&ds, LAY_DOCK, "0;5,1") && !lay_state_parse(&ds, LAY_DOCK, "1,2;0;3,1") &&
-              !lay_state_parse(&ds, LAY_DOCK, "1,2,3;0") && !lay_state_parse(&ds, LAY_DOCK, "0.3,0.7;0.5,0.5;0.6,0.4"));
+        CHECK(lay_state_parse(&ds, LAY_DOCK, "0;3,1;0;0") && ds.w[1][0] == 3 && ds.w[1][1] == 1);
+        CHECK(lay_state_parse(&ds, LAY_DOCK, "0;3,1;2,1;0") && ds.w[2][0] == 2);
+        CHECK(lay_state_parse(&ds, LAY_DOCK, "0;3,1;2,1;1,4") && ds.w[3][1] == 4);     /* Copy to tape | the lower row */
+        CHECK(!lay_state_parse(&ds, LAY_DOCK, "0;5,1") && !lay_state_parse(&ds, LAY_DOCK, "1,2;0;3,1;0") &&
+              !lay_state_parse(&ds, LAY_DOCK, "1,2,3;0") && !lay_state_parse(&ds, LAY_DOCK, "0.3,0.7;0.5,0.5;0.6,0.4;0"));
+        CHECK(!lay_state_parse(&ds, LAY_DOCK, "0;3,1;2,1"));     /* the earlier three splits: refused */
         CHECK(ds.w[1][0] == 3 && ds.w[0][0] == 0);                  /* a refused text leaves it as it was */
         /* Library: its middle has the Note panel too: four */
         lay_state lls;
@@ -548,9 +550,11 @@ static void test_tab_text(void)
     char t[64];
     CHECK(!strcmp(lay_tabs_key(LAY_LIBRARY), "tabs_library") && !strcmp(lay_tabs_key(LAY_REVIEW), "tabs_review"));
     CHECK(!strcmp(lay_tabs_key(LAY_RECORD), "tabs_record") && !strcmp(lay_tabs_key(LAY_DOCK), "tabs_dock"));
-    CHECK(lay_tabs_parse(&back, LAY_DOCK, "1,-1,-1") && back.tab[0] == 2 && back.tab[1] == 0 && !lay_tabs_parse(&back, LAY_DOCK, "2,0"));
+    CHECK(lay_tabs_parse(&back, LAY_DOCK, "1,-1,-1,-1") && back.tab[0] == 2 && back.tab[1] == 0 && !lay_tabs_parse(&back, LAY_DOCK, "2,0"));
     CHECK(!lay_tabs_parse(&back, LAY_DOCK, "1,-1") && back.tab[0] == 2);        /* the earlier two splits: refused */
-    CHECK(lay_tabs_parse(&back, LAY_DOCK, "2,-1,1") && back.tab[0] == 3 && back.tab[2] == 2 && !lay_tabs_parse(&back, LAY_DOCK, "3,0,0"));
+    CHECK(!lay_tabs_parse(&back, LAY_DOCK, "1,-1,-1") && back.tab[0] == 2);     /* and the earlier three */
+    CHECK(lay_tabs_parse(&back, LAY_DOCK, "2,-1,1,0") && back.tab[0] == 3 && back.tab[2] == 2 && back.tab[3] == 1 &&
+          !lay_tabs_parse(&back, LAY_DOCK, "3,0,0,0") && !lay_tabs_parse(&back, LAY_DOCK, "0,0,0,2"));
     memset(&back, 0, sizeof back);
     CHECK(lay_tabs_format(&st, LAY_LIBRARY, t, sizeof t) == 0 && !t[0]);           /* none chosen: nothing written */
     st.tab[0] = 3;                                                                    /* the third tab of split 0 */

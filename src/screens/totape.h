@@ -76,6 +76,10 @@ void totape_choose_file(app *a);        /* the file dialog, then totape_set_file
 void totape_set_level(app *a, int db);  /* SET_TOTAPE_LEVEL_MIN..MAX, kept in the settings */
 void totape_set_header(app *a, int on); /* kept in the settings */
 
+/* The label a tape header gives a tape of this name: "Tape 07" is "T07", any other name its first ASCII
+ * characters (out: TH_LABEL + 1 bytes). */
+void totape_label_of(const char *name, char *out);
+
 /* Tests: the lead-in and the tail instead of the settings' (< 0 keeps them). */
 void totape_set_times(app *a, double leadin_s, double tail_s);
 /* Screenshot mode: "idle" (a source chosen, ready) or "copy" (writing, in the sound). 0, or -1 (no dock). */

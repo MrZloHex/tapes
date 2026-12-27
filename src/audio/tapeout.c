@@ -7,6 +7,8 @@
 
 #define AHEAD_S 1.0                     /* kept queued in the stream */
 #define PIECE 2048                      /* frames read from the program at a time */
+#define DONE_S 0.01                     /* all handed over and less than this queued: played (the tail is silence,
+                                           and a resampler may keep a few frames back) */
 
 struct tapeout {
     SDL_AudioStream *stream;
@@ -19,8 +21,17 @@ struct tapeout {
     int64_t put;                        /* frames handed to the stream */
     int ended;                          /* the program is all in the stream */
     int failed;
+    int done;                           /* it has all played: on_end was called */
     char err[200];
+    void (*on_end)(void *ud);
+    void *ud;
 };
+
+/* All of it handed over and (nearly) nothing left queued. Locked. */
+static int played_out(tapeout *t, int queued)
+{
+    return t->ended && !t->failed && queued >= 0 && queued <= (int)(DONE_S * t->rate) * (int)sizeof(float);
+}
 
 static tapeout_tap_fn g_tap;
 static void *g_tap_ud;
@@ -39,8 +50,11 @@ static int SDLCALL feeder(void *ud)
     while (!SDL_GetAtomicInt(&t->quit)) {
         SDL_LockMutex(t->mu);
         int done = t->ended || t->failed;
-        SDL_UnlockMutex(t->mu);
         int queued = SDL_GetAudioStreamQueued(t->stream);
+        int fire = !t->done && played_out(t, queued);
+        if (fire) t->done = 1;
+        SDL_UnlockMutex(t->mu);
+        if (fire && t->on_end) t->on_end(t->ud);       /* here, not in the UI: it comes when no frame is drawn too */
         if (done || queued < 0 || queued / (int)sizeof(float) >= ahead) {
             SDL_Delay(10);
             continue;
@@ -73,7 +87,8 @@ static int SDLCALL feeder(void *ud)
     return 0;
 }
 
-tapeout *tapeout_start(SDL_AudioDeviceID dev, tprog *prog, int rate, char *err, size_t cap)
+tapeout *tapeout_start(SDL_AudioDeviceID dev, tprog *prog, int rate, void (*on_end)(void *ud), void *ud, char *err,
+                       size_t cap)
 {
     if (err && cap) err[0] = 0;
     tapeout *t = calloc(1, sizeof *t);
@@ -85,6 +100,8 @@ tapeout *tapeout_start(SDL_AudioDeviceID dev, tprog *prog, int rate, char *err, 
     t->prog = prog;
     t->rate = rate;
     t->dev = dev;
+    t->on_end = on_end;
+    t->ud = ud;
     t->mu = SDL_CreateMutex();
     SDL_AudioSpec spec = { SDL_AUDIO_F32, 1, rate };
     t->stream = dev ? SDL_OpenAudioDeviceStream(dev, &spec, NULL, NULL) : NULL;
@@ -124,7 +141,7 @@ int64_t tapeout_played(tapeout *t)
     if (!t) return 0;
     SDL_LockMutex(t->mu);
     int queued = SDL_GetAudioStreamQueued(t->stream);
-    int64_t p = t->put - (queued > 0 ? queued / (int64_t)sizeof(float) : 0);
+    int64_t p = played_out(t, queued) ? t->put : t->put - (queued > 0 ? queued / (int64_t)sizeof(float) : 0);
     SDL_UnlockMutex(t->mu);
     return p < 0 ? 0 : p;
 }
@@ -134,7 +151,7 @@ int tapeout_state(tapeout *t)
     if (!t) return -1;
     SDL_LockMutex(t->mu);
     int queued = SDL_GetAudioStreamQueued(t->stream);
-    int s = t->failed ? -1 : t->ended && queued == 0 ? 1 : 0;
+    int s = t->failed ? -1 : played_out(t, queued) ? 1 : 0;
     SDL_UnlockMutex(t->mu);
     return s;
 }

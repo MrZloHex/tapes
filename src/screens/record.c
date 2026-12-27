@@ -477,6 +477,7 @@ static void track_reset(recscreen *s)
 /* Whether the input is heard now: never, while a side records, or always. */
 static int listening(app *a)
 {
+    if (totape_running(a)) return 0;                    /* Copy to tape: nothing of Tapes' own may reach the dock */
     int m = a->set.rec_speakers;
     return m == 2 || (m == 1 && busy(rstate(a)));
 }
@@ -2773,6 +2774,13 @@ int record_target_make(app *a)
     if (!s) return -1;
     if (chosen_tape(s)) return 0;
     return make_tape(a, s);
+}
+
+void record_sound_follow(app *a, int quiet)
+{
+    recscreen *s = self(a);
+    if (quiet && a->rec) recorder_set_playthrough(a->rec, 0, a->set.volume);
+    if (s) s->heard = -1;                               /* rec_tick sets the play-through anew */
 }
 
 void record_tape_moved(app *a)

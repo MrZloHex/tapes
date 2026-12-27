@@ -160,7 +160,15 @@ top, **Copy whole tape** and **On the recorder** side by side under it, and
   red line where it is. **Cancel** (or STOP, `s`) stops the sound and presses
   STOP. If the dock refuses a key or goes away, or the sound stops, it stops
   the same way and says what part of the tape got written ("the lead-in, the
-  header and 0:42 of the 3:10 of sound").
+  header and 0:42 of the 3:10 of sound"). STOP at the end comes from the sound
+  itself, so it is pressed on time even with the window minimised. While it
+  writes, nothing of Tapes' own plays (the player, Review, Listen), the dock
+  is not restarted or flashed, and Ctrl+Q asks first (quitting anyway stops
+  the sound and presses STOP); other programs' sounds still reach the tape if
+  the dock is the computer's sound output, as the panel says. A tape header
+  already in the sound (a side copied off a tape that had one) is left out: only
+  the new one is written. Sound at another rate than 48 kHz is resampled with
+  a low-pass, so nothing above what the dock plays folds back.
 
 A copy records like any other side, so while it records you can switch between
 Dock and Record (and only those) to watch the input and the live text; Record's
@@ -188,11 +196,17 @@ tape and side it is and give the exact speed it plays at. Copy to tape writes
 it (Header On, or Write header only); whenever a side comes into Review
 (recorded, copied with Copy whole tape, or imported) its first and last
 30 seconds are searched for one. When there is one, the Side panel's title
-says so ("Header T07 side A, written 2026-12-27 · speed +2.3 %"), the first note
-starts after it (it is no note and is not turned into text), **File under**
-files the side under the tape and side it names when they differ from the ones
-chosen, and **Fix speed** sets Clean's speed fix (Played at, Fine speed) to the
-speed its pilot tone measured. `tapes-cli tape-header out.wav` writes one and
+says so ("Header T07 side A · speed +2.3 % · written 2026-12-27"), the first
+note starts after it (at the end of a side: the last note ends before it; it is
+no note and is not turned into text), **File under** files the side under the
+tape and side it names when they differ from the ones chosen, and **Fix speed**
+sets Clean's speed fix (Played at, Fine speed) to the speed its pilot tone
+measured. File under is offered only when the library's tape of that id is the
+one the header names (the same label, made by the day it was written: the
+library gives a deleted tape's id to the next one). Fix speed is greyed when
+the speed is too far between Half, Right and Double for the fine speed
+(±10 %). A header written with Write header only past the middle of the side
+(by the Counter) says it is at the end. `tapes-cli tape-header out.wav` writes one and
 `tapes-cli read-header in.wav` reads one.
 
 The format (version 1), as written; played faster or slower every frequency and

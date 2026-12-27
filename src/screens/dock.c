@@ -594,12 +594,19 @@ static void draw_totape(app *a, float x, float y, float w, float h)
     if (v.frac >= 0) snprintf(pc, sizeof pc, "%.0f %%", v.frac * 100);
     float pw = pc[0] ? ui_str_w(u, mf, pc) + 12 : 0;
     if (pc[0]) ui_str_r(u, mf, pr, cy, pc, UK(u, K_TEXT));
-    float lx = px;
-    if (!v.output) {
-        const char *o = "the dock's sound output is not there" DOT;
-        lx += ui_str_fit(u, ui_body(u), lx, cy, pr - px - pw, o, UK(u, K_ORANGE));
+    /* at the right, before the per cent: whatever else the computer sends to the dock's output is recorded too */
+    const char *warn = "other sound sent to the dock is recorded too";
+    ui_font hf = ui_f(T_SANS, 11);
+    float ww = ui_str_w(u, hf, warn), room = pr - px - pw;
+    float linew = ui_str_w(u, ui_body(u), v.line);
+    if (linew + 24 + ww <= room) {
+        ui_str_r(u, hf, pr - pw, cy, warn, UK(u, K_ORANGE));
+        ui_hit(u, pr - pw - ww, cy - 8, ww, 16, DH_NONE_TIP, 0);
+        ui_tip(u, "Tapes' own sound is held off while it writes (nothing plays, Listen is off), but if the dock is the "
+                  "computer's sound output, other programs' sounds and the system's alerts reach the tape too");
+        room -= ww + 24;
     }
-    ui_str_fit(u, ui_body(u), lx, cy, pr - lx - pw, v.line, UK(u, v.line_k));
+    ui_str_fit(u, ui_body(u), px, cy, room, v.line, UK(u, v.line_k));
     if (run || ask) app_wake_in(a, 200);
     ui_unclip(u);
 }
@@ -1387,12 +1394,17 @@ static void dk_draw(app *a, void *st_, float x, float y, float w, float h)
     /* the lower row has readings only: where the window has room for the two rows with the controls
      * but not for it too, it gives way (rather than everything turning into tabs); in tabs it has its own */
     float ctl = dh + APP_GAP + mid;
+    /* the lower part: Copy to tape over Dock log | Level where there is room for both; tabs where there is
+     * room for the lower row only (it shows first, as it did); where the lower row gives way (readings only),
+     * Copy to tape alone, compact. With a dock Copy to tape never goes (it has keys): a window too short
+     * for it too shows the view's parts as tabs */
     int no_low = h < ctl + APP_GAP + lmin && h >= ctl + LAY_HYST;
-    /* the three as tabs when the window is too short for them */
+    /* without a dock Copy to tape can do nothing: then it gives way with the log, as the lower part did */
+    int keep_tt = v.st.connected;
     lay_spec root = { LAY_COL, APP_GAP, 3, {
         { .fixed = dh },
         { .fixed = mid },
-        { .weight = 1, .min = lmin, .hidden = no_low },
+        { .weight = 1, .min = no_low ? TT_PANEL_MIN : lmin, .hidden = no_low && !keep_tt },
     }, .tabs = 1, .tab_def = TAB_DOCKP, .label = { "Dock", "Copy whole tape" DOT "On the recorder", "Log" DOT "Level" } };
     lay_rect r[3];
     lay_resolve(&a->lay, ls, 0, &root, x, y, w, h, r);
@@ -1404,15 +1416,15 @@ static void dk_draw(app *a, void *st_, float x, float y, float w, float h)
         if (c[0].w > 0) draw_copy(a, s, &v, c[0].x, c[0].y, c[0].w, c[0].h);
         if (c[1].w > 0) draw_recorder(a, &v, c[1].x, c[1].y, c[1].w, c[1].h);
     }
-    /* the lower part: Copy to tape over Dock log | Level where there is room for both; tabs where there
-     * is room for the lower row only (it shows first, as it did); and where the lower row gives way,
-     * Copy to tape alone when it fits */
     lay_spec bottom = { LAY_COL, APP_GAP, 2, {
         { .fixed = TT_PANEL_H },
         { .weight = 1, .min = lmin },
     }, .tabs = 1, .tab_def = TAB_BOTTOM_LOW, .label = { "Copy to tape", "Log" DOT "Level" } };
     float lx = 0, ly = 0, lw = 0, lh = 0;
-    if (r[2].w > 0) {
+    int tabbed = lay_tabbed(ls, 0);
+    if (r[2].w > 0 && no_low && !tabbed) {
+        draw_totape(a, r[2].x, r[2].y, r[2].w, fminf(r[2].h, TT_PANEL_H));       /* the log gives way */
+    } else if (r[2].w > 0) {
         lay_rect b[2];
         lay_resolve(&a->lay, ls, 3, &bottom, r[2].x, r[2].y, r[2].w, r[2].h, b);
         if (b[0].w > 0) draw_totape(a, b[0].x, b[0].y, b[0].w, fminf(b[0].h, TT_PANEL_H));
@@ -1422,9 +1434,6 @@ static void dk_draw(app *a, void *st_, float x, float y, float w, float h)
             lw = b[1].w;
             lh = b[1].h;
         }
-    } else if (no_low && r[1].w > 0 && !lay_tabbed(ls, 0)) {
-        float ty = r[1].y + fminf(r[1].h, mid) + APP_GAP, room = y + h - ty;
-        if (room >= TT_PANEL_MIN) draw_totape(a, x, ty, w, fminf(room, TT_PANEL_H));
     }
     if (lw > 0) {
         lay_rect c[2];
@@ -1445,7 +1454,8 @@ static void show_keys(app *a)
 void dock_show_totape(app *a)
 {
     lay_show(&a->lay, &a->set.layout[LAY_DOCK], 0, TAB_LOGS);
-    lay_show(&a->lay, &a->set.layout[LAY_DOCK], 3, TAB_BOTTOM_TT);
+    /* chosen whether it is a tab group now or not: behind the view's tab it was not laid out yet */
+    lay_select(&a->lay, &a->set.layout[LAY_DOCK], 3, TAB_BOTTOM_TT);
 }
 
 static void show_copy(app *a)
