@@ -304,10 +304,10 @@ far and Input as tabs, and the Recorder one Tape, Recorder and Options. The keys
 of Record (r, space, s; m for the Options) bring up the tab they act on, and
 the tab you chose is remembered. Dock needs tabs only in a window too short for
 all of it (as 640 x 480 without a dock): **Dock** (with the keys), **Copy
-whole tape · On the recorder** and **Log · Level**; its keys w and s bring up
-the Dock tab, c the copy. Copy to tape sits over the log where there is room,
-as a tab beside it where there is less (Log · Level shows first), and alone,
-without its lane, where the log gives way.
+whole tape · On the recorder** and **Log · Level · Copy to tape**; its keys w
+and s bring up the Dock tab, c the copy. Copy to tape sits over the log where
+there is room, as a tab beside it where there is less (Log · Level shows
+first), and alone, without its lane, where the log gives way.
 
 | View | What it is for | Main keys |
 | --- | --- | --- |

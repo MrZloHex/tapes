@@ -738,7 +738,7 @@ static void click_hit(int id, int arg)
 /* Dock: the Dock panel (its title strip holds the keys) over Copy whole tape | On the recorder, each as
  * high as what is in it, and under them Dock log | Level · dock and recording in the rest. 800 x 940 has
  * room for all of it; 640 x 480 without a dock is too short: Dock | Copy whole tape · On the recorder |
- * Log · Level as tabs, Dock first. No dock here: the keys are greyed (no hit boxes of their own), the
+ * Log · Level · Copy to tape as tabs, Dock first. No dock here: the keys are greyed (no hit boxes of their own), the
  * rest works. */
 static void test_narrow_dock(int w, int h)
 {

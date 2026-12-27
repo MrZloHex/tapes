@@ -179,15 +179,20 @@ static void check_record(int dock)
     }
 }
 
-/* A window too short for the Dock view: its rows are tabs (Dock first), and every control is on one of
- * them, inside the window. */
+/* A window too short for the Dock view: its rows are tabs (Dock first; the last "Log · Level · Copy to
+ * tape"), and every control is on one of them, inside the window. */
 static void check_dock_tabs(void)
 {
     CHECK(A.cur == TAB_DOCK && lay_tabbed(&A.set.layout[LAY_DOCK], 0));
     int keys = 0, copy = 0, rew = 0, sw = 0, log = 0;
     for (int t = 0; t < 3; t++) {
         lay_select(&A.lay, &A.set.layout[LAY_DOCK], 0, t);
+        A.ui.trace_on = 1;
         step();
+        A.ui.trace_on = 0;
+        /* the lower part's tab says it holds Copy to tape: there, or a tab of its own beside Log · Level */
+        CHECK(A.ui.trace && strstr(A.ui.trace, "Log \xC2\xB7 Level \xC2\xB7 Copy to tape\n"));
+        if (t == 2) CHECK(has_hit(DH_TT_GO, 0) || lay_tabbed(&A.set.layout[LAY_DOCK], 3));
         keys |= has_hit(DH_REVIEW, 0) && has_hit(DH_PLAY, 0) && has_hit(DH_STOP, 0) && has_hit(DH_REC, 0);
         copy |= has_hit(DH_COPY, 0);
         rew |= has_hit(DH_CNT_DEC, 0) && has_hit(DH_CNT_INC, 0) && has_hit(DH_CNT_START, 0) && has_hit(DH_COUNTER, 0);

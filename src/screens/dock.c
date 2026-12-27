@@ -1405,7 +1405,10 @@ static void dk_draw(app *a, void *st_, float x, float y, float w, float h)
         { .fixed = dh },
         { .fixed = mid },
         { .weight = 1, .min = no_low ? TT_PANEL_MIN : lmin, .hidden = no_low && !keep_tt },
-    }, .tabs = 1, .tab_def = TAB_DOCKP, .label = { "Dock", "Copy whole tape" DOT "On the recorder", "Log" DOT "Level" } };
+    }, .tabs = 1, .tab_def = TAB_DOCKP,
+       /* the lower part holds Copy to tape wherever it is a tab (beside the log, or over it as a tab of its
+        * own); the lower row's own tab, without it, stays "Log · Level" */
+       .label = { "Dock", "Copy whole tape" DOT "On the recorder", "Log" DOT "Level" DOT "Copy to tape" } };
     lay_rect r[3];
     lay_resolve(&a->lay, ls, 0, &root, x, y, w, h, r);
     memset(s->r_log, 0, sizeof s->r_log);
