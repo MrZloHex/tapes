@@ -281,7 +281,7 @@ static int SDLCALL worker(void *ud)
         char model[1100], lang[16], vad[1100];
         memcpy(model, t->model_path, sizeof model);
         /* its model, and where it runs (the one loaded, or where a load would put it) */
-        snprintf(t->run_model, sizeof t->run_model, "%s", base_name(model));
+        snprintf(t->run_model, sizeof t->run_model, "%.95s", base_name(model));
         if (t->m && !strcmp(t->m_path, model) && speech_model_current(t->m))
             snprintf(t->run_device, sizeof t->run_device, "%s", speech_model_device(t->m));
         else speech_gpu_device_for(t->run_model, t->run_device, sizeof t->run_device);
@@ -776,7 +776,7 @@ void tr_demo_state(transcriber *t, int64_t note_id, int percent, const lib_segme
     }
     t->batch_done = done_before;
     t->batch_total = done_before + 1 + (int)t->qn;
-    snprintf(t->run_model, sizeof t->run_model, "%s", base_name(t->model_path));
+    snprintf(t->run_model, sizeof t->run_model, "%.95s", base_name(t->model_path));
     snprintf(t->run_device, sizeof t->run_device, "CPU");
     t->run_worked = percent > 0;
     t->run_since = SDL_GetTicks();
