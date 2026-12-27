@@ -102,6 +102,7 @@ add_library(tapecore STATIC
   src/core/spectro.c
   src/core/resample.c
   src/core/split.c
+  src/core/tapehdr.c
   src/core/peaks.c
   src/core/library.c
   src/core/libcare.c
