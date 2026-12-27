@@ -388,11 +388,17 @@ static void test_flash(void)
     o.min_timeout_ms = 300;
     f = r ? start(r, a, an, &o) : NULL;
     if (f) {
-        CHECK(wait_end(f, 30000, &st) && st.stage == ESPF_FAILED && !st.writing_began);
+        int ended = wait_end(f, 30000, &st);
         printf("half a speed change: %s\n", st.message);
-        if (log_has(&st, "cannot run at 460800")) puts("(this system's pseudo-terminals stay at 115200: not asked)");
-        else CHECK(strstr(st.message, "No answer after the speed change: the ESP32 may have changed its speed") == st.message &&
-                   strstr(st.message, "Nothing was written."));
+        if (log_has(&st, "cannot run at 460800")) {
+            /* this system's pseudo-terminals stay at 115200 (macOS): the speed change is never asked, so
+             * the fake's silence after it never comes and the flash simply ends */
+            puts("(this system's pseudo-terminals stay at 115200: not asked)");
+            CHECK(ended && st.stage == ESPF_DONE);
+        } else
+            CHECK(ended && st.stage == ESPF_FAILED && !st.writing_began &&
+                  strstr(st.message, "No answer after the speed change: the ESP32 may have changed its speed") == st.message &&
+                  strstr(st.message, "Nothing was written."));
         espflash_destroy(f);
     }
     fakerom_destroy(r);
