@@ -9,6 +9,7 @@
 #include "common.h"
 #include "espflash.h"
 #include "instr.h"
+#include "md5.h"
 #include "record_screen.h"
 #include "serial.h"
 
@@ -19,6 +20,7 @@
 #define LOG_ROW 16
 #define FOOT_H 26
 #define ASK_MS 5000
+#define LET_GO_MS 4000          /* the longest wait for the dock thread to let go of its port */
 
 enum { ASK_NONE, ASK_FLASH, ASK_STOP };
 
@@ -26,12 +28,16 @@ typedef struct flashdlg {
     /* the serial ports by name (a job lists them; none is opened) */
     char ports[NPORTS][SERIAL_PATH];
     int n_ports, ports_state;           /* 0 not listed, 1 listing, 2 listed */
+    char tapes[NPORTS][SERIAL_PATH];    /* those that name themselves the dock (serial_candidates): its USB socket */
+    int n_tapes;
     char port[SERIAL_PATH];             /* the one chosen, "" none */
     /* the file */
     char file[1100];                    /* "" none chosen */
     uint8_t *data;                      /* its bytes, when it is one for the dock */
     espf_image im;                      /* what it is, or why it is refused */
     /* the flash */
+    int waiting;                        /* Flash pressed twice: waiting for the dock thread to let go of its port */
+    Uint64 wait_since;
     espflash *fl;                       /* under way (NULL: none) */
     espf_status st;                     /* its last status (kept after it ended) */
     int ran;                            /* a flash ran in this dialog: its stages, log and result show */
@@ -52,7 +58,7 @@ static flashdlg *get(app *a)
 
 static int running(const flashdlg *s)
 {
-    return s->fl || (s->demo && s->st.stage < ESPF_DONE);
+    return s->fl || s->waiting || (s->demo && s->st.stage < ESPF_DONE);
 }
 
 /* A name that tells of a USB-to-serial bridge (CP210x, CH34x and the like): a COM socket, likely. */
@@ -74,18 +80,33 @@ static void dock_port(app *a, char *out, size_t cap)
     if (ds.connected) snprintf(out, cap, "%s", ds.port);
 }
 
+/* Is this the dock's own USB socket (the port it is connected on, or one that names itself the
+ * dock), by any of its names? Flashing goes through the board's COM socket instead. */
+static int dock_socket(app *a, const flashdlg *s, const char *port)
+{
+    char dp[SERIAL_PATH];
+    dock_port(a, dp, sizeof dp);
+    if (dp[0] && serial_same_port(port, dp)) return 1;
+    for (int i = 0; i < s->n_tapes; i++)
+        if (serial_same_port(port, s->tapes[i])) return 1;
+    return 0;
+}
+
 /* ---- the ports, listed by name in a job ---- */
 
 typedef struct {
     char dir[256];
     char ports[NPORTS][SERIAL_PATH];
     int n;
+    char tapes[NPORTS][SERIAL_PATH];
+    int n_tapes;
 } port_job;
 
 static void ports_run(void *d)
 {
     port_job *j = d;
     j->n = (int)serial_list_ports(j->dir[0] ? j->dir : NULL, j->ports, NPORTS);
+    j->n_tapes = (int)serial_candidates(j->tapes, NPORTS);      /* by their USB names: none opened */
 }
 
 static void ports_done(void *ctx, void *d)
@@ -96,14 +117,14 @@ static void ports_done(void *ctx, void *d)
     if (s) {
         memcpy(s->ports, j->ports, sizeof s->ports);
         s->n_ports = j->n;
+        memcpy(s->tapes, j->tapes, sizeof s->tapes);
+        s->n_tapes = j->n_tapes;
         s->ports_state = 2;
         /* none chosen yet and one bridge among them (not the dock's own port): that one */
         if (!s->port[0]) {
-            char dp[SERIAL_PATH];
-            dock_port(a, dp, sizeof dp);
             int pick = -1, n = 0;
             for (int i = 0; i < s->n_ports; i++)
-                if (looks_bridge(s->ports[i]) && strcmp(s->ports[i], dp)) {
+                if (looks_bridge(s->ports[i]) && !dock_socket(a, s, s->ports[i])) {
                     pick = i;
                     n++;
                 }
@@ -189,6 +210,8 @@ static const char *refused(app *a, flashdlg *s)
         snprintf(why, sizeof why, "This file is refused: %s.", s->im.why);
         return why;
     }
+    if (dock_socket(a, s, s->port))
+        return "This is the dock's USB socket (sound and commands); flashing goes through the board's COM socket.";
     if (app_recording(a)) return "A recording is running: flashing restarts the dock. Stop the recording first.";
     int cs = a->n_screens > TAB_RECORD ? (int)record_dock_copy_state(a) : CT_IDLE;
     if (cs != CT_IDLE && cs != CT_DONE && cs != CT_CANCELLED && cs != CT_FAILED)
@@ -196,13 +219,10 @@ static const char *refused(app *a, flashdlg *s)
     return NULL;
 }
 
-static void start(app *a, flashdlg *s)
+/* The flash itself, once the dock thread holds no port. */
+static void begin_flash(app *a, flashdlg *s)
 {
-    dock_status ds;
-    memset(&ds, 0, sizeof ds);
-    if (a->dock) dock_get(a->dock, &ds);
-    snprintf(s->dock_had, sizeof s->dock_had, "%s", ds.connected ? ds.version : "");
-    if (a->dock) dock_pause(a->dock, "the dock's firmware is being updated");
+    s->waiting = 0;
     espf_options o;
     memset(&o, 0, sizeof o);
     o.on_change = wake;
@@ -223,9 +243,34 @@ static void start(app *a, flashdlg *s)
     espflash_get(s->fl, &s->st);
 }
 
-/* Each frame: the flash's status; once it has ended, the dock is looked for again. */
+/* Flash pressed twice: the dock thread is asked to let go of every port (it may be inside a STOP or
+ * a search, and the ports are opened exclusively); the flash begins once it says it holds none. */
+static void start(app *a, flashdlg *s)
+{
+    dock_status ds;
+    memset(&ds, 0, sizeof ds);
+    if (a->dock) dock_get(a->dock, &ds);
+    snprintf(s->dock_had, sizeof s->dock_had, "%s", ds.connected ? ds.version : "");
+    s->note[0] = 0;
+    if (!a->dock) {
+        begin_flash(a, s);
+        return;
+    }
+    dock_pause(a->dock, "the dock's firmware is being updated");
+    s->waiting = 1;
+    s->wait_since = SDL_GetTicks();
+    app_wake_in(a, 20);
+}
+
+/* Each step: the dock letting go, the flash's status; once it has ended, the dock is looked for again. */
 static void poll(app *a, flashdlg *s)
 {
+    if (s->waiting) {
+        static dock_status ds;
+        dock_get(a->dock, &ds);
+        if ((ds.paused && !ds.connected) || SDL_GetTicks() - s->wait_since >= LET_GO_MS) begin_flash(a, s);
+        else app_wake_in(a, 20);
+    }
     if (!s->fl) return;
     espflash_get(s->fl, &s->st);
     if (s->st.stage > ESPF_IDLE && s->st.stage < ESPF_DONE) s->last_run = s->st.stage;
@@ -247,6 +292,13 @@ static void press_flash(app *a, flashdlg *s)
     Uint64 now = SDL_GetTicks();
     int asked = now < s->ask_until;
     if (s->demo) return;
+    if (s->waiting) {                           /* nothing opened yet: stops at once */
+        s->waiting = 0;
+        s->ask = ASK_NONE;
+        dock_pause(a->dock, NULL);
+        snprintf(s->note, sizeof s->note, "Cancelled before anything was opened: the dock keeps its firmware.");
+        return;
+    }
     if (s->fl) {                                /* the key is Cancel now */
         if (s->st.writing_began && !(s->ask == ASK_STOP && asked)) {
             s->ask = ASK_STOP;                  /* it leaves the dock without firmware: asks once */
@@ -277,7 +329,13 @@ static void press_flash(app *a, flashdlg *s)
 
 int flashdlg_busy(const app *a)
 {
-    return a->flash && ((const flashdlg *)a->flash)->fl != NULL;
+    const flashdlg *s = a->flash;
+    return s && (s->fl != NULL || s->waiting);
+}
+
+void flashdlg_tick(app *a)
+{
+    if (a->flash) poll(a, a->flash);
 }
 
 void flashdlg_open(app *a)
@@ -296,8 +354,8 @@ void flashdlg_free(app *a)
 {
     flashdlg *s = a->flash;
     if (!s) return;
-    if (s->fl) {
-        espflash_destroy(s->fl);                /* stops it: the dock needs another flash */
+    if (s->fl || s->waiting) {
+        if (s->fl) espflash_destroy(s->fl);     /* stops it: the dock needs another flash */
         if (a->dock) dock_pause(a->dock, NULL);
     }
     free(s->data);
@@ -308,13 +366,19 @@ void flashdlg_free(app *a)
 void flashdlg_demo(app *a, int percent)
 {
     flashdlg *s = get(a);
-    if (!s || s->fl) return;
+    if (!s || s->fl || s->waiting) return;
     if (!s->data) {                             /* no file given: the one the screenshots show */
         memset(&s->im, 0, sizeof s->im);
         s->im.kind = ESPF_MERGED;
         s->im.size = 400688;
         snprintf(s->im.version, sizeof s->im.version, "0.3.4");
         snprintf(s->im.project, sizeof s->im.project, ESPF_PROJECT);
+        s->im.range[0].size = 0x9000;
+        s->im.range[1].off = s->im.range[1].addr = 0x10000;
+        s->im.range[1].size = (uint32_t)s->im.size - 0x10000;
+        s->im.n_ranges = 2;
+        s->im.write_size = 0x9000 + s->im.size - 0x10000;
+        snprintf(s->im.layout, sizeof s->im.layout, "bootloader and partition table at 0x0, app at 0x10000; settings in NVS kept");
         snprintf(s->file, sizeof s->file, "tapes-dock-0.3.4.bin");
     }
     if (!s->port[0]) snprintf(s->port, sizeof s->port, "%s", "/dev/ttyUSB0");
@@ -322,9 +386,18 @@ void flashdlg_demo(app *a, int percent)
     s->ran = 1;
     espf_status *st = &s->st;
     memset(st, 0, sizeof *st);
-    st->total = s->im.size;
-    st->done = (size_t)((double)s->im.size * (percent < 0 ? 0 : percent > 100 ? 100 : percent) / 100);
-    st->done -= st->done % ESPF_BLOCK;
+    if (percent < 0) percent = 0;
+    if (percent > 100) percent = 100;
+    /* the screenshot shows the last range (the app) being written, the ones before it done */
+    const espf_range *last = &s->im.range[s->im.n_ranges - 1];
+    size_t before = s->im.write_size - last->size;
+    st->total = s->im.write_size;
+    st->done = (size_t)((double)st->total * percent / 100);
+    if (st->done < before + ESPF_BLOCK) st->done = before + ESPF_BLOCK;
+    if (st->done > st->total) st->done = st->total;
+    size_t in_last = st->done - before;
+    in_last -= in_last % ESPF_BLOCK;
+    st->done = before + in_last;
     st->stage = ESPF_WRITING;
     st->baud = 460800;
     st->chip_id = ESPF_CHIP_S3;
@@ -334,39 +407,43 @@ void flashdlg_demo(app *a, int percent)
     snprintf(st->message, sizeof st->message, "Writing %d %%" DOT "%lu of %lu KB at 460800 baud",
              (int)(100 * st->done / (st->total ? st->total : 1)), (unsigned long)(st->done / 1024),
              (unsigned long)((st->total + 512) / 1024));
-    unsigned blocks = (unsigned)(((s->im.size + 3) / 4 * 4 + ESPF_BLOCK - 1) / ESPF_BLOCK), sent = (unsigned)(st->done / ESPF_BLOCK);
-    static const struct { int ms, kind; const char *text; } lines[] = {
-        { 0, ESPF_L_INFO, "" },
-        { 312, ESPF_L_INFO, "reset into the loader (both lines at once, 50 ms)" },
-        { 340, ESPF_L_ANSWER, "boot log: boot:0x0 (waiting for download)" },
-        { 352, ESPF_L_ANSWER, "SYNC: the ROM loader answers" },
-        { 361, ESPF_L_SENT, "GET_SECURITY_INFO" },
-        { 364, ESPF_L_ANSWER, "chip: ESP32-S3 (id 9)" },
-        { 366, ESPF_L_SENT, "CHANGE_BAUDRATE 460800" },
-        { 421, ESPF_L_ANSWER, "now at 460800 baud" },
-        { 423, ESPF_L_SENT, "SPI_ATTACH" },
-        { 425, ESPF_L_SENT, "SPI_SET_PARAMS 8 MB" },
-        { 427, ESPF_L_SENT, "" },
-        { 4610, ESPF_L_ANSWER, "erased in 4.2 s" },
-        { 0, ESPF_L_SENT, "" },
-    };
-    int n = (int)(sizeof lines / sizeof *lines);
-    for (int i = 0; i < n && i < ESPF_LOG; i++) {
-        espf_line *l = &st->log[i];
-        l->kind = lines[i].kind;
-        l->t_ms = lines[i].ms;
-        snprintf(l->text, sizeof l->text, "%s", lines[i].text);
+    int n = 0;
+    long long t = 0;
+#define DEMO_LINE(ms, k, ...) do { if (n < ESPF_LOG) { t += (ms); st->log[n].t_ms = t; st->log[n].kind = (k); \
+        snprintf(st->log[n].text, sizeof st->log[n].text, __VA_ARGS__); n++; } } while (0)
+    DEMO_LINE(0, ESPF_L_INFO, "%s: firmware %s, %s, %lu bytes at 0x%05X", s->port, s->im.version,
+              s->im.kind == ESPF_MERGED ? "whole image" : "app only", (unsigned long)s->im.size, (unsigned)s->im.addr);
+    DEMO_LINE(312, ESPF_L_INFO, "reset into the loader (both lines at once, 50 ms)");
+    DEMO_LINE(28, ESPF_L_ANSWER, "boot log: boot:0x0 (waiting for download)");
+    DEMO_LINE(12, ESPF_L_ANSWER, "SYNC: the ROM loader answers");
+    DEMO_LINE(9, ESPF_L_SENT, "GET_SECURITY_INFO");
+    DEMO_LINE(3, ESPF_L_ANSWER, "chip: ESP32-S3 (id 9)");
+    DEMO_LINE(2, ESPF_L_SENT, "CHANGE_BAUDRATE 460800");
+    DEMO_LINE(55, ESPF_L_ANSWER, "now at 460800 baud");
+    DEMO_LINE(2, ESPF_L_SENT, "SPI_ATTACH");
+    DEMO_LINE(2, ESPF_L_SENT, "SPI_SET_PARAMS 8 MB");
+    DEMO_LINE(1, ESPF_L_INFO, "writes %s", s->im.layout);
+    for (int i = 0; i < s->im.n_ranges; i++) {
+        const espf_range *r = &s->im.range[i];
+        unsigned len = (r->size + 3) & ~3u, blocks = (len + ESPF_BLOCK - 1) / ESPF_BLOCK;
+        int is_last = i == s->im.n_ranges - 1;
+        unsigned sent = is_last ? (unsigned)(in_last / ESPF_BLOCK) : blocks;
+        DEMO_LINE(2, ESPF_L_SENT, "FLASH_BEGIN 0x%05X, %u bytes, %u blocks", (unsigned)r->addr, len, blocks);
+        DEMO_LINE(len / 100, ESPF_L_ANSWER, "erased in %.1f s", len / 100000.0);
+        DEMO_LINE(sent * 23, ESPF_L_SENT, "FLASH_DATA %u of %u at 0x%05X", sent, blocks,
+                  (unsigned)(r->addr + (sent ? sent - 1 : 0) * ESPF_BLOCK));
+        if (is_last) break;
+        DEMO_LINE(1, ESPF_L_ANSWER, "wrote %u bytes at 0x%05X in %.1f s (%.0f kbit/s)", len, (unsigned)r->addr, blocks * 0.023,
+                  len * 8 / (blocks * 0.023) / 1000);
+        DEMO_LINE(2, ESPF_L_SENT, "SPI_FLASH_MD5 0x%05X, %u bytes", (unsigned)r->addr, len);
+        char hex[33] = "";
+        if (s->data) md5_of(s->data + r->off, len, hex);       /* the file's own (a file of a multiple of 4) */
+        DEMO_LINE(40, ESPF_L_ANSWER, "MD5%s%s: the same as the file's", hex[0] ? " " : "", hex);
     }
-    snprintf(st->log[0].text, sizeof st->log[0].text, "%s: firmware %s, %s, %lu bytes at 0x%05X", s->port, s->im.version,
-             s->im.kind == ESPF_MERGED ? "whole image" : "app only", (unsigned long)s->im.size, (unsigned)s->im.addr);
-    snprintf(st->log[10].text, sizeof st->log[10].text, "FLASH_BEGIN 0x%05X, %lu bytes, %u blocks", (unsigned)s->im.addr,
-             (unsigned long)((s->im.size + 3) / 4 * 4), blocks);
-    st->log[12].t_ms = 4610 + (long long)sent * 23;
-    snprintf(st->log[12].text, sizeof st->log[12].text, "FLASH_DATA %u of %u at 0x%05X", sent, blocks,
-             (unsigned)(s->im.addr + (sent ? sent - 1 : 0) * ESPF_BLOCK));
+#undef DEMO_LINE
     st->n_log = n;
     st->log_total = n;
-    s->t_start = SDL_GetTicks() - (Uint64)st->log[12].t_ms;
+    s->t_start = SDL_GetTicks() - (Uint64)t;
     s->t_end = 0;
     if (a->dialog != DLG_FLASH) app_dialog(a, DLG_FLASH);
 }
@@ -389,7 +466,7 @@ static void dock_line(app *a, flashdlg *s, char *out, size_t cap, int *k)
     memset(&ds, 0, sizeof ds);
     if (a->dock) dock_get(a->dock, &ds);
     *k = K_DIM;
-    if (s->fl || (s->demo && running(s))) {
+    if (running(s)) {
         if (s->dock_had[0] || s->demo) snprintf(out, cap, "The dock had %s; it is let go of while it is flashed", s->demo ? "0.3.2" : s->dock_had);
         else snprintf(out, cap, "No dock was connected: the board is flashed as it is");
     } else if (ds.connected) {
@@ -495,7 +572,6 @@ void flashdlg_draw(app *a)
     ui *u = &a->ui;
     flashdlg *s = get(a);
     if (!s) return;
-    poll(a, s);
     if (s->ports_state == 0 && !running(s)) list_ports(a, s);
     Uint64 now = SDL_GetTicks();
     if (s->ask && now >= s->ask_until) s->ask = ASK_NONE;
@@ -653,13 +729,16 @@ void flashdlg_draw(app *a)
         const char *msg;
         int mk;
         if (s->ask == ASK_FLASH) {
-            snprintf(line, sizeof line, "Writes firmware %s through %s and restarts the board: press Flash again", s->im.version,
-                     path_name(s->port));
+            snprintf(line, sizeof line, "Writes firmware %s through %s (%s) and restarts the board: press Flash again",
+                     s->im.version, path_name(s->port), s->im.layout);
             msg = line;
             mk = K_RED;
         } else if (s->ask == ASK_STOP) {
             msg = "Stopping now leaves the dock without working firmware until it is flashed again: press Stop again";
             mk = K_RED;
+        } else if (s->waiting) {
+            msg = "Waiting for the dock to let go of its port" ELLIPSIS;
+            mk = K_ACCENT;
         } else if (s->note[0] && !run) {
             msg = s->note;
             mk = K_ORANGE;
@@ -668,7 +747,9 @@ void flashdlg_draw(app *a)
             espf_stage st = s->st.stage;
             mk = st == ESPF_DONE ? K_GREEN : st == ESPF_FAILED ? K_RED : st == ESPF_CANCELLED ? K_ORANGE : K_ACCENT;
         } else {
-            msg = "Flash asks twice. It takes about half a minute; then the dock restarts by itself";
+            if (s->data) snprintf(line, sizeof line, "Writes the %s. Flash asks twice; then the dock restarts by itself", s->im.layout);
+            else snprintf(line, sizeof line, "Flash asks twice. It takes about half a minute; then the dock restarts by itself");
+            msg = line;
             mk = K_DIM;
         }
         ui_font mf = mk == K_DIM ? nf : ui_f(T_SEMI, 12);
@@ -715,12 +796,10 @@ static void open_ports(app *a, flashdlg *s, const ui_hitbox *h)
         ui_menu_close(u);
         return;
     }
-    char dp[SERIAL_PATH];
-    dock_port(a, dp, sizeof dp);
     ui_menu_open(u, MENU_FLASH_PORT, 0, h->x, h->y, h->w, h->h, 0, 0);
     int listed = 0;
     for (int i = 0; i < s->n_ports; i++) {
-        const char *info = !strcmp(s->ports[i], dp) ? "the dock's USB socket: not this one"
+        const char *info = dock_socket(a, s, s->ports[i]) ? "the dock's USB socket: not this one"
                          : looks_bridge(s->ports[i]) ? "USB to serial" : "";
         ui_menu_add(u, s->ports[i], info, !strcmp(s->ports[i], s->port));
         listed |= !strcmp(s->ports[i], s->port);

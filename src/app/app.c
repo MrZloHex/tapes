@@ -2314,6 +2314,7 @@ int app_step(app *a, int timeout)
         while (!a->quit && SDL_PollEvent(&e)) app_handle_event(a, &e);
     }
     if (a->wake_at && SDL_GetTicks() >= a->wake_at) a->wake_at = 0;
+    flashdlg_tick(a);               /* not in drawing: a minimised window still ends a flash */
     if (a->quit) return 0;
     app_draw(a);
     return 1;

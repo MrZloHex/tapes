@@ -14,6 +14,7 @@ int fakerom_count(fakerom *f, int op) { (void)f; (void)op; return 0; }
 void fakerom_baud(fakerom *f, int *baud, int *old) { (void)f; *baud = *old = 0; }
 void fakerom_begin(fakerom *f, uint32_t *addr, uint32_t *size, int *words) { (void)f; *addr = *size = 0; *words = 0; }
 int fakerom_end(fakerom *f) { (void)f; return -1; }
+int fakerom_begins(fakerom *f, uint32_t *addr, uint32_t *size, int max) { (void)f; (void)addr; (void)size; (void)max; return 0; }
 #else
 #include <errno.h>
 #include <fcntl.h>
@@ -43,6 +44,9 @@ struct fakerom {
     uint32_t next_seq;
     int end_word;
     int bad_left;                       /* refusals of bad_block still to come; -1 always */
+    uint32_t begins[16][2];             /* the FLASH_BEGINs that erased something */
+    int n_begins;
+    int gone_deaf;                      /* no_baud 2: after CHANGE_BAUDRATE */
 };
 
 static uint32_t le32(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
@@ -106,7 +110,11 @@ static void handle(fakerom *f, const uint8_t *p, size_t n)
     pthread_mutex_lock(&f->mu);
     f->count[op]++;
     pthread_mutex_unlock(&f->mu);
-    if (f->o.deaf) return;
+    if (f->o.deaf || f->gone_deaf || (f->o.mute_op && op == f->o.mute_op)) return;
+    if (f->o.refuse_op && op == f->o.refuse_op) {
+        reply(f, op, 0, NULL, 0, 1, 0x05);
+        return;
+    }
     switch (op) {
     case ESPF_SYNC: {
         static const uint8_t want[4] = { 0x07, 0x07, 0x12, 0x20 };
@@ -130,6 +138,7 @@ static void handle(fakerom *f, const uint8_t *p, size_t n)
         f->old_baud = (int)le32(d + 4);
         pthread_mutex_unlock(&f->mu);
         if (!f->o.no_baud) reply(f, op, 0, NULL, 0, 0, 0);
+        if (f->o.no_baud == 2) f->gone_deaf = 1;
         return;
     case ESPF_FLASH_BEGIN: {
         if (size != 16 && size != 20) {
@@ -146,6 +155,11 @@ static void handle(fakerom *f, const uint8_t *p, size_t n)
         uint32_t a = off / SECTOR * SECTOR, b = (off + esize + SECTOR - 1) / SECTOR * SECTOR;
         if (b > FLASH_SIZE) b = FLASH_SIZE;
         if (esize) memset(f->flash + a, 0xFF, b - a);
+        if (esize && f->n_begins < 16) {
+            f->begins[f->n_begins][0] = off;
+            f->begins[f->n_begins][1] = esize;
+        }
+        if (esize) f->n_begins++;
         if (esize) {
             f->begin_addr = off;
             f->begin_size = esize;
@@ -278,6 +292,8 @@ fakerom *fakerom_create(const fakerom_options *o)
         return NULL;
     }
     memset(f->flash, f->o.fill ? f->o.fill : 0x5A, FLASH_SIZE);
+    if (f->o.settings)
+        for (uint32_t i = 0; i < FAKEROM_SETTINGS_SIZE; i++) f->flash[FAKEROM_SETTINGS_AT + i] = fakerom_settings_byte(i);
     f->bad_left = f->o.bad_block_times > 0 ? f->o.bad_block_times : -1;
     f->end_word = -1;
     pthread_mutex_init(&f->mu, NULL);
@@ -344,6 +360,18 @@ void fakerom_begin(fakerom *f, uint32_t *addr, uint32_t *size, int *words)
     *size = f->begin_size;
     *words = f->begin_words;
     pthread_mutex_unlock(&f->mu);
+}
+
+int fakerom_begins(fakerom *f, uint32_t *addr, uint32_t *size, int max)
+{
+    pthread_mutex_lock(&f->mu);
+    int n = f->n_begins;
+    for (int i = 0; i < n && i < max && i < 16; i++) {
+        addr[i] = f->begins[i][0];
+        size[i] = f->begins[i][1];
+    }
+    pthread_mutex_unlock(&f->mu);
+    return n;
 }
 
 int fakerom_end(fakerom *f)

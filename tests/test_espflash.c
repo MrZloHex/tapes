@@ -12,6 +12,7 @@
 #include "espflash.h"
 #include "fakerom.h"
 #include "md5.h"
+#include "serial.h"
 #include "testdir.h"
 #include "testutil.h"
 
@@ -87,6 +88,12 @@ static void test_images(void)
     CHECK(espf_check(m, mn, &im) == 0 && im.kind == ESPF_MERGED && im.addr == 0 && im.size == mn);
     CHECK(!strcmp(im.version, "0.3.4") && !strcmp(im.project, ESPF_PROJECT));
     CHECK(!strcmp(espf_kind_text(im.kind), "whole image (bootloader, partitions, app)"));
+    /* what is written of it: the bootloader with the partition table up to nvs, and the app; never
+     * nvs and phy_init between them */
+    CHECK(im.n_ranges == 2 && im.range[0].off == 0 && im.range[0].addr == 0 && im.range[0].size == 0x9000);
+    CHECK(im.range[1].off == 0x10000 && im.range[1].addr == 0x10000 && im.range[1].size == mn - 0x10000);
+    CHECK(im.write_size == 0x9000 + mn - 0x10000);
+    CHECK(!strcmp(im.layout, "bootloader and partition table at 0x0, app at 0x10000; settings in NVS kept"));
     /* the app inside it for another chip, another project; no partition table; too big for its partition */
     m[0x10000 + 12] = 5;
     CHECK(espf_check(m, mn, &im) == -1 && im.kind == ESPF_BAD && strstr(im.why, "ESP32-C3") != NULL);
@@ -118,6 +125,8 @@ static void test_images(void)
     if (!a) return;
     make_app(a, an, 9, ESPF_PROJECT, "0.3.5");
     CHECK(espf_check(a, an, &im) == 0 && im.kind == ESPF_APP && im.addr == ESPF_APP_ADDR && !strcmp(im.version, "0.3.5"));
+    CHECK(im.n_ranges == 1 && im.range[0].off == 0 && im.range[0].addr == ESPF_APP_ADDR && im.range[0].size == an &&
+          im.write_size == an && !strcmp(im.layout, "app at 0x10000; bootloader, partition table and settings kept"));
     CHECK(!strcmp(espf_kind_text(ESPF_APP), "app only"));
     a[12] = 2;
     CHECK(espf_check(a, an, &im) == -1 && strstr(im.why, "ESP32-S2") && strstr(im.why, "not for the dock's ESP32-S3"));
@@ -174,6 +183,8 @@ static void test_real_image(void)
     uint8_t *data = NULL;
     CHECK(espf_load("tapes-dock-copy.bin", &data, &im) == 0 && data);
     CHECK(im.kind == ESPF_MERGED && im.addr == 0 && im.size == n && !strcmp(im.project, ESPF_PROJECT) && im.version[0]);
+    CHECK(im.n_ranges == 2 && im.range[0].size == 0x9000 && im.range[1].addr == 0x10000 && im.range[1].size == n - 0x10000);
+    printf("written of it: %s\n", im.layout);
     printf("the firmware build's image: %s, %lu bytes, firmware %s\n", espf_kind_text(im.kind), (unsigned long)n, im.version);
     g_real = data;
     g_real_n = n;
@@ -233,10 +244,31 @@ static int flash_holds(fakerom *r, uint32_t addr, const uint8_t *img, size_t n)
     return ok;
 }
 
+/* The settings area (nvs, phy_init) still holds what the fake ROM started with. */
+static int settings_kept(fakerom *r)
+{
+    static uint8_t got[FAKEROM_SETTINGS_SIZE];
+    if (fakerom_read(r, FAKEROM_SETTINGS_AT, got, sizeof got) != 0) return 0;
+    for (uint32_t i = 0; i < sizeof got; i++)
+        if (got[i] != fakerom_settings_byte(i)) return 0;
+    return 1;
+}
+
+/* No erase touched [a, b). */
+static int not_erased(fakerom *r, uint32_t a, uint32_t b)
+{
+    uint32_t ad[16], sz[16];
+    int n = fakerom_begins(r, ad, sz, 16);
+    for (int i = 0; i < n && i < 16; i++)
+        if (ad[i] < b && ad[i] + ((sz[i] + 4095) / 4096 * 4096) > a) return 0;
+    return 1;
+}
+
 static void test_flash(void)
 {
     fakerom_options ro;
     memset(&ro, 0, sizeof ro);
+    ro.settings = 1;
     fakerom *r = fakerom_create(&ro);
     if (!r) {
         puts("no pseudo-terminals here: the flash against the fake ROM loader is skipped");
@@ -246,7 +278,8 @@ static void test_flash(void)
     memset(&o, 0, sizeof o);
     espf_status st;
 
-    /* a whole image: written at 0x0, checked, the speed up to 460800, restarted */
+    /* a whole image: the bootloader and partition table at 0x0 and the app at 0x10000 written and checked
+     * (nvs and phy_init between them kept), the speed up to 460800, restarted */
     size_t mn = 0x10000 + 180000 + 3;
     uint8_t *m = make_merged(mn, 9, ESPF_PROJECT, "0.3.4", 0x100000);
     espflash *f = start(r, m, mn, &o);
@@ -255,21 +288,26 @@ static void test_flash(void)
         CHECK(wait_end(f, 60000, &st) && st.stage == ESPF_DONE);
         printf("whole image: %s\n", st.message);
         CHECK(!strcmp(st.message, "Done: firmware 0.3.4 written and checked; the dock restarts"));
-        CHECK(st.done == mn && st.total == mn && st.chip_id == 9 && st.writing_began);
-        CHECK(flash_holds(r, 0, m, mn));
+        size_t wn = 0x9000 + mn - 0x10000;
+        CHECK(st.done == wn && st.total == wn && st.chip_id == 9 && st.writing_began);
+        CHECK(flash_holds(r, 0, m, 0x9000) && flash_holds(r, 0x10000, m + 0x10000, mn - 0x10000));
+        CHECK(settings_kept(r) && not_erased(r, 0x9000, 0x10000));
+        CHECK(log_has(&st, "writes bootloader and partition table at 0x0, app at 0x10000; settings in NVS kept"));
         /* up to 460800 (a pseudo-terminal that cannot take that speed, as on macOS: said, and it stays) */
         int baud, old, fast = !log_has(&st, "this port cannot run at 460800 baud: it stays at 115200");
         fakerom_baud(r, &baud, &old);
         if (fast) CHECK(st.baud == 460800 && baud == 460800 && old == 0 && log_has(&st, "now at 460800 baud"));
         else CHECK(st.baud == 115200 && fakerom_count(r, ESPF_CHANGE_BAUDRATE) == 0);
         if (!fast) puts("this system's pseudo-terminals stay at 115200");
-        uint32_t ba, bs;
+        uint32_t ba, bs, bad[16], bsz[16];
         int words;
         fakerom_begin(r, &ba, &bs, &words);
-        CHECK(ba == 0 && bs == ((mn + 3) & ~(size_t)3) && words == 5);
-        int blocks = (int)((((mn + 3) & ~(size_t)3) + 1023) / 1024);
-        CHECK(fakerom_count(r, ESPF_FLASH_DATA) == blocks);
-        CHECK(fakerom_count(r, ESPF_SPI_FLASH_MD5) == 1 && fakerom_count(r, ESPF_SPI_ATTACH) == 1 &&
+        size_t app_len = (mn - 0x10000 + 3) & ~(size_t)3;
+        CHECK(ba == 0x10000 && bs == app_len && words == 5);
+        CHECK(fakerom_begins(r, bad, bsz, 16) == 2 && bad[0] == 0 && bsz[0] == 0x9000 && bad[1] == 0x10000);
+        int blocks = (int)((app_len + 1023) / 1024);
+        CHECK(fakerom_count(r, ESPF_FLASH_DATA) == 0x9000 / 1024 + blocks);
+        CHECK(fakerom_count(r, ESPF_SPI_FLASH_MD5) == 2 && fakerom_count(r, ESPF_SPI_ATTACH) == 1 &&
               fakerom_count(r, ESPF_SPI_SET_PARAMS) == 1 && fakerom_count(r, ESPF_GET_SECURITY_INFO) == 1);
         /* a pseudo-terminal has no DTR and RTS: said, asked all the same, and the ROM told to run the firmware */
         if (st.lines_ok == 0) {
@@ -280,12 +318,12 @@ static void test_flash(void)
         }
         CHECK(log_has(&st, "SYNC: the ROM loader answers") && log_has(&st, "chip: ESP32-S3 (id 9)") &&
               log_has(&st, "the same as the file's"));
-        /* the FLASH_DATA lines are folded into one */
+        /* the FLASH_DATA lines are folded into one a range */
         int nd = 0;
         for (int i = 0; i < st.n_log; i++) nd += strstr(st.log[i].text, "FLASH_DATA") != NULL;
         char last[48];
         snprintf(last, sizeof last, "FLASH_DATA %d of %d", blocks, blocks);
-        CHECK(nd == 1 && log_has(&st, last));
+        CHECK(nd == 2 && log_has(&st, last) && log_has(&st, "FLASH_DATA 36 of 36 at 0x08C00"));
         espflash_destroy(f);
     }
     fakerom_destroy(r);
@@ -301,7 +339,9 @@ static void test_flash(void)
     CHECK(f != NULL);
     if (f) {
         CHECK(wait_end(f, 60000, &st) && st.stage == ESPF_DONE && strstr(st.message, "firmware 0.3.5 written and checked"));
-        CHECK(flash_holds(r, ESPF_APP_ADDR, a, an));
+        CHECK(flash_holds(r, ESPF_APP_ADDR, a, an) && st.total == an && st.done == an);
+        uint32_t bad[16], bsz[16];
+        CHECK(fakerom_begins(r, bad, bsz, 16) == 1 && bad[0] == ESPF_APP_ADDR);
         uint8_t before[16];
         CHECK(fakerom_read(r, ESPF_APP_ADDR - 16, before, 16) == 0 && before[0] == 0x5A && before[15] == 0x5A);
         espflash_destroy(f);
@@ -311,11 +351,14 @@ static void test_flash(void)
     /* the firmware build's own image, when it is here */
     if (g_real) {
         memset(&ro, 0, sizeof ro);
+        ro.settings = 1;
         r = fakerom_create(&ro);
         f = r ? start(r, g_real, g_real_n, &o) : NULL;
         CHECK(f != NULL);
         if (f) {
-            CHECK(wait_end(f, 120000, &st) && st.stage == ESPF_DONE && flash_holds(r, 0, g_real, g_real_n));
+            CHECK(wait_end(f, 120000, &st) && st.stage == ESPF_DONE && flash_holds(r, 0, g_real, 0x9000) &&
+                  flash_holds(r, 0x10000, g_real + 0x10000, g_real_n - 0x10000));
+            CHECK(settings_kept(r) && not_erased(r, 0x9000, 0x10000));
             printf("the firmware build's image: %s\n", st.message);
             espflash_destroy(f);
         }
@@ -330,12 +373,73 @@ static void test_flash(void)
     f = r ? start(r, a, an, &o) : NULL;
     if (f) {
         CHECK(wait_end(f, 60000, &st) && st.stage == ESPF_DONE && st.baud == 115200);
-        CHECK((log_has(&st, "no answer to CHANGE_BAUDRATE: it stays at 115200") || log_has(&st, "cannot run at 460800")) &&
+        CHECK((log_has(&st, "no answer to CHANGE_BAUDRATE: going on at 115200 (it may have changed anyway)") ||
+               log_has(&st, "cannot run at 460800")) &&
               flash_holds(r, ESPF_APP_ADDR, a, an));
         espflash_destroy(f);
     }
     fakerom_destroy(r);
     o.min_timeout_ms = 0;
+
+    /* no answer to CHANGE_BAUDRATE because it did change: nothing answers after it; said so */
+    memset(&ro, 0, sizeof ro);
+    ro.no_baud = 2;
+    r = fakerom_create(&ro);
+    o.min_timeout_ms = 300;
+    f = r ? start(r, a, an, &o) : NULL;
+    if (f) {
+        CHECK(wait_end(f, 30000, &st) && st.stage == ESPF_FAILED && !st.writing_began);
+        printf("half a speed change: %s\n", st.message);
+        if (log_has(&st, "cannot run at 460800")) puts("(this system's pseudo-terminals stay at 115200: not asked)");
+        else CHECK(strstr(st.message, "No answer after the speed change: the ESP32 may have changed its speed") == st.message &&
+                   strstr(st.message, "Nothing was written."));
+        espflash_destroy(f);
+    }
+    fakerom_destroy(r);
+    o.min_timeout_ms = 0;
+
+    /* the chip's id: no answer is not a wrong chip; refused is an older chip */
+    memset(&ro, 0, sizeof ro);
+    ro.mute_op = ESPF_GET_SECURITY_INFO;
+    r = fakerom_create(&ro);
+    o.min_timeout_ms = 300;
+    f = r ? start(r, a, an, &o) : NULL;
+    if (f) {
+        CHECK(wait_end(f, 30000, &st) && st.stage == ESPF_FAILED);
+        CHECK(!strcmp(st.message, "The ESP32 answered SYNC but not GET_SECURITY_INFO (the chip's id). Nothing was written: "
+                                  "press Flash again."));
+        espflash_destroy(f);
+    }
+    fakerom_destroy(r);
+    memset(&ro, 0, sizeof ro);
+    ro.refuse_op = ESPF_GET_SECURITY_INFO;
+    r = fakerom_create(&ro);
+    f = r ? start(r, a, an, &o) : NULL;
+    if (f) {
+        CHECK(wait_end(f, 30000, &st) && st.stage == ESPF_FAILED);
+        CHECK(strstr(st.message, "The chip does not say its id (") == st.message &&
+              strstr(st.message, "an older ESP32 or an ESP32-S2"));
+        espflash_destroy(f);
+    }
+    fakerom_destroy(r);
+    o.min_timeout_ms = 0;
+
+    /* a port another holds (the dock thread letting go of it): tried again until it is free */
+    memset(&ro, 0, sizeof ro);
+    r = fakerom_create(&ro);
+    serial *held = r ? serial_open(fakerom_path(r), NULL, 0) : NULL;      /* exclusively, as the dock thread does */
+    f = held ? start(r, a, an, &o) : NULL;
+    if (f) {
+        SDL_Delay(600);
+        serial_close(held);
+        CHECK(wait_end(f, 30000, &st) && st.stage == ESPF_DONE && flash_holds(r, ESPF_APP_ADDR, a, an));
+        if (log_has(&st, "the port is busy: waiting for it")) puts("a busy port: waited for, then flashed");
+        else puts("(this system lets a second program open a port held exclusively: nothing to wait for)");
+        espflash_destroy(f);
+    } else if (held) {
+        serial_close(held);
+    }
+    fakerom_destroy(r);
 
     /* staying at the ROM's speed when asked to */
     memset(&ro, 0, sizeof ro);
@@ -425,7 +529,7 @@ static void test_flash(void)
     if (f) {
         CHECK(wait_end(f, 30000, &st) && st.stage == ESPF_FAILED);
         printf("MD5 wrong: %s\n", st.message);
-        CHECK(strstr(st.message, "What the ESP32 read back is not what was sent (MD5 ") == st.message);
+        CHECK(strstr(st.message, "What the ESP32 read back at 0x10000 is not what was sent (MD5 ") == st.message);
         CHECK(strstr(st.message, "flashed again") != NULL && fakerom_end(r) == -1);
         espflash_destroy(f);
     }

@@ -26,7 +26,10 @@ int flashdlg_event(app *a, SDL_Event *e);
 int flashdlg_set_file(app *a, const char *path);
 /* The port to flash through (tests, screenshots: one not in the list is taken as it is). */
 void flashdlg_set_port(app *a, const char *port);
-/* A flash is under way: the dialog stays, Tapes asks before quitting. */
+/* Every step of the app (also when nothing is drawn, the window minimised): the dock letting go of
+ * its port, the flash's status, and once it has ended the dock looked for again. */
+void flashdlg_tick(app *a);
+/* A flash is under way (or waits for the dock to let go): the dialog stays, Tapes asks before quitting. */
 int flashdlg_busy(const app *a);
 /* Screenshots: shows a flash at percent of the writing, nothing opened, nothing written. */
 void flashdlg_demo(app *a, int percent);

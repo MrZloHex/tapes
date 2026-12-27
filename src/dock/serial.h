@@ -33,10 +33,12 @@ void serial_flush_input(serial *s);
 
 /* ---- raw bytes and the modem lines: the ESP32's loader (espflash.h), on the port the user picked ---- */
 
-/* Opens path raw 8N1 at baud (115200 or 460800) and sets neither DTR nor RTS by itself (the system
- * may raise both as it opens the port, as it does for any program: both high, or both low, leave an
- * ESP32's auto-reset circuit alone). Input that was waiting is thrown away. */
-serial *serial_open_raw(const char *path, int baud, char *err, size_t errcap);
+/* Opens path raw 8N1 at baud (115200 or 460800) and does not wiggle DTR or RTS (POSIX: the system may
+ * raise both as it opens the port, as for any program; Windows: both are set low, as esptool's
+ * pyserial does. Both high, or both low, leave an ESP32's auto-reset circuit alone). Input that was
+ * waiting is thrown away. busy (may be NULL): set when the port is there but held by someone else
+ * (EBUSY, or Windows' access denied / sharing violation), worth trying again. */
+serial *serial_open_raw(const char *path, int baud, int *busy, char *err, size_t errcap);
 /* Reads what has come, at most cap bytes, waiting up to timeout_ms for the first. Returns how many
  * (> 0), SERIAL_TIMEOUT or SERIAL_GONE. */
 int serial_read(serial *s, void *buf, size_t cap, int timeout_ms);
@@ -48,6 +50,10 @@ int serial_set_baud(serial *s, int baud);
 int serial_set_dtr(serial *s, int on);
 int serial_set_rts(serial *s, int on);
 int serial_set_dtr_rts(serial *s, int dtr, int rts);
+
+/* The same port by two names (/dev/serial/by-id/... and the /dev/ttyACM0 it links to; COM3 and
+ * \\.\COM3). Nothing is opened. */
+int serial_same_port(const char *a, const char *b);
 
 /* The ports that identify themselves as the dock, most likely first. A port
  * that does not is never opened here (an Arduino or a printer must not get

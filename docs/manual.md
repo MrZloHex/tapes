@@ -164,13 +164,19 @@ dock connected too, so a blank or broken board is flashed the same way.
 5. **Flash**, then **Flash** again to confirm. Tapes resets the board into its
    loader (DTR and RTS), checks it is an ESP32-S3, goes up to 460800 baud,
    erases, writes in 1 KB blocks, has the chip read it back (MD5, against the
-   file's) and restarts it. The dialog shows the stages, a bar, the speed, the
+   file's) and restarts it. Of a whole image only the bootloader with the
+   partition table (0x0) and the app (0x10000) are written, as `idf.py flash`
+   does: the data partitions between them (nvs, phy_init) are neither erased
+   nor written, so the dock keeps its settings (the relay map). The dialog shows the stages, a bar, the speed, the
    chip, what is written, the time, and a log of what was sent and answered.
    It ends with "Done: firmware 0.3.4 written and checked; the dock restarts";
    when the dock is back on its USB socket the panel shows the new version.
 
 While it flashes the dialog stays open, Tapes lets go of the dock's port (it
-looks for no port until the flash ends) and asks before it quits. **Cancel**
+looks for no port until the flash ends; the flash starts once it has) and asks
+before it quits. The dock's own USB socket is refused as the port ("This is the
+dock's USB socket (sound and commands); flashing goes through the board's COM
+socket"). **Cancel**
 before writing begins leaves the dock as it was; once the erase has begun it
 asks again, as the dock then has no working firmware until it is flashed again.
 Flashing is refused while a recording or Copy whole tape runs.

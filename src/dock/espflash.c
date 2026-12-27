@@ -161,6 +161,12 @@ int espf_check(const uint8_t *d, size_t n, espf_image *im)
         }
         im->kind = ESPF_APP;
         im->addr = ESPF_APP_ADDR;
+        im->range[0].off = 0;
+        im->range[0].addr = ESPF_APP_ADDR;
+        im->range[0].size = (uint32_t)n;
+        im->n_ranges = 1;
+        im->write_size = n;
+        snprintf(im->layout, sizeof im->layout, "app at 0x%X; bootloader, partition table and settings kept", ESPF_APP_ADDR);
         return 0;
     }
     /* the whole image: the bootloader at 0, the partition table at 0x8000, the app at 0x10000 */
@@ -189,6 +195,40 @@ int espf_check(const uint8_t *d, size_t n, espf_image *im)
                  (unsigned long)((n - ESPF_APP_ADDR + 1023) / 1024), (unsigned long)(part / 1024));
         return -1;
     }
+    /* what is written: the bootloader and the partition table up to the first partition (nvs at 0x9000),
+     * then each app partition the file covers. The data partitions in between (nvs: the dock's relay
+     * map; phy_init) are 0xFF in the file (esptool merge_bin) and are neither erased nor written. */
+    uint32_t table_end = PART_TABLE + 0x1000;
+    int nvs = 0;
+    for (size_t e = PART_TABLE; e + 32 <= PART_TABLE + 0xC00 && e + 32 <= n; e += 32) {
+        if (d[e] != PART_MAGIC0 || d[e + 1] != PART_MAGIC1) break;
+        uint32_t off = le32(d + e + 4);
+        if (off >= PART_TABLE && off < table_end) table_end = off;
+        nvs |= d[e + 2] == 1 && d[e + 3] == 2;                                  /* data, nvs */
+    }
+    if (table_end < PART_TABLE + 0x20) {
+        snprintf(im->why, sizeof im->why, "its partition table overlaps a partition");
+        return -1;
+    }
+    im->range[0].off = im->range[0].addr = 0;
+    im->range[0].size = table_end;
+    im->n_ranges = 1;
+    char apps[96] = "";
+    for (size_t e = PART_TABLE; e + 32 <= PART_TABLE + 0xC00 && e + 32 <= n && im->n_ranges < ESPF_RANGES; e += 32) {
+        if (d[e] != PART_MAGIC0 || d[e + 1] != PART_MAGIC1) break;
+        uint32_t off = le32(d + e + 4), size = le32(d + e + 8);
+        if (d[e + 2] != 0 || off < table_end || off >= n) continue;             /* not an app, or not in the file */
+        uint32_t end = (uint64_t)off + size < n ? off + size : (uint32_t)n;
+        espf_range *r = &im->range[im->n_ranges++];
+        r->off = r->addr = off;
+        r->size = end - off;
+        size_t l = strlen(apps);
+        snprintf(apps + l, sizeof apps - l, "%s0x%X", l ? ", " : "", (unsigned)off);
+    }
+    im->write_size = 0;
+    for (int i = 0; i < im->n_ranges; i++) im->write_size += im->range[i].size;
+    snprintf(im->layout, sizeof im->layout, "bootloader and partition table at 0x0, app%s at %s; %s kept",
+             im->n_ranges > 2 ? "s" : "", apps, nvs ? "settings in NVS" : "data partitions");
     im->kind = ESPF_MERGED;
     im->addr = 0;
     return 0;
@@ -358,6 +398,11 @@ struct espflash {
     char junk[512];                     /* what came outside frames (the ROM's boot log) */
     size_t jn;
     char err[240];                      /* the last command's problem */
+    int baud_unsure;                    /* CHANGE_BAUDRATE got no answer: the ROM may have changed its speed anyway */
+    size_t sent;                        /* bytes of the ranges written so far */
+    uint8_t pkt[8 + 16 + ESPF_BLOCK + 64];      /* a request, and the same in SLIP */
+    uint8_t slip[2 * (8 + 16 + ESPF_BLOCK + 64) + 2];
+    uint8_t blk[16 + ESPF_BLOCK];               /* a FLASH_DATA's payload */
 };
 
 static void notify(espflash *f)
@@ -466,11 +511,10 @@ static void drop_input(espflash *f)
 
 static int send_packet(espflash *f, uint8_t op, const uint8_t *data, size_t n, uint32_t chk)
 {
-    static uint8_t pkt[8 + 16 + ESPF_BLOCK + 64], slip[2 * sizeof pkt + 2];     /* the flash's thread only */
-    if (n > sizeof pkt - 8) return R_GONE;
-    size_t pn = espf_packet(op, data, (uint16_t)n, chk, pkt);
-    size_t sn = espf_slip(pkt, pn, slip);
-    return serial_write(f->s, (const char *)slip, sn, WRITE_TIMEOUT_MS) == 0 ? 0 : R_GONE;
+    if (n > sizeof f->pkt - 8) return R_GONE;
+    size_t pn = espf_packet(op, data, (uint16_t)n, chk, f->pkt);
+    size_t sn = espf_slip(f->pkt, pn, f->slip);
+    return serial_write(f->s, (const char *)f->slip, sn, WRITE_TIMEOUT_MS) == 0 ? 0 : R_GONE;
 }
 
 /* Sends a command (op NULL-less: op 0 only reads) and waits for the answer to it: 0 with the value
@@ -695,7 +739,12 @@ static int check_chip(espflash *f)
     put_log(f, ESPF_L_SENT, 0, "GET_SECURITY_INFO");
     int rc = check(f, "the chip's id", ESPF_GET_SECURITY_INFO, NULL, 0, 0, timeout_floor(f, 0), 20, r);
     if (rc == R_GONE || rc == R_CANCEL) return rc;
-    if (rc != 0) {
+    if (rc == R_TIMEOUT) {                      /* it answered SYNC: a loader is there, this answer got lost */
+        snprintf(f->err, sizeof f->err, "The ESP32 answered SYNC but not GET_SECURITY_INFO (the chip's id). Nothing was "
+                 "written: press Flash again.");
+        return rc;
+    }
+    if (rc != 0) {                              /* refused or not known: a chip without it */
         char why[sizeof f->err];
         snprintf(why, sizeof why, "%s", f->err);
         snprintf(f->err, sizeof f->err, "The chip does not say its id (%.100s): it is an older ESP32 or an ESP32-S2, not the "
@@ -741,11 +790,15 @@ static int faster(espflash *f)
     int rc = command(f, ESPF_CHANGE_BAUDRATE, d, sizeof d, 0, timeout_floor(f, 0), NULL, NULL, NULL);
     if (rc == R_GONE || rc == R_CANCEL) return rc;
     if (rc != 0) {
-        put_log(f, ESPF_L_ERROR, 0, "no answer to CHANGE_BAUDRATE: it stays at 115200");
+        /* the ROM may have changed all the same (its answer lost): the next command tells */
+        f->baud_unsure = 1;
+        put_log(f, ESPF_L_ERROR, 0, "no answer to CHANGE_BAUDRATE: going on at 115200 (it may have changed anyway)");
         return 0;
     }
     if (serial_set_baud(f->s, baud) != 0) {
         put_log(f, ESPF_L_ERROR, 0, "the port did not take %d baud", baud);
+        snprintf(f->err, sizeof f->err, "The ESP32 changed to %d baud, but this port could not follow. Press RST on the board "
+                 "and Flash again.", baud);
         return R_UNSUPPORTED;
     }
     sleep_ms(50);                               /* what is sent while the speed changes is noise */
@@ -764,6 +817,11 @@ static int spi_setup(espflash *f)
     memset(d, 0, 8);                            /* hspi_arg 0 (the default SPI pins), is_legacy 0, reserved */
     put_log(f, ESPF_L_SENT, 0, "SPI_ATTACH");
     int rc = check(f, "the flash's pins", ESPF_SPI_ATTACH, d, 8, 0, timeout_floor(f, 0), 0, NULL);
+    if (rc == R_TIMEOUT && f->baud_unsure) {
+        snprintf(f->err, sizeof f->err, "No answer after the speed change: the ESP32 may have changed its speed while "
+                 "Tapes did not. Nothing was written. Press RST on the board (or plug it in again) and press Flash again.");
+        return rc;
+    }
     if (rc != 0) return rc;
     put32(d, 0);                                /* fl_id */
     put32(d + 4, ESPF_FLASH_SIZE);              /* total size */
@@ -775,50 +833,55 @@ static int spi_setup(espflash *f)
     return check(f, "the flash's size", ESPF_SPI_SET_PARAMS, d, 24, 0, timeout_floor(f, 0), 0, NULL);
 }
 
-static int write_image(espflash *f)
+/* One range of the file: FLASH_BEGIN (the ROM erases it), FLASH_DATA in 1 KB blocks (the last padded
+ * with 0xFF), each block tried up to three times. */
+static int write_range(espflash *f, const espf_range *r)
 {
-    uint32_t blocks = (uint32_t)((f->n + ESPF_BLOCK - 1) / ESPF_BLOCK);
+    size_t len = (r->size + 3) & ~(size_t)3;    /* padded to 4 bytes as esptool does (img has the padding) */
+    const uint8_t *src = f->img + r->off;
+    uint32_t blocks = (uint32_t)((len + ESPF_BLOCK - 1) / ESPF_BLOCK);
     uint8_t d[20];
-    put32(d, (uint32_t)f->n);                   /* erase size: the ESP32-S3's ROM erases just that */
+    put32(d, (uint32_t)len);                    /* erase size: the ESP32-S3's ROM erases just that */
     put32(d + 4, blocks);
     put32(d + 8, ESPF_BLOCK);
-    put32(d + 12, f->im.addr);
+    put32(d + 12, r->addr);
     put32(d + 16, 0);                           /* not encrypted (the ESP32-S3's ROM takes this fifth word) */
     mu_lock(&f->mu);
     f->st.writing_began = 1;                    /* the erase takes the old firmware */
     mu_unlock(&f->mu);
-    set_stage(f, ESPF_ERASING, "Erasing %lu KB at 0x%05X", (unsigned long)((f->n + 1023) / 1024), (unsigned)f->im.addr);
-    put_log(f, ESPF_L_SENT, 0, "FLASH_BEGIN 0x%05X, %lu bytes, %u blocks", (unsigned)f->im.addr, (unsigned long)f->n,
+    set_stage(f, ESPF_ERASING, "Erasing %lu KB at 0x%05X", (unsigned long)((len + 1023) / 1024), (unsigned)r->addr);
+    put_log(f, ESPF_L_SENT, 0, "FLASH_BEGIN 0x%05X, %lu bytes, %u blocks", (unsigned)r->addr, (unsigned long)len,
             (unsigned)blocks);
     long long t = mono_ms();
-    int rc = check(f, "erasing", ESPF_FLASH_BEGIN, d, sizeof d, 0, timeout_floor(f, (long long)ERASE_MS_PER_MB * (long long)f->n / 1000000),
+    int rc = check(f, "erasing", ESPF_FLASH_BEGIN, d, sizeof d, 0, timeout_floor(f, (long long)ERASE_MS_PER_MB * (long long)len / 1000000),
                    0, NULL);
     if (rc != 0) return rc;
     put_log(f, ESPF_L_ANSWER, 0, "erased in %.1f s", (double)(mono_ms() - t) / 1000);
-    static uint8_t blk[16 + ESPF_BLOCK];        /* the flash's thread only */
+    uint8_t *blk = f->blk;
     t = mono_ms();
     for (uint32_t seq = 0; seq < blocks; seq++) {
         if (cancelled(f)) return R_CANCEL;
-        size_t off = (size_t)seq * ESPF_BLOCK, len = f->n - off < ESPF_BLOCK ? f->n - off : ESPF_BLOCK;
+        size_t off = (size_t)seq * ESPF_BLOCK, n = len - off < ESPF_BLOCK ? len - off : ESPF_BLOCK;
         put32(blk, ESPF_BLOCK);
         put32(blk + 4, seq);
         put32(blk + 8, 0);
         put32(blk + 12, 0);
-        memcpy(blk + 16, f->img + off, len);
-        memset(blk + 16 + len, 0xFF, ESPF_BLOCK - len);         /* the last one padded */
+        memcpy(blk + 16, src + off, n);
+        memset(blk + 16 + n, 0xFF, ESPF_BLOCK - n);             /* the last one padded */
         uint8_t chk = espf_checksum(blk + 16, ESPF_BLOCK);
         put_log(f, ESPF_L_SENT, 1, "FLASH_DATA %u of %u at 0x%05X", (unsigned)(seq + 1), (unsigned)blocks,
-                (unsigned)(f->im.addr + off));
+                (unsigned)(r->addr + off));
         for (int att = 0;; att++) {
             char what[48];
             snprintf(what, sizeof what, "block %u of %u", (unsigned)(seq + 1), (unsigned)blocks);
-            rc = check(f, what, ESPF_FLASH_DATA, blk, sizeof blk, chk, timeout_floor(f, 0), 0, NULL);
+            rc = check(f, what, ESPF_FLASH_DATA, blk, 16 + ESPF_BLOCK, chk, timeout_floor(f, 0), 0, NULL);
             if (rc == 0 || rc == R_GONE || rc == R_CANCEL || att + 1 >= BLOCK_ATTEMPTS) break;
             put_log(f, ESPF_L_ERROR, 0, "%s: sent again", f->err);
         }
         if (rc != 0) return rc;
+        size_t in_range = off + n > r->size ? r->size : off + n;
         mu_lock(&f->mu);
-        f->st.done = off + len > f->im.size ? f->im.size : off + len;
+        f->st.done = f->sent + in_range;
         int pct = (int)(100 * f->st.done / (f->st.total ? f->st.total : 1));
         snprintf(f->st.message, sizeof f->st.message, "Writing %d %%" " \xC2\xB7 " "%lu of %lu KB at %d baud", pct,
                  (unsigned long)(f->st.done / 1024), (unsigned long)((f->st.total + 512) / 1024), f->st.baud);
@@ -827,36 +890,50 @@ static int write_image(espflash *f)
         mu_unlock(&f->mu);
         notify(f);
     }
+    f->sent += r->size;
     double secs = (double)(mono_ms() - t) / 1000;
-    put_log(f, ESPF_L_ANSWER, 0, "wrote %lu bytes in %.1f s (%.0f kbit/s)", (unsigned long)f->n, secs,
-            secs > 0 ? (double)f->n * 8 / secs / 1000 : 0.0);
+    put_log(f, ESPF_L_ANSWER, 0, "wrote %lu bytes at 0x%05X in %.1f s (%.0f kbit/s)", (unsigned long)len, (unsigned)r->addr,
+            secs, secs > 0 ? (double)len * 8 / secs / 1000 : 0.0);
     return 0;
 }
 
-/* SPI_FLASH_MD5 over what was written (the ROM answers 32 hex digits), against the image's own. */
-static int verify(espflash *f)
+/* SPI_FLASH_MD5 over a range written (the ROM answers 32 hex digits), against the file's own. */
+static int verify_range(espflash *f, const espf_range *r)
 {
-    set_stage(f, ESPF_CHECKING, "Checking what was written (MD5)");
+    size_t len = (r->size + 3) & ~(size_t)3;
+    set_stage(f, ESPF_CHECKING, "Checking what was written at 0x%05X (MD5)", (unsigned)r->addr);
     char want[33], got[33];
-    md5_of(f->img, f->n, want);
-    uint8_t d[16], r[32];
-    put32(d, f->im.addr);
-    put32(d + 4, (uint32_t)f->n);
+    md5_of(f->img + r->off, len, want);
+    uint8_t d[16], rb[32];
+    put32(d, r->addr);
+    put32(d + 4, (uint32_t)len);
     put32(d + 8, 0);
     put32(d + 12, 0);
-    put_log(f, ESPF_L_SENT, 0, "SPI_FLASH_MD5 0x%05X, %lu bytes", (unsigned)f->im.addr, (unsigned long)f->n);
-    int rc = check(f, "the check", ESPF_SPI_FLASH_MD5, d, sizeof d, 0, timeout_floor(f, (long long)MD5_MS_PER_MB * (long long)f->n / 1000000),
-                   32, r);
+    put_log(f, ESPF_L_SENT, 0, "SPI_FLASH_MD5 0x%05X, %lu bytes", (unsigned)r->addr, (unsigned long)len);
+    int rc = check(f, "the check", ESPF_SPI_FLASH_MD5, d, sizeof d, 0, timeout_floor(f, (long long)MD5_MS_PER_MB * (long long)len / 1000000),
+                   32, rb);
     if (rc != 0) return rc;
-    for (int i = 0; i < 32; i++) got[i] = (char)(r[i] >= 'A' && r[i] <= 'F' ? r[i] - 'A' + 'a' : r[i]);
+    for (int i = 0; i < 32; i++) got[i] = (char)(rb[i] >= 'A' && rb[i] <= 'F' ? rb[i] - 'A' + 'a' : rb[i]);
     got[32] = 0;
     if (strcmp(got, want)) {
         put_log(f, ESPF_L_ERROR, 0, "MD5 of the flash %.32s, of the file %.32s", got, want);
-        snprintf(f->err, sizeof f->err, "What the ESP32 read back is not what was sent (MD5 %.8s" "\xE2\x80\xA6" ", the file's %.8s"
-                 "\xE2\x80\xA6" ").", got, want);
+        snprintf(f->err, sizeof f->err, "What the ESP32 read back at 0x%05X is not what was sent (MD5 %.8s" "\xE2\x80\xA6"
+                 ", the file's %.8s" "\xE2\x80\xA6" ").", (unsigned)r->addr, got, want);
         return R_UNSUPPORTED;
     }
     put_log(f, ESPF_L_ANSWER, 0, "MD5 %.32s: the same as the file's", got);
+    return 0;
+}
+
+/* Each range in turn: written, then checked (as esptool write_flash does per file). */
+static int write_image(espflash *f)
+{
+    put_log(f, ESPF_L_INFO, 0, "writes %s", f->im.layout);
+    for (int i = 0; i < f->im.n_ranges; i++) {
+        int rc = write_range(f, &f->im.range[i]);
+        if (rc == 0) rc = verify_range(f, &f->im.range[i]);
+        if (rc != 0) return rc;
+    }
     return 0;
 }
 
@@ -902,7 +979,13 @@ static void run(espflash *f)
     set_stage(f, ESPF_OPENING, "Opening %s", f->port);
     put_log(f, ESPF_L_INFO, 0, "%s: firmware %s, %s, %lu bytes at 0x%05X", f->port, f->im.version[0] ? f->im.version : "?",
             f->im.kind == ESPF_MERGED ? "whole image" : "app only", (unsigned long)f->im.size, (unsigned)f->im.addr);
-    f->s = serial_open_raw(f->port, 115200, err, sizeof err);
+    /* a port held open by someone else (the dock thread letting go of it) is tried again for 2 s */
+    long long until = mono_ms() + 2000;
+    int busy = 0, said = 0;
+    while (!(f->s = serial_open_raw(f->port, 115200, &busy, err, sizeof err)) && busy && mono_ms() < until && !cancelled(f)) {
+        if (!said++) put_log(f, ESPF_L_INFO, 0, "the port is busy: waiting for it");
+        sleep_ms(100);
+    }
     if (!f->s) {
         finish(f, ESPF_FAILED, "Cannot open the port: %s. Nothing was written.", err);
         return;
@@ -917,7 +1000,7 @@ static void run(espflash *f)
         rc = write_image(f);
         began = 1;
     }
-    if (rc == 0) rc = verify(f);
+    if (rc != 0 && !f->err[0]) snprintf(f->err, sizeof f->err, "It went wrong (no reason given).");
     if (rc != 0 && f->err[0] >= 'a' && f->err[0] <= 'z') f->err[0] = (char)(f->err[0] - 'a' + 'A');    /* a sentence */
     if (rc == 0) {
         restart(f);
@@ -983,7 +1066,7 @@ espflash *espflash_start(const char *port, const uint8_t *image, size_t n, const
     if (o) f->o = *o;
     f->t0 = mono_ms();
     f->st.stage = ESPF_OPENING;
-    f->st.total = n;
+    f->st.total = im.write_size;
     f->st.baud = 115200;
     f->st.chip_id = -1;
     f->st.lines_ok = -1;

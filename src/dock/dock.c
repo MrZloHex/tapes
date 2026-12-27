@@ -264,10 +264,15 @@ static int reply_matches(const char *cmd, const dock_reply *r)
  * short, or no reply within its wait). The dock answers every line once, in order: those answers come
  * before the next line's own. An ERR carries no command name ("ERR unknown command", firmware
  * cmd.c), so this is how a late ERR to a LEVEL? that was cut short is told from the command's. */
-typedef struct { int n; long long at; } owed_t;
+#define OWED_MAX 3
+typedef struct {
+    int n;
+    long long at;
+    char cmd[OWED_MAX][16];             /* the lines owed an answer, oldest first */
+    int level_refused;                  /* an owed answer was an ERR to LEVEL?: this firmware has no LEVEL? */
+} owed_t;
 #define DOCK_WRONG_ANSWER (-3)          /* exchange: the dock answered the line, but not with what it asks for
                                          * ("OK STATE STOP" to PLAY); the answer is in r */
-#define OWED_MAX 3
 #define OWED_MS 2000                    /* an answer this late is not looked for any more */
 
 /* Sends one command line and reads until its reply comes. What was received before (a late reply
@@ -295,7 +300,7 @@ static int exchange(serial *p, const char *cmd, int reply_ms, dock_reply *r, con
         long long left = end - mono_ms();
         if (left <= 0 || (quit && *quit)) {
             if (owed && !answered) {                            /* its answer may still come */
-                if (owed->n < OWED_MAX) owed->n++;
+                if (owed->n < OWED_MAX) snprintf(owed->cmd[owed->n++], sizeof owed->cmd[0], "%s", cmd);
                 owed->at = mono_ms();
             }
             if (answered && !(quit && *quit)) {                 /* it answered, but not what was asked */
@@ -314,6 +319,10 @@ static int exchange(serial *p, const char *cmd, int reply_ms, dock_reply *r, con
             return 0;
         }
         if (owed && owed->n > 0) {                              /* the answer to an earlier line */
+            /* late, but an answer all the same: an ERR to a LEVEL? says this firmware has none (a dock slower
+             * than the LEVEL? wait would else never be found out: each answer comes in the next one's wait) */
+            if (!r->ok && !strcmp(owed->cmd[0], "LEVEL?")) owed->level_refused = 1;
+            memmove(owed->cmd[0], owed->cmd[1], (size_t)(OWED_MAX - 1) * sizeof owed->cmd[0]);
             owed->n--;
             continue;
         }
@@ -367,7 +376,8 @@ struct dock {
     sync_t sy;
     volatile int quit;
     int rescan_now;
-    int paused;                         /* dock_pause: no port open, none looked for */
+    int paused;                         /* dock_pause asked: no port open, none looked for */
+    volatile int search_cut;            /* quitting or pausing: a search under way stops between ports */
     queued q[QUEUE];
     int qn;
     dock_status st;
@@ -414,7 +424,13 @@ static int talk(dock *d, const char *cmd, int reply_ms, dock_reply *r, const vol
     int is_ping = !strcmp(cmd, "PING"), is_level = !strcmp(cmd, "LEVEL?"), is_state = !strcmp(cmd, "STATE?");
     /* cut short by a queued command (or quitting), or never sent: neither answered nor not */
     int cut = rc != 0 && quit && *quit;
-    d->talk_cut = cut;                  /* what the caller goes by too: the same answer to the same question */
+    d->talk_cut = cut;
+    if (d->owed.level_refused) {        /* a late ERR to a LEVEL?, in this exchange's wait: no LEVEL? here */
+        d->owed.level_refused = 0;
+        d->no_level = 1;
+        d->st.level_unsupported = 1;
+        d->st.has_level = 0;
+    }                  /* what the caller goes by too: the same answer to the same question */
     if (cut) {
     } else if (fold && is_ping) {
         dock_fold_add(&d->st.f_ping, wall, rc == 0, ms, text);
@@ -491,6 +507,7 @@ static void disconnect_as(dock *d, const char *why, int problem)
     d->port = NULL;
     d->failures = 0;
     d->owed.n = 0;
+    d->owed.level_refused = 0;
     lock(&d->sy);
     for (int i = 0; i < d->qn; i++)
         if (!strcmp(d->q[i].line, "STOP")) stop_failed(d, d->q[i].seq, why);
@@ -637,7 +654,8 @@ static void search(dock *d)
     }
     for (size_t i = 0; i < n; i++) list[i] = cand[i];
     char version[32] = "";
-    int k = dock_find(list, n, d->reply_ms, version, sizeof version, NULL, &d->quit);
+    int k = dock_find(list, n, d->reply_ms, version, sizeof version, NULL, &d->search_cut);
+    if (d->search_cut) return;                  /* paused (or quitting) meanwhile: the port is not taken */
     if (k < 0) return;
     char err[160];
     serial *p = serial_open(list[k], err, sizeof err);
@@ -650,6 +668,7 @@ static void search(dock *d)
     d->port = p;
     d->failures = 0;
     d->owed.n = 0;
+    d->owed.level_refused = 0;
     lock(&d->sy);
     d->st.connected = 1;
     snprintf(d->st.port, sizeof d->st.port, "%s", list[k]);
@@ -729,6 +748,14 @@ static void thread_run(void *arg)
                 for (int t = 0; t < 2; t++)
                     if (exchange(d->port, "STOP", FINAL_STOP_MS, &r, NULL, &d->owed, 50) == 0 && r.ok) break;
                 disconnect_as(d, "the dock's firmware is being updated", 0);
+                lock(&d->sy);
+                continue;
+            }
+            if (!d->st.paused) {                /* no port held any more: now it is paused */
+                d->st.paused = 1;
+                changed(d);
+                unlock(&d->sy);
+                notify(d);
                 lock(&d->sy);
                 continue;
             }
@@ -855,6 +882,7 @@ void dock_destroy(dock *d)
     if (!d) return;
     lock(&d->sy);
     d->quit = 1;
+    d->search_cut = 1;
     d->level_cut = 1;
     wake(&d->sy);
     unlock(&d->sy);
@@ -931,7 +959,8 @@ void dock_pause(dock *d, const char *why)
     int on = why != NULL;
     if (on != d->paused) {
         d->paused = on;
-        d->st.paused = on;
+        d->search_cut = on || d->quit;
+        if (!on) d->st.paused = 0;          /* on: set by the thread once it holds no port */
         if (on) {
             snprintf(d->st.paused_why, sizeof d->st.paused_why, "%s", why);
             d->level_cut = 1;                   /* a LEVEL? or a keepalive waiting for its answer gives way */

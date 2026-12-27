@@ -16,6 +16,7 @@
 #include "espflash.h"
 #include "fakerom.h"
 #include "flashdlg.h"
+#include "fakedock.h"
 #include "testdir.h"
 #include "testutil.h"
 
@@ -94,6 +95,12 @@ static int wait_for(int (*cond)(void), int ms)
 
 static int not_busy(void) { return !app_busy(&A); }
 static int flash_done(void) { return !flashdlg_busy(&A); }
+static int dock_connected(void)
+{
+    dock_status ds;
+    dock_get(A.dock, &ds);
+    return ds.connected;
+}
 
 static void put32(uint8_t *p, uint32_t v)
 {
@@ -117,6 +124,7 @@ int main(void)
     fakerom_options ro;
     memset(&ro, 0, sizeof ro);
     ro.erase_ms = 2000;                                 /* long enough to look at it while it flashes */
+    ro.settings = 1;                                    /* the dock's settings in nvs: kept */
     fakerom *rom = fakerom_create(&ro);
     if (!rom) {
         puts("no pseudo-terminals here: skipped");
@@ -248,11 +256,19 @@ int main(void)
     CHECK(drawn("ESP32-S3") && (drawn("460800 baud") || drawn("115200 baud")));
     dock_get(A.dock, &ds);
     CHECK(!ds.paused);
-    /* the fake flash holds the file where it goes */
+    /* the fake flash holds what is written of the file where it goes, and the settings as they were */
     uint8_t *got = malloc(n);
-    CHECK(got && fakerom_read(rom, im.addr, got, n) == 0 && !memcmp(got, img, n));
+    for (int i = 0; i < im.n_ranges; i++) {
+        const espf_range *r = &im.range[i];
+        CHECK(got && fakerom_read(rom, r->addr, got, r->size) == 0 && !memcmp(got, img + r->off, r->size));
+    }
     free(got);
-    CHECK(fakerom_count(rom, ESPF_SPI_FLASH_MD5) == 1);
+    CHECK(fakerom_count(rom, ESPF_SPI_FLASH_MD5) == im.n_ranges);
+    if (im.kind == ESPF_MERGED) {
+        uint8_t nvs[64];
+        CHECK(fakerom_read(rom, FAKEROM_SETTINGS_AT, nvs, sizeof nvs) == 0);
+        for (uint32_t i = 0; i < sizeof nvs; i++) CHECK(nvs[i] == fakerom_settings_byte(i));
+    }
     /* idle again: Esc closes */
     key(SDLK_ESCAPE);
     CHECK(A.dialog == DLG_NONE);
@@ -263,6 +279,60 @@ int main(void)
     step();
     CHECK(A.dialog == DLG_FLASH && drawn("Writing 4") && fakerom_count(rom, ESPF_SYNC) == syncs);
 
+    app_shutdown(&A);
+
+    /* with a dock connected (the fake dock): its own USB socket, by another name, is refused; the COM
+     * socket is flashed once the dock thread has let go of its port, and the dock comes back after */
+    o.fake_dock = 1;
+    if (app_init(&A, &o) != 0) {
+        puts("app_init failed");
+        return 1;
+    }
+    A.ui.trace_on = 1;
+    CHECK(app_set_tab(&A, TAB_DOCK) == 0);
+    CHECK(A.fake_dock != NULL);
+    if (A.fake_dock) {
+        CHECK(wait_for(dock_connected, 5000));
+        CHECK(symlink(fakedock_path(A.fake_dock), "dev/ttyACM5") == 0);
+        CHECK(symlink(fakedock_path(A.fake_dock), "dev/cu.usbmodem5") == 0);
+        flashdlg_open(&A);
+        step();                                         /* drawn: the ports are listed (a job) */
+        CHECK(wait_for(not_busy, 5000));
+        step();
+        CHECK(drawn("The dock has 0.1.0"));
+        CHECK(flashdlg_set_file(&A, "tapes-dock-test.bin") == 0);
+        step();
+        int acm = -1, usb = -1;
+        click(HIT_FLASH_PORT, 0);
+        CHECK(A.ui.menu.open && A.ui.menu.n == 2);
+        for (int i = 0; i < A.ui.menu.n; i++) {
+            if (strstr(A.ui.menu.item[i].name, "ACM5") || strstr(A.ui.menu.item[i].name, "usbmodem5")) acm = i;
+            if (strstr(A.ui.menu.item[i].name, "USB7") || strstr(A.ui.menu.item[i].name, "usbserial-7")) usb = i;
+        }
+        CHECK(acm >= 0 && usb >= 0);
+        if (acm >= 0) CHECK(!strcmp(A.ui.menu.item[acm].info, "the dock's USB socket: not this one"));
+        A.ui.menu.hover = acm;
+        key(SDLK_RETURN);
+        click(HIT_FLASH_GO, 0);
+        step();
+        CHECK(drawn("This is the dock's USB socket (sound and commands); flashing goes through the board's COM socket."));
+        CHECK(!flashdlg_busy(&A));
+        int syncs0 = fakerom_count(rom, ESPF_SYNC);
+        click(HIT_FLASH_PORT, 0);
+        A.ui.menu.hover = usb;
+        key(SDLK_RETURN);
+        click(HIT_FLASH_GO, 0);
+        click(HIT_FLASH_GO, 0);
+        CHECK(flashdlg_busy(&A));
+        if (!flashdlg_busy(&A)) printf("%s\n", A.ui.trace);
+        CHECK(wait_for(flash_done, 60000));
+        step();
+        CHECK(drawn(done));
+        CHECK(fakerom_count(rom, ESPF_SYNC) > syncs0 && fakedock_count(A.fake_dock, "STOP") >= 1);
+        CHECK(wait_for(dock_connected, 5000));         /* looked for again at once */
+        dock_get(A.dock, &ds);
+        CHECK(!ds.paused);
+    }
     app_shutdown(&A);
     fakerom_destroy(rom);
     SDL_free(fw);

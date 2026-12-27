@@ -839,6 +839,39 @@ static void test_cut_poll_late_err(void)
 
 /* The keepalive gives way to a command: a PING the dock does not answer does not hold a STOP back
  * for its whole wait, and is no failure of the dock (the STATE? that follows it answers). */
+/* An old firmware that answers LEVEL? ("ERR unknown command") later than the LEVEL? wait: each ERR
+ * comes in the next exchange's wait, as an answer owed. It still says there is no LEVEL? here (it
+ * was never found out before: every LEVEL? timed out and swallowed the one before it, seen on a slow
+ * macOS runner); a command's own ERR stays the command's. */
+static void test_level_late_err(void)
+{
+    fakedock_options fo = { .old_firmware = 1, .slow = "LEVEL?", .slow_ms = 220 };   /* past the 150 ms wait */
+    fakedock *f = fakedock_create(&fo);
+    CHECK(f != NULL);
+    if (!f) return;
+    const char *ports[1] = { fakedock_path(f) };
+    dock_options o = { .ports = ports, .n_ports = 1, .rescan_ms = 100, .keepalive_ms = 5000 };
+    dock *d = dock_create(&o);
+    dock_status st;
+    WAIT_FOR(d, st, 3000, st.connected && st.pressed_known);
+    dock_watch_level(d, 1);
+    WAIT_FOR(d, st, 4000, st.level_unsupported);
+    CHECK(st.level_unsupported && st.connected && !st.error[0] && st.level_answered == 0 && !st.has_level);
+    int asked = fakedock_count(f, "LEVEL?");
+    sleep_ms(600);
+    CHECK(fakedock_count(f, "LEVEL?") == asked);                    /* not asked again */
+    long t = dock_send(d, DOCK_CMD_PLAY, 0);
+    WAIT_FOR(d, st, 3000, st.done_seq >= t);
+    CHECK(t > 0 && st.failed_seq < t && st.pressed == DOCK_POS_PLAY && !st.error[0]);
+    fakedock_set_fail(f, "STOP");
+    t = dock_send(d, DOCK_CMD_STOP, 0);
+    WAIT_FOR(d, st, 4000, st.done_seq >= t);
+    CHECK(st.failed_seq == t && st.stop_failed_seq == t);
+    fakedock_set_fail(f, NULL);
+    dock_destroy(d);
+    fakedock_destroy(f);
+}
+
 static void test_keepalive_cut(void)
 {
     fakedock *f = fakedock_create(NULL);
@@ -1015,6 +1048,7 @@ int main(void)
     test_firmware_watchdog_model();
     test_level();
     test_cut_poll_late_err();
+    test_level_late_err();
     test_keepalive_cut();
     test_level_cut_not_missed();
     test_wrong_answer_owes_nothing();

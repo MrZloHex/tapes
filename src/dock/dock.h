@@ -59,8 +59,9 @@ int dock_find(const char *const *paths, size_t n, int reply_ms, char *version, s
 
 typedef struct {
     int connected;
-    int paused;                     /* dock_pause: it has let go of the port and does not look */
-    char paused_why[120];
+    int paused;                     /* dock_pause: it has let go of every port and looks for none (set once the
+                                       thread holds no port: a search under way has ended) */
+    char paused_why[120];           /* set at once when asked */
     char port[SERIAL_PATH];         /* the port in use, or "" */
     char version[32];               /* firmware version, or "" */
     char searched[200];             /* where it looks while not connected */

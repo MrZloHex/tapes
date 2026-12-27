@@ -30,10 +30,23 @@ typedef enum {
     ESPF_APP                            /* the app alone, for 0x10000 (tapes_dock.bin) */
 } espf_kind;
 
+/* A part of the file that is written: from the file's offset off, size bytes, to the flash at addr. */
+#define ESPF_RANGES 8
+typedef struct {
+    uint32_t off, addr, size;
+} espf_range;
+
 typedef struct {
     espf_kind kind;
-    uint32_t addr;                      /* where it is written */
+    uint32_t addr;                      /* where the file begins in the flash */
     size_t size;                        /* of the file */
+    /* what is written of it: a whole image only the bootloader with the partition table, and the app
+     * partitions it covers; never a data partition (nvs, phy_init: the dock's settings stay), so the
+     * same as `idf.py flash` and not a write of the whole merged file */
+    espf_range range[ESPF_RANGES];
+    int n_ranges;
+    size_t write_size;                  /* the bytes of all ranges */
+    char layout[160];                   /* "bootloader and partition table at 0x0, app at 0x10000; settings in NVS kept" */
     char version[33];                   /* the app's ("0.3.4") */
     char project[33];                   /* "tapes_dock" */
     char why[200];                      /* ESPF_BAD: why it is refused, in a sentence */
@@ -99,7 +112,7 @@ enum { ESPF_L_INFO, ESPF_L_SENT, ESPF_L_ANSWER, ESPF_L_ERROR };
 
 typedef struct {
     espf_stage stage;
-    size_t done, total;                 /* bytes of the image written, of all */
+    size_t done, total;                 /* bytes written, of all to be written (the ranges, not the whole file) */
     int baud;                           /* the speed in use */
     int chip_id;                        /* the ROM's, -1 not known yet */
     int writing_began;                  /* the old firmware is (partly) gone: the board needs a whole flash */

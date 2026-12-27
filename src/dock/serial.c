@@ -102,14 +102,17 @@ void serial_flush_input(serial *s)
 
 /* ---- raw bytes and the modem lines (the ESP32's loader) ---- */
 
-serial *serial_open_raw(const char *path, int baud, char *err, size_t errcap)
+serial *serial_open_raw(const char *path, int baud, int *busy, char *err, size_t errcap)
 {
     char full[SERIAL_PATH + 8];
+    if (busy) *busy = 0;
     if (strncmp(path, "\\\\.\\", 4)) snprintf(full, sizeof full, "\\\\.\\%s", path);
     else snprintf(full, sizeof full, "%s", path);
     HANDLE h = CreateFileA(full, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     if (h == INVALID_HANDLE_VALUE) {
-        if (err) snprintf(err, errcap, "cannot open %s (error %lu)", path, (unsigned long)GetLastError());
+        DWORD e = GetLastError();
+        if (busy) *busy = e == ERROR_ACCESS_DENIED || e == ERROR_SHARING_VIOLATION;
+        if (err) snprintf(err, errcap, "cannot open %s (error %lu%s)", path, (unsigned long)e, e == ERROR_ACCESS_DENIED ? ": in use" : "");
         return NULL;
     }
     DCB dcb;
@@ -129,8 +132,8 @@ serial *serial_open_raw(const char *path, int baud, char *err, size_t errcap)
     dcb.fOutxCtsFlow = FALSE;
     dcb.fOutxDsrFlow = FALSE;
     dcb.fDsrSensitivity = FALSE;
-    dcb.fDtrControl = DTR_CONTROL_ENABLE;       /* both high, as any program opens it: no reset */
-    dcb.fRtsControl = RTS_CONTROL_ENABLE;
+    dcb.fDtrControl = DTR_CONTROL_DISABLE;      /* both low, as esptool (pyserial) opens it: no reset */
+    dcb.fRtsControl = RTS_CONTROL_DISABLE;
     dcb.fOutX = FALSE;
     dcb.fInX = FALSE;
     dcb.fNull = FALSE;
@@ -147,7 +150,7 @@ serial *serial_open_raw(const char *path, int baud, char *err, size_t errcap)
         return NULL;
     }
     s->h = h;
-    s->dtr = s->rts = 1;
+    s->dtr = s->rts = 0;
     PurgeComm(h, PURGE_RXCLEAR | PURGE_TXCLEAR);
     return s;
 }
@@ -179,6 +182,10 @@ int serial_set_baud(serial *s, int baud)
     dcb.DCBlength = sizeof dcb;
     if (!GetCommState(s->h, &dcb)) return -1;
     dcb.BaudRate = (DWORD)baud;
+    /* GetCommState still has the lines as they were opened (EscapeCommFunction does not change the
+     * DCB): set them as they are now, or SetCommState would raise them again and reset the chip */
+    dcb.fDtrControl = s->dtr ? DTR_CONTROL_ENABLE : DTR_CONTROL_DISABLE;
+    dcb.fRtsControl = s->rts ? RTS_CONTROL_ENABLE : RTS_CONTROL_DISABLE;
     return SetCommState(s->h, &dcb) ? 0 : -1;
 }
 
@@ -289,6 +296,13 @@ size_t serial_candidates(char (*out)[SERIAL_PATH], size_t max)
 }
 
 const char *serial_search_text(void) { return "COM ports of USB devices VID_1209&PID_0001"; }
+
+int serial_same_port(const char *a, const char *b)
+{
+    if (!strncmp(a, "\\\\.\\", 4)) a += 4;
+    if (!strncmp(b, "\\\\.\\", 4)) b += 4;
+    return a[0] && !_stricmp(a, b);
+}
 
 /* Every COM port the system has (HARDWARE\DEVICEMAP\SERIALCOMM), from the registry: none is opened. */
 size_t serial_list_ports(const char *dev_dir, char (*out)[SERIAL_PATH], size_t max)
@@ -510,10 +524,12 @@ static int apply_baud(int fd, struct termios *t, int baud)
     return tcsetattr(fd, TCSANOW, t) == 0 ? 0 : -1;
 }
 
-serial *serial_open_raw(const char *path, int baud, char *err, size_t errcap)
+serial *serial_open_raw(const char *path, int baud, int *busy, char *err, size_t errcap)
 {
+    if (busy) *busy = 0;
     int fd = open(path, O_RDWR | O_NOCTTY | O_NONBLOCK);
     if (fd < 0) {
+        if (busy) *busy = errno == EBUSY;
         if (err) snprintf(err, errcap, "cannot open %s: %s", path, strerror(errno));
         return NULL;
     }
@@ -620,6 +636,8 @@ static int same_device(const char *a, const char *b)
     if (!realpath(a, ra) || !realpath(b, rb)) return !strcmp(a, b);
     return !strcmp(ra, rb);
 }
+
+int serial_same_port(const char *a, const char *b) { return a[0] && b[0] && same_device(a, b); }
 
 static size_t add_glob(const char *pattern, char (*out)[SERIAL_PATH], size_t n, size_t max)
 {
