@@ -2522,14 +2522,7 @@ static void discard(app *a, review *s)
         say(a, s, K_RED, 8000, "cannot update the library: %s", lib_errmsg(a->lib));
         return;
     }
-    if (path[0]) {
-        SDL_RemovePath(path);
-        char *slash = strrchr(path, '/');
-        if (slash) {
-            *slash = 0;
-            SDL_RemovePath(path);                       /* the tape folder, only if now empty */
-        }
-    }
+    app_remove_later(a, path);          /* and the tape folder, if now empty; a job still reading it: soon after */
     app_pending_reload(a);
     s->pending_gen = a->pending_gen;
     if (a->has_pending) {                               /* the side recorded after it (auto reverse) is next */

@@ -11,6 +11,10 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 #include <SDL3/SDL.h>
 
@@ -374,6 +378,8 @@ static rec_state rstate(void)
 }
 
 static int ready(void) { return review_ready(&A) && !review_working(&A); }
+static char gone_path[1100];
+static int gone(void) { return !exists(gone_path); }  /* a job still reading it may hold it a moment (Windows) */
 static int settled(void) { return !review_working(&A) && !app_busy(&A); }
 static int preview_ready(void) { return review_preview_ready(&A); }
 static int playing(void) { return player_state(A.pl) == PL_PLAYING; }
@@ -1058,7 +1064,24 @@ int main(void)
     CHECK(review_confirm(&A) == 0 && A.has_pending && exists(orig));
     click(VH_DISCARD, 0);
     click(VH_DISCARD, 0);
-    CHECK(!A.has_pending && !exists(orig) && !review_ready(&A));
+    snprintf(gone_path, sizeof gone_path, "%s", orig);
+    CHECK(!A.has_pending && !review_ready(&A) && wait_for(gone, WAIT_MS));
+#ifndef _WIN32
+    /* a file that cannot be deleted yet (here: its folder read-only, as Windows refuses an open file)
+     * stays on the list and goes, with its folder, once it can */
+    if (geteuid() != 0) {
+        CHECK(SDL_CreateDirectory(ROOT "/held"));
+        SDL_IOStream *io = SDL_IOFromFile(ROOT "/held/x.wav", "wb");
+        CHECK(io && SDL_WriteU8(io, 1) && SDL_CloseIO(io));
+        CHECK(chmod(ROOT "/held", 0500) == 0);
+        app_remove_later(&A, ROOT "/held/x.wav");
+        step();
+        CHECK(exists(ROOT "/held/x.wav") && A.n_doomed == 1);
+        CHECK(chmod(ROOT "/held", 0700) == 0);
+        snprintf(gone_path, sizeof gone_path, "%s", ROOT "/held/x.wav");
+        CHECK(wait_for(gone, WAIT_MS) && A.n_doomed == 0 && !exists(ROOT "/held"));
+    }
+#endif
     lib_pending pg;
     CHECK(lib_pending_get(A.lib, &pg) == TC_E_NOTFOUND);
 

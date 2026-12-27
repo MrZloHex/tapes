@@ -703,6 +703,54 @@ int app_show_tip(app *a, int id, int arg)
     return 0;
 }
 
+/* 1: the file is gone (and its folder, if that was left empty). */
+static int remove_with_folder(const char *path)
+{
+    if (!SDL_RemovePath(path) && SDL_GetPathInfo(path, NULL)) return 0;
+    char dir[1100];
+    snprintf(dir, sizeof dir, "%s", path);
+    char *slash = strrchr(dir, '/');
+#ifdef _WIN32
+    char *back = strrchr(dir, '\\');
+    if (back && (!slash || back > slash)) slash = back;
+#endif
+    if (slash) {
+        *slash = 0;
+        SDL_RemovePath(dir);                            /* only if now empty */
+    }
+    return 1;
+}
+
+void app_remove_later(app *a, const char *path)
+{
+    if (!path || !path[0] || remove_with_folder(path)) return;
+    for (int i = 0; i < a->n_doomed; i++)
+        if (!strcmp(a->doomed[i], path)) return;
+    if (a->n_doomed == (int)(sizeof a->doomed / sizeof *a->doomed)) {    /* full: the oldest waits for quit no more */
+        memmove(a->doomed[0], a->doomed[1], sizeof a->doomed - sizeof a->doomed[0]);
+        a->n_doomed--;
+    }
+    snprintf(a->doomed[a->n_doomed++], sizeof a->doomed[0], "%s", path);
+    a->doomed_next = SDL_GetTicks() + 250;
+    app_wake_in(a, 260);
+}
+
+static void doomed_tick(app *a, int now)
+{
+    if (!a->n_doomed || (!now && SDL_GetTicks() < a->doomed_next)) return;
+    int k = 0;
+    for (int i = 0; i < a->n_doomed; i++)
+        if (!remove_with_folder(a->doomed[i])) {
+            if (k != i) memcpy(a->doomed[k], a->doomed[i], sizeof a->doomed[0]);
+            k++;
+        }
+    a->n_doomed = k;
+    if (k) {
+        a->doomed_next = SDL_GetTicks() + 250;
+        app_wake_in(a, 260);
+    }
+}
+
 void app_wake_in(app *a, Uint32 ms)
 {
     Uint64 t = SDL_GetTicks() + ms;
@@ -2224,6 +2272,7 @@ void app_shutdown(app *a)
     recorder_destroy(a->rec);
     player_destroy(a->pl);
     jobs_destroy(a->jobs);           /* before the views: jobs may point into them */
+    doomed_tick(a, 1);               /* the jobs that held them are gone */
     totape_free(a);
     prefs_closed(a);
     if (a->lib) care_quit(a);        /* "on quit": a copy of tapes.db, now nothing else uses it */
@@ -2991,6 +3040,7 @@ void app_draw(app *a)
     transcribe_poll(a);
     gpu_ready_poll(a);
     models_tick(a);
+    doomed_tick(a, 0);
     if (a->n_screens && a->screens[a->cur]->tick) a->screens[a->cur]->tick(a, a->state[a->cur]);
     if (a->n_screens > TAB_RECORD && a->cur != TAB_RECORD) record_background_tick(a);   /* the dock and a copy go on */
     rcv_frame(a);                    /* what was written goes to the disk, off this thread */

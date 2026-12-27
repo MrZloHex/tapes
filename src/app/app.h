@@ -284,6 +284,10 @@ struct app {
     lib_pending pending;
     int has_pending;
     int pending_gen;            /* bumps whenever it changes */
+    /* files to delete that something still held open (Windows refuses then): retried (app_remove_later) */
+    char doomed[4][1100];
+    int n_doomed;
+    Uint64 doomed_next;
     int n_waiting;              /* sides waiting for review, the pending one and one behind it (each frame) */
 
     /* transcription: the queue and the model it uses (model_path "" = none found) */
@@ -379,6 +383,9 @@ int app_size_fits(app *a, int size);          /* the layout fits the window and 
 float app_size_factor(int size);              /* 1, 1.15, 1.3 */
 void app_text_input(app *a, int on);
 void app_wake_in(app *a, Uint32 ms);          /* redraw after ms even without events */
+/* Deletes a file, and its folder if that is left empty. Where something still holds the file open (a
+ * job reading it: Windows refuses), it is tried again every 250 ms and once more at quit. */
+void app_remove_later(app *a, const char *path);
 /* Tests and screenshots: rests the mouse on hit (id, arg) of the last frame and
  * shows its tooltip at once. 0 if there is no such hit. */
 int app_show_tip(app *a, int id, int arg);
