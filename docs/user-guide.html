@@ -825,7 +825,7 @@ dd { margin: .2rem 0 0 0; padding-left: 1rem; border-left: 2px solid var(--line)
 <ol class="steps">
 <li><strong>Cable.</strong> Plug a 3.5&nbsp;mm audio cable into the recorder's <span class="ui nw">EAR</span> socket. Plug the other end into the computer's <strong>line-in</strong> (often blue) or <strong>microphone</strong> (often pink) socket.</li>
 <li><strong>A laptop with one combined headset socket</strong> (headphones and microphone in one) often gives silence or a very weak sound with an ordinary cable. The reliable fix is a small <strong>USB sound adapter with a separate microphone or line-in socket</strong>, or a USB audio interface with a line input (for example a Focusrite Scarlett).</li>
-<li><strong>Choose the input in Tapes.</strong> In <span class="ui nw">RECORD</span>, panel <span class="ui nw">Input</span>, pick the device under <span class="ui nw">From</span>.</li>
+<li><strong>Choose the input in Tapes.</strong> In <span class="ui nw">RECORD</span>, panel <span class="ui nw">Input</span>, pick the device under <span class="ui nw">From</span>. With the dock (<a href="#dock">chapter 6</a>) there is nothing to choose: its USB cable brings the sound too, and Tapes takes <span class="ui nw">Tapes Dock</span> (marked "dock") by itself when the dock is plugged in.</li>
 <li><strong>Channel.</strong> The recorder is mono. On a stereo input its cable usually feeds only one side (left on most adapters). Leave <span class="ui nw">Channel</span> on <span class="ui nw">Auto</span>: Tapes finds the side with the sound and shows which one it chose (for example "Auto · left"). <span class="ui nw">Left</span>, <span class="ui nw">Right</span> and <span class="ui nw">Both</span> choose by hand. On a mono input it simply reads <span class="ui nw">Mono</span>.</li>
 <li><strong>Volume wheel</strong> on the recorder: start at about the middle. You will set it properly with the level meter (<a href="#levels">chapter 5</a>).</li>
 </ol>
@@ -954,6 +954,7 @@ dd { margin: .2rem 0 0 0; padding-left: 1rem; border-left: 2px solid var(--line)
 <h3 id="dock-connect">Connecting the dock</h3>
 <ol class="steps">
 <li>Plug the dock into the recorder's <span class="ui nw">REMOTE</span> jack and its USB cable into the computer. Tapes finds it by itself (it looks every few seconds; <span class="ui nw">Search</span> looks again at once). The panel then says <span class="ui nw">Connected</span>, with the port and the firmware.</li>
+<li>The same cable carries the sound from the recorder's <span class="ui nw">EAR</span>: RECORD's input switches to <span class="ui nw">Tapes Dock</span> by itself, and the status bar says "Input: Tapes Dock". If you choose another input under <span class="ui nw">From</span>, Tapes keeps it until the dock is plugged in again; when the dock is unplugged, the input you had before comes back. The input never changes during a recording, a copy or while you listen to the input: Tapes waits until it ends. Only the input follows the dock: the dock's output (to the recorder's MIC) never becomes your speakers.</li>
 <li>On the recorder, set the <span class="ui nw">MAN · REMOTE</span> switch to <strong>REMOTE</strong>. The dock's keys only work in that position, and the dock cannot move the switch.</li>
 <li>Under <span class="ui nw">On the recorder</span>, tell Tapes how the recorder is set: <span class="ui nw">Cassette</span>, <span class="ui nw">Speed switch</span>, <span class="ui nw">Auto reverse</span> and <span class="ui nw">MAN · REMOTE</span> (click <span class="ui nw">REMOTE</span>). The first three are the same settings as in <span class="ui nw">RECORD</span>. Auto reverse and MAN · REMOTE are remembered for each tape.</li>
 </ol>
@@ -998,7 +999,7 @@ dd { margin: .2rem 0 0 0; padding-left: 1rem; border-left: 2px solid var(--line)
 
 <h3 id="dock-status">Status, Link and the Dock log</h3>
 <ul>
-<li><strong>Status</strong> (left of the Dock panel): connected or not, the port, the firmware, the last error and where Tapes looked for the dock.</li>
+<li><strong>Status</strong> (left of the Dock panel): connected or not, the port, the firmware, <span class="ui nw">Sound</span>, the last error and where Tapes looked for the dock. <span class="ui nw">Sound</span> says whether the dock's sound is there and whether RECORD uses it; when you chose another input, <span class="ui nw">Use it</span> takes the dock's sound back. "not found" means the computer does not list the dock's sound: check the dock's USB cable.</li>
 <li><span class="ui nw">Link</span>: how quickly the dock answers, how many commands were sent, done and failed. A healthy dock answers in a few milliseconds and shows "0 failed".</li>
 <li><span class="ui nw">Input at the dock</span>: the level the dock itself measures, before the sound reaches the computer.</li>
 <li><span class="ui nw">Dock log</span>: every key Tapes sent and what the dock answered, and events such as "found the dock" and "recording started". Useful when something did not happen. The mouse wheel scrolls back through it.</li>
@@ -1798,7 +1799,7 @@ Your notes are not lost. Later you can switch folders in Preferences, <a href="#
 <ol class="steps">
 <li><strong>Кабель.</strong> Вставьте аудиокабель 3,5&nbsp;мм в гнездо <span class="ui nw">EAR</span> диктофона. Другой конец&nbsp;— в <strong>линейный вход</strong> компьютера (обычно синий) или во <strong>вход для микрофона</strong> (обычно розовый).</li>
 <li><strong>Ноутбук с одним общим гнездом для гарнитуры</strong> (наушники и микрофон в одном) с обычным кабелем часто даёт тишину или очень слабый звук. Надёжное решение&nbsp;— маленькая <strong>USB-звуковая карта с отдельным входом для микрофона или линейным входом</strong> либо USB-аудиоинтерфейс с линейным входом (например, Focusrite Scarlett).</li>
-<li><strong>Выберите вход в Tapes.</strong> В разделе <span class="ui nw">RECORD</span>, на панели <span class="ui nw">Input</span>, выберите устройство в списке <span class="ui nw">From</span>.</li>
+<li><strong>Выберите вход в Tapes.</strong> В разделе <span class="ui nw">RECORD</span>, на панели <span class="ui nw">Input</span>, выберите устройство в списке <span class="ui nw">From</span>. С доком (<a href="#ru-dock">глава 6</a>) выбирать ничего не нужно: его USB-кабель передаёт и звук, и Tapes сам берёт вход <span class="ui nw">Tapes Dock</span> (с пометкой «dock»), когда док подключён.</li>
 <li><strong>Канал.</strong> Диктофон монофонический. На стереовходе его кабель обычно подаёт звук только в один канал (у большинства переходников&nbsp;— в левый). Оставьте <span class="ui nw">Channel</span> в положении <span class="ui nw">Auto</span>: Tapes сам найдёт канал со звуком и покажет, какой выбрал (например, «Auto · left»). <span class="ui nw">Left</span>, <span class="ui nw">Right</span> и <span class="ui nw">Both</span>&nbsp;— выбор вручную. На моновходе там просто написано <span class="ui nw">Mono</span>.</li>
 <li><strong>Колёсико громкости</strong> на диктофоне поставьте примерно на середину. Точно настроить его поможет индикатор уровня (<a href="#ru-levels">глава 5</a>).</li>
 </ol>
@@ -1927,6 +1928,7 @@ Your notes are not lost. Later you can switch folders in Preferences, <a href="#
 <h3 id="ru-dock-connect">Подключение дока</h3>
 <ol class="steps">
 <li>Вставьте док в гнездо <span class="ui nw">REMOTE</span> диктофона, а его USB-кабель&nbsp;— в компьютер. Tapes найдёт док сам (он проверяет каждые несколько секунд; <span class="ui nw">Search</span> ищет сразу). После этого панель покажет <span class="ui nw">Connected</span>, порт и версию прошивки.</li>
+<li>Тот же кабель передаёт звук из гнезда <span class="ui nw">EAR</span> диктофона: вход в RECORD сам переключается на <span class="ui nw">Tapes Dock</span>, а в строке состояния появляется «Input: Tapes Dock». Если выбрать в списке <span class="ui nw">From</span> другой вход, Tapes оставит его, пока док не подключат заново; когда док отключают, возвращается вход, выбранный раньше. Во время записи, копирования или прослушивания входа вход не меняется: Tapes ждёт, пока это закончится. За доком следует только вход: выход дока (на MIC диктофона) никогда не становится вашими динамиками.</li>
 <li>На диктофоне переведите переключатель <span class="ui nw">MAN · REMOTE</span> в положение <strong>REMOTE</strong>. Кнопки дока работают только в этом положении, а сам док передвинуть переключатель не может.</li>
 <li>В блоке <span class="ui nw">On the recorder</span> укажите, как настроен диктофон: <span class="ui nw">Cassette</span>, <span class="ui nw">Speed switch</span>, <span class="ui nw">Auto reverse</span> и <span class="ui nw">MAN · REMOTE</span> (нажмите <span class="ui nw">REMOTE</span>). Первые три&nbsp;— те же настройки, что и в <span class="ui nw">RECORD</span>. Auto reverse и MAN · REMOTE запоминаются для каждой кассеты отдельно.</li>
 </ol>
@@ -1971,7 +1973,7 @@ Your notes are not lost. Later you can switch folders in Preferences, <a href="#
 
 <h3 id="ru-dock-status">Состояние, Link и Dock log</h3>
 <ul>
-<li><strong>Состояние</strong> (слева на панели Dock): подключён ли док, порт, прошивка, последняя ошибка и где Tapes искал док.</li>
+<li><strong>Состояние</strong> (слева на панели Dock): подключён ли док, порт, прошивка, <span class="ui nw">Sound</span> (звук), последняя ошибка и где Tapes искал док. <span class="ui nw">Sound</span> показывает, есть ли звук дока и использует ли его RECORD; если вы выбрали другой вход, <span class="ui nw">Use it</span> возвращает звук дока. «not found» значит, что компьютер не видит звук дока: проверьте USB-кабель дока.</li>
 <li><span class="ui nw">Link</span>: как быстро отвечает док, сколько команд отправлено, выполнено и не выполнено. Исправный док отвечает за несколько миллисекунд и показывает «0 failed».</li>
 <li><span class="ui nw">Input at the dock</span>: уровень, который измеряет сам док, ещё до того как звук дойдёт до компьютера.</li>
 <li><span class="ui nw">Dock log</span>: каждая отправленная команда и ответ дока, а также события вроде «found the dock» (док найден) и «recording started» (запись началась). Полезно, когда что-то не сработало. Колёсиком мыши журнал прокручивается назад.</li>

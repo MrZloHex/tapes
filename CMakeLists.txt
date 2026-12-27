@@ -121,6 +121,7 @@ project_warnings(tapecore)
 # updater (no SDL) ----
 add_library(tapedock STATIC
   src/dock/serial.c
+  src/dock/dockname.c
   src/dock/dock.c
   src/dock/docklog.c
   src/dock/copy_tape.c
@@ -133,7 +134,8 @@ if(NOT WIN32)
 endif()
 target_link_libraries(tapedock PUBLIC Threads::Threads tapecore)   # tapecore: md5
 if(WIN32)
-  target_link_libraries(tapedock PUBLIC advapi32)          # the COM ports are listed from the registry
+  # the COM ports are listed from the registry; cfgmgr32: what a USB device says it is (its own name)
+  target_link_libraries(tapedock PUBLIC advapi32 cfgmgr32)
 endif()
 project_warnings(tapedock)
 

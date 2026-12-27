@@ -327,6 +327,8 @@ int settings_load(settings *s, const char *path)
             else fprintf(stderr, "tapes: settings: the library folder is too long a path, not used\n");
         } else if (!strcmp(k, "input")) {
             snprintf(s->input, sizeof s->input, "%s", v);
+        } else if (!strcmp(k, "input_dock")) {
+            s->input_dock_skip = !strcmp(v, "skip");    /* "auto" (and files from before it: no line) */
         } else if (!strcmp(k, "rec_autostop")) {
             s->rec_autostop = atoi(v) != 0;
         } else if (!strcmp(k, "rec_speakers")) {
@@ -471,9 +473,9 @@ int settings_save(const settings *s, const char *path)
             SETTINGS_VERSION, theme_get(s->style)->key, s->size, s->win_w, s->win_h, s->volume, s->root);
     for (int i = 0; i < s->n_recent; i++)
         fprintf(f, "%s%lld@%lld", i ? "," : "", (long long)s->recent_id[i], (long long)s->recent_at[i]);
-    fprintf(f, "\ninput=%s\noutput=%s\nrec_autostop=%d\nrec_speakers=%d\nrec_wait=%d\nrec_channel=%s\nrec_bits=%d\n"
-            "live_text=%d\nrec_slow=%d\ndock_port=%s\n",
-            s->input, s->output, s->rec_autostop, s->rec_speakers, s->rec_wait,
+    fprintf(f, "\ninput=%s\ninput_dock=%s\noutput=%s\nrec_autostop=%d\nrec_speakers=%d\nrec_wait=%d\nrec_channel=%s\n"
+            "rec_bits=%d\nlive_text=%d\nrec_slow=%d\ndock_port=%s\n",
+            s->input, s->input_dock_skip ? "skip" : "auto", s->output, s->rec_autostop, s->rec_speakers, s->rec_wait,
             CHANNELS[s->rec_channel >= 0 && s->rec_channel < N_CHANNELS ? s->rec_channel : 0],
             s->rec_bits == 16 ? 16 : REC_BITS, s->live_text, s->rec_slow ? 1 : 0, s->dock_port);
     fprintf(f, "view_review=%s\nview_library=%s\n", VIEWS[s->view_review >= 0 && s->view_review < 3 ? s->view_review : 2],

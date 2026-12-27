@@ -62,7 +62,9 @@ int serial_same_port(const char *a, const char *b);
  *           (sysfs idVendor/idProduct/product/manufacturer) is named "Tapes"
  *   macOS   none by itself (the name /dev/cu.usbmodem* says nothing about what
  *           it is): only a port the user names
- *   Windows the COM ports of USB devices VID_1209&PID_0001 (registry, Enum\USB)
+ *   Windows the COM ports of USB devices VID_1209&PID_0001 (registry, Enum\USB), or of any USB
+ *           device whose name says "Tapes Dock" (FriendlyName, DeviceDesc, or the name the device
+ *           itself reported: the command port's "Tapes Dock Remote", the product "Tapes Dock")
  * Returns how many were stored (at most max). */
 size_t serial_candidates(char (*out)[SERIAL_PATH], size_t max);
 

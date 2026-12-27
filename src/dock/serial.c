@@ -22,6 +22,9 @@ struct serial;
 #if defined(_WIN32)
 /* ---------------------------------------------------------------- Windows */
 #include <windows.h>
+#include <cfgmgr32.h>
+
+#include "dockname.h"
 
 struct serial {
     HANDLE h;
@@ -259,9 +262,54 @@ int serial_read_line(serial *s, char *out, size_t cap, int timeout_ms)
     }
 }
 
-/* The COM ports of the USB devices with the dock's VID/PID (pid.codes test PID, the firmware's default):
- * Enum\USB\VID_1209&PID_0001[&MI_xx]\<instance>\Device Parameters, PortName. A port whose device
- * has a name that is not ours ("Tapes" missing while another name is given) is left out. */
+/* DEVPKEY_Device_BusReportedDeviceDesc, {540b947e-8b40-45bc-a8a2-6a0b894cbda2} 4: what a USB device
+ * or a function of it says it is (its iInterface or iProduct string; the registry's DeviceDesc and
+ * FriendlyName are the driver's, "USB Serial Device"). Written out here so that no GUID has to be
+ * defined (devpkey.h wants initguid.h first). */
+static const DEVPROPKEY BUS_DESC = { { 0x540b947e, 0x8b40, 0x45bc, { 0xa8, 0xa2, 0x6a, 0x0b, 0x89, 0x4c, 0xbd, 0xa2 } }, 4 };
+
+/* A registry string value of the key, as UTF-8 ("" when there is none). */
+static void reg_text(HKEY k, const char *name, char *out, DWORD cap)
+{
+    DWORD l = cap - 1, type = 0;
+    out[0] = 0;
+    if (RegQueryValueExA(k, name, NULL, &type, (BYTE *)out, &l) != ERROR_SUCCESS || type != REG_SZ) {
+        out[0] = 0;
+        return;
+    }
+    out[l < cap ? l : cap - 1] = 0;
+}
+
+/* Does the device USB\<dev>\<inst>, plugged in now, or the device it is a function of, say it is the
+ * dock ("Tapes Dock Remote", "Tapes Dock")? Only asks Windows what it was told when the device came;
+ * nothing is opened. */
+static int bus_says_dock(const char *dev, const char *inst)
+{
+    char id[300];
+    snprintf(id, sizeof id, "USB\\%s\\%s", dev, inst);
+    DEVINST dn;
+    if (CM_Locate_DevNodeA(&dn, id, CM_LOCATE_DEVNODE_NORMAL) != CR_SUCCESS) return 0;  /* not plugged in */
+    for (int up = 0; up < 2; up++) {
+        WCHAR w[256];
+        ULONG size = sizeof w;
+        DEVPROPTYPE type = 0;
+        if (CM_Get_DevNode_PropertyW(dn, &BUS_DESC, &type, (PBYTE)w, &size, 0) == CR_SUCCESS &&
+            type == DEVPROP_TYPE_STRING) {
+            char s[512];
+            w[sizeof w / sizeof *w - 1] = 0;
+            if (WideCharToMultiByte(CP_UTF8, 0, w, -1, s, (int)sizeof s, NULL, NULL) > 0 && dockname_has(s)) return 1;
+        }
+        DEVINST parent;
+        if (up || CM_Get_Parent(&parent, dn, 0) != CR_SUCCESS) break;
+        dn = parent;
+    }
+    return 0;
+}
+
+/* The COM ports of USB devices (Enum\USB\<dev>\<instance>\Device Parameters, PortName) that are the
+ * dock: the dock's VID/PID (the pid.codes test PID, the firmware's default) or a name that says
+ * "Tapes Dock" (the registry's FriendlyName or DeviceDesc, or what the device itself reported), so that
+ * the dock with an ID of its own is found too. Nothing is opened. */
 size_t serial_candidates(char (*out)[SERIAL_PATH], size_t max)
 {
     size_t n = 0;
@@ -271,7 +319,7 @@ size_t serial_candidates(char (*out)[SERIAL_PATH], size_t max)
         char dev[128];
         DWORD dl = sizeof dev;
         if (RegEnumKeyExA(usb, i, dev, &dl, NULL, NULL, NULL, NULL) != ERROR_SUCCESS) break;
-        if (_strnicmp(dev, "VID_1209&PID_0001", 17) != 0) continue;
+        int our_id = _strnicmp(dev, "VID_1209&PID_0001", 17) == 0;
         HKEY dk;
         if (RegOpenKeyExA(usb, dev, 0, KEY_READ, &dk) != ERROR_SUCCESS) continue;
         for (DWORD j = 0; n < max; j++) {
@@ -282,12 +330,28 @@ size_t serial_candidates(char (*out)[SERIAL_PATH], size_t max)
             snprintf(sub, sizeof sub, "%s\\Device Parameters", inst);
             HKEY pk;
             if (RegOpenKeyExA(dk, sub, 0, KEY_READ, &pk) != ERROR_SUCCESS) continue;
-            DWORD pl = sizeof port - 1, type = 0;
-            int ok = RegQueryValueExA(pk, "PortName", NULL, &type, (BYTE *)port, &pl) == ERROR_SUCCESS && type == REG_SZ;
+            reg_text(pk, "PortName", port, (DWORD)sizeof port);
             RegCloseKey(pk);
-            if (!ok) continue;
-            port[pl < sizeof port ? pl : sizeof port - 1] = 0;
-            snprintf(out[n++], SERIAL_PATH, "%s", port);
+            if (!port[0]) continue;                     /* not a serial port */
+            int ours = our_id;
+            if (!ours) {
+                HKEY ik;
+                if (RegOpenKeyExA(dk, inst, 0, KEY_READ, &ik) == ERROR_SUCCESS) {
+                    char name[512];
+                    reg_text(ik, "FriendlyName", name, (DWORD)sizeof name);
+                    ours = dockname_has(name);
+                    if (!ours) {
+                        reg_text(ik, "DeviceDesc", name, (DWORD)sizeof name);     /* "@usb.inf,...;USB Serial Device" */
+                        ours = dockname_has(name);
+                    }
+                    RegCloseKey(ik);
+                }
+            }
+            if (!ours) ours = bus_says_dock(dev, inst);
+            if (!ours) continue;
+            int dup = 0;
+            for (size_t k = 0; k < n; k++) dup |= !_stricmp(out[k], port);
+            if (!dup) snprintf(out[n++], SERIAL_PATH, "%s", port);
         }
         RegCloseKey(dk);
     }
@@ -295,7 +359,7 @@ size_t serial_candidates(char (*out)[SERIAL_PATH], size_t max)
     return n;
 }
 
-const char *serial_search_text(void) { return "COM ports of USB devices VID_1209&PID_0001"; }
+const char *serial_search_text(void) { return "COM ports of USB devices VID_1209&PID_0001 or named Tapes Dock"; }
 
 int serial_same_port(const char *a, const char *b)
 {

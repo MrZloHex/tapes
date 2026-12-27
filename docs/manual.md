@@ -22,6 +22,14 @@ Everything about using Tapes, view by view. For a shorter introduction with pict
    From, set to **Auto** finds that side by itself and shows which one
    it chose in the drop-down ("Auto · left"); Left, Right and Both choose by
    hand. On a mono input it reads "Mono".
+   With the dock (below) no cable is needed: its USB socket brings the sound
+   from the recorder's EAR too, and Record takes it as its input by itself
+   when the dock is plugged in ("Input: Tapes Dock" in the status bar; From
+   shows **Tapes Dock**, marked "dock"). Another input chosen under From while
+   the dock is there stays until the dock is plugged in again; when the dock
+   goes, the input chosen before (or the system's default) is used again.
+   Tapes never changes the input while it records, plays the input
+   (Listen) or copies a tape: it waits until that ends.
 2. **Volume wheel** on the recorder: about the middle.
 3. **Level.** In Record, press PLAY on the recorder at a loud part of the tape.
    The **Input** panel should say **GOOD LEVEL**; turn the wheel down when it
@@ -86,7 +94,9 @@ under it.
   time: press it again within 5 seconds (the strip says so in red). The lit key,
   named beside them, is what the dock sent last, not what the tape does: the
   recorder gives no feedback. Under it: connected or not, the port, the
-  firmware, the last error, where it looked (with **Search** to look again now),
+  firmware, **Sound** (whether the dock's sound is in the computer's list of
+  recording devices and whether Record uses it; **Use it** when Record uses
+  another input), the last error, where it looked (with **Search** to look again now),
   and **Input at the dock**: the peak the dock measures at its input, asked for
   five times a second while the view shows (a dock whose firmware does not
   answer `LEVEL?` simply shows no level).
@@ -130,7 +140,14 @@ Dock and Record (and only those) to watch the input and the live text; Record's
 Record Deck says so in one line (a click on it opens Dock); its Record (R) and
 Stop (S) stay for Tapes' own recording.
 
-The dock is found when it names itself "Tapes" on USB; any other serial port
+The dock's sound is found by its name: "Tapes Dock" in the system's list
+("Line (Tapes Dock)" on Windows; on Linux with PipeWire also "pid.codes Test
+PID Mono", the database's name for the dock's test USB ID, while the dock is
+plugged in). Only Record's input follows the dock: its output (to the
+recorder's MIC) is never made the speakers.
+
+The dock is found when it names itself "Tapes" on USB (on Windows also a COM
+port whose USB device says "Tapes Dock"); any other serial port
 has to be given with `tapes --dock-port PATH` or `dock_port=` in the settings.
 Without a dock the Dock view shows "No dock" with Search, where it looked and
 how to connect it; its keys and Copy whole tape are greyed, the switches still

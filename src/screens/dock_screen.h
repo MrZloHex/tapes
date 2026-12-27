@@ -9,7 +9,8 @@
  * rewinds to the start by the Counter, REC asks twice and says so beside the keys), the key the dock
  * pressed last (lit, and in a word beside them), Firmware update... (always there: a blank or broken
  * board can be flashed too; flashdlg.h) and Search. Under it: connected or not, port,
- * firmware, the last error and where it looked, and the input level the dock measures, asked for
+ * firmware, the dock's sound (its recording device: there or not, and whether Record uses it, with Use
+ * it when Record uses another), the last error and where it looked, and the input level the dock measures, asked for
  * with LEVEL? while this view shows. Copy whole tape: the Counter (what the recorder's counter shows,
  * typed or stepped: the copy rewinds by it), Copy whole tape / Cancel copy, a bar and one line about
  * where the copy is. On the recorder: cassette, speed switch, auto reverse, MAN / REMOTE: what is set
@@ -38,7 +39,8 @@ enum {  /* hit ids */
     DH_AUTOREV,             /* arg 0 off, 1 on */
     DH_REMOTE,              /* arg 0 MAN, 1 REMOTE */
     DH_NONE_TIP,            /* only carries a tooltip */
-    DH_FIRMWARE             /* Firmware update...: the dialog (flashdlg.h), there with a dock or without */
+    DH_FIRMWARE,            /* Firmware update...: the dialog (flashdlg.h), there with a dock or without */
+    DH_SOUND_USE            /* Sound: Use it (Record takes the dock's sound) */
 };
 
 #endif

@@ -160,7 +160,7 @@
 <ol class="steps">
 <li><strong>Cable.</strong> Plug a 3.5&nbsp;mm audio cable into the recorder's <span class="ui">EAR</span> socket. Plug the other end into the computer's <strong>line-in</strong> (often blue) or <strong>microphone</strong> (often pink) socket.</li>
 <li><strong>A laptop with one combined headset socket</strong> (headphones and microphone in one) often gives silence or a very weak sound with an ordinary cable. The reliable fix is a small <strong>USB sound adapter with a separate microphone or line-in socket</strong>, or a USB audio interface with a line input (for example a Focusrite Scarlett).</li>
-<li><strong>Choose the input in Tapes.</strong> In <span class="ui">RECORD</span>, panel <span class="ui">Input</span>, pick the device under <span class="ui">From</span>.</li>
+<li><strong>Choose the input in Tapes.</strong> In <span class="ui">RECORD</span>, panel <span class="ui">Input</span>, pick the device under <span class="ui">From</span>. With the dock (<a href="#dock">chapter {{n dock}}</a>) there is nothing to choose: its USB cable brings the sound too, and Tapes takes <span class="ui">Tapes Dock</span> (marked "dock") by itself when the dock is plugged in.</li>
 <li><strong>Channel.</strong> The recorder is mono. On a stereo input its cable usually feeds only one side (left on most adapters). Leave <span class="ui">Channel</span> on <span class="ui">Auto</span>: Tapes finds the side with the sound and shows which one it chose (for example "Auto · left"). <span class="ui">Left</span>, <span class="ui">Right</span> and <span class="ui">Both</span> choose by hand. On a mono input it simply reads <span class="ui">Mono</span>.</li>
 <li><strong>Volume wheel</strong> on the recorder: start at about the middle. You will set it properly with the level meter (<a href="#levels">chapter {{n record}}</a>).</li>
 </ol>
@@ -289,6 +289,7 @@
 <h3 id="dock-connect">Connecting the dock</h3>
 <ol class="steps">
 <li>Plug the dock into the recorder's <span class="ui">REMOTE</span> jack and its USB cable into the computer. Tapes finds it by itself (it looks every few seconds; <span class="ui">Search</span> looks again at once). The panel then says <span class="ui">Connected</span>, with the port and the firmware.</li>
+<li>The same cable carries the sound from the recorder's <span class="ui">EAR</span>: RECORD's input switches to <span class="ui">Tapes Dock</span> by itself, and the status bar says "Input: Tapes Dock". If you choose another input under <span class="ui">From</span>, Tapes keeps it until the dock is plugged in again; when the dock is unplugged, the input you had before comes back. The input never changes during a recording, a copy or while you listen to the input: Tapes waits until it ends. Only the input follows the dock: the dock's output (to the recorder's MIC) never becomes your speakers.</li>
 <li>On the recorder, set the <span class="ui">MAN · REMOTE</span> switch to <strong>REMOTE</strong>. The dock's keys only work in that position, and the dock cannot move the switch.</li>
 <li>Under <span class="ui">On the recorder</span>, tell Tapes how the recorder is set: <span class="ui">Cassette</span>, <span class="ui">Speed switch</span>, <span class="ui">Auto reverse</span> and <span class="ui">MAN · REMOTE</span> (click <span class="ui">REMOTE</span>). The first three are the same settings as in <span class="ui">RECORD</span>. Auto reverse and MAN · REMOTE are remembered for each tape.</li>
 </ol>
@@ -333,7 +334,7 @@
 
 <h3 id="dock-status">Status, Link and the Dock log</h3>
 <ul>
-<li><strong>Status</strong> (left of the Dock panel): connected or not, the port, the firmware, the last error and where Tapes looked for the dock.</li>
+<li><strong>Status</strong> (left of the Dock panel): connected or not, the port, the firmware, <span class="ui">Sound</span>, the last error and where Tapes looked for the dock. <span class="ui">Sound</span> says whether the dock's sound is there and whether RECORD uses it; when you chose another input, <span class="ui">Use it</span> takes the dock's sound back. "not found" means the computer does not list the dock's sound: check the dock's USB cable.</li>
 <li><span class="ui">Link</span>: how quickly the dock answers, how many commands were sent, done and failed. A healthy dock answers in a few milliseconds and shows "0 failed".</li>
 <li><span class="ui">Input at the dock</span>: the level the dock itself measures, before the sound reaches the computer.</li>
 <li><span class="ui">Dock log</span>: every key Tapes sent and what the dock answered, and events such as "found the dock" and "recording started". Useful when something did not happen. The mouse wheel scrolls back through it.</li>

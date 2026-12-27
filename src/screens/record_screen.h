@@ -82,6 +82,10 @@ void record_feed_end(app *a);
  * calls this every step. */
 void record_background_tick(app *a);
 
+/* Whether Record's input must stay as it is now: a recording runs (or is armed or paused), a copy runs,
+ * or the input is heard (Listen). The dock's sound is taken by itself only when it is not. */
+int record_input_held(app *a);
+
 /* The input's level history (whatever view shows): the last m columns of 0.1 s, oldest first, peak
  * and RMS in dB (either may be NULL; -200: none); returns how many are real. */
 int record_input_levels(app *a, int m, float *pk, float *rms);

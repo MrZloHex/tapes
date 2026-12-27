@@ -124,6 +124,9 @@ typedef struct {
     int fake_dock;              /* --fake-dock: a pseudo-terminal that plays the dock (POSIX) */
     const char *serial_dev_dir; /* where Firmware update lists the serial ports (tests: a folder of their own);
                                    NULL: the system's (/dev) */
+    const char *fake_inputs;    /* --fake-inputs: the recording devices are these names (separated by ';', the
+                                   first the system default) instead of SDL's, and none is opened (virtual_input);
+                                   NULL: SDL's (tests, screenshots) */
     int missing_library;        /* the library folder kept in the settings is not there: 0 ask (headless: quit,
                                    never waits), else what the answer would be (APP_MISSING_*; tests) */
     const char *missing_library_dir;    /* APP_MISSING_CHOOSE: the folder the dialog would return */
@@ -220,9 +223,21 @@ struct app {
     app_input inputs[APP_MAX_INPUTS];
     int n_inputs, input_sel;
     char input_missing[256];
-    char input_name[256];       /* of the chosen device, or "no input" */
+    char input_name[256];       /* of the chosen device ("Tapes Dock" for the dock's sound), or "no input" */
     int input_ok;
     int virtual_input;
+    /* the dock's sound (dockname.h): Record takes it by itself when it appears, unless another input was
+     * chosen while it was there (set.input_dock_skip); not while the input is held (record_input_held):
+     * then once it is free. When it goes, set.input is the input again. */
+    int input_dock;             /* inputs[] index of the dock's sound, -1 none */
+    int input_on_dock;          /* Record's input is the dock's sound */
+    int input_dock_wait;        /* it is there and is to be taken once the input is free */
+    int input_dock_left;        /* the input just went back from it (said already: Record's unplug notice is not) */
+    char input_dock_raw[256];   /* its name in the system's list */
+    int fake_in_on;             /* app_options.fake_inputs: these instead of SDL's list */
+    int fake_in_n;
+    char fake_in[APP_MAX_INPUTS][128];
+    int fake_in_test_id;        /* with the fake list: a USB device 1209:0001 named "Tapes Dock" counts as there */
     /* playback devices, the same way */
     app_output outputs[APP_MAX_INPUTS];
     int n_outputs, output_sel;
@@ -287,6 +302,12 @@ int app_set_tab(app *a, int tab);
 int app_recording(app *a);                    /* armed, recording or paused */
 void app_refresh_inputs(app *a);
 void app_choose_input(app *a, int index);     /* remembers it in the settings */
+/* Record's input becomes the dock's sound (the Dock view's Use it, or choosing it in From); refused while
+ * recording. 0 if it is. */
+int app_use_dock_input(app *a);
+/* Tests and screenshots: the recording devices are these names (separated by ';', the first the system
+ * default; ids 1001 on) instead of SDL's list; NULL: SDL's again. Listed anew at once. */
+void app_set_fake_inputs(app *a, const char *names);
 void app_refresh_outputs(app *a);
 void app_choose_output(app *a, int index);    /* playback and play-through; remembered */
 void app_pending_reload(app *a);              /* after the pending side changed */

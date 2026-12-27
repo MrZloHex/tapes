@@ -15,6 +15,7 @@
 
 #include "common.h"
 #include "dock_screen.h"
+#include "dockname.h"
 #include "flashdlg.h"
 #include "help.h"
 #include "prefs.h"
@@ -218,12 +219,24 @@ static int choose_root(app *a, const app_options *o)
 
 /* ---- recording devices ---- */
 
-void app_refresh_inputs(app *a)
+/* The recording devices as SDL lists them, or the fake list (tests, screenshots: ids 1001 on, the
+ * first the default). */
+static int list_inputs(app *a, const char **def_out)
 {
+    a->n_inputs = 0;
+    if (a->fake_in_on) {
+        for (int i = 0; i < a->fake_in_n && a->n_inputs < APP_MAX_INPUTS; i++) {
+            app_input *in = &a->inputs[a->n_inputs++];
+            in->id = (SDL_AudioDeviceID)(1001 + i);
+            snprintf(in->name, sizeof in->name, "%s", a->fake_in[i]);
+            in->is_default = i == 0;
+        }
+        *def_out = a->fake_in_n ? a->fake_in[0] : NULL;
+        return a->fake_in_test_id;
+    }
     int n = 0;
     SDL_AudioDeviceID *ids = SDL_GetAudioRecordingDevices(&n);
     const char *def = SDL_GetAudioDeviceName(SDL_AUDIO_DEVICE_DEFAULT_RECORDING);
-    a->n_inputs = 0;
     for (int i = 0; ids && i < n && a->n_inputs < APP_MAX_INPUTS; i++) {
         const char *name = SDL_GetAudioDeviceName(ids[i]);
         app_input *in = &a->inputs[a->n_inputs++];
@@ -232,6 +245,18 @@ void app_refresh_inputs(app *a)
         in->is_default = def && name && !strcmp(def, name);
     }
     SDL_free(ids);
+    *def_out = def;
+    /* PipeWire and PulseAudio name the dock by the USB ID database while it has the test ID */
+    for (int i = 0; i < a->n_inputs; i++)
+        if (dockname_audio(a->inputs[i].name, 0) != dockname_audio(a->inputs[i].name, 1))
+            return dockname_test_id_present(NULL);
+    return 0;
+}
+
+void app_refresh_inputs(app *a)
+{
+    const char *def = NULL;
+    int test_id = list_inputs(a, &def);
     if (a->n_inputs && def) {          /* the default first, the rest in SDL's order */
         for (int i = 1; i < a->n_inputs; i++)
             if (a->inputs[i].is_default) {
@@ -242,10 +267,40 @@ void app_refresh_inputs(app *a)
             }
         if (!a->inputs[0].is_default && a->n_inputs == 1) a->inputs[0].is_default = 1;
     }
+    /* the dock's sound: taken by itself when it comes (unless another input was chosen while it was
+     * there), not while the input is held; when it goes, the input chosen before is the input again */
+    int dock = -1, was_on = a->input_on_dock, came = 0;
+    for (int i = 0; i < a->n_inputs && dock < 0; i++)
+        if (dockname_audio(a->inputs[i].name, test_id)) dock = i;
+    if (a->set.input[0] && dockname_audio(a->set.input, test_id)) {
+        a->set.input[0] = 0;                            /* chosen by name before Tapes took it by itself */
+        save_settings(a);
+    }
+    a->input_dock = dock;
+    if (dock < 0) {
+        a->input_on_dock = 0;
+        a->input_dock_wait = 0;
+        a->input_dock_raw[0] = 0;
+        if (a->set.input_dock_skip) {                   /* the next time it comes, it is taken */
+            a->set.input_dock_skip = 0;
+            save_settings(a);
+        }
+    } else {
+        snprintf(a->input_dock_raw, sizeof a->input_dock_raw, "%s", a->inputs[dock].name);
+        if (!a->input_on_dock && !a->set.input_dock_skip) {
+            if (record_input_held(a)) a->input_dock_wait = 1;
+            else {
+                a->input_on_dock = 1;
+                a->input_dock_wait = 0;
+                came = 1;
+            }
+        }
+    }
     /* the chosen device by name, else the default */
     a->input_sel = a->n_inputs ? 0 : -1;
     a->input_missing[0] = 0;
-    if (a->set.input[0]) {
+    if (a->input_on_dock) a->input_sel = dock;
+    else if (a->set.input[0]) {
         int found = -1;
         for (int i = 0; i < a->n_inputs; i++)
             if (!strcmp(a->inputs[i].name, a->set.input)) found = i;
@@ -253,14 +308,61 @@ void app_refresh_inputs(app *a)
         else snprintf(a->input_missing, sizeof a->input_missing, "%s", a->set.input);
     }
     a->input_ok = a->input_sel >= 0;
-    snprintf(a->input_name, sizeof a->input_name, "%s", a->input_ok ? a->inputs[a->input_sel].name : "no input");
+    snprintf(a->input_name, sizeof a->input_name, "%s",
+             !a->input_ok ? "no input" : a->input_on_dock ? DOCKNAME : a->inputs[a->input_sel].name);
+    if (came) app_notice(a, K_TEXT, 6000, "Input: " DOCKNAME " (the dock's sound)");
+    else if (was_on && !a->input_on_dock) {
+        a->input_dock_left = 1;
+        if (a->input_missing[0]) app_notice(a, K_ORANGE, 8000, "the dock's sound went away; %s is not plugged in", a->input_missing);
+        else app_notice(a, K_ORANGE, 8000, "the dock's sound went away: Input %s", a->input_ok ? a->input_name : "none");
+    }
 }
 
 void app_choose_input(app *a, int i)
 {
     if (i < 0 || i >= a->n_inputs) return;
+    if (i == a->input_dock) {
+        app_use_dock_input(a);
+        return;
+    }
     snprintf(a->set.input, sizeof a->set.input, "%s", a->inputs[i].name);
+    /* another input while the dock's sound is there: it stays until the dock's sound comes again */
+    a->set.input_dock_skip = a->input_dock >= 0;
+    a->input_on_dock = 0;
+    a->input_dock_wait = 0;
     save_settings(a);
+    app_refresh_inputs(a);
+}
+
+int app_use_dock_input(app *a)
+{
+    if (a->input_dock < 0) {
+        app_notice(a, K_ORANGE, 6000, "the dock's sound is not here: is the dock's USB socket plugged in?");
+        return -1;
+    }
+    if (app_recording(a)) {
+        app_notice(a, K_ORANGE, 6000, "the input stays: a recording is running");
+        return -1;
+    }
+    a->set.input_dock_skip = 0;
+    a->input_on_dock = 1;
+    a->input_dock_wait = 0;
+    save_settings(a);
+    app_refresh_inputs(a);
+    return 0;
+}
+
+void app_set_fake_inputs(app *a, const char *names)
+{
+    a->fake_in_on = names != NULL;
+    a->fake_in_n = 0;
+    for (const char *p = names; p && *p && a->fake_in_n < APP_MAX_INPUTS;) {
+        const char *e = strchr(p, ';');
+        size_t len = e ? (size_t)(e - p) : strlen(p);
+        if (len) snprintf(a->fake_in[a->fake_in_n++], sizeof a->fake_in[0], "%.*s", (int)len, p);
+        p = e ? e + 1 : p + len;
+    }
+    if (names) a->virtual_input = 1;                    /* none of them is a device */
     app_refresh_inputs(a);
 }
 
@@ -1896,7 +1998,8 @@ int app_init(app *a, const app_options *o)
     recorder_set_channel(a->rec, a->set.rec_channel);
     app_model_refresh(a);
     player_set_volume(a->pl, a->set.volume);
-    app_refresh_inputs(a);
+    if (o->fake_inputs) app_set_fake_inputs(a, o->fake_inputs);
+    else app_refresh_inputs(a);
     app_refresh_outputs(a);
     app_pending_reload(a);
 

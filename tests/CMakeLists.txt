@@ -7,6 +7,16 @@ foreach(name wav flac lossy dsp split peaks library analysis spectro textout lib
 endforeach()
 target_link_libraries(test_lossy PRIVATE mp3lame)   # it makes a stereo MP3 with LAME itself
 
+# The dock by its names: its sound device as each system names it, the names that are not it, its
+# serial port by path, the USB device with the test ID in a sysfs tree of its own (no device).
+add_executable(test_dockname test_dockname.c)
+target_link_libraries(test_dockname PRIVATE tapedock)
+if(NOT WIN32)
+  target_compile_definitions(test_dockname PRIVATE _POSIX_C_SOURCE=200809L)
+endif()
+project_warnings(test_dockname)
+add_test(NAME dockname COMMAND test_dockname)
+
 # The readings kept as they go: level history, pauses, the dock's log and its readings by time.
 add_executable(test_meters test_meters.c)
 target_link_libraries(test_meters PRIVATE tapecore tapedock)
@@ -55,6 +65,16 @@ target_compile_definitions(test_ui PRIVATE _POSIX_C_SOURCE=200809L)  # testdir.h
 project_warnings(test_ui)
 add_test(NAME ui COMMAND test_ui)
 set_tests_properties(ui PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 600)
+
+# The dock's sound with lists of recording devices of its own (none opened): Record takes it by
+# itself, a choice by hand stays, back to the input before when it goes, never while recording; old
+# settings files; the Dock view's Sound row.
+add_executable(test_dock_sound test_dock_sound.c)
+target_link_libraries(test_dock_sound PRIVATE tapesapp)
+target_compile_definitions(test_dock_sound PRIVATE _POSIX_C_SOURCE=200809L)  # testdir.h: getpid, chdir
+project_warnings(test_dock_sound)
+add_test(NAME dock_sound COMMAND test_dock_sound)
+set_tests_properties(dock_sound PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 300)
 
 # The recorder fed with synthetic audio (and SDL's dummy capture device).
 add_executable(test_recorder test_recorder.c)

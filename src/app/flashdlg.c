@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "common.h"
+#include "dockname.h"
 #include "espflash.h"
 #include "instr.h"
 #include "md5.h"
@@ -81,12 +82,14 @@ static void dock_port(app *a, char *out, size_t cap)
 }
 
 /* Is this the dock's own USB socket (the port it is connected on, or one that names itself the
- * dock), by any of its names? Flashing goes through the board's COM socket instead. */
+ * dock: by its path, /dev/serial/by-id/usb-Tapes_Tapes_Dock_..., or as serial_candidates finds the
+ * dock by its USB names), by any of its names? Flashing goes through the board's COM socket instead. */
 static int dock_socket(app *a, const flashdlg *s, const char *port)
 {
     char dp[SERIAL_PATH];
     dock_port(a, dp, sizeof dp);
     if (dp[0] && serial_same_port(port, dp)) return 1;
+    if (dockname_has(port)) return 1;
     for (int i = 0; i < s->n_tapes; i++)
         if (serial_same_port(port, s->tapes[i])) return 1;
     return 0;

@@ -52,7 +52,10 @@ typedef struct {
     int64_t recent_id[SETTINGS_RECENT];
     int64_t recent_at[SETTINGS_RECENT];   /* Unix seconds */
     /* recording */
-    char input[256];            /* chosen recording device by name, "" = the default */
+    char input[256];            /* chosen recording device by name, "" = the default; the dock's sound is not kept
+                                   here: Record takes it by itself while it is plugged in (app_refresh_inputs) */
+    int input_dock_skip;        /* another input was chosen while the dock's sound was there: Record stays on it
+                                   until the dock's sound goes away and comes again */
     char output[256];           /* chosen playback device by name, "" = the default */
     int live_text;              /* Record: draft speech to text while recording */
     int rec_autostop;           /* stop after rec_autostop_s of silence */

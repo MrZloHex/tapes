@@ -3365,9 +3365,10 @@ static void on_device(app *a, recscreen *s, const SDL_AudioDeviceEvent *d)
             stop_for(a, s, "the sound input was unplugged");
         } else {
             recorder_close(a->rec);
-            app_notice(a, K_ORANGE, 8000, "the sound input was unplugged");
+            if (!a->input_dock_left) app_notice(a, K_ORANGE, 8000, "the sound input was unplugged");
         }
     }
+    a->input_dock_left = 0;                             /* the input went back from the dock's sound: said */
     /* follow the chosen device (it may have come back, or the default changed) */
     if (s->visible && !busy(rstate(a)) && !a->virtual_input) {
         SDL_AudioDeviceID want = a->input_sel >= 0 ? a->inputs[a->input_sel].id : 0;
@@ -3449,10 +3450,28 @@ static void follow(app *a, recscreen *s, const rec_status *rs)
     }
 }
 
+int record_input_held(app *a)
+{
+    if (!a->rec) return 0;
+    rec_state st = rstate(a);
+    if (busy(st)) return 1;
+    recscreen *s = self(a);
+    return s && (ct_running(&s->ct) || (st == REC_MONITORING && listening(a)));
+}
+
+/* The dock's sound came while the input was held: it is taken now that the input is free. */
+static void dock_input_follow(app *a, recscreen *s)
+{
+    if (!a->input_dock_wait || record_input_held(a)) return;
+    app_refresh_inputs(a);
+    if (a->input_on_dock && s->visible && !a->has_pending) monitor(a, s);
+}
+
 static void rec_tick(app *a, void *st_)
 {
     recscreen *s = st_;
     rec_status rs;
+    dock_input_follow(a, s);
     recorder_status(a->rec, &rs);
     /* the copy: sound after PLAY says the tape plays. The block just measured and the recording's own
      * flag; the peak hold (also while paused) only once copying ran as long as it reaches back: before,
@@ -3535,7 +3554,10 @@ void record_background_tick(app *a)
     recscreen *s = self(a);
     if (!s) return;
     if (ct_running(&s->ct) || s->review_held || s->rev_until || busy(rstate(a))) rec_tick(a, s);   /* all of it */
-    else dock_tick(a, s);
+    else {
+        dock_input_follow(a, s);
+        dock_tick(a, s);
+    }
 }
 
 static void rec_info(app *a, void *st_, view_info *vi)

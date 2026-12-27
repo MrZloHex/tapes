@@ -10,6 +10,7 @@
 
 #include "cassette.h"
 #include "common.h"
+#include "dockname.h"
 #include "flashdlg.h"
 #include "instr.h"
 #include "record_screen.h"
@@ -443,7 +444,7 @@ static int lines_of(ui *u, const char *text, float w, int max)
 static float status_h(app *a, const record_dock_view *v, float pw)
 {
     ui *u = &a->ui;
-    return 10 + 26 + 4 * 21 + (lines_of(u, looked_in(a, v), pw - label_col(u), 2) - 1) * LINE_H + 6;
+    return 10 + 26 + 5 * 21 + (lines_of(u, looked_in(a, v), pw - label_col(u), 2) - 1) * LINE_H + 6;
 }
 #define LINK_H (10 + 18 + 46 + 3 * 21 + 6)
 static float hint_h(app *a, const record_dock_view *v, float pw)
@@ -605,7 +606,49 @@ static void draw_level(app *a, dockscreen *s, const record_dock_view *v, float p
     if (live) app_wake_in(a, 250);              /* the meter and its history move */
 }
 
-/* Connected or not (and for how long), the port, the firmware, the last error, where it looked. */
+/* The dock's sound: its recording device there or not, and whether Record uses it (Use it when Record
+ * uses another). The USB socket that carries the keys carries the sound too. */
+static void draw_sound(app *a, const record_dock_view *v, float px, float lw, float pw, float cy)
+{
+    ui *u = &a->ui;
+    char t[800], other[300];
+    uint32_t c = UK(u, K_TEXT);
+    int use = 0;
+    if (a->input_dock < 0) {
+        snprintf(t, sizeof t, "not found: is the dock's USB socket plugged in?");
+        c = UK(u, K_DIM);
+    } else if (a->input_on_dock) {
+        snprintf(t, sizeof t, DOCKNAME DOT "in use by Record");
+    } else if (a->input_dock_wait) {
+        snprintf(t, sizeof t, DOCKNAME DOT "Record takes it %s",
+                 app_recording(a) || v->running ? "after the recording" : "when Listen stops");
+        c = UK(u, K_ORANGE);
+    } else {
+        input_value(a, other, sizeof other);
+        snprintf(t, sizeof t, DOCKNAME DOT "there, Record uses %s", other);
+        use = 1;
+    }
+    ui_str(u, ui_f(T_SANS, 11.5f), px, cy, "Sound", UK(u, K_DIM));
+    float kw = use ? ui_key_w(u, "Use it") : 0;
+    ui_str_fit(u, ui_f(T_MONO, 12), px + lw, cy, pw - lw - (use ? kw + 6 : 0), t, c);
+    if (use) snprintf(t, sizeof t, "The dock's sound is the recording device %s (its name in this computer's list); "
+                                   "Record uses %s, chosen by hand. Use it makes the dock's sound Record's input again",
+                      a->input_dock_raw, other);
+    else if (a->input_dock >= 0) snprintf(t, sizeof t, "The dock's sound is the recording device %s (its name in this "
+                                                       "computer's list)", a->input_dock_raw);
+    else snprintf(t, sizeof t, "The dock's sound is not in this computer's list of recording devices: the dock's USB "
+                               "socket carries the sound and the keys (the COM socket only updates the firmware)");
+    ui_hit(u, px, cy - 9, pw - (use ? kw + 6 : 0), 18, DH_NONE_TIP, 0);
+    ui_tip(u, t);
+    if (use) {
+        int rec = app_recording(a);
+        ui_key(u, px + pw - kw, cy - 9, kw, 18, "Use it", KEY_PLAIN, rec, rec ? DH_NONE_TIP : DH_SOUND_USE, 0);
+        ui_tip(u, rec ? "Not while recording" : "Record takes the dock's sound as its input");
+    }
+}
+
+/* Connected or not (and for how long), the port, the firmware, the dock's sound, the last error, where
+ * it looked. */
 static void draw_status(app *a, const record_dock_view *v, float px, float cy, float pw)
 {
     ui *u = &a->ui;
@@ -632,6 +675,8 @@ static void draw_status(app *a, const record_dock_view *v, float px, float cy, f
     }
     cy += 21;
     kv_row(u, px, lw, pw, cy, "Firmware", conn && d->version[0] ? d->version : DASH, conn ? UK(u, K_TEXT) : UK(u, K_DIM));
+    cy += 21;
+    draw_sound(a, v, px, lw, pw, cy);
     cy += 21;
     int now_err = d->error[0] && !strcmp(d->error, d->last_error);
     kv_row(u, px, lw, pw, cy, "Last error", d->last_error[0] ? d->last_error : DASH, now_err ? UK(u, K_RED) : UK(u, K_DIM));
@@ -1240,6 +1285,7 @@ static int on_click(app *a, dockscreen *s, const SDL_MouseButtonEvent *b)
     case DH_COUNTER: counter_begin(a, s); break;
     case DH_SCAN: record_dock_action(a, "scan"); break;
     case DH_FIRMWARE: flashdlg_open(a); break;
+    case DH_SOUND_USE: app_use_dock_input(a); break;
     case DH_CASSETTE: record_dock_switch(a, RSW_CASSETTE, arg); break;
     case DH_SPEED: record_dock_switch(a, RSW_SPEED, arg); break;
     case DH_AUTOREV: record_dock_switch(a, RSW_AUTOREV, arg); break;
@@ -1373,6 +1419,7 @@ static help_row dk_help[] = {
     { "4", copy_help },
     { "keys", "The keys in the Dock panel's title press the recorder's: REVIEW rewinds while held down, a quick click rewinds to the start of the tape by the Counter (without one it presses nothing); PLAY; STOP; REC records over the tape, so it asks twice. The lit key, named beside them, is the one the dock pressed last: the recorder gives no feedback." },
     { "firmware", "Firmware update" ELLIPSIS " in the Dock panel's title writes a firmware file (tapes-dock-<version>.bin) into the dock, also with no dock connected: the board's COM socket (USB-to-serial, not the USB socket for sound), its port, the file, Flash twice. No answer: hold BOOT, tap RST, let go of BOOT, Flash again." },
+    { "sound", "Sound: the dock's recording device (" DOCKNAME "), which Record takes as its input by itself when the dock is plugged in. Another input chosen on Record stays until the dock is plugged in again; Use it takes the dock's sound back." },
     { "level", "Input at the dock is the peak the dock measures, before the sound reaches this computer." },
     { "log", "Link: how fast the dock answers; Dock log: what was sent and what came back (the wheel scrolls back through it); Level \xC2\xB7 dock and recording: both levels over the last 2 minutes." },
     { "c", "Copy whole tape, or cancel it" },

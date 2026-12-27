@@ -21,7 +21,7 @@ static int usage(void)
           "              [--pick-notes FIRST-LAST]\n"
           "              [--search TEXT] [--playing-at SECONDS] [--feed-demo SECONDS [--listen]]\n"
           "              [--feed-wav FILE.wav] [--feed-end] [--dock-demo idle|copy|rec] [--dock-counter N]\n"
-          "             [--fake-dock] [--dock-port PATH]\n"
+          "             [--fake-dock] [--dock-port PATH] [--fake-inputs NAME;NAME...]\n"
           "              [--cleaned] [--review-zoom TIMES[@SECONDS]] [--transcribing-demo PERCENT] [--menu NAME] [--help-overlay]\n"
           "              [--preferences [SECTION] [--reset-asking 0|1]] [--dialog-scroll PX] [--tip]\n"
           "              [--downloading-demo PERCENT] [--firmware-dialog [FILE]] [--flash-demo PERCENT]]\n"
@@ -35,6 +35,8 @@ static int usage(void)
           "without hardware; with --screenshot, --dock-demo puts the dock in a state: idle (some\n"
           "switches ticked), copy (Copy whole tape recording), rec (REC asked once); --dock-counter says\n"
           "what the recorder's counter shows (0..999).\n"
+          "--fake-inputs lists these recording devices instead of the system's (the first is the\n"
+          "default); none is opened (\"Tapes Dock Mono\" plays the dock's sound).\n"
           "--import copies an audio file (WAV, FLAC, MP3, Opus, M4A) in as a side for the\n"
           "chosen tape and opens Review.\n"
           "--model is the whisper model (ggml-*.bin) for this run; without it the one\n"
@@ -114,6 +116,7 @@ int main(int argc, char **argv)
         else if (!strcmp(k, "--feed-wav") && v) { feed_wav = v; i++; }
         else if (!strcmp(k, "--feed-end")) feed_end = 1;
         else if (!strcmp(k, "--fake-dock")) o.fake_dock = 1;
+        else if (!strcmp(k, "--fake-inputs") && v) { o.fake_inputs = v; i++; }
         else if (!strcmp(k, "--dock-port") && v) {
             o.dock_port = v;
             i++;

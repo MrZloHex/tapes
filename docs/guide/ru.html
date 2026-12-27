@@ -160,7 +160,7 @@
 <ol class="steps">
 <li><strong>Кабель.</strong> Вставьте аудиокабель 3,5&nbsp;мм в гнездо <span class="ui">EAR</span> диктофона. Другой конец&nbsp;— в <strong>линейный вход</strong> компьютера (обычно синий) или во <strong>вход для микрофона</strong> (обычно розовый).</li>
 <li><strong>Ноутбук с одним общим гнездом для гарнитуры</strong> (наушники и микрофон в одном) с обычным кабелем часто даёт тишину или очень слабый звук. Надёжное решение&nbsp;— маленькая <strong>USB-звуковая карта с отдельным входом для микрофона или линейным входом</strong> либо USB-аудиоинтерфейс с линейным входом (например, Focusrite Scarlett).</li>
-<li><strong>Выберите вход в Tapes.</strong> В разделе <span class="ui">RECORD</span>, на панели <span class="ui">Input</span>, выберите устройство в списке <span class="ui">From</span>.</li>
+<li><strong>Выберите вход в Tapes.</strong> В разделе <span class="ui">RECORD</span>, на панели <span class="ui">Input</span>, выберите устройство в списке <span class="ui">From</span>. С доком (<a href="#dock">глава {{n dock}}</a>) выбирать ничего не нужно: его USB-кабель передаёт и звук, и Tapes сам берёт вход <span class="ui">Tapes Dock</span> (с пометкой «dock»), когда док подключён.</li>
 <li><strong>Канал.</strong> Диктофон монофонический. На стереовходе его кабель обычно подаёт звук только в один канал (у большинства переходников&nbsp;— в левый). Оставьте <span class="ui">Channel</span> в положении <span class="ui">Auto</span>: Tapes сам найдёт канал со звуком и покажет, какой выбрал (например, «Auto · left»). <span class="ui">Left</span>, <span class="ui">Right</span> и <span class="ui">Both</span>&nbsp;— выбор вручную. На моновходе там просто написано <span class="ui">Mono</span>.</li>
 <li><strong>Колёсико громкости</strong> на диктофоне поставьте примерно на середину. Точно настроить его поможет индикатор уровня (<a href="#levels">глава {{n record}}</a>).</li>
 </ol>
@@ -289,6 +289,7 @@
 <h3 id="dock-connect">Подключение дока</h3>
 <ol class="steps">
 <li>Вставьте док в гнездо <span class="ui">REMOTE</span> диктофона, а его USB-кабель&nbsp;— в компьютер. Tapes найдёт док сам (он проверяет каждые несколько секунд; <span class="ui">Search</span> ищет сразу). После этого панель покажет <span class="ui">Connected</span>, порт и версию прошивки.</li>
+<li>Тот же кабель передаёт звук из гнезда <span class="ui">EAR</span> диктофона: вход в RECORD сам переключается на <span class="ui">Tapes Dock</span>, а в строке состояния появляется «Input: Tapes Dock». Если выбрать в списке <span class="ui">From</span> другой вход, Tapes оставит его, пока док не подключат заново; когда док отключают, возвращается вход, выбранный раньше. Во время записи, копирования или прослушивания входа вход не меняется: Tapes ждёт, пока это закончится. За доком следует только вход: выход дока (на MIC диктофона) никогда не становится вашими динамиками.</li>
 <li>На диктофоне переведите переключатель <span class="ui">MAN · REMOTE</span> в положение <strong>REMOTE</strong>. Кнопки дока работают только в этом положении, а сам док передвинуть переключатель не может.</li>
 <li>В блоке <span class="ui">On the recorder</span> укажите, как настроен диктофон: <span class="ui">Cassette</span>, <span class="ui">Speed switch</span>, <span class="ui">Auto reverse</span> и <span class="ui">MAN · REMOTE</span> (нажмите <span class="ui">REMOTE</span>). Первые три&nbsp;— те же настройки, что и в <span class="ui">RECORD</span>. Auto reverse и MAN · REMOTE запоминаются для каждой кассеты отдельно.</li>
 </ol>
@@ -333,7 +334,7 @@
 
 <h3 id="dock-status">Состояние, Link и Dock log</h3>
 <ul>
-<li><strong>Состояние</strong> (слева на панели Dock): подключён ли док, порт, прошивка, последняя ошибка и где Tapes искал док.</li>
+<li><strong>Состояние</strong> (слева на панели Dock): подключён ли док, порт, прошивка, <span class="ui">Sound</span> (звук), последняя ошибка и где Tapes искал док. <span class="ui">Sound</span> показывает, есть ли звук дока и использует ли его RECORD; если вы выбрали другой вход, <span class="ui">Use it</span> возвращает звук дока. «not found» значит, что компьютер не видит звук дока: проверьте USB-кабель дока.</li>
 <li><span class="ui">Link</span>: как быстро отвечает док, сколько команд отправлено, выполнено и не выполнено. Исправный док отвечает за несколько миллисекунд и показывает «0 failed».</li>
 <li><span class="ui">Input at the dock</span>: уровень, который измеряет сам док, ещё до того как звук дойдёт до компьютера.</li>
 <li><span class="ui">Dock log</span>: каждая отправленная команда и ответ дока, а также события вроде «found the dock» (док найден) и «recording started» (запись началась). Полезно, когда что-то не сработало. Колёсиком мыши журнал прокручивается назад.</li>

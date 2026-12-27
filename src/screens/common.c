@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "dockname.h"
 #include "speech.h"
 #include "utf8.h"
 
@@ -281,7 +282,10 @@ void menu_input(app *a, float x, float y, float w, float h, int up, int right)
     ui_menu_open(u, MENU_INPUT, 0, x, y, w, h, up, right);
     for (int i = 0; i < a->n_inputs && i < UI_MENU_MAX; i++) {
         const app_input *d = &a->inputs[i];
-        ui_menu_add(u, d->name, d->is_default ? "system default" : "", i == a->input_sel && !a->input_missing[0]);
+        /* the dock's sound by its own name, whatever the system calls it */
+        if (i == a->input_dock) ui_menu_add(u, DOCKNAME, d->is_default ? "dock" DOT "system default" : "dock",
+                              i == a->input_sel && !a->input_missing[0]);
+        else ui_menu_add(u, d->name, d->is_default ? "system default" : "", i == a->input_sel && !a->input_missing[0]);
     }
     if (!a->n_inputs) ui_menu_add(u, "No input found", "plug in the cable", 0);
 }
