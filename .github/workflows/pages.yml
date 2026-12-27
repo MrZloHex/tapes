@@ -5,7 +5,7 @@ name: user guide
 
 on:
   push:
-    branches: [copy-edit-redesign, master, main]
+    branches: [master]
     paths: [docs/user-guide.html, .github/workflows/pages.yml]
   workflow_dispatch:
 
