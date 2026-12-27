@@ -40,10 +40,45 @@ int speech_threads(void);
 int speech_physical_cores(void);    /* where the system says; else logical / 2, at least 1 */
 int speech_logical_cores(void);
 
-/* Loads a model; NULL with a readable message in err. */
+/* ---- the graphics card ----
+ * whisper runs on the GPU where the build has a GPU backend (Metal on Apple silicon, Vulkan on
+ * Windows and Linux), the setting is Auto and a device is found; else on the CPU. Every model
+ * size, live text's too: each measured faster there, even on an integrated GPU (docs/manual.md).
+ * A model that fails to load on the GPU is loaded on the CPU, and a run that fails there runs
+ * again on the CPU: after either the GPU is left alone until the process ends
+ * (speech_gpu_failures). */
+enum { SPEECH_GPU_AUTO = 0, SPEECH_GPU_OFF = 1 };
+/* For the models loaded after this (speech_model_current says which are not). Off before speech
+ * first runs leaves the graphics driver unopened for the whole process. */
+void speech_gpu_set(int mode);
+int speech_gpu_get(void);
+
+enum {
+    SPEECH_GPU_FOUND,               /* name: the device, "AMD Radeon Graphics (RADV RENOIR) (Vulkan)" */
+    SPEECH_GPU_NONE,                /* no device (no driver, no Vulkan) */
+    SPEECH_GPU_NOT_BUILT,           /* this build has no GPU backend */
+    SPEECH_GPU_LOOKING,             /* not looked for yet (speech_gpu_peek) */
+    SPEECH_GPU_NOT_LOOKED,          /* the setting was Off when speech first ran: looked for at the next start */
+    SPEECH_GPU_FAILED               /* name: the device; it failed, the CPU until the process ends */
+};
+/* Looks for the device once per process (opens the graphics driver: not on the UI thread).
+ * Fills name ("" when there is none) and returns SPEECH_GPU_*. */
+int speech_gpu_find(char *name, size_t cap);
+/* The same without looking or waiting: SPEECH_GPU_LOOKING until it has been looked for. */
+int speech_gpu_peek(char *name, size_t cap);
+/* Bumps with each GPU failure; msg: what happened, for a notice. */
+unsigned speech_gpu_failures(char *msg, size_t cap);
+/* Tests: the next run on the GPU fails as if the device had (falls back to the CPU). */
+void speech_gpu_fail_next(void);
+
+/* Loads a model, on the GPU as above; NULL with a readable message in err. */
 speech_model *speech_load(const char *path, char *err, size_t err_cap);
 void speech_free(speech_model *m);
 const char *speech_model_file(const speech_model *m);    /* "ggml-base.bin" */
+/* What it runs on: the GPU's name (as speech_gpu_find), or "CPU". */
+const char *speech_model_device(const speech_model *m);
+/* 0 when the GPU setting or a failure since it was loaded wants it on another device: load it again. */
+int speech_model_current(const speech_model *m);
 
 /* Transcribes n frames of 16 kHz mono audio.
  * lang: "auto" (or NULL / "") to detect, else a code such as "ru".

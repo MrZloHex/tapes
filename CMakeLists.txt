@@ -156,11 +156,55 @@ set(WHISPER_BUILD_SERVER OFF)
 set(WHISPER_ALL_WARNINGS OFF)
 set(WHISPER_CURL OFF)
 set(WHISPER_SDL2 OFF)
+# Speech to text on the graphics card (TAPES_GPU): Metal on Apple silicon, its shaders built into
+# the program (no .metal file beside it); Vulkan on Windows and Linux (AMD, Intel, NVIDIA). Intel
+# Macs stay on the CPU: ggml's Metal code is made for Apple's GPUs (whisper.cpp and llama.cpp build
+# their Intel Mac releases without it). Off: the CPU only, nothing more needed to build.
+# Vulkan needs its headers and glslc to build, not to run: the program does not link the Vulkan
+# loader (vulkan-1.dll, libvulkan.so.1) but opens it when speech to text first runs
+# (src/speech/vkload.c), so it starts, and runs on the CPU, where there is none.
+if(DEFINED ENV{VULKAN_SDK})                # the LunarG SDK: its SPIRV-Headers too
+  list(APPEND CMAKE_PREFIX_PATH "$ENV{VULKAN_SDK}")
+endif()
+if(NOT DEFINED TAPES_GPU)                  # first configure: decide the default once
+  if(APPLE)
+    if(CMAKE_OSX_ARCHITECTURES MATCHES "x86_64" OR
+       (NOT CMAKE_OSX_ARCHITECTURES AND CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64"))
+      set(_gpu_default OFF)
+    else()
+      set(_gpu_default ON)
+    endif()
+  else()
+    find_package(Vulkan QUIET COMPONENTS glslc)
+    find_package(SPIRV-Headers QUIET CONFIG)
+    if(Vulkan_FOUND AND Vulkan_glslc_FOUND AND SPIRV-Headers_FOUND)
+      set(_gpu_default ON)
+    else()
+      set(_gpu_default OFF)
+      message(STATUS "TAPES_GPU: OFF (no Vulkan headers, glslc or SPIRV-Headers found: speech to text on the CPU only)")
+    endif()
+  endif()
+endif()
+option(TAPES_GPU "Speech to text on the graphics card: Metal (Apple silicon) or Vulkan" ${_gpu_default})
+foreach(backend CUDA HIP VULKAN SYCL OPENCL MUSA CANN KOMPUTE RPC METAL)
+  set(GGML_${backend} OFF)
+endforeach()
 if(NOT APPLE)
-  # CPU only (macOS keeps whisper.cpp's default, Metal)
-  foreach(backend CUDA HIP VULKAN SYCL OPENCL MUSA CANN BLAS KOMPUTE RPC)
-    set(GGML_${backend} OFF)
-  endforeach()
+  set(GGML_BLAS OFF)                       # macOS keeps whisper.cpp's default: Accelerate
+endif()
+if(TAPES_GPU)
+  if(APPLE)
+    set(GGML_METAL ON)
+    set(GGML_METAL_EMBED_LIBRARY ON)
+  else()
+    find_package(Vulkan COMPONENTS glslc)
+    find_package(SPIRV-Headers CONFIG)
+    if(NOT (Vulkan_FOUND AND Vulkan_glslc_FOUND AND SPIRV-Headers_FOUND))
+      message(FATAL_ERROR "TAPES_GPU needs the Vulkan headers, glslc and SPIRV-Headers (the LunarG Vulkan "
+                          "SDK, or e.g. libvulkan-dev, glslc and spirv-headers); -DTAPES_GPU=OFF builds for the CPU only")
+    endif()
+    set(GGML_VULKAN ON)
+  endif()
 endif()
 # No OpenMP: ggml's own thread pool measured as fast here (see the README), and
 # the program then needs no libgomp / vcomp140.dll / libomp next to it.
@@ -181,6 +225,32 @@ FetchContent_Declare(whisper
   SYSTEM
   EXCLUDE_FROM_ALL)
 FetchContent_MakeAvailable(whisper)
+if(GGML_VULKAN)
+  # ggml-vulkan without the Vulkan loader linked in: it gets nearly every Vulkan function through
+  # vkGetInstanceProcAddr; that and the few it calls directly are renamed here to ours
+  # (src/speech/vkload.c, which opens the loader at run time). Only the headers come from the
+  # Vulkan target. A whisper.cpp update that calls another one directly fails to link: add it
+  # to this list and to vkload.c.
+  set(TAPES_VK_DIRECT vkGetInstanceProcAddr vkGetDeviceProcAddr vkGetPhysicalDeviceFeatures2 vkCmdCopyBuffer)
+  set(_vk_renames)
+  foreach(f ${TAPES_VK_DIRECT})
+    list(APPEND _vk_renames ${f}=tapes_${f})
+  endforeach()
+  add_library(tapes_vkload STATIC src/speech/vkload.c)
+  target_include_directories(tapes_vkload PUBLIC src/speech)
+  target_compile_definitions(tapes_vkload PRIVATE ${_vk_renames})
+  target_link_libraries(tapes_vkload PRIVATE Vulkan::Headers ${CMAKE_DL_LIBS})
+  project_warnings(tapes_vkload)
+  foreach(prop LINK_LIBRARIES INTERFACE_LINK_LIBRARIES)
+    get_target_property(_libs ggml-vulkan ${prop})
+    if(_libs)
+      list(REMOVE_ITEM _libs Vulkan::Vulkan "$<LINK_ONLY:Vulkan::Vulkan>")
+      set_property(TARGET ggml-vulkan PROPERTY ${prop} "${_libs}")
+    endif()
+  endforeach()
+  target_link_libraries(ggml-vulkan PRIVATE Vulkan::Headers tapes_vkload)
+  target_compile_definitions(ggml-vulkan PRIVATE ${_vk_renames})
+endif()
 
 # ---- FLAC: libFLAC, the reference C library (pinned release, static, C only) ----
 # Originals can be stored as FLAC (src/core/flac.c). Only the library is
@@ -353,6 +423,12 @@ target_include_directories(tapespeech PUBLIC src/speech)
 target_link_libraries(tapespeech PUBLIC tapecore PRIVATE whisper)
 target_compile_definitions(tapespeech PUBLIC TAPES_VAD_FILE="${VAD_FILE}"
                            PRIVATE _POSIX_C_SOURCE=200809L TAPES_WHISPER_VERSION="${TAPES_WHISPER_VERSION}")
+if(GGML_VULKAN)
+  target_compile_definitions(tapespeech PRIVATE TAPES_GPU_VULKAN)
+  target_link_libraries(tapespeech PRIVATE tapes_vkload)
+elseif(GGML_METAL)
+  target_compile_definitions(tapespeech PRIVATE TAPES_GPU_METAL)
+endif()
 project_warnings(tapespeech)
 
 add_executable(tapes-cli src/cli/main.c src/cli/seed.c)

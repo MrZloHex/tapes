@@ -136,7 +136,7 @@ static void run_one(transcriber *t, const tr_item *it, const char *model, const 
         snprintf(r->msg, sizeof r->msg, "no speech model installed");
         return;
     }
-    if (!t->m || strcmp(t->m_path, model)) {
+    if (!t->m || strcmp(t->m_path, model) || !speech_model_current(t->m)) {   /* or the GPU setting changed */
         speech_free(t->m);
         t->m = NULL;
         t->m_path[0] = 0;
