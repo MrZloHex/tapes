@@ -84,6 +84,7 @@ typedef struct {
     int reduce_motion;          /* no turning jog wheel or reels, no running bars */
     int tr_threads;             /* whisper's threads for speech to text, 0 = as many as the cores (at most 8) */
     int unsure_pct;             /* a word whose least sure piece whisper gives under this % is marked (50) */
+    int gpu_off;                /* speech to text on the CPU only (0: Auto, the graphics card where it helps) */
     int spec_cmap;              /* the spectrogram's colours: SPEC_CMAP_* (spectro.h) */
     int spec_range_db;          /* how far under the top the colours reach, dB (84) */
     int ask_delete;             /* the Library asks once before deleting a note or a tape */

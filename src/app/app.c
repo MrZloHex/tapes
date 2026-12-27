@@ -1439,6 +1439,13 @@ static void transcribe_poll(app *a)
         tr_result_free(&r);
     }
     if (changed) app_library_changed(a);
+    /* the graphics card failed (the transcription or live text): they go on on the CPU */
+    char msg[400];
+    unsigned g = speech_gpu_failures(msg, sizeof msg);
+    if (g != a->gpu_fail_seen) {
+        a->gpu_fail_seen = g;
+        app_notice(a, K_ORANGE, 12000, "%s", msg);
+    }
 }
 
 /* ---- library folder ---- */
@@ -1625,6 +1632,7 @@ void app_apply_settings(app *a)
     }
     /* the drafts get a third of whisper's threads: recording and the rest come first */
     if (a->live) live_set_threads(a->live, (n > 0 ? n : speech_threads()) / 3);
+    speech_gpu_set(a->set.gpu_off ? SPEECH_GPU_OFF : SPEECH_GPU_AUTO);   /* for the models loaded next */
     sg_set_look(a->spec, a->set.spec_cmap, (float)a->set.spec_range_db);
 }
 

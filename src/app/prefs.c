@@ -196,6 +196,10 @@ static void pick(app *a, int ctl, int cell)
         if (cell >= 0 && cell < COUNT(UNSURE)) s->unsure_pct = UNSURE[cell];
         saved(a);
         break;
+    case PC_GPU:
+        s->gpu_off = cell == 1;
+        saved(a);
+        break;
     case PC_CMAP:
         if (cell >= 0 && cell < SPEC_CMAPS) s->spec_cmap = cell;
         saved(a);
@@ -524,6 +528,44 @@ static void ports_list(app *a)
     if (!j) return;
     a->pref_ports_state = 1;
     if (!jobs_submit(a->jobs, ports_run, ports_done, j)) a->pref_ports_state = 0;
+}
+
+/* ---- the graphics card ---- */
+
+/* Looking for it opens the graphics driver, which can take a moment: a job does it, once. */
+static void gpu_find_run(void *d)
+{
+    (void)d;
+    speech_gpu_find(NULL, 0);
+}
+
+static void gpu_find_done(void *ctx, void *d)
+{
+    (void)ctx;
+    (void)d;
+}
+
+/* What speech to text runs on, beside the setting. */
+static void gpu_readout(app *a, char *out, size_t cap)
+{
+    if (a->set.gpu_off) {
+        snprintf(out, cap, "the processor");
+        return;
+    }
+    char name[200];
+    int st = speech_gpu_peek(name, sizeof name);
+    if (st == SPEECH_GPU_LOOKING && !a->gpu_find_sent && a->jobs) {
+        a->gpu_find_sent = 1;
+        jobs_submit(a->jobs, gpu_find_run, gpu_find_done, NULL);
+    }
+    switch (st) {
+    case SPEECH_GPU_FOUND: snprintf(out, cap, "GPU: %.150s", name); break;
+    case SPEECH_GPU_NONE: snprintf(out, cap, "none found: the processor"); break;
+    case SPEECH_GPU_NOT_BUILT: snprintf(out, cap, "not in this build: the processor"); break;
+    case SPEECH_GPU_NOT_LOOKED: snprintf(out, cap, "looked for when Tapes starts again: the processor until then"); break;
+    case SPEECH_GPU_FAILED: snprintf(out, cap, "%.100s failed: the processor until Tapes starts again", name); break;
+    default: snprintf(out, cap, "looking for it" ELLIPSIS); break;
+    }
 }
 
 /* ---- layout ---- */
@@ -1123,6 +1165,10 @@ static void draw_speech(pf *p)
     snprintf(line, sizeof line, "%d cores" DOT "%d threads", speech_physical_cores(), speech_logical_cores());
     pf_seg_row(p, "Processor threads", "More is faster up to the cores; fewer leaves room for the rest", tp, tn, tsel,
                0, PC_THREADS, line);
+    static const char *const GPU_CELLS[2] = { "Auto", "Off" };
+    gpu_readout(a, line, sizeof line);
+    pf_seg_row(p, "Use the graphics card (GPU)", "Auto: on the graphics card when one is found; Off: on the processor only",
+               GPU_CELLS, 2, a->set.gpu_off != 0, 0, PC_GPU, line);
     char uc[8][16];
     const char *up[8];
     int usel, un = value_cells(UNSURE, COUNT(UNSURE), a->set.unsure_pct, "%d %%", uc, &usel);

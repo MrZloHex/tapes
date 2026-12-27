@@ -191,6 +191,8 @@ struct app {
     int pref_section;           /* Preferences: the section shown, PS_* (prefs.h) */
     char pref_model_ask[256];   /* Preferences: Delete clicked once for this model file (with pref_confirm) */
     unsigned notice_gen, dialog_notice_gen;   /* notices so far; at the dialog's opening */
+    unsigned gpu_fail_seen;     /* speech_gpu_failures shown so far */
+    int gpu_find_sent;          /* Preferences: the graphics card is being (or was) looked for */
     float dlg_scroll, dlg_max;  /* a dialog taller than the window: how far it is scrolled, and the most it can be */
 
     /* data */

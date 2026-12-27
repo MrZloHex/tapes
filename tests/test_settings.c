@@ -327,6 +327,7 @@ static void check_prefs_layout(const char *where)
         { PS_SPEECH, HIT_PREF_DD, PD_LANG }, { PS_SPEECH, HIT_PREF_PICK + PC_LIVE, 1 },
         { PS_SPEECH, HIT_PREF_PICK + PC_AFTER, 1 }, { PS_SPEECH, HIT_PREF_PICK + PC_THREADS, 1 },
         { PS_SPEECH, HIT_PREF_PICK + PC_UNSURE, 4 }, { PS_SPEECH, HIT_PREF_MODEL, 0 }, { PS_SPEECH, HIT_PREF_MODEL, 5 },
+        { PS_SPEECH, HIT_PREF_PICK + PC_GPU, 1 },
         { PS_SPEECH, HIT_PREF_MODEL_ADD, 0 },
         { PS_LIBRARY, HIT_PREF_LIBRARY, 0 }, { PS_LIBRARY, HIT_PREF_INFO, 0 },
         { PS_DISPLAY, HIT_PREF_PICK + PC_CMAP, 3 }, { PS_DISPLAY, HIT_PREF_PICK + PC_RANGE, 4 },
@@ -1096,7 +1097,8 @@ static void test_pref_settings_file(void)
           d.backup_auto == SET_BACKUP_OFF && d.backup_keep == 5 && !d.backup_audio);
     CHECK(d.time_fmt == SET_TIME_MMSS && !d.reduce_motion && d.rec_autostop_s == REC_AUTOSTOP_S &&
           d.rec_autostop_s == 30 && d.disk_warn_min == 10 && d.split.shortest_s == 5 && d.tr_threads == 0 &&
-          d.unsure_pct == 50 && d.spec_cmap == SPEC_CMAP_TAPES && d.spec_range_db == 84 && d.ask_delete == 1);
+          d.unsure_pct == 50 && d.spec_cmap == SPEC_CMAP_TAPES && d.spec_range_db == 84 && d.ask_delete == 1 &&
+          !d.gpu_off);
     {
         split_params sp;
         split_params_default(&sp);
@@ -1111,6 +1113,7 @@ static void test_pref_settings_file(void)
     a.split.shortest_s = 12;
     a.tr_threads = 3;
     a.unsure_pct = 70;
+    a.gpu_off = 1;
     a.spec_cmap = SPEC_CMAP_ICE;
     a.spec_range_db = 120;
     a.ask_delete = 0;
@@ -1137,7 +1140,7 @@ static void test_pref_settings_file(void)
           b.dock_margin_min_s == 60 && b.backup_auto == SET_BACKUP_DAILY && b.backup_keep == 10 && b.backup_audio);
     CHECK(b.time_fmt == SET_TIME_HMS && b.reduce_motion == 1 && b.rec_autostop_s == 60 && b.disk_warn_min == 30 &&
           b.split.shortest_s == 12 && b.tr_threads == 3 && b.unsure_pct == 70 && b.spec_cmap == SPEC_CMAP_ICE &&
-          b.spec_range_db == 120 && b.ask_delete == 0);
+          b.spec_range_db == 120 && b.ask_delete == 0 && b.gpu_off == 1);
     /* a settings file of the version before: every new one at its default, the rest as it was */
     write_file(path, "# tapes settings\nstyle=light\nsize=1\nsplit=6.00:-40.0:0:1\nrec_autostop=0\nlanguage=ru\n");
     CHECK(settings_load(&b, path) == 0);
@@ -1148,14 +1151,15 @@ static void test_pref_settings_file(void)
     CHECK(b.time_fmt == d.time_fmt && b.reduce_motion == d.reduce_motion && b.rec_autostop_s == d.rec_autostop_s &&
           b.disk_warn_min == d.disk_warn_min && b.split.shortest_s == d.split.shortest_s &&
           b.tr_threads == d.tr_threads && b.unsure_pct == d.unsure_pct && b.spec_cmap == d.spec_cmap &&
-          b.spec_range_db == d.spec_range_db && b.ask_delete == d.ask_delete);
+          b.spec_range_db == d.spec_range_db && b.ask_delete == d.ask_delete && !b.gpu_off);
     /* values that are not: the defaults */
     write_file(path, "time_format=12h\nreduce_motion=yes\nrec_autostop_s=nan\ndisk_warn_min=-5\nsplit_shortest=nan\n"
-                     "speech_threads=999999\nunsure_pct=0.5\nspec_colours=plaid\nspec_range=1e9\nask_delete=maybe\n");
+                     "speech_threads=999999\nunsure_pct=0.5\nspec_colours=plaid\nspec_range=1e9\nask_delete=maybe\n"
+                     "speech_gpu=sometimes\n");
     CHECK(settings_load(&b, path) == 0);
     CHECK(b.time_fmt == d.time_fmt && b.reduce_motion == 0 && b.rec_autostop_s == 30 && b.disk_warn_min == 10 &&
           b.split.shortest_s == 5 && b.tr_threads == 0 && b.unsure_pct == 50 && b.spec_cmap == SPEC_CMAP_TAPES &&
-          b.spec_range_db == 84 && b.ask_delete == 1);
+          b.spec_range_db == 84 && b.ask_delete == 1 && !b.gpu_off);
     write_file(path, "export_format=wma\nexport_txt=yes\nexport_srt=2\nexport_mp3_kbps=100\nexport_name=   \n"
                      "dock_auto=maybe\ndock_hear_s=1\ndock_margin_pct=-3\ndock_margin_min_s=x\nbackup_auto=hourly\n"
                      "backup_keep=0\nbackup_audio=2\n");
@@ -1322,6 +1326,14 @@ static void test_pref_controls(void)
     CHECK(A.set.unsure_pct == 70 && file_has("unsure_pct=70\n"));
     CHECK_NEAR(tr_unsure(A.tr), 0.7, 1e-6);
     click(HIT_PREF_PICK + PC_UNSURE, 2);
+    /* the graphics card: Auto (what it found beside it), Off reaches speech to text and the file */
+    CHECK(!A.set.gpu_off && speech_gpu_get() == SPEECH_GPU_AUTO);
+    CHECK(pref_find(HIT_PREF_PICK + PC_GPU, 1) != NULL);
+    click(HIT_PREF_PICK + PC_GPU, 1);
+    CHECK(A.set.gpu_off && speech_gpu_get() == SPEECH_GPU_OFF && file_has("speech_gpu=off\n"));
+    click(HIT_PREF_PICK + PC_GPU, 0);
+    CHECK(!A.set.gpu_off && speech_gpu_get() == SPEECH_GPU_AUTO && file_has("speech_gpu=auto\n"));
+    click(HIT_PREF_PICK + PC_GPU, 1);                     /* kept over the restart below */
     CHECK(pref_find(HIT_PREF_PICK + PC_LIVE, 0) != NULL);
     click(HIT_PREF_PICK + PC_LIVE, 0);
     CHECK(!A.set.live_text && file_has("live_text=0\n"));
@@ -1543,7 +1555,7 @@ static void test_pref_controls(void)
     start_app_at(PREFS, 1440, 900, 0);
     CHECK(A.set.rec_autostop_s == 10 && A.set.disk_warn_min == 30 && A.set.split.shortest_s == 10 &&
           A.set.spec_cmap == SPEC_CMAP_GREY && A.set.spec_range_db == 60 && !A.set.ask_delete &&
-          tr_threads(A.tr) == speech_threads());
+          tr_threads(A.tr) == speech_threads() && A.set.gpu_off && speech_gpu_get() == SPEECH_GPU_OFF);
     key(SDLK_COMMA, T_KMOD_CMD);
     pref_section(PS_SAFETY);
     click(HIT_PREF_RESET, 1);
@@ -1553,7 +1565,8 @@ static void test_pref_controls(void)
         settings_default(&d);
         CHECK(A.set.rec_autostop_s == d.rec_autostop_s && A.set.disk_warn_min == d.disk_warn_min &&
               A.set.split.shortest_s == d.split.shortest_s && A.set.spec_cmap == d.spec_cmap && A.set.ask_delete &&
-              A.set.unsure_pct == 50 && A.set.rec_channel == REC_CH_AUTO);
+              A.set.unsure_pct == 50 && A.set.rec_channel == REC_CH_AUTO && !A.set.gpu_off &&
+              speech_gpu_get() == SPEECH_GPU_AUTO);
         CHECK_NEAR(tr_unsure(A.tr), 0.5, 1e-6);
     }
     (void)note_of_tape;
