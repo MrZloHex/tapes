@@ -229,3 +229,14 @@ target_compile_definitions(test_models PRIVATE _POSIX_C_SOURCE=200809L)  # testd
 project_warnings(test_models)
 add_test(NAME models COMMAND test_models)
 set_tests_properties(models PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 300)
+
+# Copy to tape without hardware: the state machine on a clock of the test's own, the program it
+# plays, and the output on SDL's dummy audio driver (never a real device).
+add_executable(test_to_tape test_to_tape.c)
+target_link_libraries(test_to_tape PRIVATE tapesapp)
+if(NOT WIN32)
+  target_compile_definitions(test_to_tape PRIVATE _POSIX_C_SOURCE=200809L)  # testdir.h: getpid, chdir
+endif()
+project_warnings(test_to_tape)
+add_test(NAME to_tape COMMAND test_to_tape)
+set_tests_properties(to_tape PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 120)
