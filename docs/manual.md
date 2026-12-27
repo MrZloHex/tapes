@@ -311,7 +311,7 @@ without its lane, where the log gives way.
 
 | View | What it is for | Main keys |
 | --- | --- | --- |
-| **Library** | Your tapes and notes: browse tapes and tags, search, play, edit titles, tags and text, speech to text, export, move notes to another tape, delete. Click a column head to sort the notes (again: the other way, a third time: as on the tape); **No text**, **With text** and **Untitled** narrow the list. Ctrl-click (Cmd-click on a Mac) or Shift-click picks several notes: the Inspector then tags, moves, exports, turns into text or deletes them together. A note's tags show as chips (a click lists that tag's notes); typing a tag offers the ones in use (Tab takes the first). The chosen note's text is shown at every window size: under the notes where the window is tall enough, in the Inspector where it is not, with the search's words lit in it. Click a line of the text to hear the note from there; double-click it to correct it. Above the notes, the tape's two sides are drawn as lanes with each note where it sits on the side; outside a tape's own view they show the selected note's tape, its notes that are not in the list dimmed (a click on one opens the tape there). The Inspector then shows the cassette wound to where the note sits on its side, the reels turning as it plays. Right-click a note or a tape for its menu. An untitled note with text shows a **proposed title** from its first words, greyed, until **Use** (in the Inspector), p or **Use proposed title(s)** (the note's or the tape's menu, or with several picked) takes it; only then is it stored. **Export as one document** (a tape's menu, **One document** above the list, or the Inspector with several picked) writes the notes into one file: each title as a heading, its date and tags, then its text with the time of each line; TXT, Markdown, RTF or one SRT (Preferences, Export). | ↑↓ choose (shift: pick), Ctrl A pick all, esc back to one, enter play, space pause, / search, e edit, t speech to text, o original or cleaned, c copy the text, x export (shift x: as one document), p take the proposed title, del delete (twice) |
+| **Library** | Your tapes and notes: browse tapes and tags, search, play, edit titles, tags and text, speech to text, export, move notes to another tape, delete. Click a column head to sort the notes (again: the other way, a third time: as on the tape); **No text**, **With text** and **Untitled** narrow the list. Ctrl-click (Cmd-click on a Mac) or Shift-click picks several notes: the Inspector then tags, moves, exports, turns into text or deletes them together. A note's tags show as chips (a click lists that tag's notes); typing a tag offers the ones in use (Tab takes the first). The chosen note's text is shown at every window size: under the notes where the window is tall enough, in the Inspector where it is not, with the search's words lit in it. Click a line of the text to hear the note from there; double-click it to correct it. Above the notes, the tape's two sides are drawn as lanes with each note where it sits on the side; outside a tape's own view they show the selected note's tape, its notes that are not in the list dimmed (a click on one opens the tape there). The Inspector then shows the cassette wound to where the note sits on its side, the reels turning as it plays. Right-click a note or a tape for its menu. An untitled note with text shows a **proposed title** from its first words, greyed, until **Use** (in the Inspector), p or **Use proposed title(s)** (the note's or the tape's menu, or with several picked) takes it; only then is it stored. **Export as one document** (a tape's menu, **One document** above the list, Shift X, or the Inspector and the menu with several picked) opens its dialog, which sets the document up before it is saved (see below). | ↑↓ choose (shift: pick), Ctrl A pick all, esc back to one, enter play, space pause, / search, e edit, t speech to text, o original or cleaned, c copy the text, x export (shift x: as one document), p take the proposed title, del delete (twice) |
 | **Record** | Choose the tape, the side and the input, check the level, record a side. Live text shows a draft of what is said while it records. | r record, space pause, s stop and review, m listen through the speakers |
 | **Review** | The side you just recorded, or one waiting: split it into notes, clean it (hiss, hum, loudness, speed), cut, join, name, keep or drop notes, set the volume you hear, then save them to the library with the format and speech to text you choose in **Save options**. | enter play, `\` cut at the line, j join, u undo my cuts, `[` `]` start and end here, `,` `.` 5 s back and on, `+` `−` zoom, l loop, x keep or drop, e name, o original or cleaned, w save |
 | **Dock** | The dock on the recorder's REMOTE jack: the recorder's keys, Copy whole tape, Copy to tape, the dock's state and level, and how the recorder's switches are set. | c Copy whole tape or cancel it, w rewind, s STOP |
@@ -428,8 +428,8 @@ a smooth bar, a slim average bar inside the peak bar, or LCD segments; the
 scale is the same in all of them),
 three interface sizes, the **library folder** (**Change folder**), what
 **Export** writes (the sound, the texts beside it, the file names, **Proposed
-titles** in them, off at first, the **One document** format, TXT at first, and
-the folder), the
+titles** in them, off at first, the **One document** format, TXT at first, the
+same setting as its dialog's, and the folder), the
 **recording quality** of new recordings (24 bit, or 16 bit for files a third
 smaller), **Playback** (**Play through**: the speakers or headphones the
 notes play on, the same setting as in the Library's player), which **speech to text** qualities are installed (**Open folder**
@@ -459,6 +459,41 @@ deletes that side's recording, so nothing is left on the disk that you cannot
 reach. A note that was moved keeps playing from the same file, which is never
 deleted while another tape's note still needs it. A tape with a recording
 waiting in Review cannot be deleted until you save or discard that.
+
+**Export as one document.** A tape's menu, **One document** above the list,
+Shift X, and with several notes picked the Inspector's key and their menu all
+open the same dialog. At its top it says what is exported ("Tape 02 · 7
+notes", "4 picked notes"). Then:
+
+- **Format**: TXT, Markdown, RTF (Word, Pages, LibreOffice) or SRT (every
+  line on one timeline, each note where it sits on its side), with a line on
+  the one chosen.
+- **Include**, each on or off: the **Times** of the lines (`[01:05]`), the
+  **Details line** under each title (tape, side, date, length), **Tags**,
+  **Recorded**, the **Notes field** (what you wrote in the Inspector; off at
+  first) and **Notes without text** (on: their heading and "(no text)"; off:
+  left out). Beside the last two, how many notes here have one.
+- **Text**: **One line per segment**, or **Paragraphs**: a note's lines run on,
+  a new paragraph after a pause of 3 seconds or more (or at the end of a
+  sentence once one holds six lines); with times on, each paragraph starts
+  with its time.
+- **Titles**: **As kept**, or **With proposed titles** for the untitled notes
+  that have one (in this document only; the file names of Export follow
+  Preferences).
+- **Order**: **As listed** (the list's order and sorting) or **As on the
+  tape** (by tape, side and place on the side).
+- **Where**: the file name, from the export's name pattern (click it to type
+  another for this export; Enter keeps it, Esc puts it back), the export
+  folder with **Choose folder…**, and **Go straight there** or **Ask each
+  time** (the same setting as in Preferences). Under it the name it will be
+  saved as ("Tape 02 (2).txt" beside one that is there), or that Save opens
+  the folder dialog.
+
+SRT is one timeline as on the tape: what it has no use for is greyed. Where
+the dialog is wide enough, the first lines of the document show beside the
+choices (an RTF as the text it holds). Every choice is kept at once and is
+chosen again next time. **Save** (Enter) writes it; **Cancel** (Esc, or a
+click outside) exports nothing.
 
 ### Where your recordings are
 
