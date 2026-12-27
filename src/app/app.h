@@ -97,7 +97,10 @@ enum {
     HIT_FLASH_FILE,             /* Choose file... */
     HIT_FLASH_GO,               /* Flash (twice) / Cancel */
     HIT_FLASH_INFO,             /* only carries a tooltip */
-    HIT_PREF_PICK = 5000        /* a choice of Preferences: HIT_PREF_PICK + PC_*, arg the cell */
+    HIT_DOC_ACT,                /* Export as one document (docdlg.h): a key, arg DA_* */
+    HIT_DOC_INFO,               /* only carries a tooltip */
+    HIT_PREF_PICK = 5000,       /* a choice of Preferences: HIT_PREF_PICK + PC_*, arg the cell */
+    HIT_DOC_PICK = 6000         /* a choice of Export as one document: HIT_DOC_PICK + DC_*, arg the cell */
 };
 
 #define APP_TOOLBAR 44
@@ -146,7 +149,8 @@ typedef struct {
     float full[PLAYER_PEAKS];
 } app_peak_entry;
 
-enum { DLG_NONE, DLG_HELP, DLG_PREFS, DLG_FLASH /* Firmware update (flashdlg.h) */ };
+enum { DLG_NONE, DLG_HELP, DLG_PREFS, DLG_FLASH /* Firmware update (flashdlg.h) */,
+       DLG_DOC /* Export as one document (docdlg.h) */ };
 
 /* Library care (care.h): the one job under way, its progress, and what the last ones found. */
 enum { CARE_NONE, CARE_USAGE, CARE_BACKUP, CARE_CHECK };
@@ -267,6 +271,7 @@ struct app {
     void *pref_name;            /* Preferences, Export: the name pattern being typed (prefs.c; NULL: not) */
     fakedock *fake_dock;        /* --fake-dock */
     struct flashdlg *flash;     /* Firmware update: the dialog and its flash (flashdlg.c; NULL until first opened) */
+    struct docdlg *doc;         /* Export as one document: its dialog (docdlg.c; NULL until first opened) */
     char serial_dev_dir[256];   /* app_options.serial_dev_dir, "" the system's */
     live *live;                 /* draft speech to text while recording */
     int quit_armed;             /* Ctrl+Q once while recording: the next one stops and quits */

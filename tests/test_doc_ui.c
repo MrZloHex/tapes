@@ -1,8 +1,12 @@
 /* The Library's proposed titles and Export as one document, driven headless (dummy video and
  * audio) with synthetic SDL events: an untitled note with text shows the title its text proposes,
- * greyed, and keeps its own until Use (or P, or a tape's menu) takes it; a tape's menu, the picked
- * notes and Shift X write one document (Markdown, RTF, TXT) named by the export's pattern into the
- * export folder; the note's sound files take the proposed title when Preferences says so. */
+ * greyed, and keeps its own until Use (or P, or a tape's menu) takes it. Every way to one document
+ * (a tape's menu, the One document key, Shift X, the picked notes' key and menu row) opens its
+ * dialog: the format and the choices (times, details, tags, the Notes field, notes without text,
+ * paragraphs, proposed titles, order) set it up and are kept in the settings; Save (Enter, the key)
+ * writes it named by the export's pattern (or as typed) into the export folder, or after the folder
+ * dialog when asking each time; Esc, Cancel and a click outside export nothing. The note's sound
+ * files take the proposed title when Preferences says so. */
 #include <stdlib.h>
 #include <string.h>
 
@@ -10,6 +14,7 @@
 
 #include "app.h"
 #include "common.h"
+#include "docdlg.h"
 #include "library_screen.h"
 #include "testdir.h"
 #include "testutil.h"
@@ -116,6 +121,12 @@ static int drawn(const char *s)
 
 static int export_done(void) { return !L()->exporting; }
 
+static int dialog_open(void)
+{
+    step();
+    return A.dialog == DLG_DOC;
+}
+
 static int wait_for(int (*cond)(void), int ms)
 {
     Uint64 end = SDL_GetTicks() + (Uint64)ms;
@@ -126,6 +137,13 @@ static int wait_for(int (*cond)(void), int ms)
     return cond();
 }
 
+/* Enter in the dialog: saved, and written. */
+static int save_doc(void)
+{
+    key(SDLK_RETURN, 0);
+    return A.dialog == DLG_NONE && wait_for(export_done, WAIT_MS);
+}
+
 static char *read_file(const char *path)
 {
     size_t n = 0;
@@ -133,6 +151,16 @@ static char *read_file(const char *path)
 }
 
 static int exists(const char *path) { return SDL_GetPathInfo(path, NULL); }
+
+/* Whether the settings file has this text. */
+static int file_has(const char *want)
+{
+    char *t = read_file(SETTINGS);
+    int ok = t && strstr(t, want) != NULL;
+    if (!ok) printf("settings file without \"%s\"\n", want);
+    SDL_free(t);
+    return ok;
+}
 
 /* The note's title as stored. */
 static int stored_title(int64_t id, const char *want)
@@ -164,7 +192,7 @@ static void make_library(int64_t *ids)
     clean_settings_default(&sa.clean);
     lib_note_new an[3] = {
         { "Untitled note 1", 0, 8 * RATE, NULL, "", "" },
-        { "Garden plans", 8 * RATE, 16 * RATE, NULL, "spring 1996", "" },
+        { "Garden plans", 8 * RATE, 16 * RATE, NULL, "spring 1996", "Water them\non Sundays" },
         { "Untitled note 3", 16 * RATE, 24 * RATE, NULL, "", "" },
     };
     CHECK(lib_side_add(l, &sa, an, 3, NULL, ids) == TC_OK);
@@ -246,8 +274,8 @@ int main(void)
           !strcmp(m->item[2].name, "Use proposed title") && !strcmp(m->item[3].name, "Redo speech to text"));
     key(SDLK_ESCAPE, 0);
 
-    /* the tape's menu: one document, Markdown, straight into the export folder, named by the
-     * pattern without the number; the titles as kept */
+    /* the tape's menu: its dialog, what it is of; Markdown chosen there; Save: straight into the export
+     * folder, named by the pattern without the number; the titles as kept */
     A.set.export_doc = TEXTOUT_DOC_MD;
     A.set.export_ask = 0;
     CHECK(app_set_export_dir(&A, ROOT "/docs") == 0);
@@ -255,7 +283,14 @@ int main(void)
           !strcmp(m->item[1].name, "Export as one document") && !strcmp(m->item[1].info, "Markdown") &&
           !strcmp(m->item[2].name, "Use proposed titles") && !strcmp(m->item[2].info, "1"));
     pick(1);
-    CHECK(wait_for(export_done, WAIT_MS));
+    CHECK(dialog_open() && s->export_doc && !s->exporting);
+    CHECK(drawn("Alpha " MD " 3 notes") && drawn("Markdown titled \xE2\x80\x9C" "Alpha\xE2\x80\x9D") &&
+          drawn("Saves as Alpha.md") && drawn("1 untitled note with one"));
+    CHECK(click(HIT_DOC_PICK + DC_FORMAT, TEXTOUT_DOC_TXT) && A.set.export_doc == TEXTOUT_DOC_TXT &&
+          file_has("export_doc=txt\n") && drawn("Saves as Alpha.txt"));
+    CHECK(click(HIT_DOC_PICK + DC_FORMAT, TEXTOUT_DOC_MD) && A.set.export_doc == TEXTOUT_DOC_MD && drawn("Saves as Alpha.md"));
+    CHECK(drawn("- `00:00` " BREAD_TEXT));                     /* the preview: the first lines */
+    CHECK(save_doc());
     char *t = read_file(ROOT "/docs/Alpha.md");
     CHECK(t && !strcmp(t, "# Alpha\n\n"
                           "## Untitled note 1\n\n*Alpha, side A " MD " 2025-12-24 " MD " 00:08*\n\n"
@@ -266,16 +301,30 @@ int main(void)
                           "## Untitled note 3\n\n*Alpha, side A " MD " 2025-12-24 " MD " 00:08*\n\n*(no text)*\n"));
     SDL_free(t);
     CHECK(strstr(s->status, "exported 3 notes as one document") && strstr(s->status, "Alpha.md"));
-    CHECK(!exists(ROOT "/docs/Alpha.md.part"));
-    /* again: beside it, not over it */
+    CHECK(!exists(ROOT "/docs/Alpha.md.part") && !s->export_doc);
+    /* again: beside it, not over it (the dialog says so first) */
     CHECK(click_button(LH_TAPE, 0, SDL_BUTTON_RIGHT) && m->open && m->id == MENU_LIB_TAPE);
     pick(1);
-    CHECK(wait_for(export_done, WAIT_MS));
+    CHECK(dialog_open() && drawn("Saves as Alpha (2).md"));
+    CHECK(click(HIT_DOC_ACT, DA_SAVE) && A.dialog == DLG_NONE && wait_for(export_done, WAIT_MS));
     t = read_file(ROOT "/docs/Alpha (2).md");
     char *t1 = read_file(ROOT "/docs/Alpha.md");
     CHECK(t && t1 && !strcmp(t, t1) && strstr(s->status, "Alpha (2).md"));
     SDL_free(t);
     SDL_free(t1);
+
+    /* Esc, Cancel, Close and a click outside export nothing */
+    CHECK(click(LH_DOC, 0) && dialog_open() && drawn("Alpha " MD " 3 notes"));
+    key(SDLK_ESCAPE, 0);
+    CHECK(A.dialog == DLG_NONE && !s->export_doc && !s->exporting);
+    CHECK(click(LH_DOC, 0) && dialog_open() && click(HIT_DOC_ACT, DA_CANCEL) && A.dialog == DLG_NONE && !s->export_doc);
+    CHECK(click(LH_DOC, 0) && dialog_open() && click(HIT_DIALOG_CLOSE, 0) && A.dialog == DLG_NONE && !s->export_doc);
+    key(SDLK_X, SDL_KMOD_SHIFT);
+    CHECK(dialog_open());
+    click_at(3 * A.scale, (A.lh - 30) * A.scale, SDL_BUTTON_LEFT);
+    CHECK(A.dialog == DLG_NONE && !s->export_doc && !s->exporting);
+    step();
+    CHECK(!exists(ROOT "/docs/Alpha (3).md"));
 
     /* picked notes without a proposal: the menu's Use proposed titles is greyed and does nothing */
     click(LH_ROW, 1);
@@ -285,19 +334,27 @@ int main(void)
           !strcmp(m->item[3].name, "Use proposed titles " MD " 0") && m->item[3].dim && !m->item[2].dim);
     pick(3);
     CHECK(m->open && stored_title(ids[2], "Untitled note 3"));
+    /* their menu's Export as one document: the dialog, for the two */
+    pick(2);
+    CHECK(!m->open && dialog_open() && drawn("2 picked notes"));
     key(SDLK_ESCAPE, 0);
+    CHECK(A.dialog == DLG_NONE && s->n_picks == 2);
     key(SDLK_ESCAPE, 0);
     CHECK(!m->open && s->n_picks == 0);
 
-    /* the picked notes, RTF, with the proposed titles (Preferences, Export, Proposed titles: On) */
-    A.set.export_doc = TEXTOUT_DOC_RTF;
-    A.set.export_proposed = 1;
+    /* the picked notes' key, RTF, with the proposed titles (the dialog's Titles: this document only,
+     * not the file names') */
+    A.set.export_proposed = 0;
     click(LH_ROW, 0);
     key(SDLK_DOWN, SDL_KMOD_SHIFT);
     CHECK(s->n_picks == 2);
     CHECK(drawn("Use proposed titles " MD " 1"));
-    CHECK(click(LH_GROUP, GA_DOC));
-    CHECK(wait_for(export_done, WAIT_MS));
+    CHECK(click(LH_GROUP, GA_DOC) && dialog_open() && drawn("2 picked notes") && drawn("1 untitled note with one"));
+    CHECK(click(HIT_DOC_PICK + DC_FORMAT, TEXTOUT_DOC_RTF) && click(HIT_DOC_PICK + DC_TITLES, 1));
+    CHECK(A.set.export_doc == TEXTOUT_DOC_RTF && A.set.doc_proposed == 1 && !A.set.export_proposed &&
+          file_has("export_doc_titles=proposed\n"));
+    CHECK(drawn("its first notes, as the text it holds") && drawn(BREAD "\n"));   /* RTF previewed as its text */
+    CHECK(click(HIT_DOC_ACT, DA_SAVE) && wait_for(export_done, WAIT_MS));
     t = read_file(ROOT "/docs/Alpha, 2 notes.rtf");
     CHECK(t && !strncmp(t, "{\\rtf1\\ansi", 11));
     CHECK(t && strstr(t, "{\\pard\\plain\\f0\\sa240\\b\\fs36 Alpha, 2 notes\\par}\n"));
@@ -308,37 +365,93 @@ int main(void)
     /* still not the title: the export used it, the library did not take it */
     CHECK(stored_title(ids[0], "Untitled note 1"));
 
-    /* the sound files take it too (x) */
+    /* the sound files take it when Preferences says so (x) */
     A.set.export_txt = 0;
+    A.set.export_proposed = 1;
     key(SDLK_ESCAPE, 0);
     CHECK(s->n_picks == 0);
     CHECK(app_set_export_dir(&A, ROOT "/notes") == 0);
     key(SDLK_X, 0);
-    CHECK(wait_for(export_done, WAIT_MS));
+    CHECK(A.dialog == DLG_NONE && wait_for(export_done, WAIT_MS));
     CHECK(exists(ROOT "/notes/01 - " BREAD ".wav") && exists(ROOT "/notes/02 - Garden plans.wav") &&
           exists(ROOT "/notes/03 - Untitled note 3.wav"));
 
-    /* Shift X: the notes listed as one document, plain text */
-    A.set.export_doc = TEXTOUT_DOC_TXT;
+    /* Shift X: the notes listed, plain text; the proposed titles still chosen from the last time */
     key(SDLK_X, SDL_KMOD_SHIFT);
-    CHECK(wait_for(export_done, WAIT_MS));
+    CHECK(dialog_open() && A.set.doc_proposed == 1);
+    CHECK(click(HIT_DOC_PICK + DC_FORMAT, TEXTOUT_DOC_TXT));
+    CHECK(save_doc());
     t = read_file(ROOT "/notes/Alpha.txt");
     CHECK(t && !strncmp(t, "Alpha\n=====\n\n" BREAD "\n", strlen("Alpha\n=====\n\n" BREAD "\n")));
-    CHECK(t && strstr(t, "[00:00] " BREAD_TEXT "\n[01:05] " MILK_TEXT "\n") && strstr(t, "\n(no text)\n"));
+    CHECK(t && strstr(t, "[00:00] " BREAD_TEXT "\n[01:05] " MILK_TEXT "\n") && strstr(t, "\n(no text)\n") &&
+          strstr(t, "Tags: garden, home\n") && !strstr(t, "Notes:"));
     SDL_free(t);
 
-    /* SRT: one timeline by place on the side, whatever the list's order (by title: Garden plans first);
-     * Garden plans' place (0:09.5) is before the first note's last line ends: it goes on after it */
-    A.set.export_doc = TEXTOUT_DOC_SRT;
-    CHECK(click(LH_HEAD, SORT_TITLE));
-    CHECK(s->sort == SORT_TITLE && !strcmp(s->notes[0].title, "Garden plans"));
+    /* the choices: no times, no tags, the Notes field, paragraphs, the note without text left out, as on
+     * the tape (the list sorted by title: Garden plans first), and a name typed for this export */
+    CHECK(click(LH_HEAD, SORT_TITLE) && !strcmp(s->notes[0].title, "Garden plans"));
     key(SDLK_X, SDL_KMOD_SHIFT);
-    CHECK(wait_for(export_done, WAIT_MS));
+    CHECK(dialog_open() && drawn("Notes without text") && drawn("From the name pattern {n} - {title}"));
+    CHECK(click(HIT_DOC_PICK + DC_INCLUDE, DI_TIMES) && click(HIT_DOC_PICK + DC_INCLUDE, DI_TAGS) &&
+          click(HIT_DOC_PICK + DC_INCLUDE, DI_NOTES) && click(HIT_DOC_PICK + DC_INCLUDE, DI_EMPTY) &&
+          click(HIT_DOC_PICK + DC_LAYOUT, 1) && click(HIT_DOC_PICK + DC_ORDER, 1));
+    CHECK(!A.set.doc_times && !A.set.doc_tags && A.set.doc_notes && !A.set.doc_empty && A.set.doc_layout == TEXTOUT_PARAS &&
+          A.set.doc_order == TEXTOUT_TAPE_ORDER && file_has("export_doc_layout=paragraphs\n") &&
+          file_has("export_doc_order=tape\n") && file_has("export_doc_empty=0\n"));
+    CHECK(drawn("1 without text left out"));
+    CHECK(click(HIT_DOC_ACT, DA_NAME) && docdlg_editing(&A) && A.text_input);
+    for (int k = 0; k < 8; k++) key(SDLK_BACKSPACE, 0);
+    {
+        SDL_Event e;
+        SDL_zero(e);
+        e.type = SDL_EVENT_TEXT_INPUT;
+        e.text.text = "Garden & bread.txt";
+        push(&e);
+    }
+    key(SDLK_RETURN, 0);                                       /* the first Enter keeps the name */
+    CHECK(A.dialog == DLG_DOC && !docdlg_editing(&A) && drawn("Typed for this export") &&
+          drawn("Saves as Garden & bread.txt"));
+    CHECK(save_doc());
+    t = read_file(ROOT "/notes/Garden & bread.txt");
+    CHECK(t && !strncmp(t, "Alpha\n=====\n\n" BREAD "\n", strlen("Alpha\n=====\n\n" BREAD "\n")));
+    CHECK(t && strstr(t, "\nAlpha, side A " MD " 2025-12-24 " MD " 00:08\n\n" BREAD_TEXT "\n\n" MILK_TEXT "\n\n"));
+    CHECK(t && strstr(t, "Garden plans\n------------\nAlpha, side A " MD " 2025-12-24 " MD " 00:08 " MD
+                         " recorded spring 1996\nNotes: Water them\non Sundays\n\nRoses {red} and \\ *tulips* #1\n"));
+    CHECK(t && strstr(t, BREAD) < strstr(t, "Garden plans") && !strstr(t, "[00:") && !strstr(t, "Tags:") &&
+          !strstr(t, "Untitled note 3") && !strstr(t, "(no text)"));
+    SDL_free(t);
+
+    /* SRT: one timeline by place on the side, whatever the list's order; what it has no use for is greyed
+     * and stays as it was; the name typed was that export's only */
+    key(SDLK_X, SDL_KMOD_SHIFT);
+    CHECK(dialog_open() && drawn("Saves as Alpha (2).txt"));
+    CHECK(click(HIT_DOC_PICK + DC_FORMAT, TEXTOUT_DOC_SRT) && A.set.export_doc == TEXTOUT_DOC_SRT &&
+          drawn("SRT: always as on the tape") && drawn("Saves as Alpha.srt"));
+    click(HIT_DOC_PICK + DC_INCLUDE, DI_TAGS);
+    click(HIT_DOC_PICK + DC_LAYOUT, 0);
+    CHECK(!A.set.doc_tags && A.set.doc_layout == TEXTOUT_PARAS);
+    CHECK(save_doc());
     t = read_file(ROOT "/notes/Alpha.srt");
     CHECK(t && !strcmp(t, "1\n00:00:00,000 --> 00:00:03,000\n" BREAD_TEXT "\n\n"
                           "2\n00:01:05,000 --> 00:01:06,000\n" MILK_TEXT "\n\n"
                           "3\n00:01:06,000 --> 00:01:08,500\nRoses {red} and \\ *tulips* #1\n\n"));
     SDL_free(t);
+
+    /* Ask each time: Save closes the dialog for the folder dialog (headless: its answer is sent here) */
+    key(SDLK_X, SDL_KMOD_SHIFT);
+    CHECK(dialog_open() && click(HIT_DOC_PICK + DC_ASK, 1) && A.set.export_ask == 1 && file_has("export_ask=1\n") &&
+          drawn("Save opens the folder dialog, in the export folder"));
+    key(SDLK_RETURN, 0);
+    CHECK(A.dialog == DLG_NONE && s->export_doc && !s->exporting);
+    CHECK(SDL_CreateDirectory(ROOT "/asked"));
+    {
+        SDL_Event e;
+        SDL_zero(e);
+        e.type = A.ev_folder;
+        e.user.data1 = SDL_strdup(ROOT "/asked");
+        push(&e);
+    }
+    CHECK(wait_for(export_done, WAIT_MS) && exists(ROOT "/asked/Alpha.srt") && !s->export_doc);
     CHECK(click(LH_HEAD, SORT_TITLE) && click(LH_HEAD, SORT_TITLE));
     CHECK(s->sort == SORT_NONE && !s->sort_desc && s->notes[0].id == ids[0]);
 
@@ -373,6 +486,8 @@ int main(void)
     /* the choices are kept */
     settings st;
     CHECK(settings_load(&st, SETTINGS) == 0 && st.export_doc == TEXTOUT_DOC_SRT && st.export_proposed == 1);
+    CHECK(st.doc_proposed == 1 && !st.doc_times && !st.doc_tags && st.doc_notes && !st.doc_empty && st.doc_details &&
+          st.doc_recorded && st.doc_layout == TEXTOUT_PARAS && st.doc_order == TEXTOUT_TAPE_ORDER && st.export_ask == 1);
     SDL_EnumerateDirectory(ROOT, rm_entry, NULL);
     SDL_RemovePath(ROOT);
     testdir_leave();

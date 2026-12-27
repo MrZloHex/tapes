@@ -97,7 +97,13 @@ typedef struct {
     char export_name[128];      /* the name pattern (textout.h), "{n} - {title}" */
     char export_dir[1024];      /* "" none */
     int export_doc;             /* Export as one document: TEXTOUT_DOC_* (textout.h) */
-    int export_proposed;        /* 1: an untitled note's proposed title in names and documents */
+    /* and what its dialog puts in it (textout_doc_opts): the lines' times, the details line, the tags,
+     * the Recorded field, the Notes field, the notes without text ("(no text)"; 0 left out); a line
+     * for each segment or paragraphs (TEXTOUT_LINES, _PARAS); the proposed titles; the notes as listed
+     * or by tape (TEXTOUT_AS_LISTED, _TAPE_ORDER) */
+    int doc_times, doc_details, doc_tags, doc_recorded, doc_notes, doc_empty;
+    int doc_layout, doc_proposed, doc_order;
+    int export_proposed;        /* 1: an untitled note's proposed title in the file names (documents: doc_proposed) */
     /* the dock */
     int dock_auto;              /* look for the dock by itself (0: only after Search or Connect) */
     int dock_hear_s;            /* Copy whole tape: nothing heard this long after PLAY ends it (120) */

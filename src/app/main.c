@@ -12,6 +12,7 @@
 #include "library_screen.h"
 #include "record_screen.h"
 #include "review_screen.h"
+#include "textout.h"
 #include "totape.h"
 #include "dock_screen.h"
 
@@ -27,7 +28,8 @@ static int usage(void)
           "              [--totape-demo idle|copy] [--totape-file FILE]\n"
           "              [--cleaned] [--review-zoom TIMES[@SECONDS]] [--transcribing-demo PERCENT] [--menu NAME] [--help-overlay]\n"
           "              [--preferences [SECTION] [--reset-asking 0|1]] [--dialog-scroll PX] [--tip]\n"
-          "              [--downloading-demo PERCENT] [--firmware-dialog [FILE]] [--flash-demo PERCENT]]\n"
+          "              [--downloading-demo PERCENT] [--firmware-dialog [FILE]] [--flash-demo PERCENT]\n"
+          "              [--doc-dialog [txt|md|rtf|srt]]]\n"
           "--size is the logical window size; a screenshot is size x scale x interface\n"
           "size pixels. --style (studio, light, deck, classic, l400) and --ui-size\n"
           "(0 normal, 1 bigger, 2 biggest) apply to this run only; without them the\n"
@@ -69,7 +71,9 @@ static int usage(void)
           "and clean, 1 all settings); --tip shows the tooltip of the play key;\n"
           "--downloading-demo shows ggml-small-q5_1.bin as being downloaded at PERCENT (nothing\n"
           "is downloaded, nothing runs); --firmware-dialog opens Firmware update (with FILE chosen),\n"
-          "--flash-demo shows it writing the dock's firmware at PERCENT (no port is opened).\n", stderr);
+          "--flash-demo shows it writing the dock's firmware at PERCENT (no port is opened);\n"
+          "--doc-dialog opens Export as one document for the notes listed (or picked), in that format\n"
+          "(for this run; without it the one chosen last).\n", stderr);
     return 2;
 }
 
@@ -87,7 +91,7 @@ int main(int argc, char **argv)
     const char *import = NULL, *feed_wav = NULL, *dock_demo = NULL, *totape_demo_name = NULL, *totape_file = NULL;
     int feed_end = 0, dock_counter = -1;
     float dlg_scroll = 0;
-    int dl_demo = -1, fw_dialog = 0, flash_demo = -1;
+    int dl_demo = -1, fw_dialog = 0, flash_demo = -1, doc_dialog = 0, doc_format = -1;
     const char *fw_file = NULL;
     int tab = -1, cleaned = 0, listen = 0, tr_demo = -1, help = 0, prefs = 0, tip = 0, asking = -1, pref_sec = -1;
     for (int i = 1; i < argc; i++) {
@@ -176,6 +180,15 @@ int main(int argc, char **argv)
             flash_demo = atoi(v);
             if (flash_demo < 0 || flash_demo > 100) return usage();
             i++;
+        }
+        else if (!strcmp(k, "--doc-dialog")) {
+            doc_dialog = 1;
+            if (v && strncmp(v, "--", 2)) {             /* its format */
+                for (int f = 0; f < TEXTOUT_DOC_COUNT; f++)
+                    if (!strcmp(v, textout_doc_ext(f) + 1)) doc_format = f;
+                if (doc_format < 0) return usage();
+                i++;
+            }
         }
         else if (!strcmp(k, "--menu") && v) { menu = v; i++; }
         else if (!strcmp(k, "--help-overlay")) help = 1;
@@ -327,6 +340,11 @@ int main(int argc, char **argv)
         app_draw(&a);
         while (app_busy(&a) && SDL_GetTicks() < deadline) app_step(&a, 20);
         if (flash_demo >= 0) flashdlg_demo(&a, flash_demo);
+    }
+    if (doc_dialog && a.cur == TAB_LIBRARY) {
+        if (doc_format >= 0) a.set.export_doc = doc_format;     /* this run only: a screenshot saves no settings */
+        library_doc_dialog(&a, 0);
+        if (a.dialog != DLG_DOC) fprintf(stderr, "tapes: no notes for Export as one document\n");
     }
     if (tip) app_show_tip(&a, HIT_TP, TP_PLAY);
     app_draw(&a);

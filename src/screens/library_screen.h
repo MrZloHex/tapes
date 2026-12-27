@@ -155,6 +155,7 @@ typedef struct libscreen {
     int export_doc;                 /* the next export is one document: of the tape export_tape, or (0) of the
                                      * notes listed or picked */
     int64_t export_tape;
+    char doc_name[200];             /* the document's file name as typed in its dialog ("" the pattern's) */
     /* the titles the texts of the untitled notes propose (textout_propose_title), by note id: shown
      * greyed until taken; not stored as their titles until then */
     int64_t *prop_id;
@@ -206,6 +207,31 @@ void library_note_rect(app *a, float r[4]);
  * "quality", "output") or a right-click menu on the selected note ("note",
  * "move") or the viewed tape ("tape"). 1 if there is one. */
 int library_open_menu(app *a, const char *name);
+
+/* Export as one document: what its dialog (docdlg.h) shows and does. -1 / NULL when it is not asked. */
+typedef struct {
+    char what[300];                 /* "Alpha \xC2\xB7 3 notes", "4 picked notes", "12 notes listed" */
+    char title[300];                /* the document's title */
+    char name[200];                 /* its file name from the export's pattern, without the extension */
+    size_t n;                       /* notes in it */
+    size_t n_proposed;              /* of them, untitled with a proposed title */
+    size_t n_empty;                 /* of them, without text */
+    size_t n_notes_field;           /* of them, with something in their Notes field */
+} library_doc_info;
+int library_doc_get_info(app *a, library_doc_info *out);
+/* The document as the settings make it now, of its first max_notes notes (malloc'd); format >= 0: in
+ * that format instead (TXT, Markdown, RTF for one another; -1 the settings'). */
+char *library_doc_preview(app *a, int max_notes, int format);
+/* Where Save writes it (typed: the name typed, "" the pattern's): the export folder, beside any file
+ * there. -1 when Save asks for the folder (Ask each time, or no export folder). */
+int library_doc_path(app *a, const char *typed, char *out, size_t cap);
+/* Opens the dialog as its key does: for the tape tape_id, or (0) the notes listed or picked. */
+void library_doc_dialog(app *a, int64_t tape_id);
+/* Save: the folder dialog when Preferences says to ask each time (or there is no export folder), else
+ * straight into the export folder; name as typed ("" the pattern's). */
+void library_doc_save(app *a, const char *name);
+/* Cancel: nothing is exported. */
+void library_doc_cancel(app *a);
 
 /* Copy to tape (totape.h) takes what the Library has: the tape (tape_id > 0), else the picked notes in
  * the list's order, else the chosen note, else the tape shown; then the Dock view shows it. 0, or -1. */

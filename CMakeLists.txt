@@ -544,6 +544,7 @@ add_library(tapesapp STATIC
   src/app/app.c
   src/app/care.c
   src/app/flashdlg.c
+  src/app/docdlg.c
   src/app/help.c
   src/app/jobs.c
   src/app/prefs.c

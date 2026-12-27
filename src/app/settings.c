@@ -102,6 +102,11 @@ void settings_default(settings *s)
     snprintf(s->export_name, sizeof s->export_name, "%s", TEXTOUT_PATTERN_DEFAULT);
     s->export_doc = TEXTOUT_DOC_TXT;    /* opens anywhere */
     s->export_proposed = 0;             /* the titles as kept in the library */
+    s->doc_times = s->doc_details = s->doc_tags = s->doc_recorded = s->doc_empty = 1;    /* the document as it */
+    s->doc_notes = 0;                                                                   /* always was */
+    s->doc_layout = TEXTOUT_LINES;
+    s->doc_proposed = 0;
+    s->doc_order = TEXTOUT_AS_LISTED;
     s->dock_auto = 1;
     s->dock_hear_s = 120;               /* CT_HEAR_MS */
     s->dock_margin_pct = 10;
@@ -413,6 +418,18 @@ int settings_load(settings *s, const char *path)
                 if (!strcmp(v, textout_doc_ext(i) + 1)) s->export_doc = i;
         } else if (!strcmp(k, "export_proposed")) {
             s->export_proposed = !strcmp(v, "1");
+        } else if (!strcmp(k, "export_doc_times") || !strcmp(k, "export_doc_details") || !strcmp(k, "export_doc_tags") ||
+                   !strcmp(k, "export_doc_recorded") || !strcmp(k, "export_doc_notes") || !strcmp(k, "export_doc_empty")) {
+            int *t = !strcmp(k, "export_doc_times") ? &s->doc_times : !strcmp(k, "export_doc_details") ? &s->doc_details
+                   : !strcmp(k, "export_doc_tags") ? &s->doc_tags : !strcmp(k, "export_doc_recorded") ? &s->doc_recorded
+                   : !strcmp(k, "export_doc_notes") ? &s->doc_notes : &s->doc_empty;
+            if (!strcmp(v, "0") || !strcmp(v, "1")) *t = v[0] == '1';      /* anything else: the default stays */
+        } else if (!strcmp(k, "export_doc_layout")) {
+            s->doc_layout = !strcmp(v, "paragraphs") ? TEXTOUT_PARAS : TEXTOUT_LINES;
+        } else if (!strcmp(k, "export_doc_titles")) {
+            s->doc_proposed = !strcmp(v, "proposed");
+        } else if (!strcmp(k, "export_doc_order")) {
+            s->doc_order = !strcmp(v, "tape") ? TEXTOUT_TAPE_ORDER : TEXTOUT_AS_LISTED;
         } else if (!strcmp(k, "export_dir")) {
             if (strlen(v) < sizeof s->export_dir) snprintf(s->export_dir, sizeof s->export_dir, "%s", v);
         } else if (!strncmp(k, "export_", 7)) {
@@ -532,6 +549,12 @@ int settings_save(const settings *s, const char *path)
         fprintf(f, "export_doc=%s\nexport_proposed=%d\n",
                 textout_doc_ext(s->export_doc >= 0 && s->export_doc < TEXTOUT_DOC_COUNT ? s->export_doc : 0) + 1,
                 s->export_proposed ? 1 : 0);
+        fprintf(f, "export_doc_times=%d\nexport_doc_details=%d\nexport_doc_tags=%d\nexport_doc_recorded=%d\n"
+                "export_doc_notes=%d\nexport_doc_empty=%d\nexport_doc_layout=%s\nexport_doc_titles=%s\n"
+                "export_doc_order=%s\n",
+                s->doc_times ? 1 : 0, s->doc_details ? 1 : 0, s->doc_tags ? 1 : 0, s->doc_recorded ? 1 : 0,
+                s->doc_notes ? 1 : 0, s->doc_empty ? 1 : 0, s->doc_layout == TEXTOUT_PARAS ? "paragraphs" : "lines",
+                s->doc_proposed ? "proposed" : "kept", s->doc_order == TEXTOUT_TAPE_ORDER ? "tape" : "listed");
         for (int i = 0; i < store_count(); i++) {
             const store_codec *c = store_codec_at(i);
             char ek[64];

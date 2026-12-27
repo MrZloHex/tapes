@@ -11,6 +11,7 @@
 
 #include "cassette.h"
 #include "common.h"
+#include "docdlg.h"
 #include "instr.h"
 #include "peaks.h"
 #include "prefs.h"
@@ -1490,8 +1491,25 @@ static void doc_done(void *ctx, void *d)
     free(j);
 }
 
+/* The document's options, as its dialog left them in the settings (SRT always by tape). */
+static void doc_opts(const settings *st, textout_doc_opts *o)
+{
+    int format = st->export_doc >= 0 && st->export_doc < TEXTOUT_DOC_COUNT ? st->export_doc : TEXTOUT_DOC_TXT;
+    textout_doc_opts_default(o, format);
+    o->times = st->doc_times != 0;
+    o->details = st->doc_details != 0;
+    o->tags = st->doc_tags != 0;
+    o->recorded = st->doc_recorded != 0;
+    o->notes = st->doc_notes != 0;
+    o->empty = st->doc_empty != 0;
+    o->layout = st->doc_layout == TEXTOUT_PARAS ? TEXTOUT_PARAS : TEXTOUT_LINES;
+    o->proposed = st->doc_proposed != 0;
+    o->order = format == TEXTOUT_DOC_SRT || st->doc_order == TEXTOUT_TAPE_ORDER ? TEXTOUT_TAPE_ORDER : TEXTOUT_AS_LISTED;
+}
+
 static const libscreen *srt_s;
 
+/* By tape (as the browser lists them), side and place on the side. */
 static int srt_cmp(const void *pa, const void *pb)
 {
     const lib_note *a = pa, *b = pb;
@@ -1504,60 +1522,90 @@ static int srt_cmp(const void *pa, const void *pb)
     return c;
 }
 
-/* The notes of a tape (its menu), or the ones listed (the picked ones when two or more are), as one
- * document of the format Preferences says, named by the export's pattern, into folder. */
-static void start_doc(app *a, libscreen *s, const char *folder)
+/* What a document is of: its notes (shallow copies of the list's, or of the tape's own read for it) in
+ * its order, its title and what its name is made of. */
+typedef struct {
+    lib_note *v;
+    size_t n;
+    lib_note *own;              /* a tape's notes, read for it */
+    size_t n_own;
+    int picks;                  /* the picked notes */
+    char title[300], tape_name[256];
+    int64_t first_date;
+    double total;
+} doc_src;
+
+static void doc_src_free(doc_src *d)
 {
-    int64_t tape = s->export_tape;
-    s->export_doc = 0;
-    s->export_tape = 0;
-    if (s->exporting || !folder) return;
-    const settings *st = &a->set;
-    int format = st->export_doc >= 0 && st->export_doc < TEXTOUT_DOC_COUNT ? st->export_doc : TEXTOUT_DOC_TXT;
-    /* the notes, as shallow copies of the list's (or the tape's own, read now) */
-    lib_note *own = NULL;
-    size_t n_own = 0;
+    free(d->v);
+    lib_notes_free(d->own, d->n_own);
+    memset(d, 0, sizeof *d);
+}
+
+/* The notes of a tape (its menu), or the ones listed (the picked ones when two or more are). */
+static int doc_src_get(app *a, libscreen *s, int64_t tape, int order, doc_src *d)
+{
+    memset(d, 0, sizeof *d);
     const lib_note *from = s->notes;
     size_t n_from = s->n_notes;
-    int grp = 0;
     if (tape) {
-        if (lib_notes_of_tape(a->lib, tape, &own, &n_own) != TC_OK) {
-            own = NULL;
-            n_own = 0;
+        if (lib_notes_of_tape(a->lib, tape, &d->own, &d->n_own) != TC_OK) {
+            d->own = NULL;
+            d->n_own = 0;
         }
-        from = own;
-        n_from = n_own;
+        from = d->own;
+        n_from = d->n_own;
     } else {
-        grp = group(s);
+        d->picks = group(s);
     }
-    lib_note *v = malloc((n_from ? n_from : 1) * sizeof *v);
-    size_t n = 0;
-    for (size_t i = 0; v && i < n_from; i++)
-        if (!grp || picked(s, from[i].id)) v[n++] = from[i];
-    if (!v || !n) {
-        if (!v) say(a, s, 5000, "cannot export: %s", tc_strerror(TC_E_NOMEM));
-        else say(a, s, 5000, "nothing exported: there are no notes");
-        free(v);
-        lib_notes_free(own, n_own);
-        return;
+    d->v = malloc((n_from ? n_from : 1) * sizeof *d->v);
+    if (!d->v) {
+        doc_src_free(d);
+        return TC_E_NOMEM;
     }
-    /* one timeline: by tape, side and place on the side, whatever order the list has */
-    if (format == TEXTOUT_DOC_SRT) {
+    for (size_t i = 0; i < n_from; i++)
+        if (!d->picks || picked(s, from[i].id)) d->v[d->n++] = from[i];
+    if (!d->n) return TC_OK;
+    /* by tape, side and place on the side, whatever order the list has */
+    if (order == TEXTOUT_TAPE_ORDER) {
         srt_s = s;
-        qsort(v, n, sizeof *v, srt_cmp);
+        qsort(d->v, d->n, sizeof *d->v, srt_cmp);
     }
-    /* their tags, texts and places */
-    char **tags = calloc(n, sizeof *tags);
-    textout_doc_note *dv = calloc(n, sizeof *dv);
-    lib_segment **segs = calloc(n, sizeof *segs);
-    size_t *nsegs = calloc(n, sizeof *nsegs);
+    int one_tape = 1;
+    for (size_t i = 0; i < d->n; i++) {
+        const lib_note *nt = &d->v[i];
+        int64_t date = nt->digitized_at ? nt->digitized_at : nt->created_at;
+        if (date > 0 && (!d->first_date || date < d->first_date)) d->first_date = date;   /* {date}: the first one */
+        d->total += note_seconds(nt);
+        one_tape &= nt->tape_id == d->v[0].tape_id;
+    }
+    /* its title: the tape's name; "Alpha, 3 notes" for some of a tape's; "5 notes" from more tapes */
+    const lib_tape *t = one_tape ? find_tape(s, d->v[0].tape_id) : NULL;
+    if (t) copy_cut(d->tape_name, sizeof d->tape_name, t->name);
+    if (t && (tape || (int64_t)d->n == t->note_count)) snprintf(d->title, sizeof d->title, "%s", d->tape_name);
+    else if (t) snprintf(d->title, sizeof d->title, "%s, %u note%s", d->tape_name, (unsigned)d->n, d->n == 1 ? "" : "s");
+    else snprintf(d->title, sizeof d->title, "%u notes", (unsigned)d->n);
+    return TC_OK;
+}
+
+/* Its file name from the export's pattern, without the fields of one note (no extension). */
+static void doc_src_name(const app *a, const doc_src *d, char *out, size_t cap)
+{
+    textout_fields f = { 0, 2, d->title, d->tape_name, 0, d->first_date, d->total };
+    textout_doc_name(a->set.export_name, &f, out, cap);
+}
+
+/* The document of the notes v[n] (in that order), malloc'd: their tags, texts, Notes fields, proposed
+ * titles and places read now. NULL: no memory. */
+static char *doc_text(app *a, libscreen *s, const lib_note *v, size_t n, const textout_doc_opts *o, const char *title)
+{
+    char **tags = calloc(n ? n : 1, sizeof *tags);
+    textout_doc_note *dv = calloc(n ? n : 1, sizeof *dv);
+    lib_segment **segs = calloc(n ? n : 1, sizeof *segs);
+    size_t *nsegs = calloc(n ? n : 1, sizeof *nsegs);
     char *text = NULL;
-    char title[300] = "", tape_name[256] = "";
-    int64_t first_date = 0;
-    double total = 0;
     if (tags && dv && segs && nsegs) {
-        if (lib_notes_tags(a->lib, v, n, tags) != TC_OK) memset(tags, 0, n * sizeof *tags);
-        int one_tape = 1;
+        if (n && lib_notes_tags(a->lib, v, n, tags) != TC_OK) memset(tags, 0, n * sizeof *tags);
         for (size_t i = 0; i < n; i++) {
             const lib_note *nt = &v[i];
             if (nt->has_transcript && lib_transcript_get(a->lib, nt->id, &segs[i], &nsegs[i]) != TC_OK) {
@@ -1566,20 +1614,11 @@ static void start_doc(app *a, libscreen *s, const char *folder)
             }
             const lib_tape *t = find_tape(s, nt->tape_id);
             int64_t date = nt->digitized_at ? nt->digitized_at : nt->created_at;
-            dv[i] = (textout_doc_note){ export_title(a, s, nt), t ? t->name : "", nt->side, date, nt->recorded_text,
-                                        tags[i], note_seconds(nt), note_place_s(s->every, s->n_every, nt), segs[i],
-                                        nsegs[i] };
-            if (date > 0 && (!first_date || date < first_date)) first_date = date;    /* {date}: the first one */
-            total += note_seconds(nt);
-            one_tape &= nt->tape_id == v[0].tape_id;
+            dv[i] = (textout_doc_note){ nt->title, t ? t->name : "", nt->side, date, nt->recorded_text, tags[i],
+                                        note_seconds(nt), note_place_s(s->every, s->n_every, nt), segs[i], nsegs[i],
+                                        nt->notes_text, proposed(s, nt), tape_place(s, nt->tape_id) };
         }
-        /* its title: the tape's name; "Alpha, 3 notes" for some of a tape's; "5 notes" from more tapes */
-        const lib_tape *t = one_tape ? find_tape(s, v[0].tape_id) : NULL;
-        if (t) copy_cut(tape_name, sizeof tape_name, t->name);
-        if (t && (tape || (int64_t)n == t->note_count)) snprintf(title, sizeof title, "%s", tape_name);
-        else if (t) snprintf(title, sizeof title, "%s, %u note%s", tape_name, (unsigned)n, n == 1 ? "" : "s");
-        else snprintf(title, sizeof title, "%u notes", (unsigned)n);
-        text = textout_doc(format, title, dv, n);
+        text = textout_doc_with(o, title, dv, n);
     }
     for (size_t i = 0; segs && nsegs && i < n; i++) lib_transcript_free(segs[i], nsegs[i]);
     for (size_t i = 0; tags && i < n; i++) free(tags[i]);
@@ -1587,25 +1626,65 @@ static void start_doc(app *a, libscreen *s, const char *folder)
     free(dv);
     free(segs);
     free(nsegs);
-    free(v);
-    lib_notes_free(own, n_own);
+    return text;
+}
+
+/* A name typed in the dialog as a file name: made safe, the format's extension not twice. */
+static void typed_name(const char *typed, int format, char *out, size_t cap)
+{
+    char t[200];
+    snprintf(t, sizeof t, "%s", typed);
+    const char *ext = textout_doc_ext(format);
+    size_t tl = strlen(t), el = strlen(ext);
+    if (el && tl > el && !SDL_strcasecmp(t + tl - el, ext)) t[tl - el] = 0;
+    textout_safe_name(t, out, cap);
+}
+
+/* folder/name.ext, or "name (2).ext" and so on beside a file that is there: never over another one. */
+static void doc_path(const char *folder, const char *name, const char *ext, char *out, size_t cap)
+{
+    size_t fl = strlen(folder);
+    const char *sep = fl && (folder[fl - 1] == '/' || folder[fl - 1] == '\\') ? "" : "/";
+    snprintf(out, cap, "%s%s%s%s", folder, sep, name, ext);
+    for (int k = 2; tc_path_kind(out) != TC_PATH_NONE && k < 10000; k++)
+        snprintf(out, cap, "%s%s%s (%d)%s", folder, sep, name, k, ext);
+}
+
+/* The document set up in its dialog, of the format and with the options the settings have, named by
+ * the export's pattern (or as typed in the dialog), into folder. */
+static void start_doc(app *a, libscreen *s, const char *folder)
+{
+    int64_t tape = s->export_tape;
+    char typed[200];
+    snprintf(typed, sizeof typed, "%s", s->doc_name);
+    s->doc_name[0] = 0;
+    s->export_doc = 0;
+    s->export_tape = 0;
+    if (s->exporting || !folder) return;
+    textout_doc_opts o;
+    doc_opts(&a->set, &o);
+    doc_src d;
+    if (doc_src_get(a, s, tape, o.order, &d) != TC_OK || !d.n) {
+        if (!d.v) say(a, s, 5000, "cannot export: %s", tc_strerror(TC_E_NOMEM));
+        else say(a, s, 5000, "nothing exported: there are no notes");
+        doc_src_free(&d);
+        return;
+    }
+    char *text = doc_text(a, s, d.v, d.n, &o, d.title);
     doc_job *j = text ? calloc(1, sizeof *j) : NULL;
     if (!j) {
         free(text);
+        doc_src_free(&d);
         say(a, s, 5000, "cannot export: %s", tc_strerror(TC_E_NOMEM));
         return;
     }
     j->text = text;
-    j->n = n;
-    /* named by the pattern (Preferences, Export), without the fields of one note */
-    textout_fields f = { 0, 2, title, tape_name, 0, first_date, total };
+    j->n = d.n;
     char name[200];
-    textout_doc_name(st->export_name, &f, name, sizeof name);
-    size_t fl = strlen(folder);
-    const char *sep = fl && (folder[fl - 1] == '/' || folder[fl - 1] == '\\') ? "" : "/";
-    snprintf(j->path, sizeof j->path, "%s%s%s%s", folder, sep, name, textout_doc_ext(format));
-    for (int k = 2; tc_path_kind(j->path) != TC_PATH_NONE && k < 10000; k++)     /* never over another file */
-        snprintf(j->path, sizeof j->path, "%s%s%s (%d)%s", folder, sep, name, k, textout_doc_ext(format));
+    if (typed[0]) typed_name(typed, o.format, name, sizeof name);
+    else doc_src_name(a, &d, name, sizeof name);
+    doc_src_free(&d);
+    doc_path(folder, name, textout_doc_ext(o.format), j->path, sizeof j->path);
     int rooted = folder[0] == '/' || folder[0] == '\\' || (folder[0] && folder[1] == ':');
     if (rooted) {                       /* its .part is loose until named */
         char part[1420];
@@ -1614,11 +1693,75 @@ static void start_doc(app *a, libscreen *s, const char *folder)
         lib_loose_add(a->lib, lv, 1);
     }
     s->exporting = 1;
-    say(a, s, 0, "exporting %u note%s as one document" ELLIPSIS, (unsigned)n, n == 1 ? "" : "s");
+    say(a, s, 0, "exporting %u note%s as one document" ELLIPSIS, (unsigned)j->n, j->n == 1 ? "" : "s");
     if (!jobs_submit_lane(a->jobs, JOB_LANE_LIBRARY, doc_run, doc_done, j)) {     /* j is freed: doc_done(NULL, j) ran */
         s->exporting = 0;
         say(a, s, 5000, "cannot export: %s", tc_strerror(TC_E_NOMEM));
     }
+}
+
+int library_doc_get_info(app *a, library_doc_info *out)
+{
+    memset(out, 0, sizeof *out);
+    libscreen *s = self(a);
+    if (!s || !s->export_doc) return -1;
+    textout_doc_opts o;
+    doc_opts(&a->set, &o);
+    doc_src d;
+    if (doc_src_get(a, s, s->export_tape, TEXTOUT_AS_LISTED, &d) != TC_OK) return -1;
+    out->n = d.n;
+    for (size_t i = 0; i < d.n; i++) {
+        out->n_proposed += proposed(s, &d.v[i]) != NULL;
+        out->n_empty += !d.v[i].has_transcript;
+        out->n_notes_field += d.v[i].notes_text && d.v[i].notes_text[strspn(d.v[i].notes_text, " \t\r\n")];
+    }
+    char nn[32];
+    snprintf(nn, sizeof nn, "%u note%s", (unsigned)d.n, d.n == 1 ? "" : "s");
+    if (d.picks) snprintf(out->what, sizeof out->what, "%u picked note%s", (unsigned)d.n, d.n == 1 ? "" : "s");
+    else if (d.tape_name[0] && (s->export_tape || s->view == LV_TAPE))
+        snprintf(out->what, sizeof out->what, "%s" DOT "%s", d.tape_name, nn);
+    else snprintf(out->what, sizeof out->what, "%s listed", nn);
+    snprintf(out->title, sizeof out->title, "%s", d.title);
+    doc_src_name(a, &d, out->name, sizeof out->name);
+    doc_src_free(&d);
+    return 0;
+}
+
+char *library_doc_preview(app *a, int max_notes, int format)
+{
+    libscreen *s = self(a);
+    if (!s || !s->export_doc) return NULL;
+    textout_doc_opts o;
+    doc_opts(&a->set, &o);
+    if (format >= 0 && format < TEXTOUT_DOC_COUNT && format != TEXTOUT_DOC_SRT && o.format != TEXTOUT_DOC_SRT)
+        o.format = format;
+    doc_src d;
+    if (doc_src_get(a, s, s->export_tape, o.order, &d) != TC_OK) return NULL;
+    /* its first notes (those it would leave out not counted) */
+    size_t k = 0;
+    for (size_t i = 0; i < d.n && (int)k < max_notes; i++)
+        if (o.empty || d.v[i].has_transcript || o.format == TEXTOUT_DOC_SRT) d.v[k++] = d.v[i];
+    char *text = doc_text(a, s, d.v, k, &o, d.title);
+    doc_src_free(&d);
+    return text;
+}
+
+int library_doc_path(app *a, const char *typed, char *out, size_t cap)
+{
+    out[0] = 0;
+    libscreen *s = self(a);
+    if (!s || !s->export_doc || a->set.export_ask || !a->set.export_dir[0]) return -1;
+    int format = a->set.export_doc >= 0 && a->set.export_doc < TEXTOUT_DOC_COUNT ? a->set.export_doc : 0;
+    char name[200];
+    if (typed && typed[0]) {
+        typed_name(typed, format, name, sizeof name);
+    } else {
+        library_doc_info di;
+        if (library_doc_get_info(a, &di) != 0) return -1;
+        snprintf(name, sizeof name, "%s", di.name);
+    }
+    doc_path(a->set.export_dir, name, textout_doc_ext(format), out, cap);
+    return 0;
 }
 
 /* Into the folder the dialog gave (or the export folder): the notes, or one document of them. */
@@ -1675,8 +1818,8 @@ static void export_ask_one(app *a, libscreen *s, int64_t id)
     export_pick(a, s);
 }
 
-/* Export as one document: the notes of tape_id (its menu), or with 0 the notes listed (the picked
- * ones when two or more are). */
+/* Export as one document: its dialog (docdlg.h), for the notes of tape_id (its menu), or with 0 the
+ * notes listed (the picked ones when two or more are). */
 static void doc_ask(app *a, libscreen *s, int64_t tape_id)
 {
     if (s->exporting || (!tape_id && !s->n_notes)) return;
@@ -1688,7 +1831,31 @@ static void doc_ask(app *a, libscreen *s, int64_t tape_id)
     s->export_one = 0;
     s->export_doc = 1;
     s->export_tape = tape_id;
+    s->doc_name[0] = 0;
+    docdlg_open(a);
+}
+
+void library_doc_dialog(app *a, int64_t tape_id)
+{
+    libscreen *s = self(a);
+    if (s) doc_ask(a, s, tape_id);
+}
+
+void library_doc_save(app *a, const char *name)
+{
+    libscreen *s = self(a);
+    if (!s || !s->export_doc || s->exporting) return;
+    snprintf(s->doc_name, sizeof s->doc_name, "%s", name ? name : "");
     export_pick(a, s);
+}
+
+void library_doc_cancel(app *a)
+{
+    libscreen *s = self(a);
+    if (!s) return;
+    s->export_doc = 0;
+    s->export_tape = 0;
+    s->doc_name[0] = 0;
 }
 
 /* ---- renaming and deleting, the right-click menus ---- */
@@ -3213,8 +3380,8 @@ static void draw_centre(app *a, libscreen *s, float x, float y, float w, float h
         if (bx - 6 - dw - (x + 14) >= 180) {
             bx -= 6 + dw;
             ui_key(u, bx, cy - 15, dw, 30, dl, KEY_PLAIN, s->exporting, LH_DOC, 0);
-            ui_tip(u, "Export the notes here as one document: titles, dates, tags and their text with times (the "
-                      "format in Preferences, Export) \xC2\xB7 Shift+X");
+            ui_tip(u, "Export the notes here as one document: titles, dates, tags and their text with times, set up "
+                      "in its dialog \xC2\xB7 Shift+X");
         }
     }
     ui_font bf = { T_SEMI, 1, 24, 0.02f };
@@ -3648,8 +3815,7 @@ static void draw_group(app *a, libscreen *s, float x, float y, float w, float h)
     ui_tip(u, "Their sound files with their text into a folder \xC2\xB7 X");
     cy += 30 + 8;
     ui_key(u, cx, cy, cw, 30, "Export as one document", KEY_PLAIN, s->exporting, LH_GROUP, GA_DOC);
-    ui_tip(u, "Their titles, dates, tags and text with times in one document (the format in Preferences, Export) "
-              "\xC2\xB7 Shift+X");
+    ui_tip(u, "Their titles, dates, tags and text with times in one document, set up in its dialog \xC2\xB7 Shift+X");
     cy += 30 + 8;
     {
         size_t np = picked_proposed(s);

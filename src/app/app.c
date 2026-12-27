@@ -18,6 +18,7 @@
 #include "dockname.h"
 #include "totape.h"
 #include "flashdlg.h"
+#include "docdlg.h"
 #include "help.h"
 #include "prefs.h"
 #include "recovery.h"
@@ -2162,6 +2163,7 @@ void app_shutdown(app *a)
     a->models = NULL;
     if (a->n_screens && a->state[TAB_RECORD]) record_stop_keep(a);   /* a recording is never lost */
     flashdlg_free(a);                /* a flash under way stops (Ctrl+Q asked first) */
+    docdlg_free(a);
     totape_quit(a);                  /* Copy to tape stops its sound and presses STOP */
     dock_destroy(a->dock);           /* presses STOP: the recorder is not left running */
     a->dock = NULL;
@@ -2310,6 +2312,7 @@ static void open_dialog(app *a, int which)
     }
     a->pref_confirm = 0;
     prefs_closed(a);
+    if (a->dialog == DLG_DOC && next != DLG_DOC) docdlg_closed(a);   /* typing ends; but for Save nothing is exported */
     a->dialog_notice_gen = a->notice_gen;
     a->dlg_scroll = 0;
     a->dialog = next;
@@ -2343,6 +2346,7 @@ static int dialog_event(app *a, SDL_Event *e)
     if (!a->dialog) return 0;
     if (a->dialog == DLG_PREFS) return prefs_event(a, e);
     if (a->dialog == DLG_FLASH) return flashdlg_event(a, e);
+    if (a->dialog == DLG_DOC) return docdlg_event(a, e);
     switch (e->type) {
     case SDL_EVENT_MOUSE_BUTTON_DOWN: {
         const ui_hitbox *h = ui_hit_at(&a->ui, e->button.x, e->button.y);
@@ -2971,6 +2975,9 @@ void app_draw(app *a)
         } else if (a->dialog == DLG_FLASH) {
             dim_all(a);
             flashdlg_draw(a);
+        } else if (a->dialog == DLG_DOC) {
+            dim_all(a);
+            docdlg_draw(a);
         }
     }
     ui_end(u);
