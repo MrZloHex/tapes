@@ -236,6 +236,14 @@ static void pick(app *a, int ctl, int cell)
         saved(a);
         break;
     }
+    case PC_EXPORT_DOC:
+        if (cell >= 0 && cell < TEXTOUT_DOC_COUNT) s->export_doc = cell;
+        saved(a);
+        break;
+    case PC_EXPORT_PROPOSED:
+        s->export_proposed = cell == 1;
+        saved(a);
+        break;
     case PC_EXPORT_ASK:
         if (cell == 0 && !s->export_dir[0]) {           /* greyed: there is no folder to go to */
             app_notice(a, K_ORANGE, 5000, "choose an export folder first: until then it asks each time");
@@ -1249,6 +1257,26 @@ static void draw_export(pf *p)
         }
     }
     pf_next(p);
+    pf_seg_row(p, "Proposed titles", "An untitled note with text: the title its text proposes (greyed in the Library) "
+               "in its file names and documents", OFF_ON, 2, st->export_proposed != 0, 0, PC_EXPORT_PROPOSED, NULL);
+
+    pf_group(p, "One document", "Export as one document (Shift X, a tape's menu)");
+    {
+        const char *dc[TEXTOUT_DOC_COUNT];
+        for (int i = 0; i < TEXTOUT_DOC_COUNT; i++) dc[i] = textout_doc_label(i);
+        int dsel = st->export_doc >= 0 && st->export_doc < TEXTOUT_DOC_COUNT ? st->export_doc : 0;
+        static const char *const dn[TEXTOUT_DOC_COUNT] = {
+            "Plain text: each note's title, date, tags and its lines with their times",
+            "The same as Markdown: headings, the times marked",
+            "A document Word, Pages and LibreOffice open: titles in bold, the times grey",
+            "Subtitles: all the lines on one timeline, each note where it sits on its side",
+        };
+        textout_fields f = { 0, 2, "Tape 01", "Tape 01", 0, 0, 0 };
+        char dname[200];
+        textout_doc_name(st->export_name, &f, dname, sizeof dname);
+        snprintf(line, sizeof line, "a tape: %s%s", dname, textout_doc_ext(dsel));
+        pf_seg_row(p, "Format", dn[dsel], dc, TEXTOUT_DOC_COUNT, dsel, 0, PC_EXPORT_DOC, line);
+    }
 
     pf_group(p, "Folder", NULL);
     pf_row(p, "Export folder", st->export_dir[0] ? "Where Export goes" : "None yet: Export asks each time", 30);

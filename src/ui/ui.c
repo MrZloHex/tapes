@@ -1587,11 +1587,18 @@ void ui_menu_add(ui *u, const char *name, const char *info, int selected)
     ui_menu_item *it = &m->item[m->n];
     snprintf(it->name, sizeof it->name, "%s", name ? name : "");
     snprintf(it->info, sizeof it->info, "%s", info ? info : "");
+    it->dim = 0;
     if (selected) {
         m->sel = m->hover = m->n;
         m->top = m->n - 3 > 0 ? m->n - 3 : 0;     /* the chosen one in view */
     }
     m->n++;
+}
+
+void ui_menu_dim_last(ui *u)
+{
+    ui_menu *m = &u->menu;
+    if (m->open && m->n > 0) m->item[m->n - 1].dim = 1;
 }
 
 void ui_menu_close(ui *u) { u->menu.open = 0; }
@@ -1837,9 +1844,9 @@ static void menu_draw(ui *u)
         int hov = u->mouse_in && u->mx >= m->x && u->mx < m->x + m->w && u->my >= ry && u->my < ry + MENU_ROW;
         if (hov) m->hover = i;
         /* a panel marks the keyboard's row only while the keyboard is in the list */
-        if (hov || (i == m->hover && (!m->panel || (m->keys && m->focus == 0))))
+        if (!m->item[i].dim && (hov || (i == m->hover && (!m->panel || (m->keys && m->focus == 0)))))
             ui_rect(u, m->x + 1, ry, m->w - 2, MENU_ROW, UK(u, K_KEY));
-        uint32_t c = i == m->sel ? UK(u, K_ACCENT) : UK(u, K_TEXT);
+        uint32_t c = m->item[i].dim ? UK(u, K_FAINT) : i == m->sel ? UK(u, K_ACCENT) : UK(u, K_TEXT);
         ui_str(u, b, m->x + 10, ry + MENU_ROW / 2, m->item[i].name, c);
         if (m->item[i].info[0]) ui_str_r(u, b, m->x + m->w - 10, ry + MENU_ROW / 2, m->item[i].info, UK(u, K_DIM));
     }
@@ -1970,7 +1977,7 @@ int ui_menu_event(ui *u, const SDL_Event *e, int *id, int *arg, int *index)
         float x = e->button.x, y = e->button.y;
         if (x >= m->x && x < m->x + m->w && y >= m->y + 4 && y < m->y + 4 + m->vis * MENU_ROW) {
             int i = m->top + (int)((y - m->y - 4) / MENU_ROW);
-            if (i >= m->n) return 1;
+            if (i >= m->n || m->item[i].dim) return 1;
             *id = m->id;
             *arg = m->arg;
             *index = i;
@@ -2000,7 +2007,7 @@ int ui_menu_event(ui *u, const SDL_Event *e, int *id, int *arg, int *index)
         case SDLK_RETURN:
         case SDLK_KP_ENTER:
         case SDLK_SPACE:
-            if (m->hover >= 0) {
+            if (m->hover >= 0 && m->hover < m->n && !m->item[m->hover].dim) {
                 *id = m->id;
                 *arg = m->arg;
                 *index = m->hover;

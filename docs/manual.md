@@ -226,7 +226,7 @@ copy.
 
 | View | What it is for | Main keys |
 | --- | --- | --- |
-| **Library** | Your tapes and notes: browse tapes and tags, search, play, edit titles, tags and text, speech to text, export, move notes to another tape, delete. Click a column head to sort the notes (again: the other way, a third time: as on the tape); **No text**, **With text** and **Untitled** narrow the list. Ctrl-click (Cmd-click on a Mac) or Shift-click picks several notes: the Inspector then tags, moves, exports, turns into text or deletes them together. A note's tags show as chips (a click lists that tag's notes); typing a tag offers the ones in use (Tab takes the first). The chosen note's text is shown at every window size: under the notes where the window is tall enough, in the Inspector where it is not, with the search's words lit in it. Click a line of the text to hear the note from there; double-click it to correct it. Above the notes, the tape's two sides are drawn as lanes with each note where it sits on the side; outside a tape's own view they show the selected note's tape, its notes that are not in the list dimmed (a click on one opens the tape there). The Inspector then shows the cassette wound to where the note sits on its side, the reels turning as it plays. Right-click a note or a tape for its menu. | ↑↓ choose (shift: pick), Ctrl A pick all, esc back to one, enter play, space pause, / search, e edit, t speech to text, o original or cleaned, c copy the text, x export, del delete (twice) |
+| **Library** | Your tapes and notes: browse tapes and tags, search, play, edit titles, tags and text, speech to text, export, move notes to another tape, delete. Click a column head to sort the notes (again: the other way, a third time: as on the tape); **No text**, **With text** and **Untitled** narrow the list. Ctrl-click (Cmd-click on a Mac) or Shift-click picks several notes: the Inspector then tags, moves, exports, turns into text or deletes them together. A note's tags show as chips (a click lists that tag's notes); typing a tag offers the ones in use (Tab takes the first). The chosen note's text is shown at every window size: under the notes where the window is tall enough, in the Inspector where it is not, with the search's words lit in it. Click a line of the text to hear the note from there; double-click it to correct it. Above the notes, the tape's two sides are drawn as lanes with each note where it sits on the side; outside a tape's own view they show the selected note's tape, its notes that are not in the list dimmed (a click on one opens the tape there). The Inspector then shows the cassette wound to where the note sits on its side, the reels turning as it plays. Right-click a note or a tape for its menu. An untitled note with text shows a **proposed title** from its first words, greyed, until **Use** (in the Inspector), p or **Use proposed title(s)** (the note's or the tape's menu, or with several picked) takes it; only then is it stored. **Export as one document** (a tape's menu, **One document** above the list, or the Inspector with several picked) writes the notes into one file: each title as a heading, its date and tags, then its text with the time of each line; TXT, Markdown, RTF or one SRT (Preferences, Export). | ↑↓ choose (shift: pick), Ctrl A pick all, esc back to one, enter play, space pause, / search, e edit, t speech to text, o original or cleaned, c copy the text, x export (shift x: as one document), p take the proposed title, del delete (twice) |
 | **Record** | Choose the tape, the side and the input, check the level, record a side. Live text shows a draft of what is said while it records. | r record, space pause, s stop and review, m listen through the speakers |
 | **Review** | The side you just recorded, or one waiting: split it into notes, clean it (hiss, hum, loudness, speed), cut, join, name, keep or drop notes, set the volume you hear, then save them to the library with the format and speech to text you choose in **Save options**. | enter play, `\` cut at the line, j join, u undo my cuts, `[` `]` start and end here, `,` `.` 5 s back and on, `+` `−` zoom, l loop, x keep or drop, e name, o original or cleaned, w save |
 | **Dock** | The dock on the recorder's REMOTE jack: the recorder's keys, Copy whole tape, the dock's state and level, and how the recorder's switches are set. | c Copy whole tape or cancel it, w rewind, s STOP |
@@ -341,7 +341,10 @@ Tape deck, Classic editor and Pearlcorder L400; Tape deck is the default;
 each draws the level meters its own way: glowing tube segments, printed ink,
 a smooth bar, a slim average bar inside the peak bar, or LCD segments; the
 scale is the same in all of them),
-three interface sizes, the **library folder** (**Change folder**), the
+three interface sizes, the **library folder** (**Change folder**), what
+**Export** writes (the sound, the texts beside it, the file names, **Proposed
+titles** in them, off at first, the **One document** format, TXT at first, and
+the folder), the
 **recording quality** of new recordings (24 bit, or 16 bit for files a third
 smaller), **Playback** (**Play through**: the speakers or headphones the
 notes play on, the same setting as in the Library's player), which **speech to text** qualities are installed (**Open folder**
@@ -357,10 +360,11 @@ Screenshots of the views are on the [front page](../README.md#screenshots) and i
 
 **Rename, move and delete.** Right-click a **note**, in the
 table or on its side's lane, for a menu with the same things the keys do (play,
-rename, speech to text, copy the text, **Export this note**, original or
-cleaned), and **Move
+rename, **Use proposed title** when it has one, speech to text, copy the text,
+**Export this note**, original or cleaned), and **Move
 to tape**, which lists the other tapes. Right-click a **tape** in the browser to
-rename it (type the new name, Enter) or delete it. **Delete note** and **Delete
+rename it (type the new name, Enter), export it as one document, give its notes
+their proposed titles, or delete it. **Delete note** and **Delete
 tape** ask twice: the item turns into "Click again to delete" (when it is the
 last note of its side, it says the side's recording goes too), and Esc or a
 click elsewhere takes it back. The **Del** key does the same on the chosen note

@@ -96,6 +96,8 @@ typedef struct {
     int export_ask;             /* 1: choose the folder each time (export_dir where it starts); 0: straight there */
     char export_name[128];      /* the name pattern (textout.h), "{n} - {title}" */
     char export_dir[1024];      /* "" none */
+    int export_doc;             /* Export as one document: TEXTOUT_DOC_* (textout.h) */
+    int export_proposed;        /* 1: an untitled note's proposed title in names and documents */
     /* the dock */
     int dock_auto;              /* look for the dock by itself (0: only after Search or Connect) */
     int dock_hear_s;            /* Copy whole tape: nothing heard this long after PLAY ends it (120) */

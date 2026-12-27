@@ -111,6 +111,7 @@
 <li><b>Searches every spoken word</b>Titles, tags, your remarks and the text. Accents do not matter; the words found light up.</li>
 <li><b>Plays from any line</b>Click a line of the text to hear the note from there.</li>
 <li><b>Notes with a story</b>A title, tags (offered as you type), when it was said in your own words ("winter 1995"), and your remarks.</li>
+<li><b>Proposed titles</b>An untitled note with text shows a title made from its first words, greyed until you take it.</li>
 <li><b>Many notes at once</b>Pick several to tag, move, export, turn into text or delete together.</li>
 <li><b>Keeps things tidy</b>Rename, move notes to another tape, delete tapes and notes.</li>
 <li><b>Never loses track of the folder</b>If the library folder has been moved or its drive is not connected, Tapes asks where it is instead of starting an empty library.</li>
@@ -122,6 +123,7 @@
 <ul>
 <li><b>Originals the way you like</b>WAV, FLAC (same sound, smaller), MP3, Opus or M4A. A smaller file is checked before the full-quality copy is removed, or you keep both.</li>
 <li><b>Exports sound and text</b>The notes in the list, or just one (<span class="ui">Export this note</span>), as WAV, FLAC, MP3, Opus or M4A, with a text file that has the time of every line.</li>
+<li><b>One document</b>A tape or the picked notes as one document: each note's title, date, tags and every line with its time, as TXT, Markdown, RTF (Word, Pages, LibreOffice) or one SRT.</li>
 <li><b>Subtitles too</b>SRT and VTT files with each line's start and end, for a video player or editor.</li>
 <li><b>Your own file names</b>A pattern such as <code>{tape} {side} - {n} {title}</code>, and an export folder it can go straight to.</li>
 <li><b>Copies text</b>Paste a note's text into a letter or a document.</li>
@@ -536,16 +538,17 @@ For a 30-minute side: WAV about 259&nbsp;MB (24 bit), FLAC about 190&nbsp;MB, MP
 <li><span class="ui">Tags</span>: several tags separated by commas. While you type, Tapes offers the tags already in use; <kbd>Tab</kbd> takes the first. A tag shows as a chip; clicking it lists that tag's notes.</li>
 <li><span class="ui">Recorded</span>: when it was said, in your own words ("winter 1995"). It is shown in the list's <span class="ui">Date</span> column instead of the digitizing date.</li>
 <li><span class="ui">Notes</span>: your own remarks about the note. They are searched too.</li>
+<li><strong>Proposed titles:</strong> a note that has no title of its own ("Untitled note 3") but has text shows a title made from its first words: the first sentence, or the first words with "…", without "um", "э-э", "ну" and the like. It is greyed, in the list, the Inspector and the player, until you take it: <span class="ui">Use</span> beside it in the Inspector, <kbd>P</kbd>, or <span class="ui">Use proposed title</span> in the note's menu. Only then is it stored as the title; until then the search finds the note by its text anyway. <span class="ui">Use proposed titles</span> in a tape's menu (or with several notes picked) takes them all.</li>
 </ul>
 
 <h3 id="several">Working with several notes</h3>
-<p><kbd>Ctrl</kbd>-click picks one more note (or one less); <kbd>Shift</kbd>-click picks all from the last one; <kbd>Ctrl</kbd>+<kbd>A</kbd> picks every note listed; <kbd>Esc</kbd> goes back to one. With several picked, the Inspector can tag, move, export, turn into text or delete them together.</p>
+<p><kbd>Ctrl</kbd>-click picks one more note (or one less); <kbd>Shift</kbd>-click picks all from the last one; <kbd>Ctrl</kbd>+<kbd>A</kbd> picks every note listed; <kbd>Esc</kbd> goes back to one. With several picked, the Inspector can tag, move, export (also as one document), turn into text, give them their proposed titles or delete them together.</p>
 
 <h3 id="menus">Right-click menus: rename, move, delete</h3>
 {{img menus|The right-click menus of a note, Move to tape, and a tape|Right-click a note (left) for its menu; <strong>Move to tape…</strong> lists the other tapes (middle). Right-click a tape in the Browser (right) to rename or delete it.|wide}}
 <ul>
-<li><strong>A note</strong> (in the list or on its lane): <span class="ui">Play</span>, <span class="ui">Rename</span>, <span class="ui">Speech to text</span> (or <span class="ui">Redo speech to text</span>), <span class="ui">Copy text</span>, <span class="ui">Export this note</span>, <span class="ui">Hear the original</span> (or the cleaned), <span class="ui">Move to tape…</span> and <span class="ui">Delete note</span>.</li>
-<li><strong>A tape</strong> in the Browser: <span class="ui">Rename</span> (type the new name, <kbd>Enter</kbd>) and <span class="ui">Delete tape</span>.</li>
+<li><strong>A note</strong> (in the list or on its lane): <span class="ui">Play</span>, <span class="ui">Rename</span>, <span class="ui">Use proposed title</span> (when it has one), <span class="ui">Speech to text</span> (or <span class="ui">Redo speech to text</span>), <span class="ui">Copy text</span>, <span class="ui">Export this note</span>, <span class="ui">Hear the original</span> (or the cleaned), <span class="ui">Move to tape…</span> and <span class="ui">Delete note</span>.</li>
+<li><strong>A tape</strong> in the Browser: <span class="ui">Rename</span> (type the new name, <kbd>Enter</kbd>), <span class="ui">Export as one document</span>, <span class="ui">Use proposed titles</span> (when some of its notes have one) and <span class="ui">Delete tape</span>.</li>
 <li><strong>Moving</strong> a note to another tape keeps it playing from the same sound file.</li>
 </ul>
 
@@ -565,6 +568,7 @@ For a 30-minute side: WAV about 259&nbsp;MB (24 bit), FLAC about 190&nbsp;MB, MP
 <li>A note with text also gets a text file of the same name (<code>01 - Voice letter, part one.txt</code>) with one line per piece, each starting with its time ("00:31  We arrived on Tuesday…").</li>
 <li>The format (WAV, FLAC, MP3, Opus or M4A), subtitles (SRT, VTT), the file names and the folder are chosen in Preferences, <a href="#pref-export">Export</a>.</li>
 </ul>
+<p><strong>One document.</strong> <span class="ui">Export as one document</span> in a tape's menu writes the whole tape into one file; <span class="ui">One document</span> at the top of the list (or <kbd>Shift</kbd>+<kbd>X</kbd>) the notes listed; with several picked, the Inspector's <span class="ui">Export as one document</span> those. Each note's title is a heading, then its tape, side, date and length, its tags, and its text a line at a time, each with the time it starts in the note ("[00:31] We arrived on Tuesday…"); a note without text says "(no text)". It goes into the same folder as an export, named by the same pattern without the note's number (a tape's: <code>Tape 02.txt</code>; some of its notes: <code>Tape 02, 3 notes.txt</code>). The format is chosen in Preferences, <a href="#pref-export">Export</a>: TXT, Markdown, RTF (opens in Word, Pages and LibreOffice) or SRT (all the lines on one timeline, each note where it sits on its side).</p>
 
 <h3 id="delete">Deleting</h3>
 <ul>
@@ -684,6 +688,8 @@ For a 30-minute side: WAV about 259&nbsp;MB (24 bit), FLAC about 190&nbsp;MB, MP
 <tr><td><span class="ui">Files</span></td><td class="wrap">Text files beside the sound, for notes that have text: <span class="ui">TXT</span> (plain text, each line with its time, "00:31  We arrived…"), <span class="ui">SRT</span> (SubRip) and <span class="ui">VTT</span> (WebVTT). SRT and VTT are subtitles with each line's start and end: a video player or editor shows them under the sound. Any combination.</td><td class="wrap">TXT</td></tr>
 <tr><td><span class="ui">File name</span></td><td class="wrap">A pattern for the names. These fields are filled in, and anything else is kept as you type it:
 <code>{n}</code> the number in the export (01, 02…), <code>{title}</code>, <code>{tape}</code>, <code>{side}</code> (A or B), <code>{date}</code> (2026-12-24) and <code>{time}</code> (14-05), both from when the note was digitized, and <code>{length}</code> (03m42s). Click the field to change it. <kbd>Enter</kbd> or a click elsewhere keeps it, and <span class="ui">Default</span> puts it back. Signs a file name cannot have are replaced, and without <code>{n}</code> two notes with the same name get "(2)", "(3)". <span class="ui">Example</span> shows a name as it will come out, with the text files' names under it.</td><td class="wrap"><code>{n} - {title}</code></td></tr>
+<tr><td><span class="ui">Proposed titles</span></td><td class="wrap"><span class="ui">On</span>: an untitled note's proposed title (greyed in the Library) is used in its file names and in documents. <span class="ui">Off</span>: the titles as they are kept ("Untitled note 3").</td><td class="wrap">Off</td></tr>
+<tr><td><span class="ui">One document</span>, <span class="ui">Format</span></td><td class="wrap">What Export as one document writes: <span class="ui">TXT</span>, <span class="ui">Markdown</span>, <span class="ui">RTF</span> or <span class="ui">SRT</span>; beside it the name a tape's document gets.</td><td class="wrap">TXT</td></tr>
 <tr><td><span class="ui">Export folder</span></td><td class="wrap">Where exports go: <span class="ui">Choose folder</span>, or <span class="ui">Clear</span> to have none.</td><td class="wrap">none</td></tr>
 <tr><td><span class="ui">Choosing the folder</span></td><td class="wrap">Once there is an export folder: <span class="ui">Ask each time</span> opens the folder dialog at the export folder, so you can still pick another; <span class="ui">Go straight there</span> exports at once without asking.</td><td class="wrap">Ask each time</td></tr>
 </table></div>
@@ -781,6 +787,8 @@ For a 30-minute side: WAV about 259&nbsp;MB (24 bit), FLAC about 190&nbsp;MB, MP
 <tr><td><kbd>O</kbd></td><td class="wrap">original or cleaned sound</td></tr>
 <tr><td><kbd>C</kbd></td><td class="wrap">copy the text</td></tr>
 <tr><td><kbd>X</kbd></td><td class="wrap">export the notes as sound files with their text</td></tr>
+<tr><td><kbd>Shift</kbd>+<kbd>X</kbd></td><td class="wrap">export the notes (or the picked ones) as one document</td></tr>
+<tr><td><kbd>P</kbd></td><td class="wrap">the greyed proposed title becomes the note's title (or the picked notes')</td></tr>
 <tr><td>right-click</td><td class="wrap">a menu for the note (move it to another tape, delete it) or the tape (rename, delete it)</td></tr>
 <tr><td><kbd>Del</kbd></td><td class="wrap">delete the note, or the tape when the Browser has the keys; press it twice</td></tr>
 </table></div>

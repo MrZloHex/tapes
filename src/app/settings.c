@@ -100,6 +100,8 @@ void settings_default(settings *s)
     s->export_txt = 1;                  /* the text beside the sound, as an export always had */
     s->export_ask = 1;
     snprintf(s->export_name, sizeof s->export_name, "%s", TEXTOUT_PATTERN_DEFAULT);
+    s->export_doc = TEXTOUT_DOC_TXT;    /* opens anywhere */
+    s->export_proposed = 0;             /* the titles as kept in the library */
     s->dock_auto = 1;
     s->dock_hear_s = 120;               /* CT_HEAR_MS */
     s->dock_margin_pct = 10;
@@ -402,6 +404,12 @@ int settings_load(settings *s, const char *path)
             const char *p = v;
             while (*p == ' ') p++;
             if (*p && strlen(v) < sizeof s->export_name) snprintf(s->export_name, sizeof s->export_name, "%s", v);
+        } else if (!strcmp(k, "export_doc")) {
+            s->export_doc = TEXTOUT_DOC_TXT;                        /* one not known: the default */
+            for (int i = 0; i < TEXTOUT_DOC_COUNT; i++)
+                if (!strcmp(v, textout_doc_ext(i) + 1)) s->export_doc = i;
+        } else if (!strcmp(k, "export_proposed")) {
+            s->export_proposed = !strcmp(v, "1");
         } else if (!strcmp(k, "export_dir")) {
             if (strlen(v) < sizeof s->export_dir) snprintf(s->export_dir, sizeof s->export_dir, "%s", v);
         } else if (!strncmp(k, "export_", 7)) {
@@ -509,6 +517,9 @@ int settings_save(const settings *s, const char *path)
                 "export_dir=%s\n",
                 ec ? ec->id : "wav", s->export_txt ? 1 : 0, s->export_srt ? 1 : 0, s->export_vtt ? 1 : 0,
                 s->export_ask ? 1 : 0, s->export_name[0] ? s->export_name : TEXTOUT_PATTERN_DEFAULT, s->export_dir);
+        fprintf(f, "export_doc=%s\nexport_proposed=%d\n",
+                textout_doc_ext(s->export_doc >= 0 && s->export_doc < TEXTOUT_DOC_COUNT ? s->export_doc : 0) + 1,
+                s->export_proposed ? 1 : 0);
         for (int i = 0; i < store_count(); i++) {
             const store_codec *c = store_codec_at(i);
             char ek[64];

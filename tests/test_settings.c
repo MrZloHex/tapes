@@ -30,6 +30,7 @@
 #include "store.h"
 #include "testdir.h"
 #include "testutil.h"
+#include "textout.h"
 #include "theme.h"
 #include "tcfile.h"
 #include "wav.h"
@@ -1095,6 +1096,7 @@ static void test_pref_settings_file(void)
           !strcmp(d.export_name, "{n} - {title}") && !d.export_dir[0] && d.export_value[AF_MP3] == 128 &&
           d.dock_auto == 1 && d.dock_hear_s == 120 && d.dock_margin_pct == 10 && d.dock_margin_min_s == 120 &&
           d.backup_auto == SET_BACKUP_OFF && d.backup_keep == 5 && !d.backup_audio);
+    CHECK(d.export_doc == TEXTOUT_DOC_TXT && !d.export_proposed);       /* one document: plain text, real titles */
     CHECK(d.time_fmt == SET_TIME_MMSS && !d.reduce_motion && d.rec_autostop_s == REC_AUTOSTOP_S &&
           d.rec_autostop_s == 30 && d.disk_warn_min == 10 && d.split.shortest_s == 5 && d.tr_threads == 0 &&
           d.unsure_pct == 50 && d.spec_cmap == SPEC_CMAP_TAPES && d.spec_range_db == 84 && d.ask_delete == 1 &&
@@ -1126,6 +1128,8 @@ static void test_pref_settings_file(void)
     a.export_ask = 0;
     snprintf(a.export_name, sizeof a.export_name, "{tape} {side} {n} {title}");
     snprintf(a.export_dir, sizeof a.export_dir, "/some where/exports");
+    a.export_doc = TEXTOUT_DOC_RTF;
+    a.export_proposed = 1;
     a.dock_auto = 0;
     a.dock_hear_s = 300;
     a.dock_margin_pct = 20;
@@ -1138,6 +1142,7 @@ static void test_pref_settings_file(void)
           b.export_srt && b.export_vtt && !b.export_ask && !strcmp(b.export_name, "{tape} {side} {n} {title}") &&
           !strcmp(b.export_dir, "/some where/exports") && !b.dock_auto && b.dock_hear_s == 300 && b.dock_margin_pct == 20 &&
           b.dock_margin_min_s == 60 && b.backup_auto == SET_BACKUP_DAILY && b.backup_keep == 10 && b.backup_audio);
+    CHECK(b.export_doc == TEXTOUT_DOC_RTF && b.export_proposed == 1);
     CHECK(b.time_fmt == SET_TIME_HMS && b.reduce_motion == 1 && b.rec_autostop_s == 60 && b.disk_warn_min == 30 &&
           b.split.shortest_s == 12 && b.tr_threads == 3 && b.unsure_pct == 70 && b.spec_cmap == SPEC_CMAP_ICE &&
           b.spec_range_db == 120 && b.ask_delete == 0 && b.gpu_off == 1);
@@ -1163,7 +1168,8 @@ static void test_pref_settings_file(void)
     CHECK(b.style == STYLE_LIGHT && b.size == 1 && b.split.pause_s == 6 && b.split.quiet_db == -40 && !b.split.trim &&
           b.split.one_note && !b.rec_autostop && !strcmp(b.language, "ru"));
     CHECK(b.export_format == AF_WAV && b.export_txt && !b.export_srt && b.export_ask && !strcmp(b.export_name, d.export_name) &&
-          b.dock_auto && b.dock_hear_s == 120 && b.backup_auto == SET_BACKUP_OFF && b.backup_keep == 5);
+          b.dock_auto && b.dock_hear_s == 120 && b.backup_auto == SET_BACKUP_OFF && b.backup_keep == 5 &&
+          b.export_doc == TEXTOUT_DOC_TXT && !b.export_proposed);
     CHECK(b.time_fmt == d.time_fmt && b.reduce_motion == d.reduce_motion && b.rec_autostop_s == d.rec_autostop_s &&
           b.disk_warn_min == d.disk_warn_min && b.split.shortest_s == d.split.shortest_s &&
           b.tr_threads == d.tr_threads && b.unsure_pct == d.unsure_pct && b.spec_cmap == d.spec_cmap &&
@@ -1178,11 +1184,12 @@ static void test_pref_settings_file(void)
           b.spec_range_db == 84 && b.ask_delete == 1 && !b.gpu_off);
     write_file(path, "export_format=wma\nexport_txt=yes\nexport_srt=2\nexport_mp3_kbps=100\nexport_name=   \n"
                      "dock_auto=maybe\ndock_hear_s=1\ndock_margin_pct=-3\ndock_margin_min_s=x\nbackup_auto=hourly\n"
-                     "backup_keep=0\nbackup_audio=2\n");
+                     "backup_keep=0\nbackup_audio=2\nexport_doc=docx\nexport_proposed=yes\n");
     CHECK(settings_load(&b, path) == 0);
     CHECK(b.export_format == AF_WAV && b.export_txt == 1 && b.export_srt == 0 && b.export_value[AF_MP3] == 128 &&
           !strcmp(b.export_name, "{n} - {title}") && b.dock_auto == 1 && b.dock_hear_s == 120 && b.dock_margin_pct == 10 &&
-          b.dock_margin_min_s == 120 && b.backup_auto == SET_BACKUP_OFF && b.backup_keep == 5 && !b.backup_audio);
+          b.dock_margin_min_s == 120 && b.backup_auto == SET_BACKUP_OFF && b.backup_keep == 5 && !b.backup_audio &&
+          b.export_doc == TEXTOUT_DOC_TXT && !b.export_proposed);
     write_file(path, "rec_autostop_s=2\nsplit_shortest=inf\nspec_range=12\nunsure_pct=99\nsplit_shortest=45\n");
     CHECK(settings_load(&b, path) == 0);
     CHECK(b.rec_autostop_s == 30 && b.split.shortest_s == 30 && b.spec_range_db == 84 && b.unsure_pct == 50);
@@ -1417,6 +1424,16 @@ static void test_pref_controls(void)
     step();
     click(HIT_PREF_PICK + PC_EXPORT_ASK, 0);
     CHECK(!A.set.export_ask && file_has("export_ask=0\n"));
+    /* one document: its format, the name a tape's gets; the proposed titles in names */
+    click(HIT_PREF_PICK + PC_EXPORT_DOC, TEXTOUT_DOC_MD);
+    step();
+    CHECK(A.set.export_doc == TEXTOUT_DOC_MD && file_has("export_doc=md\n") && drawn("a tape: Tape 01.md\n"));
+    click(HIT_PREF_PICK + PC_EXPORT_DOC, TEXTOUT_DOC_TXT);
+    CHECK(A.set.export_doc == TEXTOUT_DOC_TXT && file_has("export_doc=txt\n"));
+    click(HIT_PREF_PICK + PC_EXPORT_PROPOSED, 1);
+    CHECK(A.set.export_proposed && file_has("export_proposed=1\n"));
+    click(HIT_PREF_PICK + PC_EXPORT_PROPOSED, 0);
+    CHECK(!A.set.export_proposed && file_has("export_proposed=0\n"));
     click(HIT_PREF_ACT, PA_NAME_FIELD);
     CHECK(prefs_editing(&A) && A.text_input);
     for (int k = 0; k < 7; k++) key(SDLK_BACKSPACE, 0);     /* "{n} - {title}" without "{title}" */

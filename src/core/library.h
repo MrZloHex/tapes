@@ -170,6 +170,9 @@ int lib_transcript_set_text(lib *l, int64_t note_id, size_t idx, const char *tex
 /* Segments ordered by t0_ms (*out NULL if none); release with lib_transcript_free. */
 int lib_transcript_get(lib *l, int64_t note_id, lib_segment **out, size_t *n);
 void lib_transcript_free(lib_segment *v, size_t n);
+/* The start of the text of each of v[n] in one query (its first segments, joined by spaces, cut
+ * at a word once longer than max bytes): text[i] for v[i], malloc'd, NULL when it has none. */
+int lib_notes_lead(lib *l, const lib_note *v, size_t n, size_t max, char **text);
 
 /* ---- search ---- */
 /* Note ids ranked by relevance over title, notes, tags and transcript. The last

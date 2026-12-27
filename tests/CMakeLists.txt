@@ -250,3 +250,11 @@ foreach(way run-throws run-fails load-throws load-fails)
 endforeach()
 set_tests_properties(gpu gpu_off_first PROPERTIES TIMEOUT 600 ENVIRONMENT "${model_env}")
 set_tests_properties(gpu_none PROPERTIES TIMEOUT 600 ENVIRONMENT "TAPES_NO_GPU=1;${model_env}")
+
+# The Library's proposed titles (greyed until taken) and Export as one document, headless.
+add_executable(test_doc_ui test_doc_ui.c)
+target_link_libraries(test_doc_ui PRIVATE tapesapp)
+target_compile_definitions(test_doc_ui PRIVATE _POSIX_C_SOURCE=200809L)  # testdir.h: getpid, chdir
+project_warnings(test_doc_ui)
+add_test(NAME doc_ui COMMAND test_doc_ui)
+set_tests_properties(doc_ui PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 300)
