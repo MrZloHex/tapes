@@ -284,7 +284,7 @@
 <!-- ============================================================ 5 -->
 <h2 class="ch" id="dock">DOCK: запись без вашего участия (по желанию)</h2>
 <p><strong>Док</strong>&nbsp;— это небольшая коробочка (на основе ESP32), которая подключается к гнезду <span class="ui">REMOTE</span> диктофона и к компьютеру по USB. Она нажимает кнопки диктофона за Tapes, поэтому <span class="ui">Copy whole tape</span> может перемотать кассету, включить воспроизведение и записать сторону, пока вы заняты чем-то другим. Без дока пользуйтесь кнопками самого диктофона, как в <a href="#record">главе {{n record}}</a>; всё остальное работает точно так же.</p>
-{{img dock|Раздел DOCK во время Copy whole tape|DOCK во время <strong>Copy whole tape</strong>. Вверху: панель <strong>Dock</strong> с кнопками диктофона в заголовке, состояние подключения, <strong>Link</strong> (связь) и <strong>Input at the dock</strong> (уровень на доке). В середине: <strong>Copy whole tape</strong> и <strong>On the recorder</strong>. Внизу: <strong>Dock log</strong> (журнал) и <strong>Level · dock and recording</strong> (уровень дока и записи).|wide}}
+{{img dock|Раздел DOCK во время Copy whole tape|DOCK во время <strong>Copy whole tape</strong>. Вверху: панель <strong>Dock</strong> с кнопками диктофона в заголовке, состояние подключения, <strong>Link</strong> (связь) и <strong>Input at the dock</strong> (уровень на доке). В середине: <strong>Copy whole tape</strong> и <strong>On the recorder</strong>, под ними <strong>Copy to tape</strong>. Внизу: <strong>Dock log</strong> (журнал) и <strong>Level · dock and recording</strong> (уровень дока и записи).|wide}}
 
 <h3 id="dock-connect">Подключение дока</h3>
 <ol class="steps">
@@ -331,6 +331,28 @@
 <li>в блоке <span class="ui">On the recorder</span> переключатель <span class="ui">MAN · REMOTE</span> стоит на <span class="ui">REMOTE</span> и выбран <span class="ui">Speed switch</span>;</li>
 <li>в поле <span class="ui">Counter</span> указан счётчик, и он не больше, чем может быть на такой кассете.</li>
 </ul></aside>
+
+<h3 id="copy-to-tape">Copy to tape: запись на кассету</h3>
+<p>Панель <span class="ui">Copy to tape</span> (под Copy whole tape) записывает звук с компьютера на кассету: Tapes проигрывает его на <strong>собственный звуковой выход дока</strong> (ЦАП дока, соединённый с гнездом <span class="ui">MIC</span> диктофона), а док нажимает <span class="rk">REC</span>. В колонки компьютера этот звук не идёт никогда; если выхода дока нет в списке устройств, Tapes отказывается и пишет об этом. Запись идёт на <strong>кассету и сторону, выбранные в <span class="ui">RECORD</span></strong>.</p>
+<ul>
+<li><span class="ui">Source</span>: что записывается. <span class="ui">From Library</span> берёт отмеченные заметки в библиотеке (или выбранную заметку). В библиотеке можно также щёлкнуть правой кнопкой по заметке, по отмеченным заметкам или по кассете и выбрать <span class="ui">Copy to tape…</span> (кассета: целые записи её сторон, сначала A, потом B). <span class="ui">Choose file…</span> берёт любой файл WAV, FLAC, MP3, Opus или M4A.</li>
+<li><span class="ui">Length</span>: длительность звука, сколько уйдёт на ленту вместе с паузами и заголовком, и сколько места осталось на стороне (по счётчику <span class="ui">Counter</span>; вся сторона, если счётчик не указан). Звук длиннее оставшегося места не записывается.</li>
+<li><span class="ui">Level to tape</span> (<span class="ui">−</span> и <span class="ui">+</span>, шаг 1 дБ): насколько громко звук приходит на гнездо MIC. −6 дБ подходит большинству диктофонов. <span class="ui">Test 10 s</span> записывает 10 секунд тона 1 кГц на этом уровне; перепишите его обратно через RECORD и посмотрите, какой уровень получился.</li>
+<li><span class="ui">Header</span> On сначала записывает заголовок кассеты (см. ниже). <span class="ui">Write header only</span> размечает кассету перед использованием.</li>
+<li><span class="ui">Copy to tape</span> нажимает <span class="rk">REC</span>, ждёт, пока док подтвердит нажатие, проигрывает 2 секунды тишины, заголовок, звук и короткую тишину, затем нажимает <span class="rk">STOP</span>. Полоса под кнопками показывает вступление, заголовок, звук и хвост, красная черта отмечает, где идёт запись.</li>
+</ul>
+<aside class="callout warn"><span class="co-h">Осторожно</span><p><b>Все три кнопки записывают поверх кассеты</b>, поэтому каждая спрашивает каждый раз, как <span class="rk">REC</span>: первое нажатие только спрашивает (красным), второе нажатие <strong>в течение 5 секунд</strong> записывает. <span class="ui">Cancel</span>, <span class="rk">STOP</span> или <kbd>S</kbd> останавливает звук и нажимает STOP. Если док отказался нажать кнопку, выпал кабель или звук прервался, Tapes останавливается так же и пишет, что успело записаться на ленту («the lead-in, the header and 0:42 of the 3:10 of sound»).</p></aside>
+
+<h3 id="tape-header">Заголовок кассеты</h3>
+<p><strong>Заголовок кассеты</strong> (tape header) — около 4,7 секунды тонов в начале стороны: ровный тон 1 кГц, затем короткая посылка данных, повторённая трижды, и снова тон. Звучит как старый модем. Он говорит, что это за кассета и сторона (номер кассеты в библиотеке, короткая метка вроде «T07», сторона и дата), а ровный тон даёт точную скорость, с которой играет лента.</p>
+<p>Когда сторона попадает в <span class="ui">REVIEW</span> (записанная, переписанная или импортированная), Tapes ищет заголовок в её первых и последних 30 секундах. Если он есть:</p>
+<ul>
+<li>заголовок панели Side сообщает об этом: «Header T07 side A · speed +2.3 % · written 2026-12-27»;</li>
+<li>заголовок не становится заметкой: первая заметка начинается после него и не превращается в текст;</li>
+<li><span class="ui">File under …</span> переносит сторону на ту кассету и сторону, которые названы в заголовке, если вы выбрали другие;</li>
+<li><span class="ui">Fix speed</span> ставит исправление скорости в Clean (<span class="ui">Played at</span> и <span class="ui">Fine speed</span>) по скорости, измеренной заголовком.</li>
+</ul>
+<p>Формат описан в руководстве (docs/manual.md, «The tape header»).</p>
 
 <h3 id="dock-status">Состояние, Link и Dock log</h3>
 <ul>

@@ -284,7 +284,7 @@
 <!-- ============================================================ 5 -->
 <h2 class="ch" id="dock">DOCK: hands-free copying (optional)</h2>
 <p>The <strong>dock</strong> is a small box (built around an ESP32) that plugs into the recorder's <span class="ui">REMOTE</span> jack and into the computer by USB. It presses the recorder's keys for Tapes, so <span class="ui">Copy whole tape</span> can rewind, play and record a side while you do something else. Without a dock, use the recorder's own keys as in <a href="#record">chapter {{n record}}</a>; everything else works the same.</p>
-{{img dock|The DOCK view during Copy whole tape|DOCK during <strong>Copy whole tape</strong>. Top: the <strong>Dock</strong> panel with the recorder's keys in its title strip, the connection, <strong>Link</strong> and <strong>Input at the dock</strong>. Middle: <strong>Copy whole tape</strong> and <strong>On the recorder</strong>. Bottom: the <strong>Dock log</strong> and <strong>Level · dock and recording</strong>.|wide}}
+{{img dock|The DOCK view during Copy whole tape|DOCK during <strong>Copy whole tape</strong>. Top: the <strong>Dock</strong> panel with the recorder's keys in its title strip, the connection, <strong>Link</strong> and <strong>Input at the dock</strong>. Middle: <strong>Copy whole tape</strong> and <strong>On the recorder</strong>, and under them <strong>Copy to tape</strong>. Bottom: the <strong>Dock log</strong> and <strong>Level · dock and recording</strong>.|wide}}
 
 <h3 id="dock-connect">Connecting the dock</h3>
 <ol class="steps">
@@ -331,6 +331,28 @@
 <li><span class="ui">MAN · REMOTE</span> is set to <span class="ui">REMOTE</span> and the <span class="ui">Speed switch</span> is chosen under <span class="ui">On the recorder</span>;</li>
 <li>the <span class="ui">Counter</span> is said, and is not larger than the cassette can have.</li>
 </ul></p></aside>
+
+<h3 id="copy-to-tape">Copy to tape</h3>
+<p><span class="ui">Copy to tape</span> (the panel under Copy whole tape) writes sound from the computer onto the cassette: Tapes plays it to the <strong>dock's own sound output</strong> (the dock's DAC, wired to the recorder's <span class="ui">MIC</span> jack) while the dock presses <span class="rk">REC</span>. It never plays to your speakers; if the dock's output is not in the computer's list, it refuses and says so. It writes onto the <strong>tape and side chosen in <span class="ui">RECORD</span></strong>.</p>
+<ul>
+<li><span class="ui">Source</span>: what is copied. <span class="ui">From Library</span> takes the picked notes in the Library (or the chosen note). In the Library you can also right-click a note, the picked notes or a tape and choose <span class="ui">Copy to tape…</span> (a tape: the whole recording of each side, A then B). <span class="ui">Choose file…</span> takes any WAV, FLAC, MP3, Opus or M4A file.</li>
+<li><span class="ui">Length</span>: the sound, what goes onto the tape with the silences and the header, and the room left on the side (by the <span class="ui">Counter</span>; the whole side when no counter is said). Sound longer than the room is refused.</li>
+<li><span class="ui">Level to tape</span> (<span class="ui">−</span> and <span class="ui">+</span>, 1 dB steps): how loud the sound reaches the recorder's MIC jack. −6 dB suits most recorders. <span class="ui">Test 10 s</span> records 10 seconds of a 1 kHz tone at that level; copy it back with RECORD and look at the level it gives.</li>
+<li><span class="ui">Header</span> On writes a tape header first (see below). <span class="ui">Write header only</span> labels a tape before you use it.</li>
+<li><span class="ui">Copy to tape</span> presses <span class="rk">REC</span>, waits until the dock says it pressed it, plays 2 seconds of silence, the header, the sound and a short silence, then presses <span class="rk">STOP</span>. The strip under the keys shows the lead-in, the header, the sound and the tail, with a red line where it is.</li>
+</ul>
+<aside class="callout warn"><span class="co-h">Careful</span><p><b>All three keys record over the tape</b>, so each asks every time, as <span class="rk">REC</span> does: the first press only asks (in red), a second press <strong>within 5 seconds</strong> writes. <span class="ui">Cancel</span>, <span class="rk">STOP</span> or <kbd>S</kbd> stops the sound and presses STOP. If the dock refuses a key, the cable comes out or the sound stops, Tapes stops the same way and says what part of the tape got written ("the lead-in, the header and 0:42 of the 3:10 of sound").</p></aside>
+
+<h3 id="tape-header">The tape header</h3>
+<p>A <strong>tape header</strong> is about 4.7 seconds of tones at the start of a side: a steady 1 kHz tone, then a short burst of data repeated three times, then the tone again. It sounds like an old modem. It says which tape and side it is (the tape's number in the library, a short label such as "T07", the side and the date), and the steady tone gives the exact speed the tape plays at.</p>
+<p>When a side comes into <span class="ui">REVIEW</span> (recorded, copied or imported), Tapes looks for a header in its first and last 30 seconds. If there is one:</p>
+<ul>
+<li>the Side panel's title says so: "Header T07 side A · speed +2.3 % · written 2026-12-27";</li>
+<li>the header is no note: the first note starts after it, and it is not turned into text;</li>
+<li><span class="ui">File under …</span> files the side under the tape and side the header names, when you chose another one;</li>
+<li><span class="ui">Fix speed</span> sets Clean's speed fix (<span class="ui">Played at</span> and <span class="ui">Fine speed</span>) to the speed the header measured.</li>
+</ul>
+<p>The format is in the manual (docs/manual.md, "The tape header").</p>
 
 <h3 id="dock-status">Status, Link and the Dock log</h3>
 <ul>

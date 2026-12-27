@@ -81,9 +81,9 @@ program silence, not an error.
 ### The dock (optional)
 
 The ESP32 dock on the recorder's REMOTE jack is controlled in the **Dock** view
-(key `4`), next to Library, Record and Review. It has three panels: **Dock**
-across the top, and **Copy whole tape** and **On the recorder** side by side
-under it.
+(key `4`), next to Library, Record and Review. It has **Dock** across the
+top, **Copy whole tape** and **On the recorder** side by side under it, and
+**Copy to tape** under those.
 
 - **Dock**: its title strip holds the recorder's keys **REVIEW**, **PLAY**,
   **STOP** and **REC**, small icon keys like the toolbar's (hover for their
@@ -134,6 +134,34 @@ under it.
   The cassette, the speed switch and auto reverse are the same settings as in
   Record's **On the recorder**.
 
+- **Copy to tape**: writes sound from the computer onto the cassette. Tapes
+  plays it to the dock's own sound output (its USB OUT: the DAC that feeds the
+  recorder's MIC jack), never to the speakers, while the dock presses REC.
+  **Source** is what is copied: **From Library** takes the Library's picked
+  notes (else the chosen note), or right-click a note, the picked notes or a
+  tape in the Library and choose **Copy to tape…** (a tape: its sides' whole
+  recordings, A then B; a note as you hear it there, cleaned when it has a
+  cleaned copy); **Choose file…** takes any WAV, FLAC, MP3, Opus or M4A file.
+  **Length** is the sound, what goes onto the tape with the silences and the
+  header, and the room left on the side by the Counter (the whole side when no
+  counter is said). **Level to tape** (− and +, 1 dB steps, −30 to 0 dB,
+  −6 dB to start with) sets how loud it reaches the MIC jack: 0 dB is about
+  21 mV there. **Test 10 s** writes 10 seconds of 1 kHz at that level; copy it
+  back with Record to see the level it gives. **Header** On writes a tape header
+  first (below). **Copy to tape** presses REC, waits until the dock says it
+  pressed it, plays 2 s of silence (`totape_leadin_s=` in the settings, 1 to
+  10), the header and a second of silence, the sound (1.5 s of silence
+  between notes or sides), 1.5 s more, and presses STOP. **Write header only**
+  labels a tape before use. All three keys record over the tape, so each asks
+  every time: press it again within 5 seconds. It needs the dock, its sound
+  output, MAN · REMOTE on REMOTE, and the sound must fit the room. The tape and
+  side are those chosen on Record (a new tape is made when the header needs
+  it). The lane shows the lead-in, the header, the sound and the tail, with a
+  red line where it is. **Cancel** (or STOP, `s`) stops the sound and presses
+  STOP. If the dock refuses a key or goes away, or the sound stops, it stops
+  the same way and says what part of the tape got written ("the lead-in, the
+  header and 0:42 of the 3:10 of sound").
+
 A copy records like any other side, so while it records you can switch between
 Dock and Record (and only those) to watch the input and the live text; Record's
 **Stop (S)** ends the copy as **Cancel copy** does. With a dock connected the
@@ -152,6 +180,47 @@ has to be given with `tapes --dock-port PATH` or `dock_port=` in the settings.
 Without a dock the Dock view shows "No dock" with Search, where it looked and
 how to connect it; its keys and Copy whole tape are greyed, the switches still
 work.
+
+#### The tape header
+
+A tape header is 4.65 seconds of tones at the start of a side that say which
+tape and side it is and give the exact speed it plays at. Copy to tape writes
+it (Header On, or Write header only); whenever a side comes into Review
+(recorded, copied with Copy whole tape, or imported) its first and last
+30 seconds are searched for one. When there is one, the Side panel's title
+says so ("Header T07 side A, written 2026-12-27 · speed +2.3 %"), the first note
+starts after it (it is no note and is not turned into text), **File under**
+files the side under the tape and side it names when they differ from the ones
+chosen, and **Fix speed** sets Clean's speed fix (Played at, Fine speed) to the
+speed its pilot tone measured. `tapes-cli tape-header out.wav` writes one and
+`tapes-cli read-header in.wav` reads one.
+
+The format (version 1), as written; played faster or slower every frequency and
+length scales with the speed:
+
+| Part | What | Length |
+| --- | --- | --- |
+| pilot | 1000 Hz: its frequency on playback is the speed (1020 Hz: 2 % fast) | 1.5 s |
+| lead | 1200 Hz (mark: the line at rest) | 0.15 s |
+| frame | 22 bytes, 300 baud FSK, Bell 202 tones (1200 Hz = 1, 2200 Hz = 0); each byte a start bit (0), 8 data bits lowest first, a stop bit (1) | 0.733 s |
+| gap | 1200 Hz | 0.1 s |
+| | frame and gap three times in all | |
+| close | 1000 Hz | 0.5 s |
+
+At −6 dBFS before the level to tape, with 5 ms fades. The frame's bytes:
+0–1 "TH"; 2 version (1); 3 side ('A', 'B' or 0); 4 flags (bit 0 written at
+the end of the side, bits 1–2 the speed switch: 1 = 2.4 cm/s, 2 = 1.2 cm/s);
+5–8 the tape's id in the library (32 bit, lowest byte first); 9–10 the date
+(days since 2000-01-01); 11–19 a label, ASCII ("T07" for "Tape 07", else the
+start of the tape's name); 20–21 CRC-16/CCITT of bytes 0–19 (polynomial
+0x1021, from 0xFFFF). The reader finds the pilot (a tone between 450 and
+2200 Hz that holds for half a second: half to double speed), measures it from
+the slope of its phase, reads the FSK at the tones and baud rate that speed
+gives, timing each byte from its own start bit, and checks the CRC; when no
+copy is right by itself the three are added up bit by bit. In tests through a
+simulated microcassette (0.9 to 1.1 and half and double speed, wow and
+flutter, 300 Hz to 5 kHz, hiss, any level, DC, clipping) it reads the speed
+within 0.25 % and reads through hiss as loud as the header.
 
 #### Updating the dock's firmware
 
@@ -220,16 +289,18 @@ text**; where the window is also too short, the Deck column offers Deck, Side so
 far and Input as tabs, and the Recorder one Tape, Recorder and Options. The keys
 of Record (r, space, s; m for the Options) bring up the tab they act on, and
 the tab you chose is remembered. Dock needs tabs only in a window too short for
-all of it (as 640 x 480 without a dock): **Dock** (with the keys) and **Copy
-whole tape · On the recorder**; its keys w and s bring up the Dock tab, c the
-copy.
+all of it (as 640 x 480 without a dock): **Dock** (with the keys), **Copy
+whole tape · On the recorder** and **Log · Level**; its keys w and s bring up
+the Dock tab, c the copy. Copy to tape sits over the log where there is room,
+as a tab beside it where there is less (Log · Level shows first), and alone,
+without its lane, where the log gives way.
 
 | View | What it is for | Main keys |
 | --- | --- | --- |
 | **Library** | Your tapes and notes: browse tapes and tags, search, play, edit titles, tags and text, speech to text, export, move notes to another tape, delete. Click a column head to sort the notes (again: the other way, a third time: as on the tape); **No text**, **With text** and **Untitled** narrow the list. Ctrl-click (Cmd-click on a Mac) or Shift-click picks several notes: the Inspector then tags, moves, exports, turns into text or deletes them together. A note's tags show as chips (a click lists that tag's notes); typing a tag offers the ones in use (Tab takes the first). The chosen note's text is shown at every window size: under the notes where the window is tall enough, in the Inspector where it is not, with the search's words lit in it. Click a line of the text to hear the note from there; double-click it to correct it. Above the notes, the tape's two sides are drawn as lanes with each note where it sits on the side; outside a tape's own view they show the selected note's tape, its notes that are not in the list dimmed (a click on one opens the tape there). The Inspector then shows the cassette wound to where the note sits on its side, the reels turning as it plays. Right-click a note or a tape for its menu. | ↑↓ choose (shift: pick), Ctrl A pick all, esc back to one, enter play, space pause, / search, e edit, t speech to text, o original or cleaned, c copy the text, x export, del delete (twice) |
 | **Record** | Choose the tape, the side and the input, check the level, record a side. Live text shows a draft of what is said while it records. | r record, space pause, s stop and review, m listen through the speakers |
 | **Review** | The side you just recorded, or one waiting: split it into notes, clean it (hiss, hum, loudness, speed), cut, join, name, keep or drop notes, set the volume you hear, then save them to the library with the format and speech to text you choose in **Save options**. | enter play, `\` cut at the line, j join, u undo my cuts, `[` `]` start and end here, `,` `.` 5 s back and on, `+` `−` zoom, l loop, x keep or drop, e name, o original or cleaned, w save |
-| **Dock** | The dock on the recorder's REMOTE jack: the recorder's keys, Copy whole tape, the dock's state and level, and how the recorder's switches are set. | c Copy whole tape or cancel it, w rewind, s STOP |
+| **Dock** | The dock on the recorder's REMOTE jack: the recorder's keys, Copy whole tape, Copy to tape, the dock's state and level, and how the recorder's switches are set. | c Copy whole tape or cancel it, w rewind, s STOP |
 
 **Instruments.** Each view also shows what Tapes measures, all worked out on this
 computer from the sound it has. Review: the side as **Wave**, **Spectrum** (a
