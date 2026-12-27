@@ -3501,10 +3501,16 @@ static void draw_text(app *a, libscreen *s, const lib_note *n, float x, float w,
     size_t ns;
     const lib_segment *segs = shown_segs(s, &ns);
     if (!ns) {
-        const char *msg = ts != TR_NONE ? "Speech to text is working" ELLIPSIS
+        /* a model's first run on the graphics card builds its shaders first: up to a minute without progress */
+        int prep = ts == TR_RUNNING && app_tr_preparing(a, n->id);
+        const char *msg = prep ? APP_GPU_PREPARING ELLIPSIS
+                        : ts != TR_NONE ? "Speech to text is working" ELLIPSIS
                         : !app_has_model(a) ? "No speech model installed: choose Quality"
                         : n->transcript_at ? "No speech found" : "No text";
-        ui_str_fit(u, b, cx, cy + 8, cw, msg, UK(u, K_DIM));
+        ui_str_fit(u, b, cx, cy + 8, cw, msg, prep ? UK(u, K_ACCENT) : UK(u, K_DIM));
+        if (prep && bottom - cy >= 40)
+            ui_str_fit(u, ui_f(T_SANS, 11), cx, cy + 26, cw, "Its first run there builds what it needs; the next ones "
+                       "start at once", UK(u, K_DIM));
         if (ts == TR_NONE && !app_has_model(a) && bottom - cy >= 56) {
             /* the way to the model list (Preferences, Speech to text) */
             ui_key(u, cx, cy + 22, 0, 26, "Get a model" ELLIPSIS, KEY_PLAIN, 0, LH_GET_MODEL, 0);
@@ -4076,7 +4082,10 @@ static void draw_inspector(app *a, libscreen *s, float x, float y, float w, floa
     ui_label(u, cx, cy + 15, "Text", UK(u, K_DIM));
     const char *lb;
     int kind = KEY_PLAIN, dim = 0;
-    if (ts == TR_RUNNING) {
+    int prep = ts == TR_RUNNING && app_tr_preparing(a, n->id);
+    if (prep) {
+        lb = "Preparing the graphics card" ELLIPSIS;        /* its first run there: no progress for a while */
+    } else if (ts == TR_RUNNING) {
         snprintf(buf, sizeof buf, "Working" ELLIPSIS " %d %%", pct);
         lb = buf;
     } else if (ts == TR_QUEUED) {
@@ -4093,7 +4102,8 @@ static void draw_inspector(app *a, libscreen *s, float x, float y, float w, floa
     }
     float kw = ui_key_w(u, lb);
     ui_key(u, cx + cw - kw, cy, kw, 30, lb, kind, dim, LH_TX, 0);
-    ui_tip(u, ts != TR_NONE ? "Click to stop" : "Turn the speech of this note into text \xC2\xB7 T");
+    ui_tip(u, prep ? APP_GPU_PREPARING " \xC2\xB7 click to stop" : ts != TR_NONE ? "Click to stop"
+                                                                  : "Turn the speech of this note into text \xC2\xB7 T");
     cy += 30 + 10;
     char lang[64];
     lang_value(a, lang, sizeof lang);

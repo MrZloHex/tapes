@@ -470,6 +470,14 @@ double app_model_speed(app *a, const char *path);
 /* The key of a model's speed record: its file name on the CPU (as before the GPU), "name@device"
  * on a graphics card, so the two are measured apart. */
 void app_speed_key(const char *model, const char *device, char *out, size_t cap);
+/* A model's first run on a graphics card builds its shaders there (Vulkan: 13-54 s) before it shows any
+ * progress. 1 while that is so: device a GPU, model@device never prepared before (settings_gpu_ready)
+ * and whisper not through anything yet (worked 0). Once it has been, it is kept in the settings. */
+#define APP_GPU_PREPARING "Preparing the graphics card, once, up to a minute"
+int app_gpu_preparing(const app *a, const char *model, const char *device, int worked);
+/* That for the note being turned into text (note_id 0: whichever is), and for live text. */
+int app_tr_preparing(app *a, int64_t note_id);
+int app_live_preparing(app *a);
 /* Has the graphics card looked for in the background (once; not with the setting Off). */
 void app_gpu_find(app *a);
 /* "about 3× real time" / "not measured yet" */

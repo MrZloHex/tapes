@@ -38,6 +38,8 @@ typedef struct {
     char model[96];             /* model file name */
     char device[160];           /* what it ran on: "CPU" or the GPU's name (speech_model_device) */
     double audio_s, took_s;     /* note length and wall time of the run */
+    int worked;                 /* whisper went through its audio (speech_cb.working): on a graphics card,
+                                   the model's shaders are built there */
 } tr_result;
 
 /* wake_event: SDL event type pushed when something changed (0 = none). */
@@ -78,6 +80,19 @@ unsigned tr_gen(transcriber *t);
  * lib_transcript_free. Returns 0 if note_id is not running. */
 int tr_live(transcriber *t, int64_t note_id, lib_segment **out, size_t *n);
 
+/* The running note: its model and device, and whether whisper has been through the first piece of it
+ * yet (speech_cb.working; a model's first run on a graphics card builds its shaders before that). */
+typedef struct {
+    int64_t note_id;
+    char model[96];             /* the model's file name */
+    char device[160];           /* where it runs: "CPU" or the GPU's name; while the model loads, where it
+                                   will ("CPU" until the GPU has been looked for) */
+    int worked;
+    Uint64 since;               /* SDL ticks when it started (its model loading included) */
+} tr_run_info;
+/* 1 and *out filled while a note runs; 0 when none does. */
+int tr_run(transcriber *t, tr_run_info *out);
+
 /* Next finished note; 0 if none. Release with tr_result_free. */
 int tr_poll(transcriber *t, tr_result *out);
 void tr_result_free(tr_result *r);
@@ -112,5 +127,7 @@ void tr_hold(transcriber *t, int on);
  * the queued notes after it, without a model or a worker doing anything. */
 void tr_demo_state(transcriber *t, int64_t note_id, int percent, const lib_segment *live, size_t n_live,
                    const int64_t *queued, size_t n_queued, int done_before);
+/* Tests and screenshots, after tr_demo_state: the demo's note runs model on device, worked or not yet. */
+void tr_demo_device(transcriber *t, const char *model, const char *device, int worked);
 
 #endif

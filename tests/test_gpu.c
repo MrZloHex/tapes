@@ -96,13 +96,20 @@ static char *words_of(const speech_seg *v, size_t n)
 
 typedef struct {
     int segs, restarts;             /* segments since the last restart, restarts */
+    int working, early;             /* cb.working calls; segments before the first */
 } counts;
 
 static void count_seg(void *ud, const speech_seg *s)
 {
     (void)s;
-    ((counts *)ud)->segs++;
+    counts *c = ud;
+    c->segs++;
+    c->early += !c->working;
 }
+
+/* whisper has been through the first piece (on the GPU: its shaders are built): once a run, before any
+ * segment, also when the run starts again on the CPU */
+static void count_working(void *ud) { ((counts *)ud)->working++; }
 
 static void count_restart(void *ud)
 {
@@ -114,7 +121,8 @@ static void count_restart(void *ud)
 /* Transcribes jfk.wav with m, checks the words; returns them (malloc'd, NULL on failure). */
 static char *run_jfk(speech_model *m, const float *pcm, int64_t n, const char *what, counts *c, size_t *n_out)
 {
-    speech_cb cb = { NULL, count_seg, NULL, c, 0, count_restart };
+    c->working = c->early = 0;
+    speech_cb cb = { NULL, count_seg, NULL, c, 0, count_restart, count_working };
     speech_seg *segs = NULL;
     size_t ns = 0;
     char lang[16], err[400];
@@ -123,6 +131,7 @@ static char *run_jfk(speech_model *m, const float *pcm, int64_t n, const char *w
                         err, sizeof err);
     double took = now_s() - t0;
     CHECK(rc == SPEECH_OK);
+    CHECK(c->working == 1 && c->early == 0);
     char *t = rc == SPEECH_OK ? words_of(segs, ns) : NULL;
     double audio = (double)n / SPEECH_RATE;
     printf("%s, ended on %s: %.1f s of audio in %.2f s (%.1f x real time)\n  \"%s\"\n", what, speech_model_device(m),
@@ -146,7 +155,7 @@ static char *jfk(const char *model, const float *pcm, int64_t n, const char *wha
         return NULL;
     }
     printf("%s: loaded on %s in %.2f s\n", what, speech_model_device(m), now_s() - t0);
-    counts c = { 0, 0 };
+    counts c = { 0 };
     char *t = run_jfk(m, pcm, n, what, &c, NULL);
     snprintf(device, cap, "%s", speech_model_device(m));
     speech_free(m);
@@ -226,7 +235,7 @@ int main(int argc, char **argv)
         if (m) {
             CHECK(!strcmp(speech_model_device(m), gpu_expected ? name : "CPU"));
             speech_gpu_fail_next(!strcmp(mode, "run-throws") ? SPEECH_GPU_TEST_RUN_THROWS : SPEECH_GPU_TEST_RUN_FAILS);
-            counts c = { 0, 0 };
+            counts c = { 0 };
             size_t ns = 0;
             free(run_jfk(m, pcm, n, mode, &c, &ns));
             CHECK(!strcmp(speech_model_device(m), "CPU"));

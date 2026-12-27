@@ -26,7 +26,8 @@ static int usage(void)
           "              [--feed-wav FILE.wav] [--feed-end] [--dock-demo idle|copy|rec] [--dock-counter N]\n"
           "             [--fake-dock] [--dock-port PATH] [--fake-inputs NAME;NAME...] [--fake-outputs NAME;NAME...]\n"
           "              [--totape-demo idle|copy] [--totape-file FILE]\n"
-          "              [--cleaned] [--review-zoom TIMES[@SECONDS]] [--transcribing-demo PERCENT] [--menu NAME] [--help-overlay]\n"
+          "              [--cleaned] [--review-zoom TIMES[@SECONDS]] [--transcribing-demo PERCENT [--gpu-first-demo]]\n"
+          "              [--menu NAME] [--help-overlay]\n"
           "              [--preferences [SECTION] [--reset-asking 0|1]] [--dialog-scroll PX] [--tip]\n"
           "              [--downloading-demo PERCENT] [--firmware-dialog [FILE]] [--flash-demo PERCENT]\n"
           "              [--doc-dialog [txt|md|rtf|srt]]]\n"
@@ -61,7 +62,8 @@ static int usage(void)
           "--review-zoom zooms Review's waveform in that many times (as far as it goes), around\n"
           "the line put at SECONDS into the side;\n"
           "--transcribing-demo shows the selected note as being\n"
-          "turned into text (no model runs); --menu opens a drop-down of the view\n"
+          "turned into text (no model runs), with --gpu-first-demo as a model's first run on a graphics\n"
+          "card, before it shows progress; --menu opens a drop-down of the view\n"
           "(language, quality, output, input, channel; save or format: Review's Save\n"
           "options panel; tape, note, move:\n"
           "Library's right-click menus);\n"
@@ -93,6 +95,7 @@ int main(int argc, char **argv)
     float dlg_scroll = 0;
     int dl_demo = -1, fw_dialog = 0, flash_demo = -1, doc_dialog = 0, doc_format = -1;
     const char *fw_file = NULL;
+    int gpu_first = 0;
     int tab = -1, cleaned = 0, listen = 0, tr_demo = -1, help = 0, prefs = 0, tip = 0, asking = -1, pref_sec = -1;
     for (int i = 1; i < argc; i++) {
         const char *k = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
@@ -164,6 +167,7 @@ int main(int argc, char **argv)
             if (tr_demo < 0 || tr_demo > 100) return usage();
             i++;
         }
+        else if (!strcmp(k, "--gpu-first-demo")) gpu_first = 1;
         else if (!strcmp(k, "--downloading-demo") && v) {
             dl_demo = atoi(v);
             if (dl_demo < 0 || dl_demo > 100) return usage();
@@ -253,6 +257,8 @@ int main(int argc, char **argv)
         if (pick0 > 0 && pick1 > 0) library_pick(&a, pick0, pick1);
         if (playing_at >= 0) library_play_selected(&a, playing_at);
         if (tr_demo >= 0) library_demo_transcribing(&a, tr_demo);
+        if (tr_demo >= 0 && gpu_first && a.tr)       /* the model's first run on a card, nothing through yet */
+            tr_demo_device(a.tr, a.model_path[0] ? path_name(a.model_path) : "ggml-base.bin", "Graphics card (Vulkan)", 0);
     }
     int fed = 0;
     if ((feed > 0 || feed_wav) && (listen || record_start(&a) == 0)) {

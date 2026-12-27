@@ -49,6 +49,11 @@ typedef struct {
     double rtf;                     /* wall time / audio time of the pieces, 0 if none yet */
     double pieces_s;                /* audio turned into text so far */
     char lang[16];                  /* language kept for the pieces (Auto only), "" if none yet */
+    char device[160];               /* where the quick model runs: "CPU" or the GPU's name ("" none loaded;
+                                       while it loads, where it will) */
+    int loading;                    /* the quick model is being loaded */
+    int worked;                     /* whisper has been through a piece with the model loaded (speech_cb.working:
+                                       on a graphics card its shaders are built by then) */
     unsigned gen;                   /* bumps when anything here changes */
     /* live_get_status fills these in */
     char model[96];                 /* the model file set ("ggml-base.bin"), "" none */

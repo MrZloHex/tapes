@@ -34,6 +34,10 @@ typedef struct {
     float unsure_p;     /* a word is unsure under this probability (speech_unsure_at); 0: SPEECH_UNSURE_P */
     void (*restart)(void *ud);  /* the run starts again (on the CPU, after the GPU failed): the
                                    segments given so far are dropped, they come again */
+    void (*working)(void *ud);  /* whisper has been through the first piece of the audio, once a run (on
+                                   a graphics card its shaders are built by then: the first run of a
+                                   model there takes a while before it, 13-54 s with Vulkan); not when
+                                   nothing was said (the speech detector found nothing) */
 } speech_cb;
 
 /* Threads for whisper: the physical cores, at most 8. More (the hyperthreads)

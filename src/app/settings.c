@@ -463,6 +463,9 @@ int settings_load(settings *s, const char *path)
             s->backup_keep = whole_in(v, 1, SET_KEEP_MAX, 5);
         } else if (!strcmp(k, "backup_audio")) {
             s->backup_audio = !strcmp(v, "1");
+        } else if (!strcmp(k, "gpu_ready")) {
+            if (s->n_gpu_ready < SETTINGS_GPU_READY && v[0] && strlen(v) < sizeof s->gpu_ready[0])
+                snprintf(s->gpu_ready[s->n_gpu_ready++], sizeof s->gpu_ready[0], "%s", v);
         } else if (!strcmp(k, "speed")) {
             /* audio:wall:model file name, "@device" after it on a GPU */
             double au, wa;
@@ -587,6 +590,7 @@ int settings_save(const settings *s, const char *path)
     }
     for (int i = 0; i < s->n_speed; i++)
         fprintf(f, "speed=%.3f:%.3f:%s\n", s->speed[i].audio_s, s->speed[i].wall_s, s->speed[i].model);
+    for (int i = 0; i < s->n_gpu_ready; i++) fprintf(f, "gpu_ready=%s\n", s->gpu_ready[i]);
     int rc = ferror(f) ? -1 : 0;
     if (fclose(f) != 0) rc = -1;
     if (rc == 0 && tc_rename(tmp, path) != 0) rc = -1;
@@ -636,4 +640,22 @@ double settings_speed(const settings *s, const char *model)
     for (int i = 0; model && i < s->n_speed; i++)
         if (!strcmp(s->speed[i].model, model)) return s->speed[i].audio_s / s->speed[i].wall_s;
     return 0;
+}
+
+int settings_gpu_ready(const settings *s, const char *key)
+{
+    if (!key || !key[0]) return 0;
+    for (int i = 0; i < s->n_gpu_ready; i++)
+        if (!strcmp(s->gpu_ready[i], key)) return 1;
+    return settings_speed(s, key) > 0;          /* it has run there before this was kept */
+}
+
+void settings_add_gpu_ready(settings *s, const char *key)
+{
+    if (!key || !key[0] || strlen(key) >= sizeof s->gpu_ready[0] || strpbrk(key, "\r\n")) return;
+    int i = 0;
+    while (i < s->n_gpu_ready && strcmp(s->gpu_ready[i], key)) i++;
+    if (i == s->n_gpu_ready) i = s->n_gpu_ready < SETTINGS_GPU_READY ? s->n_gpu_ready++ : SETTINGS_GPU_READY - 1;
+    memmove(&s->gpu_ready[1], &s->gpu_ready[0], (size_t)i * sizeof s->gpu_ready[0]);    /* the newest first */
+    snprintf(s->gpu_ready[0], sizeof s->gpu_ready[0], "%s", key);
 }

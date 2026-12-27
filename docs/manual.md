@@ -662,7 +662,11 @@ more than the card. An 11-second note took 0.5 s on the card and 1.5 s on the pr
 also with a transcription running on the card at the same time. **The first
 time** a model runs on the graphics card, the driver prepares its programs for
 it: that took 13 s (base, small) to 54 s (large-v3-turbo) once; the driver keeps
-them, and later starts load the model in a fraction of a second.
+them, and later starts load the model in a fraction of a second. Until that
+first run shows progress, the Library's text and its **Text** key, the toolbar
+and Record's live text say **Preparing the graphics card, once, up to a
+minute**; Tapes remembers each model and card it has prepared (in the settings,
+`gpu_ready=`), so it says so the first time only.
 
 **Language.** Tapes detects the language of each note, but the small models
 guess wrong now and then on short or noisy notes (a Russian note came out in

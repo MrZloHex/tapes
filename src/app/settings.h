@@ -13,6 +13,7 @@
  * hold the old defaults that loading moves on (a pause of 2 s) */
 #define SETTINGS_VERSION 1
 #define SETTINGS_SPEEDS 8
+#define SETTINGS_GPU_READY 8
 
 /* Starting values of the Review view's Split and Clean panels ("Keep as
  * starting values"); every new side starts with them. */
@@ -121,6 +122,10 @@ typedef struct {
      * done, older runs counting half each time a new one is added */
     int n_speed;
     struct { char model[256]; double audio_s, wall_s; } speed[SETTINGS_SPEEDS];
+    /* the models a graphics card has been prepared for (its shaders built, once: the first run there takes up
+     * to a minute before it shows progress), by app_speed_key ("ggml-base.bin@<GPU>"), the newest first */
+    int n_gpu_ready;
+    char gpu_ready[SETTINGS_GPU_READY][256];
 } settings;
 
 enum { SET_VIEW_WAVE, SET_VIEW_SPECTRUM, SET_VIEW_BOTH };
@@ -169,5 +174,9 @@ void settings_add_recent(settings *s, int64_t id, int64_t at);
 void settings_add_speed(settings *s, const char *model, double audio_s, double wall_s);
 /* Audio seconds transcribed per second with this model; 0 if never measured. */
 double settings_speed(const settings *s, const char *model);
+/* The graphics card has been prepared for this model@device (or it has a speed record there): 1. */
+int settings_gpu_ready(const settings *s, const char *key);
+/* Keeps that it has (the one prepared longest ago drops out when there are too many). */
+void settings_add_gpu_ready(settings *s, const char *key);
 
 #endif

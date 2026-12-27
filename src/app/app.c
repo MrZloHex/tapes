@@ -1338,6 +1338,54 @@ void app_speed_key(const char *model, const char *device, char *out, size_t cap)
     else snprintf(out, cap, "%.95s@%.150s", model, device);
 }
 
+int app_gpu_preparing(const app *a, const char *model, const char *device, int worked)
+{
+    if (worked || !model || !model[0] || !device || !device[0] || !strcmp(device, "CPU")) return 0;
+    char key[256];
+    app_speed_key(model, device, key, sizeof key);
+    return !settings_gpu_ready(&a->set, key);
+}
+
+int app_tr_preparing(app *a, int64_t note_id)
+{
+    tr_run_info ri;
+    if (!a->tr || !tr_run(a->tr, &ri) || (note_id && ri.note_id != note_id)) return 0;
+    return app_gpu_preparing(a, ri.model, ri.device, ri.worked);
+}
+
+int app_live_preparing(app *a)
+{
+    if (!a->live) return 0;
+    live_status ls;
+    live_get_status(a->live, &ls);
+    return (ls.state == LIVE_WORKING || ls.loading) && app_gpu_preparing(a, ls.model, ls.device, ls.worked);
+}
+
+/* The graphics card has been prepared for model: kept, so that the notice is for the first time only. */
+static void gpu_prepared(app *a, const char *model, const char *device)
+{
+    if (!model || !model[0] || !device || !device[0] || !strcmp(device, "CPU")) return;
+    char key[256];
+    app_speed_key(model, device, key, sizeof key);
+    for (int i = 0; i < a->set.n_gpu_ready; i++)
+        if (!strcmp(a->set.gpu_ready[i], key)) return;
+    settings_add_gpu_ready(&a->set, key);
+    save_settings(a);
+}
+
+/* Each frame: a run on a graphics card that has been through its first piece (the transcription's, live
+ * text's) has prepared it. */
+static void gpu_ready_poll(app *a)
+{
+    tr_run_info ri;
+    if (a->tr && tr_run(a->tr, &ri) && ri.worked) gpu_prepared(a, ri.model, ri.device);
+    if (a->live) {
+        live_status ls;
+        live_get_status(a->live, &ls);
+        if (ls.worked) gpu_prepared(a, ls.model, ls.device);
+    }
+}
+
 double app_model_speed(app *a, const char *path)
 {
     if (!path || !path[0]) return 0;
@@ -1531,6 +1579,7 @@ static void transcribe_poll(app *a)
     int changed = 0;
     while (a->tr && tr_poll(a->tr, &r)) {
         lib_tr_want(a->lib, r.note_id, 0);  /* done (or failed, or cancelled): not asked again after a stop */
+        if (r.worked) gpu_prepared(a, r.model, r.device);   /* a short note can end between two frames */
         if (r.status == SPEECH_OK && r.n && r.audio_s >= 5 && r.took_s > 0.1) {
             /* how fast this model runs here, for the time-left estimate (notes
              * without speech only run the detector and would flatter it) */
@@ -2806,8 +2855,9 @@ static void draw_toolbar(app *a, const view_info *vi)
     /* speech to text */
     int ti = 0, tn = 0, tp = 0;
     if (a->tr && tr_busy(a->tr, &ti, &tn, &tp)) {
-        char j[96];
-        snprintf(j, sizeof j, "speech to text \xC2\xB7 note %d of %d", ti, tn);
+        char j[128];
+        snprintf(j, sizeof j, "speech to text \xC2\xB7 note %d of %d%s", ti, tn,
+                 app_tr_preparing(a, 0) ? " \xC2\xB7 preparing the graphics card" ELLIPSIS : "");
         CHIP(0, UK(u, K_ACCENT), j, t->tb_text, 0);
     }
     /* recording (a way back to it from the other views) */
@@ -2939,6 +2989,7 @@ void app_draw(app *a)
     care_tick(a);                    /* the daily backup, when it is due */
     sg_frame(a->spec);
     transcribe_poll(a);
+    gpu_ready_poll(a);
     models_tick(a);
     if (a->n_screens && a->screens[a->cur]->tick) a->screens[a->cur]->tick(a, a->state[a->cur]);
     if (a->n_screens > TAB_RECORD && a->cur != TAB_RECORD) record_background_tick(a);   /* the dock and a copy go on */

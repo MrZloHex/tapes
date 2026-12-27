@@ -362,6 +362,18 @@ static void bump(live *l)
     }
 }
 
+/* whisper has been through the piece's audio (on a graphics card: the model's shaders are built). */
+static void piece_working(void *ud)
+{
+    abort_ctx *c = ud;
+    SDL_LockMutex(c->l->mu);
+    if (!c->l->st.worked) {
+        c->l->st.worked = 1;
+        bump(c->l);
+    }
+    SDL_UnlockMutex(c->l->mu);
+}
+
 static void set_state(live *l, live_state s)
 {
     SDL_LockMutex(l->mu);
@@ -410,7 +422,20 @@ static int ensure_model(live *l)
         snprintf(err, sizeof err, "%s", l->failed_err);        /* failed lately, and nothing changed */
     } else {
         SDL_AddAtomicInt(&l->loads, 1);
+        SDL_LockMutex(l->mu);
+        const char *sl = strrchr(want, '/'), *bs = strrchr(want, '\\');
+        if (bs && (!sl || bs > sl)) sl = bs;
+        speech_gpu_device_for(sl ? sl + 1 : want, l->st.device, sizeof l->st.device);    /* where it will run */
+        l->st.loading = 1;
+        l->st.worked = 0;
+        bump(l);
+        SDL_UnlockMutex(l->mu);
         l->model = speech_load(want, err, sizeof err);
+        SDL_LockMutex(l->mu);
+        snprintf(l->st.device, sizeof l->st.device, "%s", l->model ? speech_model_device(l->model) : "");
+        l->st.loading = 0;
+        bump(l);
+        SDL_UnlockMutex(l->mu);
         snprintf(l->failed, sizeof l->failed, "%s", l->model ? "" : want);
         snprintf(l->failed_err, sizeof l->failed_err, "%s", err);
         l->failed_size = size;
@@ -473,6 +498,7 @@ static void run_piece(live *l, int session, int64_t frame0, int64_t n)
     abort_ctx ac = { l, session };
     speech_cb cb = { 0 };
     cb.abort = should_abort;
+    cb.working = piece_working;
     cb.ud = &ac;
     speech_seg *segs = NULL;
     size_t ns = 0;

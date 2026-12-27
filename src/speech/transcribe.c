@@ -23,6 +23,9 @@ struct transcriber {
     int run_cancelled;              /* it was cancelled: shown as gone at once while
                                        whisper finishes the step it is in */
     double run_audio_s;             /* its length */
+    char run_model[96], run_device[160];    /* its model and where it runs (tr_run) */
+    int run_worked;                 /* whisper has been through its first piece */
+    Uint64 run_since;
     int pct;
     lib_segment *live;              /* its segments so far */
     size_t nlive, live_cap;
@@ -117,12 +120,24 @@ static void on_segment(void *ud, const speech_seg *s)
     wake(t);
 }
 
+/* whisper has been through the first piece (on a graphics card: its shaders are built). */
+static void on_working(void *ud)
+{
+    transcriber *t = ud;
+    SDL_LockMutex(t->mu);
+    t->run_worked = 1;
+    t->gen++;
+    SDL_UnlockMutex(t->mu);
+    wake(t);
+}
+
 /* The run starts again (on the CPU, after the GPU failed): its segments so far go. */
 static void on_restart(void *ud)
 {
     transcriber *t = ud;
     SDL_LockMutex(t->mu);
     clear_live(t);
+    snprintf(t->run_device, sizeof t->run_device, "CPU");
     t->gen++;
     SDL_UnlockMutex(t->mu);
     wake(t);
@@ -155,6 +170,10 @@ static void run_one(transcriber *t, const tr_item *it, const char *model, const 
         if (!t->m) return;
         snprintf(t->m_path, sizeof t->m_path, "%s", model);
     }
+    SDL_LockMutex(t->mu);
+    snprintf(t->run_device, sizeof t->run_device, "%s", speech_model_device(t->m));     /* where it is now */
+    t->gen++;
+    SDL_UnlockMutex(t->mu);
     if (aborted(t)) {
         r->status = SPEECH_CANCELLED;
         return;
@@ -171,7 +190,7 @@ static void run_one(transcriber *t, const tr_item *it, const char *model, const 
         snprintf(r->msg, sizeof r->msg, "cannot read %.300s: %s", base_name(it->path), tc_strerror(rc));
         return;
     }
-    speech_cb cb = { on_progress, on_segment, aborted, t, unsure_p, on_restart };
+    speech_cb cb = { on_progress, on_segment, aborted, t, unsure_p, on_restart, on_working };
     speech_seg *segs = NULL;
     size_t ns = 0;
     r->status = speech_run(t->m, pcm, n, lang, vad[0] ? vad : NULL, threads, &cb, &segs, &ns,
@@ -200,6 +219,9 @@ static void run_one(transcriber *t, const tr_item *it, const char *model, const 
     snprintf(r->model, sizeof r->model, "%s", speech_model_file(t->m));
     snprintf(r->device, sizeof r->device, "%s", speech_model_device(t->m));
     r->took_s = (double)(SDL_GetTicks() - start) / 1000.0;
+    SDL_LockMutex(t->mu);
+    r->worked = t->run_worked;
+    SDL_UnlockMutex(t->mu);
 }
 
 /* mu held */
@@ -258,6 +280,13 @@ static int SDLCALL worker(void *ud)
         t->gen++;
         char model[1100], lang[16], vad[1100];
         memcpy(model, t->model_path, sizeof model);
+        /* its model, and where it runs (the one loaded, or where a load would put it) */
+        snprintf(t->run_model, sizeof t->run_model, "%s", base_name(model));
+        if (t->m && !strcmp(t->m_path, model) && speech_model_current(t->m))
+            snprintf(t->run_device, sizeof t->run_device, "%s", speech_model_device(t->m));
+        else speech_gpu_device_for(t->run_model, t->run_device, sizeof t->run_device);
+        t->run_worked = 0;
+        t->run_since = SDL_GetTicks();
         memcpy(lang, t->lang, sizeof lang);
         memcpy(vad, t->vad, sizeof vad);
         int threads = t->threads;
@@ -487,6 +516,22 @@ void tr_cancel_all(transcriber *t)
     if (t->run_id && !t->run_cancelled) cancel_running(t);
     t->gen++;
     SDL_UnlockMutex(t->mu);
+}
+
+int tr_run(transcriber *t, tr_run_info *out)
+{
+    memset(out, 0, sizeof *out);
+    SDL_LockMutex(t->mu);
+    int running = t->run_id != 0 && !t->run_cancelled;
+    if (running) {
+        out->note_id = t->run_id;
+        snprintf(out->model, sizeof out->model, "%s", t->run_model);
+        snprintf(out->device, sizeof out->device, "%s", t->run_device);
+        out->worked = t->run_worked;
+        out->since = t->run_since;
+    }
+    SDL_UnlockMutex(t->mu);
+    return running;
 }
 
 tr_state tr_note_state(transcriber *t, int64_t note_id, int *percent)
@@ -731,6 +776,20 @@ void tr_demo_state(transcriber *t, int64_t note_id, int percent, const lib_segme
     }
     t->batch_done = done_before;
     t->batch_total = done_before + 1 + (int)t->qn;
+    snprintf(t->run_model, sizeof t->run_model, "%s", base_name(t->model_path));
+    snprintf(t->run_device, sizeof t->run_device, "CPU");
+    t->run_worked = percent > 0;
+    t->run_since = SDL_GetTicks();
+    t->gen++;
+    SDL_UnlockMutex(t->mu);
+}
+
+void tr_demo_device(transcriber *t, const char *model, const char *device, int worked)
+{
+    SDL_LockMutex(t->mu);
+    if (model) snprintf(t->run_model, sizeof t->run_model, "%s", model);
+    snprintf(t->run_device, sizeof t->run_device, "%s", device ? device : "CPU");
+    t->run_worked = worked;
     t->gen++;
     SDL_UnlockMutex(t->mu);
 }

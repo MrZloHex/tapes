@@ -614,6 +614,7 @@ typedef struct { int64_t a, b; } span;
 typedef struct {
     const speech_cb *cb;
     int64_t len_ms;
+    int worked;                     /* cb->working called */
     int seen;                       /* whisper segments looked at */
     int64_t last_t0;
     speech_seg *v;
@@ -625,6 +626,14 @@ typedef struct {
 } run_state;
 
 static int want_abort(const run_state *rs) { return rs->cb && rs->cb->abort && rs->cb->abort(rs->cb->ud); }
+
+/* whisper has been through the first piece of the audio: said once. */
+static void worked(run_state *rs)
+{
+    if (rs->worked) return;
+    rs->worked = 1;
+    if (rs->cb && rs->cb->working) rs->cb->working(rs->cb->ud);
+}
 
 static void report(const run_state *rs, int pct)
 {
@@ -977,6 +986,7 @@ static void on_segment(struct whisper_context *ctx, struct whisper_state *st, in
     run_state *rs = ud;
     (void)n_new;
     int total = whisper_full_n_segments_from_state(st);
+    worked(rs);
     for (; rs->seen < total; rs->seen++) take(rs, ctx, st, rs->seen);
 }
 
@@ -984,6 +994,7 @@ static void on_progress(struct whisper_context *ctx, struct whisper_state *st, i
 {
     (void)ctx;
     (void)st;
+    if (pct > 0) worked(ud);            /* whisper says where it is before each window: past the first one */
     report(ud, VAD_SHARE + pct * (100 - VAD_SHARE) / 100);
 }
 
@@ -1149,6 +1160,7 @@ static int run(speech_model *m, const float *pcm, int64_t n, const char *lang, c
         else snprintf(err, err_cap, "transcription failed%s%s", why[0] ? ": " : "", why);
         return finish(&rs, SPEECH_FAILED, segs, n_segs);
     }
+    if (n_audio > 0) worked(&rs);       /* a window without a segment in it */
     /* segments the callback did not report (none, normally) */
     int total = n_audio > 0 ? whisper_full_n_segments(m->ctx) : 0;
     for (; rs.seen < total && !rs.oom; rs.seen++) take(&rs, m->ctx, NULL, rs.seen);

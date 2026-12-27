@@ -2117,6 +2117,7 @@ static void draw_live(app *a, recscreen *s, float x, float y, float w, float h, 
         state = "Live text needs the Quick model installed (it is used for live text whatever Quality says): "
                 "download it in Preferences, Speech to text";
     else if (ls.state == LIVE_FAILED) state = "the quick model would not load";
+    else if (app_live_preparing(a)) state = "preparing the graphics card, once, up to a minute" ELLIPSIS;
     else if (st->state == REC_RECORDING) {
         if (ls.skipped_s >= 1) {
             snprintf(buf, sizeof buf, "listening" ELLIPSIS DOT "%.0f s left out to keep up", ls.skipped_s);

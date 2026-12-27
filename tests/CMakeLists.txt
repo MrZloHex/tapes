@@ -259,6 +259,14 @@ project_warnings(test_doc_ui)
 add_test(NAME doc_ui COMMAND test_doc_ui)
 set_tests_properties(doc_ui PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 300)
 
+# The notice of a model's first run on the graphics card (no GPU, no model: the running note is shown as on one).
+add_executable(test_gpu_notice test_gpu_notice.c)
+target_link_libraries(test_gpu_notice PRIVATE tapesapp)
+target_compile_definitions(test_gpu_notice PRIVATE _POSIX_C_SOURCE=200809L)  # testdir.h: getpid, chdir
+project_warnings(test_gpu_notice)
+add_test(NAME gpu_notice COMMAND test_gpu_notice)
+set_tests_properties(gpu_notice PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 300)
+
 # Copy to tape without hardware: the state machine on a clock of the test's own, the program it
 # plays, and the output on SDL's dummy audio driver (never a real device).
 add_executable(test_to_tape test_to_tape.c)
