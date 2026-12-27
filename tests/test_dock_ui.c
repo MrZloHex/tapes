@@ -2,9 +2,10 @@
  * pseudo-terminal that answers the protocol): greyed keys without a dock and
  * Record as it was, the keys with one (REVIEW held and clicked, REC asking
  * twice), the dock's level asked for only while the view shows, the switches
- * per tape (kept in the library, the same on Record), Copy whole tape from the
- * rewind to the auto-stop (never REC), cancelling it from the Dock view and
- * from Record's Stop, a copy going on in another view, and the sizes. */
+ * per tape (kept in the library, the same on Record), the recorder's counter
+ * (said, typed, forgotten when the tape moves), Copy whole tape from the
+ * rewind by it to the auto-stop (never REC), cancelling it from the Dock view
+ * and from Record's Stop, a copy going on in another view, and the sizes. */
 #include <stdlib.h>
 #include <string.h>
 
@@ -76,6 +77,15 @@ static void key(SDL_Keycode k)
     e.type = SDL_EVENT_KEY_DOWN;
     e.key.key = k;
     e.key.down = true;
+    push(&e);
+}
+
+static void text(const char *utf8)
+{
+    SDL_Event e;
+    SDL_zero(e);
+    e.type = SDL_EVENT_TEXT_INPUT;
+    e.text.text = utf8;
     push(&e);
 }
 
@@ -180,7 +190,7 @@ static void check_dock_tabs(void)
         step();
         keys |= has_hit(DH_REVIEW, 0) && has_hit(DH_PLAY, 0) && has_hit(DH_STOP, 0) && has_hit(DH_REC, 0);
         copy |= has_hit(DH_COPY, 0);
-        rew |= has_hit(DH_REW_DEC, 0) && has_hit(DH_REW_INC, 0) && has_hit(DH_REW_AUTO, 0);
+        rew |= has_hit(DH_CNT_DEC, 0) && has_hit(DH_CNT_INC, 0) && has_hit(DH_CNT_START, 0) && has_hit(DH_COUNTER, 0);
         sw |= has_hit(DH_CASSETTE, 2) && has_hit(DH_SPEED, 1) && has_hit(DH_AUTOREV, 1) && has_hit(DH_REMOTE, 1);
         log |= t == 2;
         for (int i = 0; i < A.ui.n_hits; i++) {
@@ -193,14 +203,14 @@ static void check_dock_tabs(void)
     step();
 }
 
-/* The Dock view's controls: the keys and Copy whole tape only with a dock (greyed without), the rewind
- * time, the switches and Search always; nothing clickable outside the window. */
+/* The Dock view's controls: the keys and Copy whole tape only with a dock (greyed without), the
+ * counter, the switches and Search always; nothing clickable outside the window. */
 static void check_dock(int dock)
 {
     CHECK(A.cur == TAB_DOCK);
     CHECK(has_hit(DH_REVIEW, 0) == dock && has_hit(DH_PLAY, 0) == dock && has_hit(DH_STOP, 0) == dock);
     CHECK(has_hit(DH_REC, 0) == dock && has_hit(DH_COPY, 0) == dock);
-    CHECK(has_hit(DH_REW_DEC, 0) && has_hit(DH_REW_INC, 0) && has_hit(DH_REW_AUTO, 0));
+    CHECK(has_hit(DH_CNT_DEC, 0) && has_hit(DH_CNT_INC, 0) && has_hit(DH_CNT_START, 0) && has_hit(DH_COUNTER, 0));
     for (int i = 0; i < 3; i++) CHECK(has_hit(DH_CASSETTE, i));
     for (int i = 0; i < 2; i++) CHECK(has_hit(DH_SPEED, i) && has_hit(DH_AUTOREV, i) && has_hit(DH_REMOTE, i));
     CHECK(has_hit(DH_SCAN, 0) == !dock);                     /* Search while there is none */
@@ -241,6 +251,25 @@ static int has_level(void)
 
 static int copying(void) { return record_dock_copy_state(&A) == CT_COPYING; }
 static int rewinding(void) { return record_dock_copy_state(&A) == CT_REWIND; }
+
+/* What the recorder's counter is said to show before a copy of the test: 2 is a rewind of 1.2 s (a
+ * test does not wait for one), 9 of 3.8 s, 80 of 30 s. Each copy forgets it, so it is said each time. */
+static int g_counter = 2;
+static void say_counter(void) { CHECK(record_dock_set_counter(&A, g_counter) == 0); }
+static void copy_click(void)
+{
+    say_counter();
+    click(DH_COPY, 0);
+}
+
+static int counter_said(void)
+{
+    record_dock_view v;
+    record_dock_view_get(&A, &v);
+    return v.counter;
+}
+
+static const char *notice(void) { return app_notice_text(&A) ? app_notice_text(&A) : ""; }
 static int copy_done(void) { return record_dock_copy_state(&A) == CT_DONE; }
 /* a side waiting in Review is thrown away so the next copy can start */
 static void drop_pending(void)
@@ -462,19 +491,119 @@ int main(void)
               strstr(A.ui.trace, "last 2 min") && strstr(A.ui.trace, "recorded input (peak)"));
         A.ui.trace_on = 0;
     }
-    click(DH_REVIEW, 0);                                     /* a quick click: REVIEW for the rewind time */
+    /* ---- the counter: not said at first; a quick click on REVIEW (and w) then presses nothing ---- */
+    CHECK(counter_said() == -1);
+    int rv_on = fakedock_count(A.fake_dock, "REVIEW ON");
+    click(DH_REVIEW, 0);
+    pump(500);
+    CHECK(fakedock_count(A.fake_dock, "REVIEW ON") == rv_on && strstr(notice(), "type the recorder's counter first"));
+    fake_state(name, sizeof name, &rv);
+    CHECK(!strcmp(name, "STOP") && rv == 0);
+    key(SDLK_W);
+    pump(500);
+    CHECK(fakedock_count(A.fake_dock, "REVIEW ON") == rv_on);
+    /* its keys: At start says 000, + and - step by one and stop at 000 */
+    click(DH_CNT_START, 0);
+    CHECK(counter_said() == 0);
+    click(DH_CNT_DEC, 0);
+    CHECK(counter_said() == 0);
+    click(DH_CNT_INC, 0);
+    click(DH_CNT_INC, 0);
+    CHECK(counter_said() == 2);
+    click(DH_CNT_DEC, 0);
+    CHECK(counter_said() == 1);
+    /* at the start (000 or 001) there is nothing to rewind: REVIEW is not pressed, the counter stays */
+    click(DH_REVIEW, 0);
+    pump(500);
+    CHECK(fakedock_count(A.fake_dock, "REVIEW ON") == rv_on && strstr(notice(), "at its start") && counter_said() == 1);
+    /* typed: digits only, three places, kept at once; Esc puts back the one from before */
+    click(DH_COUNTER, 0);
+    text("2x9");
+    text("37");
+    CHECK(counter_said() == 293);
+    int stops = fakedock_count(A.fake_dock, "STOP");
+    key(SDLK_S);                                             /* a key is the field's: no STOP, no other view */
+    key(SDLK_1);
+    key(SDLK_RETURN);
+    pump(100);
+    CHECK(counter_said() == 293 && A.cur == TAB_DOCK && fakedock_count(A.fake_dock, "STOP") == stops);
+    {
+        record_dock_view v;
+        record_dock_view_get(&A, &v);
+        CHECK(v.rewind_ms == 108988 && !v.counter_big && !v.counter_fixed);
+        A.ui.trace_on = 1;
+        step();
+        CHECK(A.ui.trace && strstr(A.ui.trace, "293") && strstr(A.ui.trace, "rewind 01:49"));
+        A.ui.trace_on = 0;
+    }
+    click(DH_COUNTER, 0);
+    text("5");
+    CHECK(counter_said() == 5);
+    key(SDLK_ESCAPE);
+    CHECK(counter_said() == 293);
+    click(DH_COUNTER, 0);
+    text("761");
+    click(DH_NONE_TIP, 0);                                   /* a click elsewhere keeps it */
+    CHECK(counter_said() == 761);
+    {   /* more than a side of this cassette (60 min) can show: no rewind by it */
+        record_dock_view v;
+        record_dock_view_get(&A, &v);
+        CHECK(v.counter_big && v.rewind_ms == -1);
+        click(DH_REVIEW, 0);
+        pump(500);
+        CHECK(fakedock_count(A.fake_dock, "REVIEW ON") == rv_on && strstr(notice(), "more than this cassette"));
+        CHECK(counter_said() == 761);
+        CHECK(record_dock_set_counter(&A, 760) == 0);
+        record_dock_view_get(&A, &v);
+        CHECK(!v.counter_big && v.rewind_ms == dock_rewind_ms(760));
+        click(DH_CASSETTE, 0);                               /* 30 min: a side of 15 */
+        record_dock_view_get(&A, &v);
+        CHECK(v.counter_big);
+        CHECK(record_dock_set_counter(&A, 400) == 0);
+        record_dock_view_get(&A, &v);
+        CHECK(!v.counter_big);
+        click(DH_CASSETTE, 1);
+        CHECK(record_dock_set_counter(&A, 1000) == -1 && counter_said() == 400);
+        CHECK(record_dock_set_counter(&A, -1) == 0 && counter_said() == -1);
+    }
+
+    /* said: a quick click rewinds by it, once, and ends by itself */
+    CHECK(record_dock_set_counter(&A, 3) == 0);              /* 1.6 s */
+    int rv_off = fakedock_count(A.fake_dock, "REVIEW OFF");
+    click(DH_REVIEW, 0);
     CHECK(wait_fake(NULL, 1));
-    click(DH_STOP, 0);
-    CHECK(wait_fake("STOP", 0));
-    mouse_on(DH_REVIEW, 0, 1);                               /* held down: REVIEW while held */
-    pump(500);                                               /* longer than a click */
-    CHECK(wait_fake(NULL, 1));
-    mouse_on(DH_REVIEW, 0, 0);                               /* let go after the click time: REVIEW OFF */
+    CHECK(counter_said() == -1);                             /* the tape moves: forgotten */
+    CHECK(record_dock_set_counter(&A, 5) == -1);             /* and not said while it does */
     CHECK(wait_fake(NULL, 0));
+    CHECK(fakedock_count(A.fake_dock, "REVIEW ON") == rv_on + 1 && fakedock_count(A.fake_dock, "REVIEW OFF") == rv_off + 1);
+    CHECK(fakedock_count(A.fake_dock, "STOP") == stops);      /* no STOP: REVIEW let go */
+    CHECK(record_dock_set_counter(&A, 80) == 0);             /* 30 s: STOP ends it */
     key(SDLK_W);                                             /* w: the quick click */
     CHECK(wait_fake(NULL, 1));
+    CHECK(counter_said() == -1);
+    click(DH_REVIEW, 0);                                     /* again while it rewinds: nothing */
     key(SDLK_S);                                             /* s: STOP on the recorder */
     CHECK(wait_fake("STOP", 0));
+    CHECK(fakedock_count(A.fake_dock, "REVIEW ON") == rv_on + 2);
+    /* held down: REVIEW while held, whatever the counter; it is forgotten */
+    CHECK(record_dock_set_counter(&A, 80) == 0);
+    mouse_on(DH_REVIEW, 0, 1);
+    pump(500);                                               /* longer than a click */
+    CHECK(wait_fake(NULL, 1));
+    CHECK(counter_said() == -1);
+    mouse_on(DH_REVIEW, 0, 0);                               /* let go: REVIEW OFF */
+    CHECK(wait_fake(NULL, 0));
+    /* PLAY from Tapes moves the tape too */
+    CHECK(record_dock_set_counter(&A, 80) == 0);
+    click(DH_PLAY, 0);
+    CHECK(wait_fake("PLAY", -1));
+    CHECK(counter_said() == -1);
+    click(DH_STOP, 0);
+    CHECK(wait_fake("STOP", 0));
+    CHECK(record_dock_set_counter(&A, 80) == 0);             /* STOP does not: it stays */
+    click(DH_STOP, 0);
+    CHECK(counter_said() == 80);
+    CHECK(record_dock_set_counter(&A, -1) == 0);
 
     /* REC: the first press only asks; nothing is sent */
     click(DH_REC, 0);
@@ -559,15 +688,88 @@ int main(void)
     pump(100);
     CHECK(A.cur == TAB_DOCK && record_dock_checks(&A) == 7); /* kept in <library>/dock.txt */
     CHECK(A.set.rec_autostop);
-    A.set.dock_rewind_s = 1;                                 /* a test does not wait for a rewind */
+
+    /* ---- Copy whole tape needs the recorder's counter: said, and no more than the cassette can have ---- */
+    {
+        record_dock_view v;
+        record_dock_view_get(&A, &v);
+        CHECK(v.counter == -1 && v.blocked && strstr(v.blocked, "say what the recorder's counter shows"));
+        CHECK(record_dock_action(&A, "copy") == -1);
+        key(SDLK_C);
+        CHECK(record_dock_copy_state(&A) == CT_IDLE && strstr(notice(), "counter"));
+        CHECK(record_dock_set_counter(&A, 761) == 0);        /* a side of 30 minutes ends at about 708 */
+        record_dock_view_get(&A, &v);
+        CHECK(v.blocked && strstr(v.blocked, "open and close"));
+        CHECK(record_dock_action(&A, "copy") == -1 && record_dock_copy_state(&A) == CT_IDLE);
+        CHECK(record_dock_set_counter(&A, 293) == 0);
+        record_dock_view_get(&A, &v);
+        CHECK(!v.blocked);
+        /* another side or another tape in the recorder: the counter said is not theirs */
+        record_select(&A, t1, 'A', 2.4);                     /* the same: it stays */
+        CHECK(counter_said() == 293);
+        record_select(&A, t1, 'B', 2.4);
+        CHECK(counter_said() == -1);
+        CHECK(record_dock_set_counter(&A, 293) == 0);
+        key(SDLK_2);
+        click(RH_SIDE, 0);
+        CHECK(counter_said() == -1);
+        CHECK(record_dock_set_counter(&A, 293) == 0);
+        click(RH_SIDE, 0);                                   /* side A as it is: it stays */
+        CHECK(counter_said() == 293);
+        click(RH_TAPE, 1);                                   /* Beta */
+        CHECK(counter_said() == -1);
+        CHECK(record_dock_set_counter(&A, 293) == 0);
+        click(RH_NEWTAPE, 0);
+        CHECK(counter_said() == -1);
+        key(SDLK_4);
+        record_select(&A, t1, 'A', 2.4);
+        pump(100);
+        CHECK(record_dock_checks(&A) == 7);
+
+        /* the copy rewinds by it and forgets it at once; the dock log says both */
+        CHECK(record_dock_set_counter(&A, 80) == 0);
+        click(DH_COPY, 0);
+        CHECK(rewinding() && counter_said() == -1);
+        CHECK(record_dock_set_counter(&A, 5) == -1 && counter_said() == -1);    /* not while the copy runs */
+        CHECK(!has_hit(DH_CNT_DEC, 0) && !has_hit(DH_CNT_INC, 0) && !has_hit(DH_CNT_START, 0) && !has_hit(DH_COUNTER, 0));
+        int said = 0;
+        dock_get(A.dock, &st);
+        for (int i = 0; i < dock_log_count(&st.log); i++) {
+            const dock_log_line *e = dock_log_at(&st.log, i);
+            said |= e->kind == DL_EVENT && !strcmp(e->what, "copy whole tape") && strstr(e->text, "counter 080, rewind 00:30");
+        }
+        CHECK(said);
+        copy_cancel_now();
+        CHECK(counter_said() == -1);
+        record_dock_view_get(&A, &v);
+        CHECK(v.blocked && strstr(v.blocked, "counter"));    /* a second copy does not rewind by it again */
+        CHECK(record_dock_action(&A, "copy") == -1);
+
+        /* at the start of the tape (000): no rewind, REVIEW is not pressed */
+        int rv_on = fakedock_count(A.fake_dock, "REVIEW ON");
+        click(DH_CNT_START, 0);
+        CHECK(counter_said() == 0);
+        click(DH_COPY, 0);
+        CHECK(!rewinding() && counter_said() == -1);
+        CHECK(wait_for(copying, 20000));
+        CHECK(fakedock_count(A.fake_dock, "REVIEW ON") == rv_on);
+        said = 0;
+        dock_get(A.dock, &st);
+        for (int i = 0; i < dock_log_count(&st.log); i++) {
+            const dock_log_line *e = dock_log_at(&st.log, i);
+            said |= e->kind == DL_EVENT && !strcmp(e->what, "copy whole tape") && strstr(e->text, "counter 000, no rewind");
+        }
+        CHECK(said);
+        copy_cancel_now();
+    }
 
     /* ---- Copy whole tape from the Dock view: rewind, STOP, record, PLAY, the auto-stop, STOP ---- */
     click(DH_AUTOREV, 1);                                    /* auto reverse ON: information, not a requirement */
     CHECK(record_dock_checks(&A) == (1 | 2 | 8));
     click(DH_AUTOREV, 1);                                    /* and not said again: still no obstacle */
     CHECK(record_dock_checks(&A) == (1 | 2));
-    A.set.dock_rewind_s = 4;                                 /* long enough to be seen rewinding, however slow a frame */
-    click(DH_COPY, 0);
+    g_counter = 9;                                           /* 3.8 s: seen rewinding, however slow a frame */
+    copy_click();
     CHECK(rewinding());
     CHECK(wait_for(copying, 20000));
     CHECK(A.cur == TAB_DOCK);                                /* the copy records without Record showing */
@@ -599,9 +801,9 @@ int main(void)
     CHECK(!A.has_pending);
 
     /* ---- Cancel during the rewind ---- */
-    A.set.dock_rewind_s = 30;
+    g_counter = 80;                                          /* 30 s */
     pump(100);
-    click(DH_COPY, 0);
+    copy_click();
     CHECK(wait_for(rewinding, 1000));
     CHECK(wait_fake(NULL, 1));                               /* REVIEW is held */
     click(DH_COPY, 0);                                       /* it says Cancel copy now */
@@ -610,6 +812,7 @@ int main(void)
     CHECK(rstate() != REC_RECORDING);
 
     /* ---- Record's Stop during the rewind ends the copy too ---- */
+    say_counter();
     key(SDLK_C);                                             /* c: Copy whole tape */
     CHECK(wait_for(rewinding, 1000));
     key(SDLK_2);
@@ -621,8 +824,8 @@ int main(void)
     key(SDLK_4);
 
     /* ---- Cancel while copying: the side is kept ---- */
-    A.set.dock_rewind_s = 1;
-    click(DH_COPY, 0);
+    g_counter = 2;
+    copy_click();
     CHECK(wait_for(copying, 20000));
     feed_noise(2);
     click(DH_STOP, 0);                                       /* STOP on the keys is the cancel */
@@ -636,7 +839,7 @@ int main(void)
     key(SDLK_4);
 
     /* ---- Record's Stop (S) while copying: the recorder stops, the side is kept ---- */
-    click(DH_COPY, 0);
+    copy_click();
     CHECK(wait_for(copying, 20000));
     feed_noise(2);
     key(SDLK_2);                                             /* while recording: from Dock to Record */
@@ -651,9 +854,9 @@ int main(void)
     key(SDLK_4);
 
     /* ---- the copy goes on in another view ---- */
-    A.set.dock_rewind_s = 4;                                 /* still rewinding (not recording) when the view changes */
+    g_counter = 9;                                           /* still rewinding (not recording) when the view changes */
     int stops_before = fakedock_count(A.fake_dock, "STOP");
-    click(DH_COPY, 0);
+    copy_click();
     CHECK(rewinding());
     key(SDLK_1);                                             /* to the Library: nothing waits for the Dock view */
     CHECK(A.cur == TAB_LIBRARY);
@@ -674,7 +877,7 @@ int main(void)
     /* ---- a PLAY the dock refuses ends the copy; the silent recording is not kept ---- */
     pump(100);
     fakedock_set_fail(A.fake_dock, "PLAY");
-    click(DH_COPY, 0);
+    copy_click();
     CHECK(wait_for(copy_failed, 20000));
     CHECK(wait_fake("STOP", -1));
     CHECK(rstate() != REC_RECORDING && !A.has_pending);      /* nothing pretends to be a side */
@@ -708,15 +911,15 @@ int main(void)
         CHECK(record_dock_checks(&A) == 3);
         int nt = tape_count();
         fakedock_set_fail(A.fake_dock, "PLAY");
-        click(DH_COPY, 0);
+        copy_click();
         CHECK(wait_for(copy_failed, 20000));
         CHECK(wait_fake("STOP", -1));
         pump(100);
         CHECK(tape_count() == nt && !A.has_pending);         /* the tape made for it went again */
         CHECK(record_dock_checks(&A) == 3);                  /* the switches did not */
         fakedock_set_fail(A.fake_dock, NULL);
-        A.set.dock_rewind_s = 30;
-        click(DH_COPY, 0);
+        g_counter = 80;
+        copy_click();
         CHECK(wait_for(rewinding, 1000));
         click(DH_COPY, 0);                                   /* Cancel copy */
         CHECK(copy_cancelled());
@@ -730,10 +933,10 @@ int main(void)
     }
 
     /* ---- nothing heard after PLAY (no cassette, a flat battery, a loose cable): the copy stops ---- */
-    A.set.dock_rewind_s = 1;
+    g_counter = 2;
     record_dock_copy_limits(&A, 2000, 0);                    /* 2 s instead of 30 s */
     int stops0 = fakedock_count(A.fake_dock, "STOP");
-    click(DH_COPY, 0);
+    copy_click();
     CHECK(wait_for(copying, 20000));
     feed_noise_db(1, -60);                                   /* hiss only, under the sound threshold */
     CHECK(wait_for(copy_failed, 10000));
@@ -746,7 +949,7 @@ int main(void)
     key(SDLK_4);
 
     /* sound in time: it goes on */
-    click(DH_COPY, 0);
+    copy_click();
     CHECK(wait_for(copying, 20000));
     feed_noise(1);
     pump(2500);
@@ -763,7 +966,7 @@ int main(void)
     /* ---- the side's length and a margin went by without the auto-stop: the copy stops, the side is kept ---- */
     copy_cancel_now();
     record_dock_copy_limits(&A, 0, 3000);                    /* 3 s instead of the side and a margin */
-    click(DH_COPY, 0);
+    copy_click();
     CHECK(wait_for(copying, 20000));
     feed_noise(1);                                           /* sound, and no silence after it */
     CHECK(wait_for(copy_failed, 10000));
@@ -782,10 +985,10 @@ int main(void)
     record_dock_switch(&A, RSW_AUTOREV, 1);                  /* on */
     CHECK(record_dock_checks(&A) == (1 | 2 | 8));
     record_dock_copy_turn(&A, 2000);                         /* side A counts as long enough after 2 s */
-    A.set.dock_rewind_s = 1;
+    g_counter = 2;
     {
         int plays = fakedock_count(A.fake_dock, "PLAY"), stops = fakedock_count(A.fake_dock, "STOP");
-        click(DH_COPY, 0);
+        copy_click();
         CHECK(wait_for(copying, 20000));
         feed_noise(3);                                       /* side A */
         feed_noise_db(1, -90);                               /* a short pause on side A is not the turn */
@@ -838,7 +1041,7 @@ int main(void)
     record_select(&A, t1, 'A', 2.4);                         /* Record was left on side B */
     pump(100);
     record_dock_copy_turn(&A, 60000);
-    click(DH_COPY, 0);
+    copy_click();
     CHECK(wait_for(copying, 20000));
     feed_noise(2);
     feed_noise_db(5, -90);                                   /* too early on side A to be the turn */
@@ -856,7 +1059,7 @@ int main(void)
     pump(100);
     record_dock_copy_turn(&A, 2000);
     record_dock_copy_limits(&A, 3000, 0);                    /* 3 s instead of 2 min */
-    click(DH_COPY, 0);
+    copy_click();
     CHECK(wait_for(copying, 20000));
     feed_noise(3);
     feed_noise_db(5, -90);
@@ -879,26 +1082,26 @@ int main(void)
     key(SDLK_4);
     record_select(&A, t1, 'A', 2.4);                         /* stored MC-60, never picked on the switch */
     pump(100);
-    A.set.dock_rewind_s = 30;                                /* still rewinding when it is cancelled */
+    g_counter = 80;                                          /* still rewinding when it is cancelled */
     CHECK(record_dock_checks(&A) == (1 | 2));
-    click(DH_COPY, 0);
+    copy_click();
     CHECK(rewinding());
     CHECK(record_dock_copy_max_ms(&A) == (2700 + 270) * 1000LL);    /* a side of 45 min, and 10 % (B: the same, anew) */
     copy_cancel_now();
     record_dock_switch(&A, RSW_AUTOREV, 0);                  /* said to be off: one side */
     CHECK(record_dock_checks(&A) == (1 | 2 | 4));
-    click(DH_COPY, 0);
+    copy_click();
     CHECK(rewinding());
     CHECK(record_dock_copy_max_ms(&A) == (2700 + 270) * 1000LL);
     copy_cancel_now();
     record_dock_switch(&A, RSW_CASSETTE, 1);                 /* MC-60 picked: its own length */
-    click(DH_COPY, 0);
+    copy_click();
     CHECK(rewinding());
     CHECK(record_dock_copy_max_ms(&A) == (1800 + 180) * 1000LL);
     copy_cancel_now();
     record_dock_switch(&A, RSW_AUTOREV, 0);                  /* off again: not said, both sides */
     CHECK(record_dock_checks(&A) == (1 | 2));
-    click(DH_COPY, 0);
+    copy_click();
     CHECK(rewinding());
     CHECK(record_dock_copy_max_ms(&A) == (1800 + 180) * 1000LL);       /* each side its own */
     copy_cancel_now();
@@ -906,12 +1109,12 @@ int main(void)
     A.set.dock_margin_pct = 20;
     A.set.dock_margin_min_s = 300;
     A.set.dock_hear_s = 30;
-    click(DH_COPY, 0);
+    copy_click();
     CHECK(rewinding());
     CHECK(record_dock_copy_max_ms(&A) == (1800 + 360) * 1000LL);      /* one side and 20 % */
     copy_cancel_now();
     A.set.dock_margin_pct = 0;                               /* none: the 5 min still */
-    click(DH_COPY, 0);
+    copy_click();
     CHECK(rewinding());
     CHECK(record_dock_copy_max_ms(&A) == (1800 + 300) * 1000LL);
     copy_cancel_now();
@@ -921,8 +1124,8 @@ int main(void)
 
     /* ---- a noise before PLAY (the rewind, a key) is not the tape playing ---- */
     record_dock_copy_limits(&A, 4000, 0);
-    A.set.dock_rewind_s = 3;
-    click(DH_COPY, 0);
+    g_counter = 7;                                           /* 3.1 s */
+    copy_click();
     CHECK(rewinding());
     key(SDLK_2);                                             /* Record shows: the input is open while it rewinds */
     CHECK(A.cur == TAB_RECORD && rewinding());
@@ -988,7 +1191,7 @@ int main(void)
         if (sizes[k][1] >= 700) {
             check_dock(0);
         } else {                                             /* too short without one: Dock first, with its keys */
-            CHECK(lay_tabbed(&A.set.layout[LAY_DOCK], 0) && has_hit(DH_SCAN, 0) && !has_hit(DH_REW_DEC, 0));
+            CHECK(lay_tabbed(&A.set.layout[LAY_DOCK], 0) && has_hit(DH_SCAN, 0) && !has_hit(DH_CNT_DEC, 0));
             for (int i = 0; i < A.ui.n_hits; i++) {
                 const ui_hitbox *h = &A.ui.hits[i];
                 CHECK(h->x >= 0 && h->y >= 0 && h->x + h->w <= A.lw + 0.5f && h->y + h->h <= A.lh + 0.5f);

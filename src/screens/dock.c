@@ -12,6 +12,7 @@
 #include "common.h"
 #include "instr.h"
 #include "record_screen.h"
+#include "textfield.h"
 
 #define HEAD_H 40                       /* the Dock panel's title strip: it holds the keys */
 #define COPY_W 1000                     /* the middle row's default widths: Copy whole tape | On the recorder */
@@ -42,6 +43,10 @@ typedef struct {
     float log_wheel;
     long log_seen;
     float r_log[4];
+    /* the counter being typed: its digits, and what it was before (Esc puts it back) */
+    int typing;
+    textfield num;
+    int num_old;
 } dockscreen;
 
 #if defined(_WIN32)
@@ -111,7 +116,7 @@ static void draw_head(app *a, const record_dock_view *v, float x, float y, float
     static const int icon[4] = { ICON_REWIND, ICON_PLAY, ICON_STOP, ICON_RECORD };
     static const char *const word[4] = { "REVIEW", "PLAY", "STOP", "REC" };
     static const char *const tip[4] = {
-        "REVIEW" DOT "W " DASH " hold to rewind; a click rewinds for the Rewind time (STOP ends it)",
+        "REVIEW" DOT "W " DASH " hold to rewind; a click rewinds to the start by the Counter (STOP ends it)",
         "PLAY",
         "STOP" DOT "S",
         "REC " DASH " press twice: records over the tape",
@@ -196,11 +201,12 @@ static void fmt_wall(char *out, size_t cap, double w, int ms)
 
 /* ---- Copy whole tape ---- */
 
-/* Copy whole tape: the cassette at the left when there is room; beside it the Rewind time and the
- * key, the one bar and the one line about the copy, the side's lane as it grows, and the tiles. */
+/* Copy whole tape: the cassette at the left when there is room; beside it the recorder's Counter and
+ * the key, the one bar and the one line about the copy, the side's lane as it grows, and the tiles. */
 #define COPY_KEY_W 190
 #define COPY_CASS_W 250                 /* the cassette's room */
-static float copy_ctrl_w(ui *u) { return ui_label_w(u, "Rewind") + 12 + 24 + 4 + 50 + 4 + 24 + 4 + 44; }
+#define CNT_W 50                        /* the counter's three digits */
+static float copy_ctrl_w(ui *u) { return 24 + 4 + CNT_W + 4 + 24 + 4 + ui_key_w(u, "At start"); }
 static int copy_cass(float w) { return w >= 720; }
 #define COPY_TILES_ONE_ROW 440           /* the tiles in one row from this width, else 3 over 2 */
 static float copy_body_h(ui *u, float w)
@@ -261,7 +267,7 @@ static void copy_lane(ui *u, const record_dock_view *v, float x, float y, float 
     }
 }
 
-static void draw_copy(app *a, const record_dock_view *v, float x, float y, float w, float h)
+static void draw_copy(app *a, dockscreen *s, const record_dock_view *v, float x, float y, float w, float h)
 {
     ui *u = &a->ui;
     float top = ui_panel(u, x, y, w, h, "Copy whole tape", v->target);
@@ -290,25 +296,40 @@ static void draw_copy(app *a, const record_dock_view *v, float x, float y, float
         px += COPY_CASS_W + 16;
     }
     float cy = top + 10 + 16;
-    /* the rewind time, left; the key, right (or under it) */
+    /* the recorder's counter, left; the key, right (or under it) */
     int wide = copy_ctrl_w(u) + 16 + 150 <= pr - px;
-    char rwt[16];
-    fmt_mmss(rwt, sizeof rwt, v->rewind_s);
-    ui_label(u, px, cy - 9, "Rewind", UK(u, K_DIM));
+    int fixed = v->counter_fixed;                       /* a copy or REVIEW moves the tape: not said meanwhile */
+    float lx = px + ui_label(u, px, cy - 9, "Counter", UK(u, K_DIM)) + 10;
+    {   /* and what follows from it: how long the rewind to the start takes */
+        char rt[32] = "", t[16];
+        fmt_mmss(t, sizeof t, (v->rewind_ms + 500) / 1000);
+        if (v->counter_big) snprintf(rt, sizeof rt, "too large");
+        else if (v->rewind_ms > 0) snprintf(rt, sizeof rt, "rewind %s", t);
+        else if (v->rewind_ms == 0) snprintf(rt, sizeof rt, "no rewind");
+        if (rt[0]) ui_str_fit(u, in_cap(), lx, cy - 9, px + copy_ctrl_w(u) - lx, rt, UK(u, v->counter_big ? K_ORANGE : K_DIM));
+    }
     float ky = cy, bx = px;
-    ui_key(u, bx, ky, 24, 22, MINUS, KEY_PLAIN, 0, DH_REW_DEC, 0);
-    ui_tip(u, "10 s shorter");
+    ui_key(u, bx, ky, 24, 22, MINUS, KEY_PLAIN, fixed, fixed ? 0 : DH_CNT_DEC, 0);
+    ui_tip(u, "1 less");
     bx += 24 + 4;
-    ui_box(u, bx, ky, 50, 22, 2, UK(u, K_WELL), UK(u, K_EDGE));
-    ui_str_c(u, ui_f(T_MONO, 13), bx + 25, ky + 11, rwt, UK(u, K_TEXT));
-    ui_hit(u, bx, ky, 50, 22, DH_NONE_TIP, 0);
-    ui_tip(u, "How long REVIEW is held before a copy starts, and for a quick click on REVIEW. Longer than needed does no harm: the tape just stops at its start");
-    bx += 50 + 4;
-    ui_key(u, bx, ky, 24, 22, "+", KEY_PLAIN, 0, DH_REW_INC, 0);
-    ui_tip(u, "10 s longer");
+    ui_box(u, bx, ky, CNT_W, 22, 2, UK(u, K_WELL), UK(u, s->typing ? K_ACCENT : K_EDGE));
+    if (s->typing) {
+        tf_draw(u, &s->num, ui_f(T_MONO, 13), bx + 13, ky + 11, CNT_W - 16, UK(u, K_TEXT), 1);
+    } else {
+        char ct[16] = "---";
+        if (v->counter >= 0) snprintf(ct, sizeof ct, "%03d", v->counter);
+        ui_str_c(u, ui_f(T_MONO, 13), bx + CNT_W / 2, ky + 11, ct, UK(u, v->counter < 0 || fixed ? K_DIM : K_TEXT));
+    }
+    ui_hit(u, bx, ky, CNT_W, 22, fixed ? DH_NONE_TIP : DH_COUNTER, 0);
+    ui_tip(u, fixed ? "The recorder's counter: said again when the tape has stopped"
+                    : "What the recorder's counter shows now: click to type it. Copy whole tape and a click on REVIEW "
+                      "rewind by it. It must count from the start of the tape: there, open and close the lid (000)");
+    bx += CNT_W + 4;
+    ui_key(u, bx, ky, 24, 22, "+", KEY_PLAIN, fixed, fixed ? 0 : DH_CNT_INC, 0);
+    ui_tip(u, "1 more");
     bx += 24 + 4;
-    ui_key(u, bx, ky, 44, 22, "Auto", v->rewind_auto ? KEY_ON : KEY_PLAIN, 0, DH_REW_AUTO, 0);
-    ui_tip(u, "Worked out from the cassette: its tape over the recorder's rewind speed, with some to spare");
+    ui_key(u, bx, ky, 0, 22, "At start", v->counter == 0 ? KEY_ON : KEY_PLAIN, fixed, fixed ? 0 : DH_CNT_START, 0);
+    ui_tip(u, "The tape is at its start and the counter shows 000: nothing to rewind");
     const char *bl = v->running ? "Cancel copy" : "Copy whole tape";
     float kw = fminf(fmaxf(ui_key_w(u, bl), COPY_KEY_W), pr - px);
     float kx = wide ? pr - kw : px, kyy = wide ? cy - 4 : cy + 26 + 8;
@@ -319,7 +340,7 @@ static void draw_copy(app *a, const record_dock_view *v, float x, float y, float
         int off = !v->st.connected;                     /* greyed; with a dock but not ready, it says why when clicked */
         /* blocked: greyed as a plain key (a lit key would look ready); a click says why */
         ui_key(u, kx, kyy, kw, 30, bl, off || v->blocked ? KEY_PLAIN : KEY_GO, off || v->blocked != NULL, off ? 0 : DH_COPY, 0);
-        if (!off) ui_tip(u, "Rewinds, starts the recording, presses PLAY and waits for the end of the side. It never presses REC");
+        if (!off) ui_tip(u, "Rewinds to the start by the Counter, starts the recording, presses PLAY and waits for the end of the side. It never presses REC");
     }
     cy += (wide ? 26 : 26 + 8 + 30) + 12;
     /* how far it is: the rewind, then the side; one bar */
@@ -782,7 +803,7 @@ static void draw_recorder(app *a, const record_dock_view *v, float x, float y, f
     int lk = v->locked ? -1 : 0;
     static const char *const cass[3] = { "30", "60", "90 min" };
     sw_row(u, px, pw, lw, cy, "Cassette", cass, 3, v->cassette, lk, v->locked ? 0 : DH_CASSETTE,
-           "The cassette in the recorder: sets how long a side is, and the Auto rewind time");
+           "The cassette in the recorder: sets how long a side is, and the largest Counter it can have");
     cy += ROW_H;
     static const char *const speeds[2] = { "2.4 cm/s", "1.2" };
     sw_row(u, px, pw, lw, cy, "Speed switch", speeds, 2, v->st.connected && !v->speed_said ? -1 : v->speed, lk,
@@ -1003,12 +1024,76 @@ static void draw_compare(app *a, const record_dock_view *v, float x, float y, fl
     if (x + w - 10 - ui_str_w(u, cf, t) > lx) ui_str_r(u, cf, x + w - 10, ly, t, UK(u, K_DIM));
 }
 
+/* ---- the counter, typed ---- */
+
+/* The number in the field; typed away to nothing, the one from before. */
+static int counter_typed(const dockscreen *s) { return s->num.len ? atoi(s->num.s) : s->num_old; }
+
+/* The field starts empty: what is typed takes the place of the number that was there. */
+static void counter_begin(app *a, dockscreen *s)
+{
+    record_dock_view v;
+    record_dock_view_get(a, &v);
+    if (s->typing || v.counter_fixed) return;
+    tf_set(&s->num, "");
+    s->num_old = v.counter;
+    s->typing = 1;
+    app_text_input(a, 1);
+}
+
+/* Ends the typing: what was typed is the counter already (keep), or the one from before is again (Esc). */
+static void counter_end(app *a, dockscreen *s, int keep)
+{
+    if (!s->typing) return;
+    s->typing = 0;
+    if (!keep) record_dock_set_counter(a, s->num_old);
+    app_text_input(a, 0);
+}
+
+/* Up to three of the digits of text into out[4]; returns how many. */
+static int digits3(const char *text, int room, char *out)
+{
+    int n = 0;
+    for (const char *p = text; p && *p && n < room && n < 3; p++)
+        if (*p >= '0' && *p <= '9') out[n++] = *p;
+    out[n] = 0;
+    return n;
+}
+
+/* A key or text while the counter is typed: digits only, three places, kept at once. 1 if it was
+ * the field's. */
+static int counter_event(app *a, dockscreen *s, const SDL_Event *e)
+{
+    textfield *t = &s->num;
+    char d[4];
+    int r = TF_NONE;
+    if (e->type == SDL_EVENT_TEXT_INPUT) {
+        if (digits3(e->text.text, 3 - t->len, d)) {
+            tf_insert(t, d);
+            r = TF_CHANGED;
+        }
+    } else {
+        r = tf_event(t, e);
+        if (r == TF_CHANGED) {                          /* pasted: its digits */
+            digits3(t->s, 3, d);
+            if (strcmp(d, t->s ? t->s : "")) tf_set(t, d);
+        }
+    }
+    if (r == TF_CHANGED) record_dock_set_counter(a, counter_typed(s));
+    else if (r == TF_ENTER || r == TF_TAB || r == TF_BACKTAB) counter_end(a, s, 1);
+    else if (r == TF_ESCAPE) counter_end(a, s, 0);
+    return r != TF_IGNORED;
+}
+
 static void dk_draw(app *a, void *st_, float x, float y, float w, float h)
 {
     dockscreen *s = st_;
     ui *u = &a->ui;
     static record_dock_view v;
     record_dock_view_get(a, &v);
+    /* typing ends when a dialog opens over it, and when the counter was forgotten or could not be
+     * said meanwhile (the tape moved) */
+    if (s->typing && (a->dialog || v.counter != counter_typed(s))) counter_end(a, s, 1);
     lay_state *ls = &a->set.layout[LAY_DOCK];
     /* the middle row: Copy whole tape | On the recorder (tabs when they do not fit side by side) */
     lay_spec row = { LAY_ROW, APP_GAP, 2, {
@@ -1058,7 +1143,7 @@ static void dk_draw(app *a, void *st_, float x, float y, float w, float h)
     if (r[1].w > 0) {
         lay_rect c[2];
         lay_resolve(&a->lay, ls, 1, &row, r[1].x, r[1].y, r[1].w, fminf(r[1].h, mid), c);
-        if (c[0].w > 0) draw_copy(a, &v, c[0].x, c[0].y, c[0].w, c[0].h);
+        if (c[0].w > 0) draw_copy(a, s, &v, c[0].x, c[0].y, c[0].w, c[0].h);
         if (c[1].w > 0) draw_recorder(a, &v, c[1].x, c[1].y, c[1].w, c[1].h);
     }
     if (r[2].w > 0) {
@@ -1130,7 +1215,7 @@ static int on_key(app *a, const SDL_Event *e)
     }
 }
 
-static int on_click(app *a, const SDL_MouseButtonEvent *b)
+static int on_click(app *a, dockscreen *s, const SDL_MouseButtonEvent *b)
 {
     if (b->button != SDL_BUTTON_LEFT) return 0;
     const ui_hitbox *h = ui_hit_at(&a->ui, b->x, b->y);
@@ -1141,9 +1226,10 @@ static int on_click(app *a, const SDL_MouseButtonEvent *b)
     case DH_STOP: record_dock_action(a, "stop"); break;
     case DH_REC: record_dock_action(a, "rec"); break;
     case DH_COPY: copy_or_cancel(a); break;
-    case DH_REW_DEC: record_dock_action(a, "rewind-"); break;
-    case DH_REW_INC: record_dock_action(a, "rewind+"); break;
-    case DH_REW_AUTO: record_dock_action(a, "rewind-auto"); break;
+    case DH_CNT_DEC: record_dock_action(a, "counter-"); break;
+    case DH_CNT_INC: record_dock_action(a, "counter+"); break;
+    case DH_CNT_START: record_dock_action(a, "counter-start"); break;
+    case DH_COUNTER: counter_begin(a, s); break;
     case DH_SCAN: record_dock_action(a, "scan"); break;
     case DH_CASSETTE: record_dock_switch(a, RSW_CASSETTE, arg); break;
     case DH_SPEED: record_dock_switch(a, RSW_SPEED, arg); break;
@@ -1157,6 +1243,13 @@ static int on_click(app *a, const SDL_MouseButtonEvent *b)
 static int dk_event(app *a, void *st, const SDL_Event *e)
 {
     dockscreen *s = st;
+    if (s->typing && (e->type == SDL_EVENT_TEXT_INPUT || e->type == SDL_EVENT_KEY_DOWN) && counter_event(a, s, e))
+        return 1;                                       /* the keys are the field's, not the view's */
+    if (s->typing && e->type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+        const ui_hitbox *h = ui_hit_at(&a->ui, e->button.x, e->button.y);
+        if (h && h->id == DH_COUNTER) return 1;
+        counter_end(a, s, 1);                           /* a click elsewhere keeps what was typed */
+    }
     switch (e->type) {
     case SDL_EVENT_MOUSE_WHEEL: {
         /* the log scrolls back, 3 lines a notch (a touchpad's turns add up to lines) */
@@ -1170,7 +1263,7 @@ static int dk_event(app *a, void *st, const SDL_Event *e)
         return 1;
     }
     case SDL_EVENT_KEY_DOWN: return on_key(a, e);
-    case SDL_EVENT_MOUSE_BUTTON_DOWN: return on_click(a, &e->button);
+    case SDL_EVENT_MOUSE_BUTTON_DOWN: return on_click(a, s, &e->button);
     case SDL_EVENT_MOUSE_BUTTON_UP:
         record_dock_review(a, 0, SDL_NS_TO_MS(e->button.timestamp));   /* the REVIEW key lets go wherever the mouse is */
         return 0;
@@ -1221,24 +1314,29 @@ static void dk_shown(app *a, void *st, int on)
     s->visible = on;
     if (a->dock) dock_watch_level(a->dock, on);             /* LEVEL? only while the meter shows */
     if (!on) record_dock_review(a, -1, 0);                     /* a REVIEW held down lets go */
+    if (!on) counter_end(a, s, 1);                             /* and a counter being typed is kept */
 }
 
 static void *dk_create(app *a)
 {
     (void)a;
     dockscreen *s = calloc(1, sizeof *s);
-    if (s) s->hold_db = -200;
+    if (!s) return NULL;
+    s->hold_db = -200;
+    tf_init(&s->num);
     return s;
 }
 
 static void dk_destroy(app *a, void *st)
 {
     (void)a;
-    free(st);
+    dockscreen *s = st;
+    if (s) tf_free(&s->num);
+    free(s);
 }
 
 /* Help's Copy whole tape row, with the limits as Preferences sets them (made by dk_info) */
-#define COPY_HELP "Copy whole tape rewinds for the Rewind time, starts the recording of the side chosen on Record, " \
+#define COPY_HELP "Copy whole tape rewinds to the start by the Counter, starts the recording of the side chosen on Record, " \
                   "presses PLAY and stops after the auto-stop's silence (%d s; Preferences, Audio); the side then " \
                   "waits in Review. It also stops, keeping what was recorded, if nothing is heard within %s of PLAY " \
                   "or the side's length and a margin go by (both in Preferences, Dock). It never presses REC."
@@ -1258,12 +1356,13 @@ static void make_copy_help(const app *a)
 static help_row dk_help[] = {
     { "1", "Plug the dock into the recorder's REMOTE jack and its USB port into this computer. It is found by itself; Search looks again now. A dock on another serial port: choose it in Preferences, Dock, or start Tapes with --dock-port " PORT_EXAMPLE "." },
     { "2", "Under On the recorder, say how the L400 is set: MAN \xC2\xB7 REMOTE on REMOTE (the dock's keys need it), the speed switch, auto reverse. The dock cannot set them." },
-    { "3", copy_help },
-    { "keys", "The keys in the Dock panel's title press the recorder's: REVIEW rewinds while held down, a quick click rewinds for the whole Rewind time; PLAY; STOP; REC records over the tape, so it asks twice. The lit key, named beside them, is the one the dock pressed last: the recorder gives no feedback." },
+    { "3", "Under Copy whole tape, say what the recorder's counter shows now (click the number to type it; At start says 000). The rewind is as long as the counter says, so the counter must count from the start of the tape: with the tape at its start, open and close the recorder's lid. The number is asked for again each time the tape has moved." },
+    { "4", copy_help },
+    { "keys", "The keys in the Dock panel's title press the recorder's: REVIEW rewinds while held down, a quick click rewinds to the start of the tape by the Counter (without one it presses nothing); PLAY; STOP; REC records over the tape, so it asks twice. The lit key, named beside them, is the one the dock pressed last: the recorder gives no feedback." },
     { "level", "Input at the dock is the peak the dock measures, before the sound reaches this computer." },
     { "log", "Link: how fast the dock answers; Dock log: what was sent and what came back (the wheel scrolls back through it); Level \xC2\xB7 dock and recording: both levels over the last 2 minutes." },
     { "c", "Copy whole tape, or cancel it" },
-    { "w", "rewind for the Rewind time (STOP ends it)" },
+    { "w", "rewind to the start of the tape by the Counter (STOP ends it)" },
     { "s", "STOP on the recorder; during a copy: end it. While Tapes records by itself (not a copy), it ends that recording and the recorder plays on" },
     { "space", "While Tapes records: pause the recording or go on (not during a copy)" },
 };

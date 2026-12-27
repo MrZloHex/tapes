@@ -296,24 +296,26 @@
 <h3 id="dock-keys">Маленькие кнопки</h3>
 {{img dock-keys|Кнопки дока; REC нажата один раз|Кнопки в заголовке панели Dock: <span class="rk">REVIEW</span>, <span class="rk">PLAY</span>, <span class="rk">STOP</span>, <span class="rk">REC</span>. Здесь REC нажата один раз и ждёт второго нажатия.|small}}
 <ul>
-<li><span class="rk">REVIEW</span> перематывает, пока вы её держите. Короткий щелчок перематывает всё время, заданное в <span class="ui">Rewind</span> (<span class="rk">STOP</span> прерывает перемотку). С клавиатуры: <kbd>W</kbd>.</li>
+<li><span class="rk">REVIEW</span> перематывает, пока вы её держите. Короткий щелчок перематывает к началу ленты по счётчику <span class="ui">Counter</span> (см. <a href="#copy-whole">Copy whole tape</a>; <span class="rk">STOP</span> прерывает перемотку). Если счётчик не указан, щелчок ничего не нажимает и просит сначала его ввести. С клавиатуры: <kbd>W</kbd>.</li>
 <li><span class="rk">PLAY</span> и <span class="rk">STOP</span> делают то, что написано. STOP с клавиатуры: <kbd>S</kbd>.</li>
 <li><span class="rk">REC</span> записывает поверх того, что на кассете, поэтому всегда переспрашивает: первое нажатие только показывает красным «Press REC again to record over the tape» («нажмите REC ещё раз, чтобы записать поверх»). Нажмите <span class="rk">REC</span> ещё раз <strong>в течение 5&nbsp;секунд</strong>, чтобы команда ушла. Любое другое действие её отменяет.</li>
 <li>Подсвеченная кнопка (её название написано рядом)&nbsp;— та, которую док нажал последней. Это не то, что сейчас делает кассета: диктофон ничего не сообщает обратно.</li>
 </ul>
 
 <h3 id="copy-whole">Copy whole tape: переписать всю кассету</h3>
-<p>Нажмите <span class="ui">Copy whole tape</span> (или <kbd>C</kbd>). Переписывается <strong>кассета и сторона, выбранные в <span class="ui">RECORD</span></strong>:</p>
+<p>Укажите в поле <span class="ui">Counter</span>, что показывает счётчик диктофона, и нажмите <span class="ui">Copy whole tape</span> (или <kbd>C</kbd>). Переписывается <strong>кассета и сторона, выбранные в <span class="ui">RECORD</span></strong>:</p>
 <ol class="steps compact">
-<li>док держит <span class="rk">REVIEW</span> в течение времени <span class="ui">Rewind</span>, затем нажимает <span class="rk">STOP</span>;</li>
+<li>док держит <span class="rk">REVIEW</span> столько, сколько нужно по счётчику, чтобы вернуться к началу ленты, затем нажимает <span class="rk">STOP</span>;</li>
 <li>начинает запись в Tapes и нажимает <span class="rk">PLAY</span>;</li>
 <li>записывает до <strong>30&nbsp;секунд тишины</strong> (тишина, заданная в Preferences, раздел Audio), затем нажимает <span class="rk">STOP</span>. Сторона ждёт в <span class="ui">REVIEW</span>.</li>
 </ol>
 <p>Копирование останавливается и само, сохраняя записанное, если <strong>в течение 2&nbsp;минут после PLAY ничего не слышно</strong> (нет кассеты, села батарейка, пустая сторона, плохой контакт кабеля) или если <strong>прошла длина стороны с запасом</strong> (10&nbsp;%, но не меньше 2&nbsp;минут), а тишины в конце так и не было. Эти пределы меняются в Preferences, раздел <a href="#pref-dock">Dock</a>. <strong>REC оно не нажимает никогда.</strong></p>
 <p>Пока идёт копирование, полоса и строка под ней показывают, сколько сделано («Copying · side A · 11:24 of about 30:00 · ends after 30 s of silence»), полоска ниже рисует сторону по мере записи, а плитки показывают <span class="ui">Copying</span>, <span class="ui">Left</span>, <span class="ui">Rewound</span>, <span class="ui">Silence</span> и <span class="ui">Written</span>.</p>
 <ul>
-<li><strong>Время перемотки.</strong> <span class="ui">Auto</span> рассчитывает его по кассете (около 02:23 для кассеты на 60&nbsp;минут). <span class="ui">−</span> и <span class="ui">+</span> уменьшают или увеличивают его на 10&nbsp;секунд. Если перемотка дольше, чем нужно, ничего страшного: лента просто остановится в начале.</li>
-<li><strong>Тип кассеты</strong> важен: от него зависят время перемотки в режиме Auto и наибольшая длительность копирования. Если он не указан, Tapes считает, что кассета самая длинная.</li>
+<li><strong>Счётчик.</strong> Док не видит, где сейчас лента, поэтому это сообщаете вы: посмотрите три цифры на счётчике диктофона, щёлкните по числу в поле <span class="ui">Counter</span> и введите их (<span class="ui">−</span> и <span class="ui">+</span> меняют число на единицу). Tapes покажет, сколько займёт перемотка («rewind 01:49» для 293), и отпустит REVIEW чуть раньше начала ленты. Если лента уже в начале, нажмите <span class="ui">At start</span> (000): перемотки не будет.</li>
+<li><strong>Счётчик должен считать от начала ленты.</strong> Диктофон сбрасывает его на 000 каждый раз, когда открывают крышку. Поэтому один раз перемотайте кассету в начало, откройте и закройте крышку. Если счётчик начинал считать с другого места, перемотка получится слишком долгой, а диктофон, у которого REVIEW держат дольше начала ленты, <strong>переворачивается и начинает играть другую сторону</strong>. Число больше, чем может быть на такой кассете, Tapes не примет.</li>
+<li><strong>Число действует один раз.</strong> Как только лента сдвинулась (копирование, запись, PLAY, REC или REVIEW из Tapes, выбрана другая кассета или сторона), в поле Counter снова стоит <span class="ui">---</span>, и нужно ввести то, что диктофон показывает теперь.</li>
+<li><strong>Тип кассеты</strong> важен: от него зависят наибольшее значение счётчика, которое примет Tapes, и наибольшая длительность копирования. Если он не указан, Tapes считает для копирования, что кассета самая длинная.</li>
 <li><strong>Автореверс.</strong> Если <span class="ui">Auto reverse</span> включён (или не указан) и выбрана сторона A, в конце стороны A диктофон переворачивает кассету, и копирование продолжается само. Первая тишина длиной 4&nbsp;секунды, после того как большая часть стороны A уже прошла, считается переворотом: запись стороны A там заканчивается, а сторона B записывается <strong>отдельной стороной</strong> с её первого звука. У каждой стороны свой предел длительности. Когда копирование закончено, <strong>обе стороны ждут в Review</strong>, сначала A, и сохраняются как сторона A и сторона B. Если на стороне B ничего не слышно, сохраняется одна сторона A.</li>
 <li><strong>Отмена:</strong> <span class="ui">Cancel copy</span>, <kbd>C</kbd> или <kbd>S</kbd>. Док нажмёт STOP, а уже переписанное останется для Review.</li>
 <li>Копирование записывает так же, как любая другая сторона, поэтому можно переключаться между <span class="ui">DOCK</span> и <span class="ui">RECORD</span>, чтобы смотреть на вход и живой текст. <span class="ui">Stop (S)</span> в RECORD тоже завершает копирование.</li>
@@ -325,7 +327,8 @@
 <li>в Review не ждёт ни одна сторона (сначала сохраните или удалите её);</li>
 <li>есть звуковой вход;</li>
 <li>в блоке <span class="ui">Options</span> раздела RECORD включено <span class="ui">Stop at the end</span>;</li>
-<li>в блоке <span class="ui">On the recorder</span> переключатель <span class="ui">MAN · REMOTE</span> стоит на <span class="ui">REMOTE</span> и выбран <span class="ui">Speed switch</span>.</li>
+<li>в блоке <span class="ui">On the recorder</span> переключатель <span class="ui">MAN · REMOTE</span> стоит на <span class="ui">REMOTE</span> и выбран <span class="ui">Speed switch</span>;</li>
+<li>в поле <span class="ui">Counter</span> указан счётчик, и он не больше, чем может быть на такой кассете.</li>
 </ul></aside>
 
 <h3 id="dock-status">Состояние, Link и Dock log</h3>
@@ -800,7 +803,7 @@
 <div class="tbl"><table class="keys">
 <tr><th>Клавиша</th><th>Что делает</th></tr>
 <tr><td><kbd>C</kbd></td><td class="wrap">Copy whole tape&nbsp;— начать или отменить</td></tr>
-<tr><td><kbd>W</kbd></td><td class="wrap">перемотка на время Rewind (<span class="rk">STOP</span> её прерывает)</td></tr>
+<tr><td><kbd>W</kbd></td><td class="wrap">перемотка к началу ленты по счётчику Counter (<span class="rk">STOP</span> её прерывает)</td></tr>
 <tr><td><kbd>S</kbd></td><td class="wrap"><span class="rk">STOP</span> на диктофоне; во время копирования&nbsp;— завершить его; во время ручной записи Tapes&nbsp;— закончить запись (кассета играет дальше)</td></tr>
 <tr><td><kbd>Space</kbd></td><td class="wrap">во время записи Tapes&nbsp;— пауза или продолжить (не во время копирования)</td></tr>
 </table></div>

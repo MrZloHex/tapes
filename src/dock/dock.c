@@ -216,11 +216,22 @@ int dock_rec_press(dock_rec_guard *g, long long now_ms)
 int dock_rec_armed(const dock_rec_guard *g, long long now_ms) { return g->armed_until > now_ms; }
 void dock_rec_disarm(dock_rec_guard *g) { g->armed_until = 0; }
 
+int dock_rewind_ms(int counter)
+{
+    if (counter <= DOCK_REW_SHORT) return 0;
+    return (int)(((counter - DOCK_REW_SHORT) / DOCK_REW_COUNTS_S + DOCK_REW_DELAY_S) * 1000 + 0.5);
+}
+
+int dock_counter_max(int cassette_minutes)
+{
+    if (cassette_minutes <= 0) cassette_minutes = 30;
+    return cassette_minutes <= 15 ? 400 : cassette_minutes <= 30 ? 760 : DOCK_COUNTER_MAX;
+}
+
 int dock_auto_rewind_s(int cassette_minutes)
 {
     if (cassette_minutes <= 0) cassette_minutes = 30;
-    double len_m = cassette_minutes * 60 * 0.024;           /* tape per side at 2.4 cm/s */
-    double s = len_m / (15 * 0.024) * 1.15 + 5;
+    double s = (DOCK_REW_SIDE30 / DOCK_REW_COUNTS_S + DOCK_REW_DELAY_S) * cassette_minutes / 30;
     return (int)(s + 0.5);
 }
 

@@ -106,8 +106,11 @@ typedef struct {
     dock_status dst;                    /* the dock as of the last tick */
     int dock_up;                        /* it was connected at the last tick */
     int review_held;                    /* the REVIEW key is down */
+    int review_sent;                    /* and REVIEW went to the dock: it is held for longer than a click */
     Uint64 review_down;
     Uint64 rev_until, rev_refresh;      /* a timed REVIEW (a quick click): when it ends, last refreshed; 0 none */
+    int counter;                        /* the recorder's counter as the user said it, 0..999; -1 not said.
+                                         * True only until the tape moves: forgotten when it does or may have */
     dock_chk chk[CHK_MAX];
     int n_chk;
     dock_chk chk_new;                   /* for the new tape */
@@ -184,7 +187,10 @@ static void reload_tapes(app *a, recscreen *s)
                 }
         lib_notes_free(v, n);
     }
-    if (!chosen_tape(s)) s->tape_id = 0;                /* gone: a new tape, never another one */
+    if (!chosen_tape(s) && s->tape_id) {                /* gone: a new tape, never another one */
+        s->tape_id = 0;
+        s->counter = -1;
+    }
     chk_load(a, s);
 }
 
@@ -328,7 +334,7 @@ const char *record_autorev_tip(const app *a)
     return t;
 }
 
-/* ---- the dock: what is ticked per tape, the rewind time ---- */
+/* ---- the dock: what is ticked per tape, the counter ---- */
 
 static int dock_here(const recscreen *s) { return s->dst.connected; }
 
@@ -431,12 +437,24 @@ static void chk_made(app *a, recscreen *s, int64_t id)
     chk_save(a, s);
 }
 
-/* Seconds REVIEW is held to rewind: what was set, else worked out from the cassette. */
-static int rewind_s(app *a, const recscreen *s)
+/* Seconds REVIEW winds a whole side of the cassette back: the longest a held REVIEW key lasts. */
+static int full_rewind_s(const recscreen *s)
 {
-    if (a->set.dock_rewind_s > 0) return a->set.dock_rewind_s;
-    const lib_tape *t = chosen_tape(s);
-    return dock_auto_rewind_s(lib_cassette_minutes(t ? t->cassette : CASS[s->first_cass]));
+    return dock_auto_rewind_s(lib_cassette_minutes(cassette(s)));
+}
+
+/* The counter as said is more than a side of the cassette can show: it does not count from the
+ * start of the tape, and a rewind by it would run past the start. */
+static int counter_too_large(const recscreen *s)
+{
+    return s->counter > dock_counter_max(lib_cassette_minutes(cassette(s)));
+}
+
+/* Milliseconds a rewind to the start takes from the counter as said: 0 at the start, -1 when it is
+ * not said or cannot be. */
+static int counter_rewind_ms(const recscreen *s)
+{
+    return s->counter < 0 || counter_too_large(s) ? -1 : dock_rewind_ms(s->counter);
 }
 
 /* The side waits in Review (while recording, the pending side is the recording). */
@@ -644,6 +662,7 @@ int record_start(app *a)
     rcv_frame(a);                       /* the pending row on the disk now, not at the next frame */
     app_pending_reload(a);
     s->ended = 0;
+    s->counter = -1;                    /* a recording: the tape plays, by the recorder's own key or the copy's */
     s->started_at = 0;
     s->last_frames = 0;
     s->n_track = 0;
@@ -757,6 +776,8 @@ void record_select(app *a, int64_t tape_id, char side, double speed)
     recscreen *s = self(a);
     if (!s || busy(rstate(a))) return;
     reload_tapes(a, s);
+    int64_t tape0 = s->tape_id;
+    char side0 = s->side;
     if (tape_id) {
         s->tape_id = tape_id;
         if (!chosen_tape(s)) reload_tapes(a, s);
@@ -764,6 +785,7 @@ void record_select(app *a, int64_t tape_id, char side, double speed)
     }
     if (side == 'A' || side == 'B') s->side = side;
     if (speed > 0) s->speed = speed;
+    if (s->tape_id != tape0 || s->side != side0) s->counter = -1;       /* another tape or side in the recorder */
 }
 
 /* ---- synthetic and file audio (screenshot mode) ---- */
@@ -2230,6 +2252,10 @@ static void dock_drain(app *a, recscreen *s)
     }
 }
 
+#define COUNTER_ASK "say what the recorder's counter shows (000 at the start of the tape)"
+#define COUNTER_BIG "the counter is more than this cassette can have: rewind by hand, then open and close the " \
+                    "recorder's lid so it starts at 000"
+
 /* Why a copy cannot start now, or NULL. */
 static const char *copy_blocked(app *a, recscreen *s)
 {
@@ -2243,7 +2269,18 @@ static const char *copy_blocked(app *a, recscreen *s)
     if (!a->n_inputs) return "no sound input: plug in the cable";
     if (!a->set.rec_autostop) return "turn on \"Stop at the end\" in Options: the copy ends by itself";
     if (!on[0] || !on[1]) return "set MAN " DOT " REMOTE to REMOTE and the Speed switch under On the recorder first";
+    if (s->counter < 0) return COUNTER_ASK;             /* how far to rewind is not known */
+    if (counter_too_large(s)) return COUNTER_BIG;
     return NULL;
+}
+
+/* "rewind 01:49" for a rewind of ms, "no rewind" for none. */
+static void rewind_text(char *out, size_t cap, int ms)
+{
+    char t[16];
+    fmt_mmss(t, sizeof t, (ms + 500) / 1000);
+    if (ms > 0) snprintf(out, cap, "rewind %s", t);
+    else snprintf(out, cap, "no rewind");
 }
 
 /* The longest a copy records of one side (with auto reverse each side has its own: side B starts
@@ -2310,18 +2347,19 @@ int record_dock_copy(app *a)
     dock_get(a->dock, &ds);
     s->ct_floor = ds.issued_seq;                        /* what the dock answers to from here on is the copy's */
     s->play_ticket = 0;
-    int secs = rewind_s(a, s);
-    s->ct_rewind_end = now + secs * 1000LL;
-    ct_start(&s->ct, now, secs * 1000LL);
+    int counter = s->counter, rew_ms = counter_rewind_ms(s);    /* said, and not too large (copy_blocked) */
+    s->counter = -1;                                    /* the tape moves from here on: rewound from it once */
+    s->ct_rewind_end = now + rew_ms;
+    ct_start(&s->ct, now, rew_ms);
     int hear_s = a->set.dock_hear_s >= SET_HEAR_MIN && a->set.dock_hear_s <= SET_HEAR_MAX ? a->set.dock_hear_s : 120;
     ct_set_limits(&s->ct, s->ct_hear_ms > 0 ? s->ct_hear_ms : hear_s * 1000LL,
                   s->ct_max_ms > 0 ? s->ct_max_ms : copy_max_ms(a, s));
     ct_set_turn(&s->ct, copy_turn_ms(s));
     {
-        char nm[64], rw[16], det[160];
+        char nm[64], rw[32], det[160];
         tape_label(s, nm, sizeof nm);
-        fmt_mmss(rw, sizeof rw, secs);
-        snprintf(det, sizeof det, "%s" DOT "side %c" DOT "rewind %s%s", nm, s->side, rw, a->set.dock_rewind_s ? "" : " (auto)");
+        rewind_text(rw, sizeof rw, rew_ms);
+        snprintf(det, sizeof det, "%s" DOT "side %c" DOT "counter %03d, %s", nm, s->side, counter, rw);
         dock_event(a, "copy whole tape", det);
     }
     dock_drain(a, s);
@@ -2336,32 +2374,65 @@ static void copy_cancel(app *a, recscreen *s)
     dock_drain(a, s);
 }
 
-/* The REVIEW key goes up at at_ms (SDL ticks; 0 now): let go, or leave a quick click running. Down
- * and up are told by the events' own times, not by when a frame got round to them. */
+#define REVIEW_CLICK_MS 300             /* a press of the REVIEW key shorter than this is a click */
+
+/* A click on REVIEW: rewinds to the start of the tape by the counter as said, once. Not said (or more
+ * than the cassette can have), nothing is pressed: how long to hold REVIEW is not known, and held
+ * past the start of the tape the recorder turns round and plays the other side. */
+static void review_click(app *a, recscreen *s)
+{
+    int ms = counter_rewind_ms(s);
+    if (ms < 0) {
+        app_notice(a, K_ORANGE, 10000, "REVIEW was not pressed: %s", s->counter < 0
+                   ? "type the recorder's counter first (Counter, under Copy whole tape), or hold REVIEW down"
+                   : COUNTER_BIG);
+        return;
+    }
+    if (ms == 0) {
+        app_notice(a, K_TEXT, 6000, "REVIEW was not pressed: at counter %03d the tape is at its start", s->counter);
+        return;
+    }
+    s->counter = -1;                                    /* the tape moves: rewound from it once */
+    if (dock_send(a->dock, DOCK_CMD_REVIEW_ON, 0) < 0) return;
+    s->rev_until = SDL_GetTicks() + (Uint64)ms;
+    s->rev_refresh = SDL_GetTicks();
+    app_wake_in(a, 100);
+}
+
+/* The REVIEW key has been down for longer than a click: REVIEW goes to the dock, until it is let go. */
+static void review_hold(app *a, recscreen *s)
+{
+    s->review_sent = 1;
+    s->counter = -1;                                    /* the tape moves */
+    dock_send(a->dock, DOCK_CMD_REVIEW_ON, 0);
+}
+
+/* The REVIEW key goes up at at_ms (SDL ticks; 0 now): let go, or a quick click. Down and up are told
+ * by the events' own times, not by when a frame got round to them. */
 static void review_release(app *a, recscreen *s, Uint64 at_ms)
 {
     if (!s->review_held) return;
     s->review_held = 0;
     if (!a->dock) return;
-    if (!at_ms) at_ms = SDL_GetTicks();
-    if (at_ms - s->review_down < 300 && !ct_running(&s->ct)) {
-        s->rev_until = SDL_GetTicks() + (Uint64)rewind_s(a, s) * 1000;      /* a click: the whole rewind */
-        s->rev_refresh = SDL_GetTicks();
-        app_wake_in(a, 100);
-    } else {
+    if (s->review_sent) {
         dock_send(a->dock, DOCK_CMD_REVIEW_OFF, 0);
+        return;
     }
+    if (!at_ms) at_ms = SDL_GetTicks();
+    if (at_ms - s->review_down < REVIEW_CLICK_MS && !ct_running(&s->ct)) review_click(a, s);
 }
 
+/* The REVIEW key goes down. Nothing is pressed yet: a click and a held key part after REVIEW_CLICK_MS
+ * (dock_tick), and a click may press nothing at all. While a click's rewind runs the key does nothing
+ * (STOP ends the rewind). */
 static void review_press(app *a, recscreen *s, Uint64 at_ms)
 {
-    if (!a->dock || ct_running(&s->ct) || !dock_here(s)) return;
+    if (!a->dock || ct_running(&s->ct) || !dock_here(s) || s->rev_until) return;
     s->review_held = 1;
-    s->rev_until = 0;
+    s->review_sent = 0;
     s->review_down = at_ms ? at_ms : SDL_GetTicks();
     dock_rec_disarm(&s->recg);
-    dock_send(a->dock, DOCK_CMD_REVIEW_ON, 0);
-    app_wake_in(a, 100);
+    app_wake_in(a, REVIEW_CLICK_MS);
 }
 
 static void dock_manual(app *a, recscreen *s, dock_cmd c)
@@ -2378,7 +2449,10 @@ static void dock_manual(app *a, recscreen *s, dock_cmd c)
         return;                                         /* the copy is in charge */
     }
     dock_rec_disarm(&s->recg);
-    if (c == DOCK_CMD_PLAY) dock_hold_off(s);
+    if (c == DOCK_CMD_PLAY) {
+        dock_hold_off(s);
+        s->counter = -1;                                /* the tape moves */
+    }
     long t = dock_send(a->dock, c, 0);
     if (c == DOCK_CMD_STOP && t > 0) {                  /* said when it is not obeyed, as the copy's */
         s->stop_ticket = t;
@@ -2391,6 +2465,7 @@ static void dock_rec_click(app *a, recscreen *s)
     if (!a->dock || !dock_here(s) || ct_running(&s->ct)) return;
     if (dock_rec_press(&s->recg, ms_now())) {
         dock_hold_off(s);
+        s->counter = -1;                                /* the tape moves */
         dock_send(a->dock, DOCK_CMD_REC, 0);
         app_notice(a, K_RED, 8000, "REC sent: the recorder records over the tape");
     } else {
@@ -2399,11 +2474,15 @@ static void dock_rec_click(app *a, recscreen *s)
     }
 }
 
-static void rewind_nudge(app *a, recscreen *s, int delta)
+/* Tapes is moving the tape (a copy, REVIEW): what the counter shows is not said meanwhile. */
+static int tape_moving(const recscreen *s) { return ct_running(&s->ct) || s->review_held || s->rev_until; }
+
+int record_dock_set_counter(app *a, int counter)
 {
-    int v = rewind_s(a, s) + delta;
-    a->set.dock_rewind_s = v < 10 ? 10 : v > 600 ? 600 : v;
-    app_save_settings(a);
+    recscreen *s = self(a);
+    if (!s || counter > DOCK_COUNTER_MAX || tape_moving(s)) return -1;
+    s->counter = counter < 0 ? -1 : counter;
+    return 0;
 }
 
 /* From the tick: the dock's status, a timed REVIEW, the copy machine. */
@@ -2418,6 +2497,7 @@ static void dock_tick(app *a, recscreen *s)
     if (s->dock_up && !s->dst.connected) {
         dock_hold_off(s);
         dock_rec_disarm(&s->recg);
+        s->counter = -1;                                /* what the dock's keys did is not known */
         if (ct_running(&s->ct)) {
             ct_dock_lost(&s->ct, now, "the dock was lost; the recorder was stopped by the dock");
             app_notice(a, K_RED, 15000, "the dock was lost: the copy stopped, what was copied is kept for Review");
@@ -2435,7 +2515,9 @@ static void dock_tick(app *a, recscreen *s)
             ct_play_acked(&s->ct, now);                 /* "OK STATE PLAY": the dock pressed it */
         }
         ct_tick(&s->ct, now);
-        app_wake_in(a, 100);
+        /* the rewind ends on time: late, REVIEW would run on past the start of the tape */
+        long long left = s->ct.state == CT_REWIND ? s->ct_rewind_end - now : 100;
+        app_wake_in(a, left < 100 ? (Uint32)(left > 0 ? left : 0) : 100);
     }
     /* a STOP the dock did not obey: the recorder may still be running */
     if (s->stop_ticket > 0 && !s->stop_told && s->dst.done_seq >= s->stop_ticket &&
@@ -2444,21 +2526,25 @@ static void dock_tick(app *a, recscreen *s)
         app_notice(a, K_RED, 30000, "the dock did not confirm STOP: press STOP on the recorder (%s)", s->dst.stop_failed_text);
     }
     if (s->rev_until) {
-        if (SDL_GetTicks() >= s->rev_until) {
+        Uint64 t = SDL_GetTicks();
+        if (t >= s->rev_until) {
             s->rev_until = 0;
             dock_send(a->dock, DOCK_CMD_REVIEW_OFF, 0);
         } else {
-            if (SDL_GetTicks() - s->rev_refresh >= CT_REFRESH_MS) {          /* the dock lets go after its maximum */
-                s->rev_refresh = SDL_GetTicks();
+            if (t - s->rev_refresh >= CT_REFRESH_MS) {                      /* the dock lets go after its maximum */
+                s->rev_refresh = t;
                 dock_send(a->dock, DOCK_CMD_REVIEW_ON, 0);
             }
-            app_wake_in(a, 250);
+            /* it ends on time: late, REVIEW would run on past the start of the tape */
+            app_wake_in(a, s->rev_until - t < 250 ? (Uint32)(s->rev_until - t) : 250);
         }
     }
     if (s->review_held) {
-        /* a mouse-up that never came must not leave REVIEW held: the longest rewind is the limit */
-        if (SDL_GetTicks() - s->review_down > (Uint64)rewind_s(a, s) * 1000) review_release(a, s, 0);
-        else app_wake_in(a, 250);
+        Uint64 t = SDL_GetTicks(), held = t > s->review_down ? t - s->review_down : 0;
+        if (!s->review_sent && held >= REVIEW_CLICK_MS) review_hold(a, s);
+        /* a mouse-up that never came must not leave REVIEW held: a whole side is the limit */
+        if (held > (Uint64)full_rewind_s(s) * 1000) review_release(a, s, 0);
+        else app_wake_in(a, s->review_sent ? 250 : (Uint32)(REVIEW_CLICK_MS - held));
     }
     dock_drain(a, s);
     if (dock_rec_armed(&s->recg, now)) app_wake_in(a, 250);
@@ -2482,16 +2568,12 @@ int record_dock_action(app *a, const char *name)
     recscreen *s = self(a);
     if (!s || !name) return -1;
     if (!strcmp(name, "scan")) return app_dock_search(a);
-    /* the rewind time and the switches do not need the dock */
-    if (!strcmp(name, "rewind-") || !strcmp(name, "rewind+")) {
-        rewind_nudge(a, s, name[6] == '-' ? -10 : 10);
-        return 0;
+    /* the counter and the switches do not need the dock */
+    if (!strcmp(name, "counter-") || !strcmp(name, "counter+")) {       /* not said: from 000 */
+        int v = s->counter < 0 ? 0 : s->counter + (name[7] == '-' ? -1 : 1);
+        return record_dock_set_counter(a, v < 0 ? 0 : v > DOCK_COUNTER_MAX ? DOCK_COUNTER_MAX : v);
     }
-    if (!strcmp(name, "rewind-auto")) {
-        a->set.dock_rewind_s = 0;
-        app_save_settings(a);
-        return 0;
-    }
+    if (!strcmp(name, "counter-start")) return record_dock_set_counter(a, 0);
     if (!strncmp(name, "check", 5) && name[5] >= '0' && name[5] <= '3' && !name[6]) {
         chk_toggle(a, s, name[5] - '0');
         return 0;
@@ -2499,7 +2581,7 @@ int record_dock_action(app *a, const char *name)
     if (!dock_here(s)) return -1;
     if (!strcmp(name, "review")) {
         review_press(a, s, 0);
-        s->review_down -= 400;                          /* a held press, not a click */
+        if (s->review_held) review_hold(a, s);          /* a held press, not a click */
         review_release(a, s, 0);
     } else if (!strcmp(name, "review-click")) {
         review_press(a, s, 0);
@@ -2523,7 +2605,7 @@ void record_dock_review(app *a, int down, Uint64 at_ms)
         review_release(a, s, at_ms);                    /* the key lets go wherever the mouse is */
     } else if (s->review_held) {                        /* the window lost the mouse: let go at once */
         s->review_held = 0;
-        if (a->dock) dock_send(a->dock, DOCK_CMD_REVIEW_OFF, 0);
+        if (a->dock && s->review_sent) dock_send(a->dock, DOCK_CMD_REVIEW_OFF, 0);
     }
 }
 
@@ -2562,8 +2644,10 @@ void record_dock_view_get(app *a, record_dock_view *v)
     v->blocked = copy_blocked(a, s);
     v->line_k = copy_line(a, s, &st, v->line, sizeof v->line);
     if (!dock_here(s) && s->ct.state == CT_IDLE) v->line_k = K_DIM;       /* no dock: nothing to warn about */
-    v->rewind_s = rewind_s(a, s);
-    v->rewind_auto = a->set.dock_rewind_s <= 0;
+    v->counter = s->counter;
+    v->counter_big = s->counter >= 0 && counter_too_large(s);
+    v->counter_fixed = tape_moving(s);
+    v->rewind_ms = counter_rewind_ms(s);
     int on[3];
     chk_state(s, on);
     /* the bar: how far the rewind is, then how far the side (with auto reverse, side A, then side B) */
@@ -2667,10 +2751,9 @@ int record_dock_demo(app *a, const char *name)
     }
     if (want_all) chk_toggle(a, s, 3);                  /* auto reverse on: A then B follow */
     if (!strcmp(name, "copy")) {
-        a->set.dock_rewind_s = 1;                       /* a screenshot does not wait for a rewind */
+        s->counter = 2;                                 /* a screenshot does not wait for a rewind */
         if (record_dock_copy(a) != 0) return 0;
         for (Uint64 end = SDL_GetTicks() + 8000; SDL_GetTicks() < end && s->ct.state != CT_COPYING;) app_step(a, 20);
-        a->set.dock_rewind_s = 0;
         if (s->ct.state != CT_COPYING) return 0;
         record_feed_demo(a, 95);
         return 1;
@@ -3163,9 +3246,11 @@ static void open_dd(app *a, recscreen *s, int id)
     else menu_language(a, s->r_lang[0], s->r_lang[1], s->r_lang[2], s->r_lang[3], 0, 0);
 }
 
+/* Another side, or another tape, goes into the recorder: its counter is not the one that was said. */
 static void choose_side(app *a, recscreen *s, char side)
 {
     (void)a;
+    if (side != s->side) s->counter = -1;
     s->side = side;
     s->ended = 0;
 }
@@ -3173,6 +3258,7 @@ static void choose_side(app *a, recscreen *s, char side)
 /* A new tape (made when a copy starts), from its first side. */
 static void choose_new_tape(recscreen *s)
 {
+    if (s->tape_id || s->side != 'A') s->counter = -1;
     s->tape_id = 0;
     s->side = 'A';
     s->ended = 0;
@@ -3242,6 +3328,7 @@ static int on_click(app *a, recscreen *s, const SDL_MouseButtonEvent *b)
         if (arg >= 0 && (size_t)arg < s->n_tapes && s->tapes[arg].id != s->tape_id) {
             s->tape_id = s->tapes[arg].id;
             s->ended = 0;
+            s->counter = -1;
             first_free_side(s);
         }
         break;
@@ -3545,6 +3632,7 @@ static void *rec_create(app *a)
     s->side = 'A';
     s->speed = a->set.rec_slow ? 1.2 : 2.4;   /* as last time */
     s->first_cass = 1;                  /* 60 min */
+    s->counter = -1;
     s->clip_at = -1;
     s->list_sel = -1;
     if (lvh_init(&s->lh, IN_COLS, IN_COL_BLOCKS) != 0) {

@@ -19,7 +19,7 @@ static int usage(void)
           "             [--screenshot OUT.bmp [--scale F] [--select-tape N|all] [--select-note N]\n"
           "              [--pick-notes FIRST-LAST]\n"
           "              [--search TEXT] [--playing-at SECONDS] [--feed-demo SECONDS [--listen]]\n"
-          "              [--feed-wav FILE.wav] [--feed-end] [--dock-demo idle|copy|rec]\n"
+          "              [--feed-wav FILE.wav] [--feed-end] [--dock-demo idle|copy|rec] [--dock-counter N]\n"
           "             [--fake-dock] [--dock-port PATH]\n"
           "              [--cleaned] [--review-zoom TIMES[@SECONDS]] [--transcribing-demo PERCENT] [--menu NAME] [--help-overlay]\n"
           "              [--preferences [SECTION] [--reset-asking 0|1]] [--dialog-scroll PX] [--tip]\n"
@@ -32,7 +32,8 @@ static int usage(void)
           "themselves Tapes (the setting dock_port= does the same; on macOS it is the only way).\n"
           "--fake-dock plays the recorder dock on a pseudo-terminal (POSIX), so the Dock view works\n"
           "without hardware; with --screenshot, --dock-demo puts the dock in a state: idle (some\n"
-          "switches ticked), copy (Copy whole tape recording), rec (REC asked once).\n"
+          "switches ticked), copy (Copy whole tape recording), rec (REC asked once); --dock-counter says\n"
+          "what the recorder's counter shows (0..999).\n"
           "--import copies an audio file (WAV, FLAC, MP3, Opus, M4A) in as a side for the\n"
           "chosen tape and opens Review.\n"
           "--model is the whisper model (ggml-*.bin) for this run; without it the one\n"
@@ -73,7 +74,7 @@ int main(int argc, char **argv)
     double playing_at = -1, feed = 0, rv_line = -1;
     double rv_zoom = 0;
     const char *import = NULL, *feed_wav = NULL, *dock_demo = NULL;
-    int feed_end = 0;
+    int feed_end = 0, dock_counter = -1;
     float dlg_scroll = 0;
     int dl_demo = -1;
     int tab = -1, cleaned = 0, listen = 0, tr_demo = -1, help = 0, prefs = 0, tip = 0, asking = -1, pref_sec = -1;
@@ -117,6 +118,11 @@ int main(int argc, char **argv)
         else if (!strcmp(k, "--dock-demo") && v) {
             dock_demo = v;
             if (strcmp(v, "idle") && strcmp(v, "copy") && strcmp(v, "rec")) return usage();
+            i++;
+        }
+        else if (!strcmp(k, "--dock-counter") && v) {
+            dock_counter = atoi(v);
+            if (dock_counter < 0 || dock_counter > 999) return usage();
             i++;
         }
         else if (!strcmp(k, "--import") && v) { import = v; i++; }
@@ -223,6 +229,7 @@ int main(int argc, char **argv)
         if (rc < 0) fprintf(stderr, "tapes: no dock to show (--fake-dock needs a POSIX system)\n");
         else if (rc > 0) fed = 1;
     }
+    if (dock_counter >= 0) record_dock_set_counter(&a, dock_counter);
     app_draw(&a);                         /* requests the waveforms of the visible notes */
     while ((app_busy(&a) || review_working(&a)) && SDL_GetTicks() < deadline) app_step(&a, 20);
     if (a.cur == TAB_REVIEW && review_ready(&a)) {

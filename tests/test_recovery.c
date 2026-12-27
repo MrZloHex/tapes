@@ -517,7 +517,7 @@ static void copy_start(void)
     record_dock_switch(&A, RSW_SPEED, 0);
     record_dock_switch(&A, RSW_AUTOREV, 1);
     record_dock_copy_turn(&A, 2000);
-    A.set.dock_rewind_s = 1;
+    CHECK(record_dock_set_counter(&A, 2) == 0);         /* a rewind of 1.2 s */
     CHECK(record_dock_action(&A, "copy") == 0);
     CHECK(wait_for(copying, 20000));
 }

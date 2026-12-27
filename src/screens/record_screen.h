@@ -17,10 +17,10 @@
  * are on the Dock view (dock_screen.h), which acts through the record_dock_* calls below: the dock's
  * state as of the last tick, the copy (it records like any other side, whichever view shows), and
  * what the remote cannot set, said once per tape: MAN / REMOTE, the speed switch and auto reverse
- * (kept per tape in <library>/dock.txt). Copy whole tape needs REMOTE and the speed. REC asks
- * twice. Stop (S) on the Deck during a copy ends it, as Cancel copy does. Level and input problems
- * are said on Input; disk, write, lost-frames and clipping problems as notices and in the status
- * bar. */
+ * (kept per tape in <library>/dock.txt). Copy whole tape needs REMOTE, the speed, and what the
+ * recorder's counter shows, said each time: it rewinds by it. REC asks twice. Stop (S) on the Deck
+ * during a copy ends it, as Cancel copy does. Level and input problems are said on Input; disk,
+ * write, lost-frames and clipping problems as notices and in the status bar. */
 #ifndef SCREENS_RECORD_SCREEN_H
 #define SCREENS_RECORD_SCREEN_H
 
@@ -104,7 +104,11 @@ typedef struct {
     int line_k;                 /* its K_* colour */
     float frac;                 /* the bar: the rewind, then the side (0..1); < 0 empty */
     int frac_k;                 /* the bar's K_* colour */
-    int rewind_s, rewind_auto;  /* the Rewind time, and whether it is worked out from the cassette */
+    int counter;                /* the recorder's counter as said, 0..999; -1 not said */
+    int counter_big;            /* it is more than a side of the cassette can show */
+    int counter_fixed;          /* it cannot be said now: a copy or REVIEW is moving the tape */
+    int rewind_ms;              /* the rewind from it to the start of the tape; 0 none (it is there), -1 not
+                                   known (not said, or too large) */
     char target[96];            /* what a copy records onto: "Tape 01 (new) · side A" */
     /* the recorder's switches as said (the same values as Record's On the recorder) */
     int cassette;               /* 0 30 min, 1 60, 2 90 */
@@ -124,19 +128,28 @@ typedef struct {
     double rewound_s;           /* of the copy's rewind; < 0 not begun */
     int cass_minutes;           /* a side of the cassette at 2.4 cm/s */
     double speed_cms;
-    int auto_rewind_s;          /* the rewind worked out for this cassette */
+    int auto_rewind_s;          /* the rewind of a whole side of this cassette, from its end */
 } record_dock_view;
 void record_dock_view_get(app *a, record_dock_view *v);
 
 /* The dock's actions, as the Dock view's keys do them: "review" (a held press), "review-click" (a
- * quick press: rewinds for the Rewind time), "play", "stop" (also ends a copy), "rec" (twice to send
- * it), "copy", "cancel", "rewind-" / "rewind+" (10 s shorter / longer), "rewind-auto", "scan" (Search),
- * "check0" (REMOTE), "check1" (speed), "check2" / "check3" (auto reverse off / on). 0 if done (or
- * asked), -1 if there is no such action or no dock. */
+ * quick press: rewinds to the start by the counter as said, or presses nothing and says why), "play",
+ * "stop" (also ends a copy), "rec" (twice to send it), "copy", "cancel", "counter-" / "counter+" (1
+ * less / more; not said: 000), "counter-start" (000), "scan" (Search), "check0" (REMOTE), "check1"
+ * (speed), "check2" / "check3" (auto reverse off / on). 0 if done (or asked), -1 if there is no such
+ * action, no dock, or the counter cannot be said now. */
 int record_dock_action(app *a, const char *name);
-/* The REVIEW key: 1 pressed (held until released), 0 released (a quick click goes on for the
- * Rewind time), -1 the window lost the mouse (lets go at once). at_ms: when it happened (SDL ticks,
- * the event's own timestamp, so that a slow frame does not turn a click into a hold); 0 now. */
+/* What the recorder's counter shows, as the user says it: 0..999, < 0 not said. It counts from the
+ * start of the tape only if the lid was closed with the tape there (000). Copy whole tape needs it and
+ * rewinds by it (dock_rewind_ms), as a click on REVIEW does; it is forgotten as soon as the tape moves
+ * or may have: when a copy or a recording begins, when PLAY, REC or REVIEW goes to the dock, when the
+ * dock is lost, when another tape or side is chosen. Not kept in the settings. -1 if it is more than
+ * 999, or while a copy or REVIEW is moving the tape. */
+int record_dock_set_counter(app *a, int counter);
+/* The REVIEW key: 1 pressed (held until released: REVIEW goes to the dock once it has been down for
+ * longer than a click), 0 released (a quick click: as "review-click"), -1 the window lost the mouse
+ * (lets go at once). at_ms: when it happened (SDL ticks, the event's own timestamp, so that a slow
+ * frame does not turn a click into a hold); 0 now. */
 void record_dock_review(app *a, int down, Uint64 at_ms);
 /* A switch said on the Dock view's On the recorder: RSW_CASSETTE 0..2 (30, 60, 90 min),
  * RSW_SPEED 0 / 1 (2.4, 1.2; it counts as said for the tape), RSW_AUTOREV 0 / 1 (off, on; the one

@@ -296,24 +296,26 @@
 <h3 id="dock-keys">The small keys</h3>
 {{img dock-keys|The dock keys with REC asked once|The keys in the title of the Dock panel: <span class="rk">REVIEW</span>, <span class="rk">PLAY</span>, <span class="rk">STOP</span>, <span class="rk">REC</span>. Here REC has been pressed once and waits for a second press.|small}}
 <ul>
-<li><span class="rk">REVIEW</span> rewinds while you hold it down. A quick click rewinds for the whole <span class="ui">Rewind</span> time (<span class="rk">STOP</span> ends it). Keyboard: <kbd>W</kbd>.</li>
+<li><span class="rk">REVIEW</span> rewinds while you hold it down. A quick click rewinds to the start of the tape by the <span class="ui">Counter</span> (see <a href="#copy-whole">Copy whole tape</a>; <span class="rk">STOP</span> ends it). If no counter is said, a click presses nothing and tells you to type it first. Keyboard: <kbd>W</kbd>.</li>
 <li><span class="rk">PLAY</span> and <span class="rk">STOP</span> do what they say. Keyboard for STOP: <kbd>S</kbd>.</li>
 <li><span class="rk">REC</span> records over what is on the tape, so it always asks: the first press only shows "Press REC again to record over the tape" in red. Press <span class="rk">REC</span> again <strong>within 5 seconds</strong> to send it. Anything else takes it back.</li>
 <li>The lit key, named beside them, is the key the dock pressed last. It is not what the tape is doing: the recorder gives no feedback.</li>
 </ul>
 
 <h3 id="copy-whole">Copy whole tape</h3>
-<p>Press <span class="ui">Copy whole tape</span> (or <kbd>C</kbd>). It copies the <strong>tape and side chosen in <span class="ui">RECORD</span></strong>:</p>
+<p>Say what the recorder's counter shows under <span class="ui">Counter</span>, then press <span class="ui">Copy whole tape</span> (or <kbd>C</kbd>). It copies the <strong>tape and side chosen in <span class="ui">RECORD</span></strong>:</p>
 <ol class="steps compact">
-<li>holds <span class="rk">REVIEW</span> for the <span class="ui">Rewind</span> time, then presses <span class="rk">STOP</span>;</li>
+<li>holds <span class="rk">REVIEW</span> for as long as the counter says, back to the start of the tape, then presses <span class="rk">STOP</span>;</li>
 <li>starts the recording in Tapes and presses <span class="rk">PLAY</span>;</li>
 <li>records until <strong>30 seconds of silence</strong> (the silence set in Preferences, Audio), then presses <span class="rk">STOP</span>. The side waits in <span class="ui">REVIEW</span>.</li>
 </ol>
 <p>It also stops by itself, keeping what was recorded, if <strong>nothing is heard within 2 minutes of PLAY</strong> (no cassette, a flat battery, a blank side, a loose cable), or if <strong>the side's length plus a margin</strong> (10&nbsp;%, at least 2 minutes) goes by without the silence at its end. These limits can be changed in Preferences, <a href="#pref-dock">Dock</a>. It <strong>never presses REC</strong>.</p>
 <p>While it runs, a bar and one line say how far it is ("Copying · side A · 11:24 of about 30:00 · ends after 30 s of silence"), the strip under it draws the side as it is copied, and the tiles show <span class="ui">Copying</span>, <span class="ui">Left</span>, <span class="ui">Rewound</span>, <span class="ui">Silence</span> and <span class="ui">Written</span>.</p>
 <ul>
-<li><strong>Rewind time.</strong> <span class="ui">Auto</span> works it out from the cassette (about 02:23 for a 60-minute cassette). <span class="ui">−</span> and <span class="ui">+</span> make it 10 seconds shorter or longer. Longer than needed does no harm: the tape just stops at its start.</li>
-<li><strong>Cassette type</strong> matters: it sets the Auto rewind time and the longest the copy may run. If it is not said, Tapes assumes the longest cassette.</li>
+<li><strong>Counter.</strong> The dock cannot see where the tape is, so you tell it: read the three digits of the recorder's counter and click the number under <span class="ui">Counter</span> to type them (<span class="ui">−</span> and <span class="ui">+</span> change it by one). Tapes shows how long the rewind will take ("rewind 01:49" for 293) and lets go of REVIEW just before the start. If the tape is already at its start, press <span class="ui">At start</span> (000): there is no rewind.</li>
+<li><strong>The counter must count from the start of the tape.</strong> The recorder sets it to 000 whenever the lid is opened. So once, with the tape rewound to its start, open and close the lid. A counter that started somewhere else gives a rewind that is too long, and a recorder that is held on REVIEW past the start of the tape <strong>turns round and plays the other side</strong>. Tapes refuses a counter larger than the cassette can have.</li>
+<li><strong>The number is used once.</strong> As soon as the tape moves (a copy, a recording, PLAY, REC or REVIEW from Tapes, another tape or side chosen) the Counter shows <span class="ui">---</span> again, and you type what the recorder shows then.</li>
+<li><strong>Cassette type</strong> matters: it sets the largest counter Tapes accepts and the longest the copy may run. If it is not said, Tapes assumes the longest cassette for the copy.</li>
 <li><strong>Auto reverse.</strong> With <span class="ui">Auto reverse</span> on (or not said) and side A chosen, the recorder turns over at the end of side A and the copy goes on by itself. The first silence of 4 seconds after most of side A has played is taken as the turn: side A's recording ends there, and side B is recorded <strong>as a side of its own</strong> from its first sound. Each side gets its own length limit. When the copy is done, <strong>both wait in Review</strong>, side A first, and are saved as side A and side B. If nothing is heard on side B, side A alone is kept.</li>
 <li><strong>Cancel</strong> with <span class="ui">Cancel copy</span>, <kbd>C</kbd> or <kbd>S</kbd>. The dock presses STOP, and what was copied is kept for Review.</li>
 <li>A copy records like any other side, so you may switch between <span class="ui">DOCK</span> and <span class="ui">RECORD</span> to watch the input and the live text. <span class="ui">Stop (S)</span> in RECORD ends the copy too.</li>
@@ -325,7 +327,8 @@
 <li>no side is waiting in Review (save or discard it first);</li>
 <li>a sound input is there;</li>
 <li><span class="ui">Stop at the end</span> is on in RECORD's <span class="ui">Options</span>;</li>
-<li><span class="ui">MAN · REMOTE</span> is set to <span class="ui">REMOTE</span> and the <span class="ui">Speed switch</span> is chosen under <span class="ui">On the recorder</span>.</li>
+<li><span class="ui">MAN · REMOTE</span> is set to <span class="ui">REMOTE</span> and the <span class="ui">Speed switch</span> is chosen under <span class="ui">On the recorder</span>;</li>
+<li>the <span class="ui">Counter</span> is said, and is not larger than the cassette can have.</li>
 </ul></p></aside>
 
 <h3 id="dock-status">Status, Link and the Dock log</h3>
@@ -800,7 +803,7 @@ For a 30-minute side: WAV about 259&nbsp;MB (24 bit), FLAC about 190&nbsp;MB, MP
 <div class="tbl"><table class="keys">
 <tr><th>Key</th><th>Does</th></tr>
 <tr><td><kbd>C</kbd></td><td class="wrap">Copy whole tape, or cancel it</td></tr>
-<tr><td><kbd>W</kbd></td><td class="wrap">rewind for the Rewind time (<span class="rk">STOP</span> ends it)</td></tr>
+<tr><td><kbd>W</kbd></td><td class="wrap">rewind to the start of the tape by the Counter (<span class="rk">STOP</span> ends it)</td></tr>
 <tr><td><kbd>S</kbd></td><td class="wrap"><span class="rk">STOP</span> on the recorder; during a copy: end it; while Tapes records by hand: end the recording (the tape plays on)</td></tr>
 <tr><td><kbd>Space</kbd></td><td class="wrap">while Tapes records: pause or go on (not during a copy)</td></tr>
 </table></div>

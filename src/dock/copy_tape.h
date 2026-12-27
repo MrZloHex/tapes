@@ -2,8 +2,9 @@
  * with no I/O. It is fed the time and what happened, and says what to do next:
  *
  *   rewind    REVIEW is held (refreshed every 25 s, the dock lets go of it after
- *             60 s) for the time the user set, or until the audio says the
- *             rewind is over (ct_rewind_done: a hook, nothing calls it by default)
+ *             60 s) for the time the host gives (from the recorder's counter:
+ *             dock_rewind_ms), or until the audio says the rewind is over
+ *             (ct_rewind_done: a hook, nothing calls it by default)
  *   stop      REVIEW is released and STOP pressed, then a short wait for the
  *             mechanism to settle
  *   start     Tapes starts recording (the host answers with ct_recording_started)

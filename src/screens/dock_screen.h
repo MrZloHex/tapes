@@ -6,12 +6,13 @@
  *
  * Dock: its title strip holds the recorder's keys REVIEW / PLAY / STOP / REC as icon keys like the
  * toolbar's transport (the names in their tooltips; REVIEW is held while pressed and a quick click
- * rewinds for the Rewind time, REC asks twice and says so beside the keys), the key the dock pressed
- * last (lit, and in a word beside them) and Search. Under it: connected or not, port, firmware, the
- * last error and where it looked, and the input level the dock measures, asked for with LEVEL? while
- * this view shows. Copy whole tape: the Rewind time, Copy whole tape / Cancel copy, a bar and one line
- * about where the copy is. On the recorder: cassette, speed switch, auto reverse, MAN / REMOTE: what
- * is set on the L400 itself, the same values as Record's On the recorder.
+ * rewinds to the start by the Counter, REC asks twice and says so beside the keys), the key the dock
+ * pressed last (lit, and in a word beside them) and Search. Under it: connected or not, port,
+ * firmware, the last error and where it looked, and the input level the dock measures, asked for
+ * with LEVEL? while this view shows. Copy whole tape: the Counter (what the recorder's counter shows,
+ * typed or stepped: the copy rewinds by it), Copy whole tape / Cancel copy, a bar and one line about
+ * where the copy is. On the recorder: cassette, speed switch, auto reverse, MAN / REMOTE: what is set
+ * on the L400 itself, the same values as Record's On the recorder.
  *
  * Without a dock the keys and Copy whole tape are greyed and the panel says how to connect it;
  * the switches stay editable. What the keys do, and the copy itself, belong to Record
@@ -24,10 +25,12 @@
 extern const screen dock_screen;
 
 enum {  /* hit ids */
-    DH_REVIEW = 300,        /* held while pressed; a quick click rewinds for the Rewind time */
+    DH_REVIEW = 300,        /* held while pressed; a quick click rewinds to the start by the Counter */
     DH_PLAY, DH_STOP, DH_REC,
     DH_COPY,                /* Copy whole tape / Cancel copy */
-    DH_REW_DEC, DH_REW_INC, DH_REW_AUTO,
+    DH_CNT_DEC, DH_CNT_INC, /* the Counter: 1 less, 1 more */
+    DH_CNT_START,           /* At start: 000 */
+    DH_COUNTER,             /* its number: a click types it */
     DH_SCAN,                /* Search: look for the dock again now */
     DH_CASSETTE,            /* arg 0 30 min, 1 60, 2 90 */
     DH_SPEED,               /* arg 0 2.4 cm/s, 1 1.2 */

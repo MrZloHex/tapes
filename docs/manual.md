@@ -79,8 +79,10 @@ under it.
 
 - **Dock**: its title strip holds the recorder's keys **REVIEW**, **PLAY**,
   **STOP** and **REC**, small icon keys like the toolbar's (hover for their
-  names). REVIEW rewinds while you hold it down; a quick click rewinds for the
-  whole Rewind time (STOP ends it). REC records over the tape, so it asks every
+  names). REVIEW rewinds while you hold it down; a quick click rewinds to the
+  start of the tape by the Counter (see Copy whole tape; STOP ends it), and
+  presses nothing while no counter is said. REC records over the tape, so it
+  asks every
   time: press it again within 5 seconds (the strip says so in red). The lit key,
   named beside them, is what the dock sent last, not what the tape does: the
   recorder gives no feedback. Under it: connected or not, the port, the
@@ -88,9 +90,20 @@ under it.
   and **Input at the dock**: the peak the dock measures at its input, asked for
   five times a second while the view shows (a dock whose firmware does not
   answer `LEVEL?` simply shows no level).
-- **Copy whole tape** (key `c`): the **Rewind** time (Auto works it out from the
-  cassette, − and + set it), the button, a bar and one line that says how far the
-  copy is. The copy rewinds, presses STOP, starts the recording of the tape and
+- **Copy whole tape** (key `c`): the **Counter** (what the recorder's counter
+  shows now: click the number to type it, − and + step it by one, At start says
+  000), the button, a bar and one line that says how far the copy is. The copy
+  rewinds by the counter: REVIEW winds back 2.7 counts a second wherever the tape
+  is, so from 293 it is held for 01:49 (the panel says how long), and let go
+  about one count before 000. Held past the start of the tape, the recorder
+  would turn round and play the other side. So the counter has to count from
+  the start of the tape: with the tape at its start, open and close the
+  recorder's lid, which sets it to 000. At 000 or 001 there is no rewind. A
+  counter larger than the cassette can have is refused (a side of a 60 min
+  cassette ends at about 708). The number is not kept: it is asked for again
+  once the tape has moved (a copy or a recording, PLAY, REC or REVIEW from
+  Tapes, the dock unplugged, another tape or side chosen). After the rewind the
+  copy presses STOP, starts the recording of the tape and
   side chosen on Record, presses PLAY and ends on 30 seconds of silence; the side
   then waits in Review. It also stops, keeping what was recorded, if nothing is
   heard within 2 minutes of PLAY, or if the side's length and a margin (a tenth

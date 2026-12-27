@@ -147,10 +147,28 @@ void dock_rec_disarm(dock_rec_guard *g);
 
 /* ---- rewinding ---- */
 
-/* Seconds REVIEW is held to wind a whole side back: the tape's length
- * (a side of this cassette at 2.4 cm/s: 15, 30 or 45 minutes) over the
- * recorder's rewind speed (assumed 15 times play speed), with a margin. The
- * speed switch does not change it: the rewind goes over the same tape. */
+/* The L400's counter counts turns of the reel that REVIEW drives, and REVIEW winds a constant number
+ * of counts a second wherever the tape is, after a moment before the reel turns. Measured 2026-12-26
+ * on an L400 with a 60 min cassette (XB60); other cassette lengths were not measured. The counter
+ * shows 000..999, wraps both ways and goes to 000 when the lid is opened: it says how far the tape is
+ * from its start only if the lid was opened and closed with the tape there. */
+#define DOCK_REW_COUNTS_S 2.70      /* counts REVIEW winds back in a second */
+#define DOCK_REW_DELAY_S 0.84       /* from REVIEW to the first count */
+#define DOCK_REW_SHORT 1            /* the rewind ends this many counts (3 s of tape each) before 000:
+                                     * REVIEW held past the start makes the recorder turn round and play
+                                     * the other side */
+#define DOCK_REW_SIDE30 708         /* the counter at the end of a side of 30 minutes */
+#define DOCK_COUNTER_MAX 999
+
+/* Milliseconds REVIEW is held to wind back from this counter to DOCK_REW_SHORT before 000; 0 when
+ * there is nothing to rewind (the counter is at 000 or that close to it). */
+int dock_rewind_ms(int counter);
+/* The largest counter a side of this cassette (15, 30 or 45 minutes at 2.4 cm/s) can believably
+ * show: its end and a margin. 30 minutes is measured; 15 and 45 are estimates. */
+int dock_counter_max(int cassette_minutes);
+/* Seconds REVIEW is held to wind a whole side back, from its end: measured for a side of 30 minutes,
+ * in proportion to the length for the others (an estimate). The speed switch does not change it: the
+ * rewind goes over the same tape. */
 int dock_auto_rewind_s(int cassette_minutes);
 
 #endif

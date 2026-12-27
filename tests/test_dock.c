@@ -77,12 +77,28 @@ static void test_rec_guard(void)
     CHECK(dock_rec_press(&g, 20000) == 0);
 }
 
+/* The rewind by the recorder's counter: 2.70 counts a second after 0.84 s, to one count before 000. */
 static void test_rewind_time(void)
 {
-    int a = dock_auto_rewind_s(15), b = dock_auto_rewind_s(30), c = dock_auto_rewind_s(45);
-    CHECK(a < b && b < c);
-    CHECK(b > 60 && b < 300);
-    CHECK(dock_auto_rewind_s(0) == b);
+    CHECK(dock_rewind_ms(0) == 0 && dock_rewind_ms(1) == 0 && dock_rewind_ms(-5) == 0);     /* at the start */
+    CHECK(dock_rewind_ms(2) == 1210);                   /* one count: 0.37 s, and the 0.84 s before it moves */
+    CHECK(dock_rewind_ms(9) == 3803 && dock_rewind_ms(80) == 30099);
+    CHECK(dock_rewind_ms(90) == 33803);
+    CHECK(dock_rewind_ms(293) == 108988);               /* 01:49 */
+    CHECK(dock_rewind_ms(708) == 262692);               /* the end of a side of 30 minutes */
+    for (int n = 2; n <= DOCK_COUNTER_MAX; n++) CHECK(dock_rewind_ms(n) > dock_rewind_ms(n - 1));
+    /* never as long as from the counter itself to 000: it ends before the start of the tape */
+    CHECK(dock_rewind_ms(293) < (int)((293 / DOCK_REW_COUNTS_S + DOCK_REW_DELAY_S) * 1000));
+
+    /* the largest counter a side can believably show */
+    CHECK(dock_counter_max(30) == 760 && dock_counter_max(15) == 400 && dock_counter_max(45) == 999);
+    CHECK(dock_counter_max(0) == 760);
+    CHECK(dock_counter_max(30) > DOCK_REW_SIDE30 && dock_counter_max(45) <= DOCK_COUNTER_MAX);
+
+    /* a whole side, from its end */
+    CHECK(dock_auto_rewind_s(30) == 263 && dock_auto_rewind_s(15) == 132 && dock_auto_rewind_s(45) == 395);
+    CHECK(dock_auto_rewind_s(0) == 263);
+    CHECK(dock_auto_rewind_s(30) * 1000 >= dock_rewind_ms(DOCK_REW_SIDE30));
 }
 
 /* ---- copy_tape ---- */

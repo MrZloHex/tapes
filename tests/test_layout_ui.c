@@ -761,10 +761,10 @@ static void test_narrow_dock(int w, int h)
     CHECK(!has_id(DH_REVIEW) && !has_id(DH_PLAY) && !has_id(DH_STOP) && !has_id(DH_REC) && !has_id(DH_COPY));
     check_hits_inside((float)w, (float)h, what);
     if (small) {
-        CHECK(!find_hit(DH_REW_DEC, 0) && !find_hit(DH_CASSETTE, 0));
+        CHECK(!find_hit(DH_CNT_DEC, 0) && !find_hit(DH_CASSETTE, 0));
         click_tab(LAY_DOCK, 0, 1);
         CHECK(tab_sel(LAY_DOCK, 0) == 1 && file_has("tabs_dock=1,"));
-        CHECK(find_hit(DH_REW_DEC, 0) && find_hit(DH_REW_INC, 0) && find_hit(DH_REW_AUTO, 0));
+        CHECK(find_hit(DH_CNT_DEC, 0) && find_hit(DH_CNT_INC, 0) && find_hit(DH_CNT_START, 0));
         CHECK(find_hit(DH_CASSETTE, 2) && find_hit(DH_SPEED, 1) && find_hit(DH_AUTOREV, 1) && find_hit(DH_REMOTE, 1));
         CHECK(!find_hit(DH_SCAN, 0));
         CHECK(tab_sel(LAY_DOCK, 1) == -1);              /* Copy whole tape | On the recorder side by side */
@@ -786,7 +786,7 @@ static void test_narrow_dock(int w, int h)
         step();
         CHECK(tab_sel(LAY_DOCK, 0) == 1);
     } else {
-        CHECK(find_hit(DH_REW_DEC, 0) && find_hit(DH_CASSETTE, 0) && find_hit(DH_REMOTE, 1));
+        CHECK(find_hit(DH_CNT_DEC, 0) && find_hit(DH_CASSETTE, 0) && find_hit(DH_REMOTE, 1));
         /* the Dock panel on top, the row under it, both no higher than their content: room is left below */
         const lay_split *root = split_of(LAY_DOCK, 0);
         CHECK(root && root->rect[0].h > 150 && root->rect[0].h < 380);

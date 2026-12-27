@@ -911,6 +911,24 @@ static void test_long_root(void)
     CHECK(settings_load(&s, path) == 0 && !strcmp(s.root, "/a/b"));
 }
 
+/* A settings file from when the dock's rewind was a time (dock_rewind=): it loads as any other, the
+ * line counts for nothing, and it is not written again. */
+static void test_old_dock_rewind(void)
+{
+    const char *path = ROOT "/oldrewind.txt";
+    const char *txt = "# tapes settings\nversion=1\nvolume=12\nrec_slow=1\ndock_rewind=143\ndock_port=/dev/ttyX\nlanguage=de\n";
+    CHECK(SDL_SaveFile(path, txt, strlen(txt)));
+    settings s;
+    CHECK(settings_load(&s, path) == 0);
+    CHECK(s.volume == 12 && s.rec_slow == 1 && !strcmp(s.dock_port, "/dev/ttyX") && !strcmp(s.language, "de"));
+    CHECK(settings_save(&s, path) == 0);
+    char *back = SDL_LoadFile(path, NULL);
+    CHECK(back && !strstr(back, "dock_rewind") && strstr(back, "dock_port=/dev/ttyX\n"));
+    SDL_free(back);
+    settings again;
+    CHECK(settings_load(&again, path) == 0 && again.volume == 12 && !strcmp(again.dock_port, "/dev/ttyX"));
+}
+
 /* A settings file that is there but cannot be read: the app runs on the defaults, says so, and
  * never writes over it (nor makes the default library folder its own). */
 static void test_unreadable_settings(void)
@@ -2088,6 +2106,7 @@ int main(void)
     test_pref_controls();
     test_unreadable_settings();
     test_long_root();
+    test_old_dock_rewind();
     test_note_ids();
 
     cleanup();
