@@ -513,10 +513,12 @@ uses, for example "GPU: AMD Radeon Graphics (RADV RENOIR) (Vulkan)" or
 (or without its Vulkan driver), where everything runs on the processor as
 before. **Off** keeps it on the processor; set Off before speech to text first
 runs and Tapes does not open the graphics driver at all (switching back to
-Auto then takes effect when Tapes starts again). If the graphics card cannot
-load a model or a note fails on it, the note is done again on the processor,
-a notice says so, and the card is left alone until Tapes starts again. Intel
-Macs use the processor (whisper.cpp's Metal code is made for Apple's chips).
+Auto then takes effect when Tapes starts again). A model that does not fit on
+the graphics card runs on the processor, with a notice; the other models stay on
+the card. If a note fails on the card (the driver reset it, say), the note is
+done again on the processor, a notice says so, and the card is left alone until
+Tapes starts again. Intel Macs use the processor (whisper.cpp's Metal code is
+made for Apple's chips).
 
 On the test laptop's built-in graphics (AMD Radeon of the Ryzen 5 7530U, same
 2.0 GHz power-saving mode, on mains power, 2 minutes of speech: `jfk.wav` ten
@@ -592,9 +594,10 @@ warn about them once:
   in Review and adjust; the untouched original is always kept.
 - The speeds above are from one laptop held at a low clock; your computer may
   be faster or slower. Large models need a fast processor.
-- Speech to text on the graphics card is new. If the graphics driver itself
-  crashes, Tapes goes down with it (a failure the driver reports is caught and
-  the note done again on the processor): set **Use the graphics card** to Off.
+- Speech to text on the graphics card is new. A failure the driver reports, a
+  lost device included, is caught and the note done again on the processor; but
+  if the graphics driver itself crashes, Tapes goes down with it: set **Use the
+  graphics card** to Off.
   It was tried on one AMD laptop (Linux, Vulkan); Windows, NVIDIA, Intel and
   Apple's Metal are built and tested headless by GitHub Actions only, which has
   no graphics card.

@@ -117,6 +117,17 @@ static void on_segment(void *ud, const speech_seg *s)
     wake(t);
 }
 
+/* The run starts again (on the CPU, after the GPU failed): its segments so far go. */
+static void on_restart(void *ud)
+{
+    transcriber *t = ud;
+    SDL_LockMutex(t->mu);
+    clear_live(t);
+    t->gen++;
+    SDL_UnlockMutex(t->mu);
+    wake(t);
+}
+
 static const char *base_name(const char *path)
 {
     const char *b = path;
@@ -160,7 +171,7 @@ static void run_one(transcriber *t, const tr_item *it, const char *model, const 
         snprintf(r->msg, sizeof r->msg, "cannot read %.300s: %s", base_name(it->path), tc_strerror(rc));
         return;
     }
-    speech_cb cb = { on_progress, on_segment, aborted, t, unsure_p };
+    speech_cb cb = { on_progress, on_segment, aborted, t, unsure_p, on_restart };
     speech_seg *segs = NULL;
     size_t ns = 0;
     r->status = speech_run(t->m, pcm, n, lang, vad[0] ? vad : NULL, threads, &cb, &segs, &ns,
@@ -187,6 +198,7 @@ static void run_one(transcriber *t, const tr_item *it, const char *model, const 
         speech_segs_free(segs, ns);
     }
     snprintf(r->model, sizeof r->model, "%s", speech_model_file(t->m));
+    snprintf(r->device, sizeof r->device, "%s", speech_model_device(t->m));
     r->took_s = (double)(SDL_GetTicks() - start) / 1000.0;
 }
 

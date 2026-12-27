@@ -1141,6 +1141,22 @@ static void test_pref_settings_file(void)
     CHECK(b.time_fmt == SET_TIME_HMS && b.reduce_motion == 1 && b.rec_autostop_s == 60 && b.disk_warn_min == 30 &&
           b.split.shortest_s == 12 && b.tr_threads == 3 && b.unsure_pct == 70 && b.spec_cmap == SPEC_CMAP_ICE &&
           b.spec_range_db == 120 && b.ask_delete == 0 && b.gpu_off == 1);
+    /* speeds kept apart for the CPU and a graphics card; a record without a device (older files)
+     * is the CPU's */
+    {
+        char key[256];
+        app_speed_key("ggml-base.bin", "CPU", key, sizeof key);
+        CHECK(!strcmp(key, "ggml-base.bin"));
+        app_speed_key("ggml-base.bin", "Test GPU (Vulkan)", key, sizeof key);
+        CHECK(!strcmp(key, "ggml-base.bin@Test GPU (Vulkan)"));
+        settings_default(&a);
+        settings_add_speed(&a, "ggml-base.bin", 60, 10);
+        settings_add_speed(&a, key, 60, 2);
+        CHECK(settings_save(&a, path) == 0 && settings_load(&b, path) == 0);
+        CHECK(b.n_speed == 2);
+        CHECK_NEAR(settings_speed(&b, "ggml-base.bin"), 6, 1e-6);
+        CHECK_NEAR(settings_speed(&b, key), 30, 1e-6);
+    }
     /* a settings file of the version before: every new one at its default, the rest as it was */
     write_file(path, "# tapes settings\nstyle=light\nsize=1\nsplit=6.00:-40.0:0:1\nrec_autostop=0\nlanguage=ru\n");
     CHECK(settings_load(&b, path) == 0);
@@ -1331,6 +1347,16 @@ static void test_pref_controls(void)
     CHECK(pref_find(HIT_PREF_PICK + PC_GPU, 1) != NULL);
     click(HIT_PREF_PICK + PC_GPU, 1);
     CHECK(A.set.gpu_off && speech_gpu_get() == SPEECH_GPU_OFF && file_has("speech_gpu=off\n"));
+    {
+        /* the speed shown is the record of the device it would run on: Off, the CPU's */
+        char dev[160], key[256];
+        speech_gpu_device_for("ggml-test.bin", dev, sizeof dev);
+        CHECK(!strcmp(dev, "CPU"));
+        settings_add_speed(&A.set, "ggml-test.bin", 60, 10);
+        app_speed_key("ggml-test.bin", "Test GPU (Vulkan)", key, sizeof key);
+        settings_add_speed(&A.set, key, 60, 2);
+        CHECK_NEAR(app_model_speed(&A, "models/ggml-test.bin"), 6, 1e-6);
+    }
     click(HIT_PREF_PICK + PC_GPU, 0);
     CHECK(!A.set.gpu_off && speech_gpu_get() == SPEECH_GPU_AUTO && file_has("speech_gpu=auto\n"));
     click(HIT_PREF_PICK + PC_GPU, 1);                     /* kept over the restart below */

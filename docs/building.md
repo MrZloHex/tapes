@@ -32,9 +32,11 @@ build on Windows and Linux, nothing more to run:
   compiler) and SPIRV-Headers. The [LunarG Vulkan SDK](https://vulkan.lunarg.com/sdk/home)
   has all three (set `VULKAN_SDK`, or on Linux `source <sdk>/setup-env.sh`);
   the workflow uses 1.4.357.0. Distribution packages work where they are new
-  enough (for example `vulkan-headers`, `shaderc` and `spirv-headers` on Arch
-  or Gentoo; Ubuntu 22.04's are too old for whisper.cpp's Vulkan code). Without
-  them the first configure says so and builds for the CPU only.
+  enough: headers 1.3.272 or newer (for example `vulkan-headers`, `shaderc` and
+  `spirv-headers` on Arch or Gentoo; Ubuntu 22.04's 1.3.204 are too old for
+  whisper.cpp's Vulkan code). Without them, or with older headers, the first
+  configure says so and builds for the CPU only; `-DTAPES_GPU=ON` then stops
+  with the reason.
 - **macOS (Metal):** nothing: Xcode has it. The shaders are compiled into the
   program, so the app needs no `.metal` file beside it.
 
@@ -67,6 +69,12 @@ beside it. A whisper.cpp update that calls another Vulkan function directly
 fails to link (an undefined `vk...`): add it to that list and to `vkload.c`.
 On Linux `readelf -d build/tapes | grep NEEDED` shows no `libvulkan`.
 
+ggml's Vulkan code reports a lost device (a driver reset) by throwing a C++
+exception from inside whisper.cpp, which only catches it while reading a
+model. `src/speech/guard.cpp`, the one C++ file of Tapes' own (built with
+exceptions, `/EHsc` on MSVC), wraps the whisper.cpp calls that can throw, so
+the note is done again on the CPU instead of the program ending.
+
 whisper.cpp is built without OpenMP: on the test laptop its own thread pool
 was at least as fast (base model, 6 threads, 60.8 s of speech: 10.8–10.9 s
 with OpenMP, 10.5 s without, alternating runs at 2.0 GHz, turbo off, power
@@ -93,10 +101,14 @@ and Review views and the live text draft with its speed.
 
 The graphics card: `gpu` transcribes `jfk.wav` with the setting Auto (on the GPU
 when one is found, else the CPU), Off (the CPU, the same words) and with a run
-failing on the GPU (done again on the CPU, the GPU then left alone); `gpu_none`
-runs as if there were no graphics driver (`TAPES_NO_GPU=1`: the Vulkan loader
-is never opened, everything on the CPU); `gpu_off_first` has the setting Off
-before speech first runs (the loader stays closed). They print what they ran on
+`gpu_none` runs as if there were no graphics driver (`TAPES_NO_GPU=1`: the
+Vulkan loader is never opened, everything on the CPU); `gpu_off_first` has the
+setting Off before speech first runs (the loader stays closed);
+`gpu_run_throws` and `gpu_run_fails` make a run on the GPU throw (from inside
+whisper.cpp, as a lost device does) or fail (done again on the CPU, the
+segments so far dropped, the GPU then left alone); `gpu_load_throws` and
+`gpu_load_fails` do the same to a model load (a failed load puts only that
+model on the CPU). They print what they ran on
 and its real-time factor. `TAPES_NO_GPU=1` works for the programs too, and
 `tapes-cli transcribe ... --cpu` runs on the processor; its last line says
 which device it used.
@@ -130,7 +142,8 @@ uses Ubuntu 22.04) so that they run on most.
 `.github/workflows/build.yml` builds, tests and packages on Linux, Windows and
 macOS (Apple silicon and Intel) on every push, with Vulkan on Linux and Windows
 (the LunarG SDK, pinned version and SHA-256, installed for the build; on Linux
-it also checks that the programs do not need the Vulkan loader) and Metal on
+it also checks that the programs do not need the Vulkan loader, on Windows with
+`dumpbin /dependents`) and Metal on
 Apple silicon. The runners have no GPU, so there the tests run on the CPU.
 Started by hand, it can download a model from the whisper.cpp Hugging Face
 repository (checked against a pinned SHA-256) and bundle it. A tag `v*` publishes the packages as a release.

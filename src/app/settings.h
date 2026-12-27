@@ -105,10 +105,11 @@ typedef struct {
     int backup_auto;            /* SET_BACKUP_*: copies of tapes.db by themselves */
     int backup_keep;            /* the newest this many backups stay (5) */
     int backup_audio;           /* Back up now and the daily one copy the sound files too */
-    /* measured transcription speed per model file name: audio and wall seconds
-     * of the notes done, older runs counting half each time a new one is added */
+    /* measured transcription speed per model file name and device (app_speed_key: "ggml-base.bin"
+     * on the CPU, "ggml-base.bin@<GPU>" on a graphics card): audio and wall seconds of the notes
+     * done, older runs counting half each time a new one is added */
     int n_speed;
-    struct { char model[96]; double audio_s, wall_s; } speed[SETTINGS_SPEEDS];
+    struct { char model[256]; double audio_s, wall_s; } speed[SETTINGS_SPEEDS];
 } settings;
 
 enum { SET_VIEW_WAVE, SET_VIEW_SPECTRUM, SET_VIEW_BOTH };

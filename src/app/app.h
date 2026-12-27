@@ -192,7 +192,7 @@ struct app {
     char pref_model_ask[256];   /* Preferences: Delete clicked once for this model file (with pref_confirm) */
     unsigned notice_gen, dialog_notice_gen;   /* notices so far; at the dialog's opening */
     unsigned gpu_fail_seen;     /* speech_gpu_failures shown so far */
-    int gpu_find_sent;          /* Preferences: the graphics card is being (or was) looked for */
+    int gpu_find_sent;          /* app_gpu_find: the graphics card is being (or was) looked for */
     float dlg_scroll, dlg_max;  /* a dialog taller than the window: how far it is scrolled, and the most it can be */
 
     /* data */
@@ -444,8 +444,13 @@ int app_quality_of(const char *file_name);    /* Q_* or -1 */
 /* The size of the file app_quality_model would pick, per quality; -1 = none. */
 void app_quality_sizes(app *a, int64_t size[Q_COUNT]);
 extern const char *const quality_names[Q_COUNT];
-/* Measured speed of a model file (audio seconds per second), 0 if never run. */
+/* Measured speed of a model file (audio seconds per second) on the device it would run on now, 0 if never run. */
 double app_model_speed(app *a, const char *path);
+/* The key of a model's speed record: its file name on the CPU (as before the GPU), "name@device"
+ * on a graphics card, so the two are measured apart. */
+void app_speed_key(const char *model, const char *device, char *out, size_t cap);
+/* Has the graphics card looked for in the background (once; not with the setting Off). */
+void app_gpu_find(app *a);
 /* "about 3× real time" / "not measured yet" */
 void fmt_speed(char *out, size_t cap, double speed);
 void app_set_language(app *a, const char *code);

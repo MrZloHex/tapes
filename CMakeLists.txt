@@ -142,7 +142,7 @@ project_warnings(tapedock)
 # ---- speech: whisper.cpp (pinned release; third-party, its warnings are its own) ----
 # -DTAPES_WHISPER_DIR=<path> builds from a local whisper.cpp source tree instead of
 # downloading the release below.
-enable_language(CXX)                       # whisper.cpp is C++; our own code stays C
+enable_language(CXX)                       # whisper.cpp is C++; our own code stays C (but src/speech/guard.cpp)
 include(FetchContent)
 set(TAPES_WHISPER_DIR "" CACHE PATH "Local whisper.cpp source tree (skips the download)")
 if(TAPES_WHISPER_DIR)
@@ -166,6 +166,9 @@ set(WHISPER_SDL2 OFF)
 if(DEFINED ENV{VULKAN_SDK})                # the LunarG SDK: its SPIRV-Headers too
   list(APPEND CMAKE_PREFIX_PATH "$ENV{VULKAN_SDK}")
 endif()
+# the oldest Vulkan headers whisper.cpp 1.9.6's ggml-vulkan compiles with (vk::LayerSettingEXT,
+# VK_EXT_layer_settings: 1.3.271 fails, 1.3.272 builds)
+set(TAPES_VULKAN_MIN 1.3.272)
 if(NOT DEFINED TAPES_GPU)                  # first configure: decide the default once
   if(APPLE)
     if(CMAKE_OSX_ARCHITECTURES MATCHES "x86_64" OR
@@ -177,11 +180,13 @@ if(NOT DEFINED TAPES_GPU)                  # first configure: decide the default
   else()
     find_package(Vulkan QUIET COMPONENTS glslc)
     find_package(SPIRV-Headers QUIET CONFIG)
-    if(Vulkan_FOUND AND Vulkan_glslc_FOUND AND SPIRV-Headers_FOUND)
+    if(Vulkan_FOUND AND Vulkan_glslc_FOUND AND SPIRV-Headers_FOUND AND
+       NOT Vulkan_VERSION VERSION_LESS TAPES_VULKAN_MIN)
       set(_gpu_default ON)
     else()
       set(_gpu_default OFF)
-      message(STATUS "TAPES_GPU: OFF (no Vulkan headers, glslc or SPIRV-Headers found: speech to text on the CPU only)")
+      message(STATUS "TAPES_GPU: OFF (no Vulkan headers ${TAPES_VULKAN_MIN} or newer, glslc or SPIRV-Headers "
+                     "found: speech to text on the CPU only)")
     endif()
   endif()
 endif()
@@ -202,6 +207,11 @@ if(TAPES_GPU)
     if(NOT (Vulkan_FOUND AND Vulkan_glslc_FOUND AND SPIRV-Headers_FOUND))
       message(FATAL_ERROR "TAPES_GPU needs the Vulkan headers, glslc and SPIRV-Headers (the LunarG Vulkan "
                           "SDK, or e.g. libvulkan-dev, glslc and spirv-headers); -DTAPES_GPU=OFF builds for the CPU only")
+    endif()
+    if(Vulkan_VERSION VERSION_LESS TAPES_VULKAN_MIN)
+      message(FATAL_ERROR "TAPES_GPU: the Vulkan headers found (${Vulkan_INCLUDE_DIR}) are ${Vulkan_VERSION}; "
+                          "whisper.cpp's Vulkan code needs ${TAPES_VULKAN_MIN} or newer (the LunarG Vulkan SDK "
+                          "has them); -DTAPES_GPU=OFF builds for the CPU only")
     endif()
     set(GGML_VULKAN ON)
   endif()
@@ -418,7 +428,12 @@ endif()
 set(VAD_FILE ggml-silero-v6.2.0.bin)
 configure_file(assets/models/${VAD_FILE} ${CMAKE_CURRENT_BINARY_DIR}/${VAD_FILE} COPYONLY)
 
-add_library(tapespeech STATIC src/speech/speech.c)
+# guard.cpp: the whisper.cpp calls that can throw (a lost GPU), caught for speech.c; the only
+# C++ of our own, built with exceptions (MSVC: /EHsc, also where the flags were changed).
+add_library(tapespeech STATIC src/speech/speech.c src/speech/guard.cpp)
+if(MSVC)
+  set_source_files_properties(src/speech/guard.cpp PROPERTIES COMPILE_OPTIONS /EHsc)
+endif()
 target_include_directories(tapespeech PUBLIC src/speech)
 target_link_libraries(tapespeech PUBLIC tapecore PRIVATE whisper)
 target_compile_definitions(tapespeech PUBLIC TAPES_VAD_FILE="${VAD_FILE}"

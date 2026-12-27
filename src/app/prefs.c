@@ -532,19 +532,6 @@ static void ports_list(app *a)
 
 /* ---- the graphics card ---- */
 
-/* Looking for it opens the graphics driver, which can take a moment: a job does it, once. */
-static void gpu_find_run(void *d)
-{
-    (void)d;
-    speech_gpu_find(NULL, 0);
-}
-
-static void gpu_find_done(void *ctx, void *d)
-{
-    (void)ctx;
-    (void)d;
-}
-
 /* What speech to text runs on, beside the setting. */
 static void gpu_readout(app *a, char *out, size_t cap)
 {
@@ -553,11 +540,8 @@ static void gpu_readout(app *a, char *out, size_t cap)
         return;
     }
     char name[200];
+    app_gpu_find(a);
     int st = speech_gpu_peek(name, sizeof name);
-    if (st == SPEECH_GPU_LOOKING && !a->gpu_find_sent && a->jobs) {
-        a->gpu_find_sent = 1;
-        jobs_submit(a->jobs, gpu_find_run, gpu_find_done, NULL);
-    }
     switch (st) {
     case SPEECH_GPU_FOUND: snprintf(out, cap, "GPU: %.150s", name); break;
     case SPEECH_GPU_NONE: snprintf(out, cap, "none found: the processor"); break;

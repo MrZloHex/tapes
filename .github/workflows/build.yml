@@ -139,6 +139,24 @@ jobs:
             exit 1
           fi
 
+      - name: The programs do not need the Vulkan loader to start (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
+          if (-not $dumpbin) { throw "no dumpbin.exe under $vs" }
+          $exes = Get-ChildItem build -Recurse -Include tapes.exe, tapes-cli.exe | Where-Object { $_.FullName -notmatch '\\_deps\\' }
+          if ($exes.Count -lt 2) { throw "tapes.exe and tapes-cli.exe not found under build" }
+          foreach ($exe in $exes) {
+            $deps = & $dumpbin.FullName /nologo /dependents $exe.FullName
+            if ($deps -match 'vulkan-1\.dll') {
+              Write-Output "::error title=vulkan::$($exe.Name) depends on vulkan-1.dll: it would not start without it"
+              exit 1
+            }
+            Write-Output "$($exe.FullName): no vulkan-1.dll"
+          }
+
       - name: Test (the tests that need a speech model report Skipped)
         working-directory: build
         shell: bash

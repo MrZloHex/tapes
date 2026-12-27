@@ -22,6 +22,7 @@
 
 #include "tcfile.h"
 #include "whisper.h"
+#include "guard.h"
 #ifdef TAPES_GPU_VULKAN
 #include "vkload.h"
 #endif
@@ -31,6 +32,7 @@ struct speech_model {
     char file[256];
     char path[1100];
     int on_gpu;                         /* the context runs on the GPU */
+    int lost;                           /* ctx is a lost GPU's: not freed (to_cpu) */
     struct whisper_vad_context *vad;    /* loaded on first use */
     char vad_path[1100];
     int vad_win;                        /* its window, samples */
@@ -151,13 +153,18 @@ static size_t file_read(void *ctx, void *out, size_t n) { return fread(out, 1, n
 static bool file_eof(void *ctx) { return feof((FILE *)ctx) != 0; }
 static void file_keep(void *ctx) { (void)ctx; }          /* closed by the caller */
 
-static struct whisper_context *init_model(const char *path, struct whisper_context_params cp)
+/* A model's context through guard_init (guard.h); NULL with why in err (*threw: it threw). */
+static struct whisper_context *init_model(const char *path, struct whisper_context_params cp, int test, int *threw,
+                                          char *err, size_t cap)
 {
+    *threw = 0;
+    if (err && cap) err[0] = 0;
     FILE *f = tc_fopen(path, "rb");
     if (!f) return NULL;
     whisper_model_loader ld = { f, file_read, file_eof, file_keep };
-    struct whisper_context *ctx = whisper_init_with_params(&ld, cp);
+    struct whisper_context *ctx = guard_init(&ld, cp, test, threw, err, cap);
     fclose(f);
+    if (!ctx && err && cap && !err[0]) snprintf(err, cap, "%s", last_error);
     return ctx;
 }
 
@@ -197,18 +204,23 @@ static gpu_mutex look_lock = GPU_MUTEX_INIT, state_lock = GPU_MUTEX_INIT;   /* t
 #define GPU_API " (Metal)"
 #endif
 
+#define TOO_BIG_MAX 8
+
 /* look_lock: set once, before gpu_ready */
 static int gpu_looked;                  /* the backends are set up */
 static int gpu_allowed;                 /* ... with the GPU allowed (Auto then, not hidden) */
 static int gpu_hidden;                  /* TAPES_NO_GPU */
 static char gpu_name[160];              /* the device whisper takes, "" none */
+static ggml_backend_dev_t gpu_dev;      /* ... and its ggml device */
 /* state_lock */
 static int gpu_ready;                   /* the above are set */
 static int gpu_mode = SPEECH_GPU_AUTO;
 static int gpu_failed;                  /* it failed: the CPU from then on */
+static char too_big[TOO_BIG_MAX][256];  /* model files that would not load on it: the CPU for them */
+static int n_too_big;
 static unsigned gpu_fail_gen;
-static char gpu_fail_msg[400];
-static int gpu_fail_test;               /* speech_gpu_fail_next */
+static char gpu_fail_msg[500];
+static int gpu_test;                    /* speech_gpu_fail_next */
 
 static int mode_now(void)
 {
@@ -230,6 +242,11 @@ static void gpu_look(void)
 #ifdef TAPES_GPU_VULKAN
     vkload_allow(gpu_allowed);
 #endif
+#if defined(TAPES_GPU_METAL) && !defined(_WIN32)
+    /* ggml makes its Metal devices as it sets up (and calls setenv: speech_gpu_early); none when
+     * the GPU is not to be used */
+    if (!gpu_allowed) setenv("GGML_METAL_DEVICES", "0", 1);
+#endif
     quiet();
     /* the first call sets the backends up (Vulkan: opens the loader, lists the devices) */
     size_t n = ggml_backend_dev_count();
@@ -241,6 +258,7 @@ static void gpu_look(void)
         /* the first one, as whisper.cpp takes (gpu_device 0) */
         const char *desc = ggml_backend_dev_description(d);
         snprintf(gpu_name, sizeof gpu_name, "%.140s" GPU_API, desc && desc[0] ? desc : ggml_backend_dev_name(d));
+        gpu_dev = d;
         break;
     }
 #else
@@ -256,6 +274,13 @@ static void look(void)
     mutex_take(&look_lock);
     gpu_look();
     mutex_give(&look_lock);
+}
+
+void speech_gpu_early(void)
+{
+#ifdef TAPES_GPU_METAL
+    look();
+#endif
 }
 
 static int gpu_state(char *name, size_t cap)
@@ -301,40 +326,78 @@ unsigned speech_gpu_failures(char *msg, size_t cap)
     return g;
 }
 
-void speech_gpu_fail_next(void)
+void speech_gpu_fail_next(int how)
 {
     mutex_take(&state_lock);
-    gpu_fail_test = 1;
+    gpu_test = how;
     mutex_give(&state_lock);
 }
 
-static int take_fail_test(void)
+/* The test asked for, if it is one of these two; it is then used up. */
+static int take_test(int a, int b)
 {
     mutex_take(&state_lock);
-    int t = gpu_fail_test;
-    gpu_fail_test = 0;
+    int t = gpu_test == a || gpu_test == b ? gpu_test : 0;
+    if (t) gpu_test = 0;
     mutex_give(&state_lock);
     return t;
 }
 
+/* state_lock held */
+static int is_too_big(const char *file)
+{
+    for (int i = 0; i < n_too_big; i++)
+        if (!strcmp(too_big[i], file)) return 1;
+    return 0;
+}
+
+/* The card failed: the CPU for everything until the process ends. */
 static void gpu_fail(const char *what, const char *why)
 {
     mutex_take(&state_lock);
     gpu_failed = 1;
     gpu_fail_gen++;
-    snprintf(gpu_fail_msg, sizeof gpu_fail_msg, "the graphics card (%.120s) %s%s%.100s: speech to text runs on the "
+    snprintf(gpu_fail_msg, sizeof gpu_fail_msg, "the graphics card (%.120s) %s%s%.150s: speech to text runs on the "
              "CPU until Tapes starts again", gpu_name, what, why && why[0] ? ": " : "", why ? why : "");
     mutex_give(&state_lock);
 }
 
-/* Whether a model goes to the GPU now. */
-static int gpu_wanted(void)
+/* A model would not load on the card (no room for it, say): that model on the CPU, the rest
+ * stays on the card. */
+static void gpu_too_big(const char *file, const char *why)
+{
+    mutex_take(&state_lock);
+    if (!is_too_big(file)) {
+        if (n_too_big == TOO_BIG_MAX) {
+            memmove(too_big[0], too_big[1], sizeof too_big[0] * (TOO_BIG_MAX - 1));
+            n_too_big--;
+        }
+        snprintf(too_big[n_too_big++], sizeof too_big[0], "%s", file);
+        gpu_fail_gen++;
+        snprintf(gpu_fail_msg, sizeof gpu_fail_msg, "%.100s could not be loaded on the graphics card (%.120s)%s%.150s: "
+                 "it runs on the CPU", file, gpu_name, why && why[0] ? ": " : "", why ? why : "");
+    }
+    mutex_give(&state_lock);
+}
+
+/* Whether a model of this file goes to the GPU now. */
+static int gpu_wanted(const char *file)
 {
     look();                             /* also with the GPU Off: ggml must not open the driver then */
     mutex_take(&state_lock);
-    int on = gpu_mode == SPEECH_GPU_AUTO && !gpu_failed;
+    int on = gpu_mode == SPEECH_GPU_AUTO && !gpu_failed && !is_too_big(file);
     mutex_give(&state_lock);
     return on && gpu_allowed && gpu_name[0];
+}
+
+int speech_gpu_device_for(const char *file_name, char *out, size_t cap)
+{
+    mutex_take(&state_lock);
+    int on = gpu_ready && gpu_allowed && gpu_name[0] && gpu_mode == SPEECH_GPU_AUTO && !gpu_failed &&
+             !is_too_big(file_name ? file_name : "");
+    snprintf(out, cap, "%s", on ? gpu_name : "CPU");
+    mutex_give(&state_lock);
+    return on;
 }
 
 speech_model *speech_load(const char *path, char *err, size_t cap)
@@ -364,24 +427,38 @@ speech_model *speech_load(const char *path, char *err, size_t cap)
     }
     snprintf(m->file, sizeof m->file, "%s", name);
     snprintf(m->path, sizeof m->path, "%s", path);
-    int gpu = gpu_wanted();
-    quiet();
     struct whisper_context_params cp = whisper_context_default_params();
-    cp.use_gpu = gpu != 0;
-    m->ctx = init_model(path, cp);
-    if (!m->ctx && gpu) {
-        /* the graphics card could not take it: the CPU (a file the CPU cannot load either is
-         * not the card's fault) */
-        char why[sizeof last_error];
-        snprintf(why, sizeof why, "%s", last_error);
+    cp.use_gpu = false;                 /* its default is true */
+    char why[300] = "";
+    int threw = 0;
+    if (gpu_wanted(name)) {
+        int test = take_test(SPEECH_GPU_TEST_LOAD_FAILS, SPEECH_GPU_TEST_LOAD_THROWS);
+        quiet();
+        /* whisper.cpp goes on on the CPU, saying nothing, when the device's backend cannot be
+         * made: tried first, so the device shown is the one used */
+        if (!guard_dev_check(gpu_dev, &threw, why, sizeof why)) {
+            gpu_fail(threw ? "failed" : "could not be opened", why);
+        } else {
+            cp.use_gpu = true;
+            if (test == SPEECH_GPU_TEST_LOAD_FAILS) snprintf(why, sizeof why, "test: no room for it");
+            else m->ctx = init_model(path, cp, test == SPEECH_GPU_TEST_LOAD_THROWS, &threw, why, sizeof why);
+            if (!m->ctx && threw) gpu_fail("failed while loading a model", why);
+        }
+    }
+    int gpu = m->ctx != NULL;
+    if (!m->ctx) {
+        int gpu_tried = cp.use_gpu && !threw;
         quiet();
         cp.use_gpu = false;
-        gpu = 0;
-        m->ctx = init_model(path, cp);
-        if (m->ctx) gpu_fail("could not load the model", why);
+        char cpu_why[300];
+        int cpu_threw;
+        m->ctx = init_model(path, cp, 0, &cpu_threw, cpu_why, sizeof cpu_why);
+        /* the card's fault only when the CPU loads it (else it is the file's) */
+        if (m->ctx && gpu_tried) gpu_too_big(name, why);
+        if (!m->ctx) snprintf(why, sizeof why, "%s", cpu_why);
     }
     if (!m->ctx) {
-        snprintf(err, cap, "%s could not be loaded%s%s", name, last_error[0] ? ": " : "", last_error);
+        snprintf(err, cap, "%s could not be loaded%s%s", name, why[0] ? ": " : "", why);
         free(m);
         return NULL;
     }
@@ -389,12 +466,11 @@ speech_model *speech_load(const char *path, char *err, size_t cap)
     return m;
 }
 
-
 void speech_free(speech_model *m)
 {
     if (!m) return;
     if (m->vad) whisper_vad_free(m->vad);
-    whisper_free(m->ctx);
+    if (!m->lost) whisper_free(m->ctx);
     free(m);
 }
 
@@ -406,19 +482,25 @@ const char *speech_model_device(const speech_model *m)
     return m->on_gpu ? gpu_name : "CPU";
 }
 
-int speech_model_current(const speech_model *m) { return gpu_wanted() == m->on_gpu; }
+int speech_model_current(const speech_model *m) { return gpu_wanted(m->file) == m->on_gpu; }
 
-/* After a failed run on the GPU: the model again, on the CPU. 0 if it would not load. */
-static int to_cpu(speech_model *m)
+/* After a failed run on the GPU: the model again, on the CPU. 0 if it would not load. lost: the
+ * card threw (a lost device): its context is left as it is, as freeing it can throw again where
+ * nothing catches it (a destructor); the memory goes when the process ends. */
+static int to_cpu(speech_model *m, int lost)
 {
+    if (lost) m->lost = 1;
     quiet();
     struct whisper_context_params cp = whisper_context_default_params();
     cp.use_gpu = false;
-    struct whisper_context *c = init_model(m->path, cp);
+    char why[300];
+    int threw;
+    struct whisper_context *c = init_model(m->path, cp, 0, &threw, why, sizeof why);
     if (!c) return 0;
-    whisper_free(m->ctx);
+    if (!m->lost) whisper_free(m->ctx);
     m->ctx = c;
     m->on_gpu = 0;
+    m->lost = 0;
     return 1;
 }
 
@@ -1030,29 +1112,41 @@ static int run(speech_model *m, const float *pcm, int64_t n, const char *lang, c
     }
 
     int rc = 0;
+    char why[300] = "";
     if (n_audio > 0 && !want_abort(&rs)) {
-        int fail_test = m->on_gpu && take_fail_test();
-        rc = fail_test ? -1 : whisper_full(m->ctx, p, audio, (int)n_audio);
+        int test = m->on_gpu ? take_test(SPEECH_GPU_TEST_RUN_THROWS, SPEECH_GPU_TEST_RUN_FAILS) : 0;
+        int threw = 0;
+        rc = test == SPEECH_GPU_TEST_RUN_FAILS ? -1
+           : guard_full(m->ctx, p, audio, (int)n_audio, test == SPEECH_GPU_TEST_RUN_THROWS, &threw, why, sizeof why);
+        if (rc != 0 && !threw) snprintf(why, sizeof why, "%s", test ? "test: it failed" : last_error);
         if (rc != 0 && m->on_gpu && !want_abort(&rs)) {
-            /* failed on the graphics card: the whole run again on the CPU (the segments
-             * reported so far come again); the card is left alone once the CPU has done it */
-            char why[sizeof last_error];
-            snprintf(why, sizeof why, "%s", fail_test ? "a test" : last_error);
+            /* failed on the graphics card: the whole run again on the CPU, the segments so far
+             * dropped (cb->restart). A throw (a lost device) leaves the card alone from now on,
+             * as does a failure the CPU then does not have. */
+            int thrown = threw;
+            if (thrown) gpu_fail("failed", why);
             speech_segs_free(rs.v, rs.n);
             rs.v = NULL;
             rs.n = rs.cap = 0;
             rs.seen = 0;
             rs.last_t0 = 0;
             rs.oom = 0;
-            if (to_cpu(m)) rc = whisper_full(m->ctx, p, audio, (int)n_audio);
-            if (rc == 0) gpu_fail("failed", why);
+            if (cb && cb->restart) cb->restart(cb->ud);
+            char gpu_why[300];
+            snprintf(gpu_why, sizeof gpu_why, "%s", why);
+            if (to_cpu(m, thrown && test != SPEECH_GPU_TEST_RUN_THROWS)) {
+                quiet();
+                rc = guard_full(m->ctx, p, audio, (int)n_audio, 0, &threw, why, sizeof why);
+                if (rc != 0 && !threw) snprintf(why, sizeof why, "%s", last_error);
+                if (rc == 0 && !thrown) gpu_fail("failed", gpu_why);
+            }
         }
     }
     free(speech);
     if (want_abort(&rs)) return finish(&rs, SPEECH_CANCELLED, segs, n_segs);
     if (rc != 0 || rs.oom) {
         if (rs.oom) snprintf(err, err_cap, "out of memory");
-        else snprintf(err, err_cap, "transcription failed%s%s", last_error[0] ? ": " : "", last_error);
+        else snprintf(err, err_cap, "transcription failed%s%s", why[0] ? ": " : "", why);
         return finish(&rs, SPEECH_FAILED, segs, n_segs);
     }
     /* segments the callback did not report (none, normally) */

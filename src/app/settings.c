@@ -427,7 +427,7 @@ int settings_load(settings *s, const char *path)
         } else if (!strcmp(k, "backup_audio")) {
             s->backup_audio = !strcmp(v, "1");
         } else if (!strcmp(k, "speed")) {
-            /* audio:wall:model file name */
+            /* audio:wall:model file name, "@device" after it on a GPU */
             double au, wa;
             int used = 0;
             if (s->n_speed < SETTINGS_SPEEDS && sscanf(v, "%lf:%lf:%n", &au, &wa, &used) == 2 && used > 0 &&

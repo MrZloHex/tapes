@@ -230,9 +230,10 @@ project_warnings(test_models)
 add_test(NAME models COMMAND test_models)
 set_tests_properties(models PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 300)
 
-# Speech to text on the graphics card: Auto on the GPU found (or the CPU), Off, a run failing on the
-# GPU done again on the CPU; as without a graphics driver (TAPES_NO_GPU); Off from the start (the
-# Vulkan loader never opened). The words need TAPES_TEST_MODEL; without one that part is skipped.
+# Speech to text on the graphics card: Auto on the GPU found (or the CPU), Off; as without a
+# graphics driver (TAPES_NO_GPU); Off from the start (the Vulkan loader never opened); the GPU
+# throwing or failing in a run or a load (caught, the CPU). The words need TAPES_TEST_MODEL;
+# without one that part is skipped.
 add_executable(test_gpu test_gpu.c)
 target_link_libraries(test_gpu PRIVATE tapesapp)
 target_compile_definitions(test_gpu PRIVATE
@@ -242,5 +243,10 @@ project_warnings(test_gpu)
 add_test(NAME gpu COMMAND test_gpu)
 add_test(NAME gpu_none COMMAND test_gpu)
 add_test(NAME gpu_off_first COMMAND test_gpu off-first)
+foreach(way run-throws run-fails load-throws load-fails)
+  string(REPLACE "-" "_" _name ${way})
+  add_test(NAME gpu_${_name} COMMAND test_gpu ${way})
+  set_tests_properties(gpu_${_name} PROPERTIES TIMEOUT 600 ENVIRONMENT "${model_env}")
+endforeach()
 set_tests_properties(gpu gpu_off_first PROPERTIES TIMEOUT 600 ENVIRONMENT "${model_env}")
 set_tests_properties(gpu_none PROPERTIES TIMEOUT 600 ENVIRONMENT "TAPES_NO_GPU=1;${model_env}")
