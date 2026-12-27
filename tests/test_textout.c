@@ -84,6 +84,22 @@ static void test_names(void)
     CHECK(textout_pattern_numbers("{n} - {title}") && !textout_pattern_numbers("{title}") && !textout_pattern_numbers(NULL));
     textout_safe_name("con:a*b?\"c\"<d>|e", out, sizeof out);
     CHECK(!strcmp(out, "con_a_b__c__d__e"));
+    /* the names Windows keeps for devices, any case, any extension */
+    static const char *const dev[][2] = {
+        { "CON", "CON_" }, { "con", "con_" }, { "Nul.txt", "Nul_.txt" }, { "aux.tar.gz", "aux_.tar.gz" },
+        { "PRN", "PRN_" }, { "com1", "com1_" }, { "LPT9.md", "LPT9_.md" }, { "COM0", "COM0" }, { "COM10", "COM10" },
+        { "console", "console" }, { "lpt", "lpt" }, { "connect.txt", "connect.txt" },
+    };
+    for (size_t i = 0; i < sizeof dev / sizeof *dev; i++) {
+        textout_safe_name(dev[i][0], out, sizeof out);
+        if (strcmp(out, dev[i][1])) printf("safe name \"%s\" for \"%s\"\n", out, dev[i][0]);
+        CHECK(!strcmp(out, dev[i][1]));
+    }
+    f.title = "nul";
+    CHECK(textout_name("{title}", &f, out, sizeof out) == 0 && !strcmp(out, "nul_"));
+    char small[6];
+    textout_safe_name("CON.txt", small, sizeof small);
+    CHECK(!strcmp(small, "CON_."));
 }
 
 
@@ -179,6 +195,12 @@ static void test_doc(void)
     CHECK(textout_doc_name("{date} {tape} {side}{n}", &f, out, sizeof out) == 0 && !strcmp(out, "2025-12-24 Tape 01"));
     CHECK(textout_doc_name("{n}", &f, out, sizeof out) == 0 && !strcmp(out, "Tape 01"));
     CHECK(textout_doc_name("", &f, out, sizeof out) == -1 && !strcmp(out, "Tape 01"));
+    /* what is left between them once, and nothing filled is the title */
+    CHECK(textout_doc_name("{tape} {n}  {side} {title}", &f, out, sizeof out) == 0 && !strcmp(out, "Tape 01 Tape 01"));
+    CHECK(textout_doc_name("{tape} - {n} - {title}", &f, out, sizeof out) == 0 && !strcmp(out, "Tape 01 - Tape 01"));
+    f.date = 0;
+    CHECK(textout_doc_name("{n} {date}", &f, out, sizeof out) == 0 && !strcmp(out, "Tape 01"));
+    f.date = 1766577600;
     f.title = "Tape 01, 3 notes";
     CHECK(textout_doc_name("{title} ({length})", &f, out, sizeof out) == 0 && !strcmp(out, "Tape 01, 3 notes (10m00s)"));
 }
@@ -206,7 +228,16 @@ static void test_propose(void)
     CHECK(proposes("Mr. Smith called about the roof.", "Mr. Smith called about the roof"));
     /* whisper's marks, dashes and dots before the words */
     CHECK(proposes("[music] (laughs) *sigh* -- ...and then it rained!", "And then it rained!"));
-    CHECK(proposes("(this is not closed and goes on and on for a while", "(This is not closed and goes" ELL));
+    /* a mark not closed soon: the word that opens it goes, never the title */
+    CHECK(proposes("(this is not closed and goes on and on for a while", "Is not closed and goes" ELL));
+    CHECK(proposes("[music", NULL) && proposes("(laughs", NULL) && proposes("*", NULL) && proposes("* [x", NULL));
+    CHECK(proposes("[music playing] hello there", "Hello there"));
+    CHECK(proposes("a-a-a, we start now", "We start now") && proposes("A good start", "A good start"));
+    /* never bytes that are no UTF-8, never control characters */
+    CHECK(proposes("ab\xff" "cd efg hij.", "Abcd efg hij"));
+    CHECK(proposes("hello\x01world...", "Helloworld"));
+    CHECK(proposes("\x7f\xc0\xaf\xed\xa0\x80tab\there\nnow", "Tab here now"));      /* overlong, a surrogate */
+    CHECK(proposes("\xc2\x85next \xf4\x90\x80\x80line", "Next line"));               /* C1, past U+10FFFF */
     /* a word not after a comma is said: kept */
     CHECK(proposes("So I went home", "So I went home"));
     CHECK(proposes("Okay", "Okay"));
@@ -248,10 +279,44 @@ static void test_propose(void)
         strcat(want, ELL);
         CHECK(proposes(ru, want));
     }
-    /* a short buffer: cut, never inside a character */
+    /* a short buffer: cut, never inside a character, with its "…" */
     char tiny[8];
     CHECK(textout_propose_title("\xD0\xBF\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82 \xD0\xB2\xD1\x81\xD0\xB5\xD0\xBC", tiny, sizeof tiny) == 1 &&
-          !strcmp(tiny, "\xD0\x9F\xD1\x80\xD0\xB8"));
+          !strcmp(tiny, "\xD0\x9F\xD1\x80" ELL));
+    char t4[4];                                                     /* no room for "…" and a letter: the letters */
+    CHECK(textout_propose_title("hello world", t4, sizeof t4) == 1 && !strcmp(t4, "Hel"));
+    char t10[10];                                                   /* cut already: the "…" stays */
+    CHECK(textout_propose_title("one two three four five six seven eight nine", t10, sizeof t10) == 1 &&
+          !strcmp(t10, "One" ELL));
+    /* whatever it is given, a proposal is clean UTF-8 without control characters */
+    {
+        char junk[64], o[200];
+        unsigned x = 7;
+        for (int round = 0; round < 2000; round++) {
+            for (int i = 0; i < 63; i++) {
+                x = x * 1103515245u + 12345u;
+                junk[i] = (char)((x >> 16) & 0xFF);
+                if (!junk[i]) junk[i] = ' ';
+            }
+            junk[63] = 0;
+            textout_propose_title(junk, o, sizeof o);
+            int ok = 1;
+            for (const unsigned char *q = (const unsigned char *)o; *q && ok; q++) {
+                if (*q < 0x20 || *q == 0x7F) ok = 0;
+                else if (*q >= 0x80) {
+                    int n = (*q & 0xE0) == 0xC0 ? 1 : (*q & 0xF0) == 0xE0 ? 2 : (*q & 0xF8) == 0xF0 ? 3 : -1;
+                    if (n < 0 || (*q == 0xC0 || *q == 0xC1)) ok = 0;
+                    for (int k = 1; ok && k <= n; k++) ok = (q[k] & 0xC0) == 0x80;
+                    if (ok) q += n;
+                }
+            }
+            if (!ok) {
+                printf("not clean: %s\n", o);
+                g_failures++;
+                break;
+            }
+        }
+    }
     /* nothing to propose */
     CHECK(proposes("", NULL));
     CHECK(proposes(NULL, NULL));

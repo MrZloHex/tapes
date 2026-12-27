@@ -146,7 +146,8 @@ static int stored_title(int64_t id, const char *want)
 }
 
 /* Tape "Alpha", side A: an untitled note with Russian text, "Garden plans" with marks in its text
- * and two tags, an untitled note without text. Tape "Beta": an untitled note with English text. */
+ * and two tags, an untitled note without text. Tape "Beta": an untitled note with English text, and
+ * one with text whose title was typed by hand ("Untitled demo": its own, no proposal). */
 static void make_library(int64_t *ids)
 {
     lib *l;
@@ -174,10 +175,12 @@ static void make_library(int64_t *ids)
     CHECK(lib_note_set_tags(l, ids[1], "garden, home") == TC_OK);
     lib_side_new sb = { tb, 'A', 2.4, RATE, 8 * RATE, "audio/b.wav", DAY, { 0 } };
     clean_settings_default(&sb.clean);
-    lib_note_new bn = { "Untitled note 1", 0, 8 * RATE, NULL, "", "" };
-    CHECK(lib_side_add(l, &sb, &bn, 1, NULL, &ids[3]) == TC_OK);
-    lib_segment s3[1] = { { 0, 5000, "um, the fence needs paint before winter comes again this year", NULL } };
+    lib_note_new bn[2] = { { "Untitled note 1", 0, 4 * RATE, NULL, "", "" }, { "Untitled demo", 4 * RATE, 8 * RATE, NULL, "", "" } };
+    CHECK(lib_side_add(l, &sb, bn, 2, NULL, &ids[3]) == TC_OK);
+    lib_segment s3[1] = { { 0, 3000, "um, the fence needs paint before winter comes again this year", NULL } };
     CHECK(lib_transcript_replace(l, ids[3], s3, 1) == TC_OK);
+    lib_segment s4[1] = { { 0, 3000, "Words that would make a title", NULL } };
+    CHECK(lib_transcript_replace(l, ids[4], s4, 1) == TC_OK);
     lib_close(l);
 }
 
@@ -198,7 +201,7 @@ int main(void)
     SDL_EnumerateDirectory(ROOT, rm_entry, NULL);
     SDL_RemovePath(ROOT);
     CHECK(SDL_CreateDirectory(ROOT "/audio"));
-    int64_t ids[4] = { 0 };
+    int64_t ids[5] = { 0 };
     make_library(ids);
 
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
@@ -264,6 +267,27 @@ int main(void)
     SDL_free(t);
     CHECK(strstr(s->status, "exported 3 notes as one document") && strstr(s->status, "Alpha.md"));
     CHECK(!exists(ROOT "/docs/Alpha.md.part"));
+    /* again: beside it, not over it */
+    CHECK(click_button(LH_TAPE, 0, SDL_BUTTON_RIGHT) && m->open && m->id == MENU_LIB_TAPE);
+    pick(1);
+    CHECK(wait_for(export_done, WAIT_MS));
+    t = read_file(ROOT "/docs/Alpha (2).md");
+    char *t1 = read_file(ROOT "/docs/Alpha.md");
+    CHECK(t && t1 && !strcmp(t, t1) && strstr(s->status, "Alpha (2).md"));
+    SDL_free(t);
+    SDL_free(t1);
+
+    /* picked notes without a proposal: the menu's Use proposed titles is greyed and does nothing */
+    click(LH_ROW, 1);
+    key(SDLK_DOWN, SDL_KMOD_SHIFT);
+    CHECK(s->n_picks == 2);
+    CHECK(click_button(LH_ROW, 1, SDL_BUTTON_RIGHT) && m->open && m->id == MENU_LIB_NOTE &&
+          !strcmp(m->item[3].name, "Use proposed titles " MD " 0") && m->item[3].dim && !m->item[2].dim);
+    pick(3);
+    CHECK(m->open && stored_title(ids[2], "Untitled note 3"));
+    key(SDLK_ESCAPE, 0);
+    key(SDLK_ESCAPE, 0);
+    CHECK(!m->open && s->n_picks == 0);
 
     /* the picked notes, RTF, with the proposed titles (Preferences, Export, Proposed titles: On) */
     A.set.export_doc = TEXTOUT_DOC_RTF;
@@ -303,6 +327,21 @@ int main(void)
     CHECK(t && strstr(t, "[00:00] " BREAD_TEXT "\n[01:05] " MILK_TEXT "\n") && strstr(t, "\n(no text)\n"));
     SDL_free(t);
 
+    /* SRT: one timeline by place on the side, whatever the list's order (by title: Garden plans first);
+     * Garden plans' place (0:09.5) is before the first note's last line ends: it goes on after it */
+    A.set.export_doc = TEXTOUT_DOC_SRT;
+    CHECK(click(LH_HEAD, SORT_TITLE));
+    CHECK(s->sort == SORT_TITLE && !strcmp(s->notes[0].title, "Garden plans"));
+    key(SDLK_X, SDL_KMOD_SHIFT);
+    CHECK(wait_for(export_done, WAIT_MS));
+    t = read_file(ROOT "/notes/Alpha.srt");
+    CHECK(t && !strcmp(t, "1\n00:00:00,000 --> 00:00:03,000\n" BREAD_TEXT "\n\n"
+                          "2\n00:01:05,000 --> 00:01:06,000\n" MILK_TEXT "\n\n"
+                          "3\n00:01:06,000 --> 00:01:08,500\nRoses {red} and \\ *tulips* #1\n\n"));
+    SDL_free(t);
+    CHECK(click(LH_HEAD, SORT_TITLE) && click(LH_HEAD, SORT_TITLE));
+    CHECK(s->sort == SORT_NONE && !s->sort_desc && s->notes[0].id == ids[0]);
+
     /* Use takes it: the title now, stored; no longer greyed, Use gone */
     click(LH_ROW, 0);
     CHECK(s->cur == 0 && click(LH_PROPOSE, 0));
@@ -315,15 +354,25 @@ int main(void)
 
     /* a tape's menu takes all of its notes' proposed titles */
     CHECK(click_button(LH_TAPE, 1, SDL_BUTTON_RIGHT) && m->open && m->n == 4 &&
-          !strcmp(m->item[2].name, "Use proposed titles"));
+          !strcmp(m->item[2].name, "Use proposed titles") && !strcmp(m->item[2].info, "1"));
     pick(2);
     CHECK(stored_title(ids[3], FENCE) && strstr(s->status, "1 note took the title proposed"));
+    /* a title typed by hand that starts with "Untitled" is its own: never a proposal, never taken */
+    CHECK(stored_title(ids[4], "Untitled demo") && s->view_tape == s->tapes[1].id && s->n_notes == 2);
+    click(LH_ROW, 1);
+    step();
+    CHECK(s->cur == 1 && hit(LH_PROPOSE, 0) == NULL && !strstr(A.ui.trace, "proposed from its text"));
+    key(SDLK_P, 0);
+    CHECK(strstr(s->status, "a title of its own") && stored_title(ids[4], "Untitled demo"));
+    /* the Untitled filter still lists it */
+    CHECK(click(LH_FILTER, FL_UNTITLED) && s->n_notes == 1 && s->notes[0].id == ids[4]);
+    click(LH_FILTER, FL_ALL);
 
     app_shutdown(&A);
 
     /* the choices are kept */
     settings st;
-    CHECK(settings_load(&st, SETTINGS) == 0 && st.export_doc == TEXTOUT_DOC_TXT && st.export_proposed == 1);
+    CHECK(settings_load(&st, SETTINGS) == 0 && st.export_doc == TEXTOUT_DOC_SRT && st.export_proposed == 1);
     SDL_EnumerateDirectory(ROOT, rm_entry, NULL);
     SDL_RemovePath(ROOT);
     testdir_leave();

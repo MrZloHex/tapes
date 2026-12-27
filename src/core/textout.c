@@ -186,6 +186,22 @@ void textout_safe_name(const char *title, char *out, size_t cap)
     while (out[lead] == ' ' || out[lead] == '.') lead++;
     if (lead) memmove(out, out + lead, o - lead + 1);
     if (!out[0]) snprintf(out, cap, "untitled");
+    /* a name Windows keeps for a device (CON, NUL, COM1...: any case, any extension) gets a "_" */
+    size_t stem = strcspn(out, "."), len = strlen(out);
+    char lo[5] = "";
+    for (size_t i = 0; i < stem && i < 4; i++) lo[i] = (char)(out[i] >= 'A' && out[i] <= 'Z' ? out[i] + 32 : out[i]);
+    lo[stem < 4 ? stem : 4] = 0;
+    int dev = (stem == 3 && (!strcmp(lo, "con") || !strcmp(lo, "prn") || !strcmp(lo, "aux") || !strcmp(lo, "nul"))) ||
+              (stem == 4 && (!strncmp(lo, "com", 3) || !strncmp(lo, "lpt", 3)) && lo[3] >= '1' && lo[3] <= '9');
+    if (dev) {
+        if (len + 2 > cap) len = cap > stem + 2 ? cap - 2 : stem;      /* room for the "_": the end goes */
+        if (len < stem) len = stem;
+        if (stem + 2 <= cap) {
+            memmove(out + stem + 1, out + stem, len - stem);
+            out[stem] = '_';
+            out[len + 1] = 0;
+        }
+    }
 }
 
 int textout_pattern_numbers(const char *pattern) { return pattern && strstr(pattern, "{n}") != NULL; }
@@ -661,6 +677,14 @@ int textout_doc_name(const char *pattern, const textout_fields *f, char *out, si
     /* nothing but those: the title */
     textout_name(pat[strspn(pat, " -_.,")] ? pat : "{title}", f, out, cap);
     free(pat);
+    /* what stood beside them in the middle: spaces once, a dash between them once ("a -  - b") */
+    size_t w = 0;
+    for (size_t r = 0; out[r]; r++)
+        if (!(out[r] == ' ' && w && out[w - 1] == ' ')) out[w++] = out[r];
+    out[w] = 0;
+    for (char *d; (d = strstr(out, " - - ")) != NULL;) memmove(d, d + 2, strlen(d + 2) + 1);
+    /* nothing filled: "untitled" stands for nothing, the title then */
+    if (!strcmp(out, "untitled")) out[0] = 0;
     /* what stood beside them, at either end */
     size_t o = strlen(out), lead = 0;
     while (o && strchr(" -_.,", out[o - 1])) out[--o] = 0;
@@ -779,7 +803,7 @@ static int filler(span w)
     if (!n) return 1;                   /* a dash, dots: nothing said */
     if (in_list(sq, always)) return 1;
     /* "а-а", "ааа": a sound; "а" alone is a word ("А потом...") unless marked */
-    if (!strcmp(sq, "\xD0\xB0") && n > 1) return 1;
+    if ((!strcmp(sq, "\xD0\xB0") || !strcmp(sq, "a")) && n > 1) return 1;     /* and "a-a-a" */
     return ends_marked(w) && in_list(plain, marked);
 }
 
@@ -838,11 +862,8 @@ static int closes_mark(span w, char close)
     return p > w.a && p[-1] == close && (close != '*' || p - 1 > w.a);
 }
 
-int textout_propose_title(const char *text, char *out, size_t cap)
+static int propose(const char *text, char *out, size_t cap)
 {
-    if (!out || !cap) return 0;
-    out[0] = 0;
-    if (!text) return 0;
     const char *p = text;
     span w;
     /* what it starts with that is not words */
@@ -859,7 +880,7 @@ int textout_propose_title(const char *text, char *out, size_t cap)
                 p = q;
                 continue;
             }
-            break;
+            continue;                   /* not closed: the word that opens it goes ("[music", "*") */
         }
         if (!filler(w)) break;
     }
@@ -952,18 +973,50 @@ int textout_propose_title(const char *text, char *out, size_t cap)
         }
         s += len;
     }
-    if (cut) put(&o, "\xE2\x80\xA6");
     free(t);
     char *r = done(&o);
     if (!r) return 0;
-    /* into out, never inside a character (the … goes first when it does not fit) */
-    size_t rn = strlen(r);
-    if (rn >= cap) {
-        rn = cap - 1;
+    /* into out, never inside a character; cut for room, it ends in "…" too (where a character and
+     * the "…" fit) */
+    size_t rn = strlen(r), room = cap - 1, el = 0;
+    if (cut || rn > room) el = 3;
+    if (rn + el > room) {
+        if (room < el + 1) el = 0;
+        rn = room - el;
         while (rn > 0 && ((unsigned char)r[rn] & 0xC0) == 0x80) rn--;
+        size_t sp = rn;                 /* at a word, where there is one before */
+        while (sp > 0 && r[sp] != ' ') sp--;
+        if (sp > 0) rn = sp;
+        while (rn > 0 && r[rn - 1] == ' ') rn--;
     }
     memcpy(out, r, rn);
-    out[rn] = 0;
+    memcpy(out + rn, "\xE2\x80\xA6", el);
+    out[rn + el] = 0;
     free(r);
-    return out[0] != 0;
+    return rn > 0;
+}
+
+int textout_propose_title(const char *text, char *out, size_t cap)
+{
+    if (!out || !cap) return 0;
+    out[0] = 0;
+    if (!text) return 0;
+    /* the text without control characters (line breaks and tabs as spaces) and without bytes that
+     * are no UTF-8: a title is always clean text */
+    buf c = { 0 };
+    put(&c, "%s", "");
+    for (const unsigned char *q = (const unsigned char *)text; *q;) {
+        int len;
+        uint32_t u = decode(q, &len);
+        if (u == '\t' || u == '\n' || u == '\r') put(&c, " ");
+        else if (!(u == 0xFFFD && len == 1) && u >= 0x20 && u != 0x7F && !(u >= 0x80 && u < 0xA0))
+            put(&c, "%.*s", len, (const char *)q);
+        q += len;
+    }
+    char *clean = done(&c);
+    if (!clean) return 0;
+    int r = propose(clean, out, cap);
+    free(clean);
+    if (!r) out[0] = 0;
+    return r;
 }

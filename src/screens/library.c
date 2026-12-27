@@ -597,11 +597,25 @@ static int prop_cmp(const void *pa, const void *pb)
 
 /* The titles proposed for every untitled note with text in the library (from the start of its
  * text, read in one query), by id. */
+/* No title of the note's own: empty, or exactly the one a save gives it ("Untitled note 3"). A title
+ * typed by hand ("Untitled demo") is its own and gets no proposal; the Untitled filter is wider. */
+static int default_title(const char *t)
+{
+    static const char pre[] = "Untitled note ";
+    if (!t || !*t) return 1;
+    if (strncmp(t, pre, sizeof pre - 1)) return 0;
+    const char *d = t + sizeof pre - 1;
+    if (!*d) return 0;
+    for (; *d; d++)
+        if (*d < '0' || *d > '9') return 0;
+    return 1;
+}
+
 static void load_proposals(app *a, libscreen *s)
 {
     proposals_free(s);
     size_t n = 0;
-    for (size_t i = 0; i < s->n_every; i++) n += untitled(&s->every[i]) && s->every[i].has_transcript;
+    for (size_t i = 0; i < s->n_every; i++) n += default_title(s->every[i].title) && s->every[i].has_transcript;
     if (!n) return;
     lib_note *v = malloc(n * sizeof *v);            /* shallow copies: only their ids are read */
     char **lead = calloc(n, sizeof *lead);
@@ -609,7 +623,7 @@ static void load_proposals(app *a, libscreen *s)
     size_t k = 0;
     if (v && lead && r) {
         for (size_t i = 0; i < s->n_every; i++)
-            if (untitled(&s->every[i]) && s->every[i].has_transcript) v[k++] = s->every[i];
+            if (default_title(s->every[i].title) && s->every[i].has_transcript) v[k++] = s->every[i];
         if (lib_notes_lead(a->lib, v, n, 400, lead) != TC_OK) k = 0;
     }
     size_t m = 0;
@@ -639,17 +653,23 @@ static void load_proposals(app *a, libscreen *s)
     free(v);
 }
 
-/* The title the text of an untitled note proposes; NULL when it has a title of its own or no text. */
-static const char *proposed(const libscreen *s, const lib_note *n)
+/* The proposal kept for a note id (made only for notes without a title of their own), NULL none. */
+static const char *proposal_of(const libscreen *s, int64_t id)
 {
-    if (!n || !s->n_prop || !untitled(n)) return NULL;
     size_t lo = 0, hi = s->n_prop;
     while (lo < hi) {
         size_t mid = (lo + hi) / 2;
-        if (s->prop_id[mid] < n->id) lo = mid + 1;
+        if (s->prop_id[mid] < id) lo = mid + 1;
         else hi = mid;
     }
-    return lo < s->n_prop && s->prop_id[lo] == n->id ? s->prop[lo] : NULL;
+    return lo < s->n_prop && s->prop_id[lo] == id ? s->prop[lo] : NULL;
+}
+
+/* The title the text of an untitled note proposes; NULL when it has a title of its own or no text. */
+static const char *proposed(const libscreen *s, const lib_note *n)
+{
+    if (!n || !s->n_prop || !default_title(n->title)) return NULL;
+    return proposal_of(s, n->id);
 }
 
 /* A note's name as the views show it: its title, else the one its text proposes (*greyed set),
@@ -673,10 +693,7 @@ static int take_proposed(app *a, libscreen *s, const int64_t *ids, size_t n)
 {
     int took = 0, rc = TC_OK;
     for (size_t i = 0; i < n && rc == TC_OK; i++) {
-        const lib_note *nt = NULL;
-        for (size_t k = 0; k < s->n_every && !nt; k++)
-            if (s->every[k].id == ids[i]) nt = &s->every[k];
-        const char *p = proposed(s, nt);
+        const char *p = proposal_of(s, ids[i]);         /* the proposals are read again with every change */
         if (!p) continue;
         rc = lib_note_update(a->lib, ids[i], p, NULL, NULL);
         if (rc == TC_OK) took++;
@@ -1471,6 +1488,20 @@ static void doc_done(void *ctx, void *d)
     free(j);
 }
 
+static const libscreen *srt_s;
+
+static int srt_cmp(const void *pa, const void *pb)
+{
+    const lib_note *a = pa, *b = pb;
+    int c = tape_place(srt_s, a->tape_id) - tape_place(srt_s, b->tape_id);
+    if (!c) c = a->side - b->side;
+    if (!c) {
+        double x = note_place_s(srt_s->every, srt_s->n_every, a), y = note_place_s(srt_s->every, srt_s->n_every, b);
+        c = x < y ? -1 : x > y;
+    }
+    return c;
+}
+
 /* The notes of a tape (its menu), or the ones listed (the picked ones when two or more are), as one
  * document of the format Preferences says, named by the export's pattern, into folder. */
 static void start_doc(app *a, libscreen *s, const char *folder)
@@ -1507,6 +1538,11 @@ static void start_doc(app *a, libscreen *s, const char *folder)
         free(v);
         lib_notes_free(own, n_own);
         return;
+    }
+    /* one timeline: by tape, side and place on the side, whatever order the list has */
+    if (format == TEXTOUT_DOC_SRT) {
+        srt_s = s;
+        qsort(v, n, sizeof *v, srt_cmp);
     }
     /* their tags, texts and places */
     char **tags = calloc(n, sizeof *tags);
@@ -1566,6 +1602,8 @@ static void start_doc(app *a, libscreen *s, const char *folder)
     size_t fl = strlen(folder);
     const char *sep = fl && (folder[fl - 1] == '/' || folder[fl - 1] == '\\') ? "" : "/";
     snprintf(j->path, sizeof j->path, "%s%s%s%s", folder, sep, name, textout_doc_ext(format));
+    for (int k = 2; tc_path_kind(j->path) != TC_PATH_NONE && k < 10000; k++)     /* never over another file */
+        snprintf(j->path, sizeof j->path, "%s%s%s (%d)%s", folder, sep, name, k, textout_doc_ext(format));
     int rooted = folder[0] == '/' || folder[0] == '\\' || (folder[0] && folder[1] == ':');
     if (rooted) {                       /* its .part is loose until named */
         char part[1420];
@@ -2075,16 +2113,30 @@ static void grouptag_end(app *a, libscreen *s, int save)
 enum { CT_RENAME, CT_DOC, CT_PROPOSED, CT_DELETE };
 enum { CN_PLAY, CN_RENAME, CN_PROPOSED, CN_TEXT, CN_COPY, CN_EXPORT, CN_VERSION, CN_MOVE, CN_DELETE };
 
-/* The notes of a tape (0: the picked ones) that have a proposed title: their ids (malloc'd, *n of them). */
+/* The notes of a tape (0: the picked ones) that have a proposed title: their ids (malloc'd, *n of them).
+ * The picked ones by their ids: no walk over the whole library for each. */
 static int64_t *with_proposed(const libscreen *s, int64_t tape_id, size_t *n)
 {
     *n = 0;
-    int64_t *ids = malloc((s->n_every ? s->n_every : 1) * sizeof *ids);
-    for (size_t i = 0; ids && i < s->n_every; i++) {
-        const lib_note *nt = &s->every[i];
-        if ((tape_id ? nt->tape_id == tape_id : picked(s, nt->id)) && proposed(s, nt)) ids[(*n)++] = nt->id;
+    size_t cap = tape_id ? s->n_every : s->n_picks;
+    int64_t *ids = malloc((cap ? cap : 1) * sizeof *ids);
+    if (!ids) return NULL;
+    if (!tape_id) {
+        for (size_t i = 0; i < s->n_picks; i++)
+            if (proposal_of(s, s->picks[i])) ids[(*n)++] = s->picks[i];
+        return ids;
     }
+    for (size_t i = 0; i < s->n_every; i++)
+        if (s->every[i].tape_id == tape_id && proposed(s, &s->every[i])) ids[(*n)++] = s->every[i].id;
     return ids;
+}
+
+/* How many of the picked notes have a proposed title (drawn every frame: no memory taken). */
+static size_t picked_proposed(const libscreen *s)
+{
+    size_t n = 0;
+    for (size_t i = 0; s->n_prop && i < s->n_picks; i++) n += proposal_of(s, s->picks[i]) != NULL;
+    return n;
 }
 
 static void tape_menu(app *a, libscreen *s)
@@ -2122,7 +2174,7 @@ static void take_one(app *a, libscreen *s)
     const lib_note *n = &s->notes[s->cur];
     int64_t id = n->id;
     if (!proposed(s, n)) {
-        say(a, s, 4000, !untitled(n) ? "this note has a title of its own" : "no title to propose: the note has no text");
+        say(a, s, 4000, !default_title(n->title) ? "this note has a title of its own" : "no title to propose: the note has no text");
         return;
     }
     if (take_proposed(a, s, &id, 1)) say(a, s, 4000, "the proposed title is the note's title now");
@@ -2180,11 +2232,11 @@ static void group_menu(app *a, libscreen *s)
     ui_menu_add(u, t, "t", 0);
     ui_menu_add(u, e, "x", 0);
     ui_menu_add(u, "Export as one document", "shift x", 0);
-    size_t np;
-    free(with_proposed(s, 0, &np));
+    size_t np = picked_proposed(s);
     char pt[64];
     snprintf(pt, sizeof pt, "Use proposed titles" DOT "%u", (unsigned)np);
     ui_menu_add(u, pt, "p", 0);
+    if (!np) ui_menu_dim_last(u);       /* greyed, as the Inspector's key */
     ui_menu_add(u, m, "", 0);
     ui_menu_add(u, d, "del", s->ctx_ask == CG_DELETE);
     ui_menu_add(u, "Unpick", "esc", 0);
@@ -3585,8 +3637,7 @@ static void draw_group(app *a, libscreen *s, float x, float y, float w, float h)
               "\xC2\xB7 Shift+X");
     cy += 30 + 8;
     {
-        size_t np;
-        free(with_proposed(s, 0, &np));
+        size_t np = picked_proposed(s);
         snprintf(buf, sizeof buf, "Use proposed titles" DOT "%u", (unsigned)np);
         ui_key(u, cx, cy, cw, 30, buf, KEY_PLAIN, !np, LH_GROUP, GA_PROPOSED);
         ui_tip(u, "The untitled ones take the titles their texts propose (greyed in the list) \xC2\xB7 P");

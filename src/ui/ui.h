@@ -55,6 +55,7 @@ typedef struct {
 #define UI_MENU_SEG_PAD 8           /* a panel's setting cells: room beside their text */
 typedef struct {
     char name[72], info[56];
+    int dim;                        /* greyed: shown, but nothing to choose (ui_menu_dim_last) */
 } ui_menu_item;
 
 enum { UI_ROW_SEG = 1, UI_ROW_TOGGLE, UI_ROW_READ, UI_ROW_RULE };
@@ -284,6 +285,8 @@ void ui_icon_k(ui *u, int icon, float cx, float cy, float k, uint32_t rgb);
 /* ---- drop-down menus ---- */
 void ui_menu_open(ui *u, int id, int arg, float ax, float ay, float aw, float ah, int up, int right);
 void ui_menu_add(ui *u, const char *name, const char *info, int selected);
+/* The row just added is greyed: a click or Enter on it does nothing (the menu stays open). */
+void ui_menu_dim_last(ui *u);
 void ui_menu_close(ui *u);
 int ui_menu_is_open(const ui *u, int id);
 /* Makes the open menu a panel; opening it again while it is open keeps the

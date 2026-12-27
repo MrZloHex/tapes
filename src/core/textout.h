@@ -21,7 +21,9 @@ char *textout_vtt(const lib_segment *v, size_t n);
 void textout_stamp(char *out, size_t cap, int64_t ms, char sep);
 
 /* A title as a file name: no path or reserved characters (they become '_'), no control
- * characters, no dots or spaces at either end; "untitled" when nothing is left. */
+ * characters, no dots or spaces at either end; "untitled" when nothing is left; a name Windows
+ * keeps for a device (CON, PRN, AUX, NUL, COM1-9, LPT1-9, any case, any extension) gets a '_'
+ * after it ("nul_.txt"). */
 void textout_safe_name(const char *title, char *out, size_t cap);
 
 /* What a name pattern is filled with. */
@@ -74,7 +76,8 @@ const char *textout_doc_label(int format);
 char *textout_doc(int format, const char *title, const textout_doc_note *v, size_t n);
 /* The name pattern filled for a document (textout_name): {title} and {tape} as given, {date} of
  * the first note, {length} of them all, and the fields of one note ({n}, {side}) left out with the
- * spaces, dashes and dots that are then left at either end. */
+ * spaces, dashes and dots that are then left at either end (and spaces twice, a dash twice, in the
+ * middle); nothing filled ("{n} {date}" without a date): the title. */
 int textout_doc_name(const char *pattern, const textout_fields *f, char *out, size_t cap);
 
 /* ---- proposed titles ---- */
@@ -83,10 +86,12 @@ int textout_doc_name(const char *pattern, const textout_fields *f, char *out, si
 #define TEXTOUT_PROPOSE_CHARS 50     /* and characters, "…" not counted */
 /* The title a note's text proposes: its first sentence, or its first words when that is longer,
  * cut at a word with "…" (a short word such as "the" or "и" not left at the end); without what
- * it starts with that is not words ("um", "uh", "э-э", "ну", "well," and the like, whisper's
- * "[music]", dashes); its first letter a capital (Latin, Greek, Cyrillic). out is always a
- * string (cap > 0), never cut inside a character. Returns 1, or 0 with "" when the text gives
- * none (empty, nothing but fillers). */
+ * it starts with that is not words ("um", "uh", "э-э", "a-a-a", "ну", "well," and the like,
+ * whisper's "[music]", a mark not closed, dashes); its first letter a capital (Latin, Greek,
+ * Cyrillic). Never a control character or a byte that is no UTF-8 (they are left out). out is
+ * always a string (cap > 0), never cut inside a character; cut for room, it is cut at a word
+ * where it can be and ends in "…" where a character and the "…" fit. Returns 1, or 0 with ""
+ * when the text gives none (empty, nothing but fillers and marks). */
 int textout_propose_title(const char *text, char *out, size_t cap);
 
 #endif
