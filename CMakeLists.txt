@@ -477,6 +477,7 @@ add_library(tapesapp STATIC
   src/screens/library.c
   src/screens/record.c
   src/screens/review.c
+  src/screens/totape.c
   src/speech/live.c
   src/speech/models.c
   src/speech/transcribe.c

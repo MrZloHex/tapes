@@ -240,3 +240,16 @@ endif()
 project_warnings(test_to_tape)
 add_test(NAME to_tape COMMAND test_to_tape)
 set_tests_properties(to_tape PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 120)
+
+# Copy to tape through the app with the fake dock (a pseudo-terminal: POSIX) and a list of playback
+# devices of its own, played on SDL's dummy driver only: asked twice, what is sent, the endings; a side
+# with a header read back in Review (found, the speed, the first note after it); the Library's action.
+if(NOT WIN32)
+  add_executable(test_totape_ui test_totape_ui.c)
+  target_link_libraries(test_totape_ui PRIVATE tapesapp)
+  target_compile_definitions(test_totape_ui PRIVATE _POSIX_C_SOURCE=200809L)  # testdir.h: getpid, chdir
+  project_warnings(test_totape_ui)
+  add_test(NAME totape_ui COMMAND test_totape_ui)
+  set_tests_properties(totape_ui PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy"
+                       SKIP_RETURN_CODE 77 TIMEOUT 300)
+endif()

@@ -11,6 +11,7 @@
 #include "app.h"
 #include "dsp.h"
 #include "measure.h"
+#include "tapehdr.h"
 
 extern const screen review_screen;
 
@@ -47,7 +48,10 @@ enum {  /* hit ids */
     VH_SCALE,           /* Split: the Fewer notes / More notes slider */
     VH_PRESET,          /* Clean: arg CLEAN_PRESET_* (dsp.h) */
     VH_VIEW,            /* the editor's WAVE | SPECTRUM | BOTH, arg 0..2 */
-    VH_GRAPH            /* a graph or readout (for its tooltip), arg: which */
+    VH_GRAPH,           /* a graph or readout (for its tooltip), arg: which */
+    VH_HDR_FILE,        /* a tape header names another tape or side: file the side under it */
+    VH_HDR_SPEED,       /* a tape header measured the speed: the speed fix set to it */
+    VH_HDR              /* what the header says (its tooltip) */
 };
 enum { KN_PAUSE, KN_QUIET, KN_STRENGTH, KN_SHORTEST, KN_FINE, KN_SPEED,
        KN_LEVEL, KN_HUM, KN_LOWCUT, KN_HIGHCUT, KN_CLARITY, KN_CLICK, KN_GATE };   /* the later cleaning steps */
@@ -115,6 +119,14 @@ int review_clean_is_start(app *a);
  * them, as when it was loaded; what they do not cover (shortest note, speed)
  * stays. Hand cuts are asked about as for a knob. */
 void review_starting_values(app *a);
+
+/* The tape header found at the start (or end) of the side (tapehdr.h; its frames are the side's), or
+ * NULL: none, or not read yet. The first note starts after it (the last ends before one at the end). */
+const th_found *review_header_found(app *a);
+/* As the header's keys: file the side under the tape and side it names (0, or -1 when that tape is not in
+ * the library or it is already filed there); set the speed fix to the speed it measured (0, or -1). */
+int review_header_file(app *a);
+int review_header_speed(app *a);
 
 /* Screenshot mode: opens a drop-down of the view by name ("save", or "format"
  * as it was called).

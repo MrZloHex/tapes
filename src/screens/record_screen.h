@@ -191,6 +191,27 @@ long long record_dock_copy_max_ms(app *a);
  * "rec" (REC asked once). Returns 1 if a recording was started (record_discard
  * ends it), 0 otherwise, -1 if no dock came. */
 int record_dock_demo(app *a, const char *name);
+/* Copy to tape (totape.h): the cassette in the recorder as Record has it chosen. */
+typedef struct {
+    int64_t tape_id;            /* 0: the new tape, not made yet */
+    char side;                  /* 'A' or 'B' */
+    double speed;               /* the speed switch, cm/s: 2.4 or 1.2 */
+    char label[96];             /* "Tape 03", or "Tape 04 (new)" */
+    char name[256];             /* the tape's name as it is (the new tape's as it will be) */
+    int cass_minutes;           /* a side at 2.4 cm/s */
+    double side_s;              /* a side at the speed */
+    int counter;                /* the recorder's counter as said, -1 not */
+    int counter_max;            /* the counter at the end of a side of this cassette (about) */
+    int remote;                 /* MAN / REMOTE said to be on REMOTE */
+    const char *busy;           /* why the dock and the sound are not free now (a recording, Copy whole tape,
+                                   REVIEW, an import), or NULL */
+} record_target_info;
+void record_target(app *a, record_target_info *t);
+/* Makes the new tape (when the chosen one is new: a header needs its id) and chooses it. 0, or -1. */
+int record_target_make(app *a);
+/* The tape moved under the dock's keys (Copy to tape's REC): the counter as said is forgotten. */
+void record_tape_moved(app *a);
+
 /* Screenshot mode: opens a drop-down of the view by name ("input", "channel",
  * "language"). 1 if there is one. */
 int record_open_menu(app *a, const char *name);

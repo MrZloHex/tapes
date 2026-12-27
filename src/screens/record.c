@@ -23,6 +23,7 @@
 #include "speech.h"
 #include "store.h"
 #include "tcfile.h"
+#include "totape.h"
 #include "wav.h"
 
 #define ROW 24
@@ -604,6 +605,10 @@ int record_start(app *a)
 {
     recscreen *s = self(a);
     if (!s || busy(rstate(a))) return -1;
+    if (totape_running(a)) {
+        app_notice(a, K_ORANGE, 6000, "Copy to tape is writing onto the tape: cancel it first");
+        return -1;
+    }
     if (a->has_pending && !s->next_side) {              /* side B of a copy waits behind side A */
         app_notice(a, K_ORANGE, 6000, "a side is waiting in Review: save or discard it first");
         return -1;
@@ -2263,6 +2268,7 @@ static const char *copy_blocked(app *a, recscreen *s)
     chk_state(s, on);
     if (!dock_here(s)) return "no dock is connected";
     if (ct_running(&s->ct)) return "a copy is running";
+    if (totape_running(a)) return "Copy to tape is running";
     if (busy(rstate(a))) return "a recording is running";
     if (a->has_pending) return "a side is waiting in Review: save or discard it first";
     if (s->importing) return "a file is being imported";
@@ -2579,6 +2585,15 @@ int record_dock_action(app *a, const char *name)
         return 0;
     }
     if (!dock_here(s)) return -1;
+    if (totape_running(a)) {
+        /* Copy to tape is pressing the keys: STOP ends it, nothing else is pressed */
+        if (!strcmp(name, "stop") || !strcmp(name, "cancel")) {
+            totape_cancel(a);
+            return 0;
+        }
+        app_notice(a, K_ORANGE, 6000, "Copy to tape is writing onto the tape: STOP ends it");
+        return -1;
+    }
     if (!strcmp(name, "review")) {
         review_press(a, s, 0);
         if (s->review_held) review_hold(a, s);          /* a held press, not a click */
@@ -2722,6 +2737,51 @@ ct_state record_dock_copy_state(app *a)
 {
     recscreen *s = self(a);
     return s ? s->ct.state : CT_IDLE;
+}
+
+void record_target(app *a, record_target_info *t)
+{
+    memset(t, 0, sizeof *t);
+    t->side = 'A';
+    t->speed = 2.4;
+    t->counter = -1;
+    recscreen *s = self(a);
+    if (!s) return;
+    t->tape_id = chosen_tape(s) ? s->tape_id : 0;
+    t->side = s->side;
+    t->speed = s->speed;
+    tape_label(s, t->label, sizeof t->label);
+    const lib_tape *tp = chosen_tape(s);
+    if (tp) snprintf(t->name, sizeof t->name, "%s", tp->name);
+    else new_tape_name(s, t->name, sizeof t->name);
+    t->cass_minutes = lib_cassette_minutes(cassette(s));
+    t->side_s = side_total(s);
+    t->counter = s->counter;
+    t->counter_max = (int)(DOCK_REW_SIDE30 * (t->cass_minutes > 0 ? t->cass_minutes : 30) / 30.0 + 0.5);
+    int on[3];
+    chk_state(s, on);
+    t->remote = on[0];
+    t->busy = busy(rstate(a)) ? "a recording is running"
+            : ct_running(&s->ct) ? "Copy whole tape is running"
+            : s->review_held || s->rev_until ? "REVIEW is winding the tape"
+            : s->importing ? "a file is being imported" : NULL;
+}
+
+int record_target_make(app *a)
+{
+    recscreen *s = self(a);
+    if (!s) return -1;
+    if (chosen_tape(s)) return 0;
+    return make_tape(a, s);
+}
+
+void record_tape_moved(app *a)
+{
+    recscreen *s = self(a);
+    if (!s) return;
+    s->counter = -1;
+    dock_hold_off(s);
+    dock_rec_disarm(&s->recg);
 }
 
 int record_dock_demo(app *a, const char *name)

@@ -13,8 +13,10 @@
 #include "dockname.h"
 #include "flashdlg.h"
 #include "instr.h"
+#include "library_screen.h"
 #include "record_screen.h"
 #include "textfield.h"
+#include "totape.h"
 
 #define HEAD_H 40                       /* the Dock panel's title strip: it holds the keys */
 #define COPY_W 1000                     /* the middle row's default widths: Copy whole tape | On the recorder */
@@ -31,6 +33,7 @@
 /* the tabs of a small window: split 0 the Dock panel, the middle row and the lower row; split 1 the
  * middle row, split 2 the lower row */
 enum { TAB_DOCKP, TAB_LOWER, TAB_LOGS };
+enum { TAB_BOTTOM_TT, TAB_BOTTOM_LOW };         /* split 3: Copy to tape | the lower row, as tabs when short */
 enum { TAB_COPY, TAB_RECORDER };
 enum { TAB_LOG, TAB_COMPARE };
 
@@ -83,7 +86,7 @@ static void draw_head(app *a, const record_dock_view *v, float x, float y, float
     ui *u = &a->ui;
     const ui_theme *t = u->t;
     const dock_status *d = &v->st;
-    int conn = d->connected, run = v->running, off = !conn;
+    int conn = d->connected, tt = totape_running(a), run = v->running || tt, off = !conn;
     float cy = y + HEAD_H / 2 + 0.5f, right = x + w - 6;
     if (v->searching) {
         int paused = d->paused;
@@ -136,6 +139,10 @@ static void draw_head(app *a, const record_dock_view *v, float x, float y, float
         "STOP" DOT "S " DASH " ends Copy whole tape; what was copied is kept for Review",
         "REC " DASH " Copy whole tape is pressing the keys",
     };
+    static const char *const tip_tt[4] = {
+        "REVIEW " DASH " Copy to tape is pressing the keys", "PLAY " DASH " Copy to tape is pressing the keys",
+        "STOP" DOT "S " DASH " ends Copy to tape: the sound stops", "REC " DASH " Copy to tape is pressing the keys",
+    };
     static const int id[4] = { DH_REVIEW, DH_PLAY, DH_STOP, DH_REC };
     float x0 = x;
     for (int k = 0; k < 4; k++) {
@@ -148,7 +155,7 @@ static void draw_head(app *a, const record_dock_view *v, float x, float y, float
         } else if (k == lit) {
             ic = UK(u, K_ACCENT);
         }
-        const char *tp = off ? tip_off[k] : run ? tip_run[k] : tip[k];
+        const char *tp = off ? tip_off[k] : tt ? tip_tt[k] : run ? tip_run[k] : tip[k];
         ui_tp_key(u, kx, ky, KEY_W[k], icon[k], ic, kind, dim, ui_strip_rgb(u, (kx - x0) / w), dim ? DH_NONE_TIP : id[k],
                   0, tp);
         kx += KEY_W[k] + 4;
@@ -396,6 +403,204 @@ static void draw_copy(app *a, dockscreen *s, const record_dock_view *v, float x,
     float tw = (pr - px - (per - 1) * 6) / per;
     for (int k = 0; k < 5; k++)
         in_tile(u, px + (k % per) * (tw + 6), cy + (k / per) * (IN_TILE_H + 6), tw, IN_TILE_H, lb[k], val[k], un[k], 0);
+    ui_unclip(u);
+}
+
+/* ---- Copy to tape ---- */
+
+#define TT_ROW 28                       /* a row of Copy to tape */
+#define TT_LANE_H 14
+#define TT_PANEL_H (UI_STRIP + 1 + 8 + 3 * TT_ROW + 2 + TT_LANE_H + 6 + 14 + 8)
+#define TT_ROW_SMALL 25                 /* compact, where the window is short: tighter rows and no lane */
+#define TT_PANEL_MIN (UI_STRIP + 1 + 4 + 3 * TT_ROW_SMALL + 2 + 14 + 4)
+
+/* The program as a lane: lead-in, header, the silence after it, the sound, the tail; the short parts
+ * at widths of their own (the header would be a sliver beside a side), the sound taking the rest.
+ * What has played is solid, what is to come hatched, the red line where it is. */
+static void tt_lane(ui *u, const totape_view *v, float x, float y, float w, float h)
+{
+    ui_rect(u, x, y, w, h, UK(u, K_ROOT));
+    double rate = v->plan.rate > 0 ? v->plan.rate : TT_RATE;
+    double part[5];
+    if (v->plan.rate > 0) {
+        part[0] = v->plan.leadin / rate;
+        part[1] = v->plan.header / rate;
+        part[2] = v->plan.gap / rate;
+        part[3] = v->plan.audio / rate;
+        part[4] = v->plan.tail / rate;
+    } else {                            /* what Copy to tape would write */
+        part[0] = v->leadin_s;
+        part[1] = v->header ? (double)th_length(TT_RATE) / TT_RATE : 0;
+        part[2] = v->header ? TT_HEADER_GAP_S : 0;
+        part[3] = v->source_s > 0 ? v->source_s : 0;
+        part[4] = v->tail_s;
+    }
+    static const float fixed[5] = { 26, 70, 10, -1, 20 };
+    static const int col[5] = { K_LEDOFF, K_ACCENT, K_LEDOFF, K_WAVE, K_LEDOFF };
+    static const char *const name[5] = { "lead-in", "header", "", "sound", "tail" };
+    float fw = 0;
+    for (int k = 0; k < 5; k++)
+        if (fixed[k] > 0 && part[k] > 0) fw += fixed[k];
+    float aw = w - fw - 4 * 2;
+    double played = v->plan.rate > 0 ? (double)v->played / rate : -1, t0 = 0;
+    float cx = x, head = -1;
+    ui_font f = in_ax();
+    for (int k = 0; k < 5; k++) {
+        if (part[k] <= 0) continue;
+        float pw = fixed[k] > 0 ? fixed[k] : (part[3] > 0 ? fmaxf(aw, 20) : 0);
+        if (pw <= 0) continue;
+        ui_rect(u, cx, y + 2, pw, h - 4, UK(u, col[k]));
+        double t1 = t0 + part[k];
+        if (played >= 0 && played < t1) {
+            /* what is to come of this part: hatched */
+            float from = played > t0 ? cx + (float)((played - t0) / part[k]) * pw : cx;
+            ui_rect_a(u, from, y + 2, cx + pw - from, h - 4, UK(u, K_ROOT), 0.6f);
+            ui_hatch(u, from, y + 2, cx + pw - from, h - 4);
+            if (played >= t0) head = from;
+        }
+        if (name[k][0] && ui_str_w(u, f, name[k]) + 6 <= pw)
+            ui_str_c(u, f, cx + pw / 2, y + h / 2.0f, name[k], k == 1 || k == 3 ? UK(u, K_ROOT) : UK(u, K_DIM));
+        cx += pw + 2;
+        t0 = t1;
+    }
+    if (played >= t0 && played > 0) head = cx - 2;
+    if (head >= 0) ui_rect(u, head - 1, y, 2, h, UK(u, K_RED));
+}
+
+/* Copy to tape: three rows (what is copied | its keys; its length and the room | the level and Test 10 s;
+ * the header | Write header only and Copy to tape), the program's lane and one line. */
+static void draw_totape(app *a, float x, float y, float w, float h)
+{
+    ui *u = &a->ui;
+    static totape_view v;
+    totape_view_get(a, &v);
+    float top = ui_panel(u, x, y, w, h, "Copy to tape", v.target);
+    ui_clip(u, x + 1, top, w - 2, y + h - 1 - top);
+    float px = x + 16, pr = x + w - 16, lw = ui_label_w(u, "Header") + 18;
+    lw = fmaxf(lw, ui_label_w(u, "Source") + 18);
+    lw = fmaxf(lw, ui_label_w(u, "Length") + 18);
+    ui_font mf = ui_f(T_MONO, 12);
+    int run = v.running, ask = v.asking;
+    int small = h < TT_PANEL_H;                         /* compact: tighter rows, no lane */
+    float row = small ? TT_ROW_SMALL : TT_ROW;
+    char t[300], l1[16], l2[16];
+    float cy = top + (small ? 4 : 8) + row / 2.0f;
+
+    /* row 1: what is copied, and where it comes from */
+    float kx = pr;
+    float kw = ui_key_w(u, "Choose file" ELLIPSIS);
+    kx -= kw;
+    ui_key(u, kx, cy - 11, kw, 22, "Choose file" ELLIPSIS, KEY_PLAIN, run, run ? 0 : DH_TT_FILE, 0);
+    ui_tip(u, "Copy a sound file onto the tape: WAV, FLAC, MP3, Opus or M4A");
+    kw = ui_key_w(u, "From Library");
+    kx -= kw + 6;
+    ui_key(u, kx, cy - 11, kw, 22, "From Library", KEY_PLAIN, run, run ? 0 : DH_TT_LIBRARY, 0);
+    ui_tip(u, "Copy what is chosen in the Library: the picked notes, else the chosen note (right-click a note or a "
+              "tape there: Copy to tape" ELLIPSIS ")");
+    ui_label(u, px, cy, "Source", UK(u, K_DIM));
+    if (v.source[0]) snprintf(t, sizeof t, "%s", v.source);
+    else snprintf(t, sizeof t, "nothing chosen: notes or a tape from the Library, or a file");
+    ui_str_fit(u, mf, px + lw, cy, kx - 12 - px - lw, t, UK(u, v.source[0] ? K_TEXT : K_DIM));
+    cy += row;
+
+    /* row 2: how long against the room; the level to tape and its test */
+    kx = pr;
+    kw = ui_key_w(u, "Test 10 s");
+    kx -= kw;
+    int tone_ask = ask && v.mode == TTM_TONE;
+    ui_key(u, kx, cy - 11, kw, 22, "Test 10 s", tone_ask ? KEY_REC : KEY_PLAIN, run || v.blocked[TTM_TONE] != NULL,
+           run ? 0 : DH_TT_TEST, 0);
+    ui_tip(u, v.blocked[TTM_TONE] ? v.blocked[TTM_TONE]
+                                  : "Records 10 s of 1 kHz at the level to tape (press twice: REC records over the tape). "
+                                    "Copy it back with Record to see the level it gives");
+    kx -= 12;
+    float vw = ui_str_w(u, mf, MINUS "30 dB") + 8;
+    kx -= 24;
+    ui_key(u, kx, cy - 11, 24, 22, "+", KEY_PLAIN, run || v.level_db >= SET_TOTAPE_LEVEL_MAX, run ? 0 : DH_TT_LEVEL_INC, 0);
+    ui_tip(u, "1 dB louder onto the tape");
+    kx -= vw + 4;
+    ui_box(u, kx, cy - 11, vw, 22, 2, UK(u, K_WELL), UK(u, K_EDGE));
+    snprintf(t, sizeof t, "%s%d dB", v.level_db < 0 ? MINUS : "", abs(v.level_db));
+    ui_str_c(u, mf, kx + vw / 2, cy, t, UK(u, K_TEXT));
+    ui_hit(u, kx, cy - 11, vw, 22, DH_NONE_TIP, 0);
+    ui_tip(u, "Level to tape: the sound's level at the dock's DAC, which feeds the recorder's MIC jack (0 dB is about "
+              "21 mV there). -6 dB suits most recorders; Test 10 s shows what it gives");
+    kx -= 24 + 4;
+    ui_key(u, kx, cy - 11, 24, 22, MINUS, KEY_PLAIN, run || v.level_db <= SET_TOTAPE_LEVEL_MIN, run ? 0 : DH_TT_LEVEL_DEC, 0);
+    ui_tip(u, "1 dB quieter onto the tape");
+    float llw = ui_label_w(u, "Level to tape");
+    kx -= llw + 10;
+    ui_label(u, kx, cy, "Level to tape", UK(u, K_DIM));
+    ui_label(u, px, cy, "Length", UK(u, K_DIM));
+    fmt_mmss(l2, sizeof l2, v.room_s);
+    if (v.source_s < 0) snprintf(t, sizeof t, "measuring" ELLIPSIS);
+    else if (v.source_s == 0) snprintf(t, sizeof t, DASH DOT "room %s on %s%s", l2, v.target, v.room_known ? "" : " from its start");
+    else {
+        fmt_mmss(l1, sizeof l1, v.program_s);
+        char s1[16];
+        fmt_mmss(s1, sizeof s1, v.source_s);
+        snprintf(t, sizeof t, "%s" DOT "%s on the tape" DOT "room %s%s", s1, l1, l2, v.room_known ? "" : " from its start");
+    }
+    int over = v.source_s > 0 && v.program_s > v.room_s;
+    ui_str_fit(u, mf, px + lw, cy, kx - 12 - px - lw, t, UK(u, over ? K_ORANGE : v.source_s > 0 ? K_TEXT : K_DIM));
+    ui_hit(u, px, cy - 9, kx - 12 - px, 18, DH_NONE_TIP, 0);
+    ui_tip(u, "The sound; what goes onto the tape with the lead-in, the header and the tail; and what is left of the "
+              "side by the recorder's counter (under Copy whole tape), or the whole side when it was not said");
+    cy += row;
+
+    /* row 3: the header; Write header only and Copy to tape */
+    kx = pr;
+    int copy_ask = ask && v.mode == TTM_COPY;
+    const char *go = run ? "Cancel" : "Copy to tape";
+    kw = fmaxf(ui_key_w(u, "Copy to tape"), 150);
+    kx -= kw;
+    if (run) {
+        ui_key(u, kx, cy - 13, kw, 26, go, KEY_PLAIN, 0, DH_TT_GO, 0);
+        ui_tip(u, "Stops the sound and presses STOP");
+    } else {
+        int bl = v.blocked[TTM_COPY] != NULL;
+        ui_key(u, kx, cy - 13, kw, 26, go, copy_ask ? KEY_REC : bl ? KEY_PLAIN : KEY_GO, bl, DH_TT_GO, 0);
+        ui_tip(u, bl ? v.blocked[TTM_COPY]
+                     : "Presses REC (press twice: it records over the tape), plays the lead-in, the header and the sound to "
+                       "the dock, then STOP");
+    }
+    int hdr_ask = ask && v.mode == TTM_HEADER;
+    kw = ui_key_w(u, "Write header only");
+    kx -= kw + 6;
+    ui_key(u, kx, cy - 11, kw, 22, "Write header only", hdr_ask ? KEY_REC : KEY_PLAIN, run || v.blocked[TTM_HEADER] != NULL,
+           run ? 0 : DH_TT_HEADER_ONLY, 0);
+    ui_tip(u, v.blocked[TTM_HEADER] ? v.blocked[TTM_HEADER]
+                                    : "Labels the tape before use: only the header, 4.7 s (press twice: REC records over the tape)");
+    ui_label(u, px, cy, "Header", UK(u, K_DIM));
+    static const char *const onoff[2] = { "Off", "On" };
+    float sw = ui_seg_w(u, onoff, 2, 9);
+    ui_seg(u, px + lw, cy - 11, sw, 22, onoff, 2, v.header, run ? -1 : 0, run ? 0 : DH_TT_HEADER);
+    ui_tip(u, "Write a tape header first: 4.7 s of tones that say the tape and side and give the exact playback "
+              "speed; Record finds it when the side is copied back");
+    snprintf(t, sizeof t, "%s" DOT "4.7 s", v.header_text);
+    ui_str_fit(u, ui_f(T_SANS, 11.5f), px + lw + sw + 10, cy, kx - 12 - (px + lw + sw + 10), t,
+               UK(u, v.header ? K_TEXT : K_DIM));
+    cy += row / 2.0f + 2;
+
+    /* the program and where it is */
+    if (!small) {
+        tt_lane(u, &v, px, cy, pr - px, TT_LANE_H);
+        ui_hit(u, px, cy, pr - px, TT_LANE_H, DH_NONE_TIP, 0);
+        ui_tip(u, "What is written: the lead-in after REC, the header, the sound, the tail before STOP; the red line where it is");
+        cy += TT_LANE_H + 6;
+    }
+    cy += 7;
+    char pc[16] = "";
+    if (v.frac >= 0) snprintf(pc, sizeof pc, "%.0f %%", v.frac * 100);
+    float pw = pc[0] ? ui_str_w(u, mf, pc) + 12 : 0;
+    if (pc[0]) ui_str_r(u, mf, pr, cy, pc, UK(u, K_TEXT));
+    float lx = px;
+    if (!v.output) {
+        const char *o = "the dock's sound output is not there" DOT;
+        lx += ui_str_fit(u, ui_body(u), lx, cy, pr - px - pw, o, UK(u, K_ORANGE));
+    }
+    ui_str_fit(u, ui_body(u), lx, cy, pr - lx - pw, v.line, UK(u, v.line_k));
+    if (run || ask) app_wake_in(a, 200);
     ui_unclip(u);
 }
 
@@ -1199,9 +1404,31 @@ static void dk_draw(app *a, void *st_, float x, float y, float w, float h)
         if (c[0].w > 0) draw_copy(a, s, &v, c[0].x, c[0].y, c[0].w, c[0].h);
         if (c[1].w > 0) draw_recorder(a, &v, c[1].x, c[1].y, c[1].w, c[1].h);
     }
+    /* the lower part: Copy to tape over Dock log | Level where there is room for both; tabs where there
+     * is room for the lower row only (it shows first, as it did); and where the lower row gives way,
+     * Copy to tape alone when it fits */
+    lay_spec bottom = { LAY_COL, APP_GAP, 2, {
+        { .fixed = TT_PANEL_H },
+        { .weight = 1, .min = lmin },
+    }, .tabs = 1, .tab_def = TAB_BOTTOM_LOW, .label = { "Copy to tape", "Log" DOT "Level" } };
+    float lx = 0, ly = 0, lw = 0, lh = 0;
     if (r[2].w > 0) {
+        lay_rect b[2];
+        lay_resolve(&a->lay, ls, 3, &bottom, r[2].x, r[2].y, r[2].w, r[2].h, b);
+        if (b[0].w > 0) draw_totape(a, b[0].x, b[0].y, b[0].w, fminf(b[0].h, TT_PANEL_H));
+        if (b[1].w > 0) {
+            lx = b[1].x;
+            ly = b[1].y;
+            lw = b[1].w;
+            lh = b[1].h;
+        }
+    } else if (no_low && r[1].w > 0 && !lay_tabbed(ls, 0)) {
+        float ty = r[1].y + fminf(r[1].h, mid) + APP_GAP, room = y + h - ty;
+        if (room >= TT_PANEL_MIN) draw_totape(a, x, ty, w, fminf(room, TT_PANEL_H));
+    }
+    if (lw > 0) {
         lay_rect c[2];
-        lay_resolve(&a->lay, ls, 2, &low, r[2].x, r[2].y, r[2].w, r[2].h, c);
+        lay_resolve(&a->lay, ls, 2, &low, lx, ly, lw, lh, c);
         if (c[0].w > 0) draw_log(a, s, &v, c[0].x, c[0].y, c[0].w, c[0].h);
         if (c[1].w > 0) draw_compare(a, &v, c[1].x, c[1].y, c[1].w, c[1].h);
     }
@@ -1213,6 +1440,12 @@ static void dk_draw(app *a, void *st_, float x, float y, float w, float h)
 static void show_keys(app *a)
 {
     lay_show(&a->lay, &a->set.layout[LAY_DOCK], 0, TAB_DOCKP);
+}
+
+void dock_show_totape(app *a)
+{
+    lay_show(&a->lay, &a->set.layout[LAY_DOCK], 0, TAB_LOGS);
+    lay_show(&a->lay, &a->set.layout[LAY_DOCK], 3, TAB_BOTTOM_TT);
 }
 
 static void show_copy(app *a)
@@ -1286,6 +1519,17 @@ static int on_click(app *a, dockscreen *s, const SDL_MouseButtonEvent *b)
     case DH_SCAN: record_dock_action(a, "scan"); break;
     case DH_FIRMWARE: flashdlg_open(a); break;
     case DH_SOUND_USE: app_use_dock_input(a); break;
+    case DH_TT_GO:
+        if (totape_running(a)) totape_cancel(a);
+        else totape_press(a, TTM_COPY);
+        break;
+    case DH_TT_HEADER_ONLY: totape_press(a, TTM_HEADER); break;
+    case DH_TT_TEST: totape_press(a, TTM_TONE); break;
+    case DH_TT_HEADER: totape_set_header(a, arg); break;
+    case DH_TT_LEVEL_DEC: totape_set_level(a, a->set.totape_level_db - 1); break;
+    case DH_TT_LEVEL_INC: totape_set_level(a, a->set.totape_level_db + 1); break;
+    case DH_TT_LIBRARY: library_copy_to_tape(a, 0); break;
+    case DH_TT_FILE: totape_choose_file(a); break;
     case DH_CASSETTE: record_dock_switch(a, RSW_CASSETTE, arg); break;
     case DH_SPEED: record_dock_switch(a, RSW_SPEED, arg); break;
     case DH_AUTOREV: record_dock_switch(a, RSW_AUTOREV, arg); break;
@@ -1349,6 +1593,12 @@ static void dk_info(app *a, void *st_, view_info *vi)
         snprintf(vi->chip, sizeof vi->chip, "Copy whole tape");
         vi->chip_k = K_ORANGE;
         snprintf(vi->status, sizeof vi->status, "%.190s", v.line);
+    } else if (totape_running(a)) {
+        static totape_view tv;
+        totape_view_get(a, &tv);
+        snprintf(vi->chip, sizeof vi->chip, "Copy to tape");
+        vi->chip_k = K_RED;
+        snprintf(vi->status, sizeof vi->status, "%.190s", tv.line);
     } else if (d->connected) {
         snprintf(vi->chip, sizeof vi->chip, "Dock");
         vi->chip_k = K_GREEN;
@@ -1421,6 +1671,8 @@ static help_row dk_help[] = {
     { "firmware", "Firmware update" ELLIPSIS " in the Dock panel's title writes a firmware file (tapes-dock-<version>.bin) into the dock, also with no dock connected: the board's COM socket (USB-to-serial, not the USB socket for sound), its port, the file, Flash twice. No answer: hold BOOT, tap RST, let go of BOOT, Flash again." },
     { "sound", "Sound: the dock's recording device (" DOCKNAME "), which Record takes as its input by itself when the dock is plugged in. Another input chosen on Record stays until the dock is plugged in again; Use it takes the dock's sound back." },
     { "level", "Input at the dock is the peak the dock measures, before the sound reaches this computer." },
+    { "to tape", "Copy to tape writes sound onto the cassette chosen on Record: the dock presses REC and Tapes plays the lead-in, the tape header (when on), the sound (From Library, Choose file" ELLIPSIS ", or Copy to tape" ELLIPSIS " in the Library) at the Level to tape, and a tail to the dock's own output, never the speakers; then STOP. Write header only labels a tape; Test 10 s records a 1 kHz tone to check the level. Each key asks twice: REC records over the tape. Cancel or STOP stops it and says what got written." },
+    { "header", "A tape header (4.7 s of tones) says the tape, the side and the date, and gives the exact speed. Review finds it at the start or end of a side: it is no note, File under files the side by it, Fix speed sets the speed fix to it." },
     { "log", "Link: how fast the dock answers; Dock log: what was sent and what came back (the wheel scrolls back through it); Level \xC2\xB7 dock and recording: both levels over the last 2 minutes." },
     { "c", "Copy whole tape, or cancel it" },
     { "w", "rewind to the start of the tape by the Counter (STOP ends it)" },

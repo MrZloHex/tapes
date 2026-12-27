@@ -16,6 +16,12 @@
  * where the copy is. On the recorder: cassette, speed switch, auto reverse, MAN / REMOTE: what is set
  * on the L400 itself, the same values as Record's On the recorder.
  *
+ * Copy to tape, under them and over the log (totape.h; where the window is short, a tab beside the log, and
+ * where the log gives way, alone when it fits): what is copied (From Library, Choose file...),
+ * its length against what is left of the side, the level to tape with Test 10 s, the header (on or off,
+ * what it says) with Write header only, and Copy to tape; a lane of the program (lead-in, header,
+ * sound, tail) with where it is, and one line about it. The three keys that write ask twice.
+ *
  * Without a dock the keys and Copy whole tape are greyed and the panel says how to connect it;
  * the switches stay editable. What the keys do, and the copy itself, belong to Record
  * (record_screen.h): a copy records like any other side, whichever view shows. */
@@ -25,6 +31,9 @@
 #include "app.h"
 
 extern const screen dock_screen;
+
+/* Brings up Copy to tape when the window shows the view's parts as tabs (the Library's Copy to tape...). */
+void dock_show_totape(app *a);
 
 enum {  /* hit ids */
     DH_REVIEW = 300,        /* held while pressed; a quick click rewinds to the start by the Counter */
@@ -40,7 +49,16 @@ enum {  /* hit ids */
     DH_REMOTE,              /* arg 0 MAN, 1 REMOTE */
     DH_NONE_TIP,            /* only carries a tooltip */
     DH_FIRMWARE,            /* Firmware update...: the dialog (flashdlg.h), there with a dock or without */
-    DH_SOUND_USE            /* Sound: Use it (Record takes the dock's sound) */
+    DH_SOUND_USE,           /* Sound: Use it (Record takes the dock's sound) */
+    /* Copy to tape (totape.h) */
+    DH_TT_GO,               /* Copy to tape (twice) / Cancel */
+    DH_TT_HEADER_ONLY,      /* Write header only (twice) */
+    DH_TT_TEST,             /* Test 10 s (twice) */
+    DH_TT_HEADER,           /* Header: arg 0 off, 1 on */
+    DH_TT_LEVEL_DEC,        /* Level to tape: 1 dB less */
+    DH_TT_LEVEL_INC,        /* 1 dB more */
+    DH_TT_LIBRARY,          /* From Library: the Library's chosen notes (or tape) */
+    DH_TT_FILE              /* Choose file... */
 };
 
 #endif

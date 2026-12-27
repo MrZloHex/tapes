@@ -16,6 +16,7 @@
 #include "common.h"
 #include "dock_screen.h"
 #include "dockname.h"
+#include "totape.h"
 #include "flashdlg.h"
 #include "help.h"
 #include "prefs.h"
@@ -334,6 +335,41 @@ void app_choose_input(app *a, int i)
     app_refresh_inputs(a);
 }
 
+void app_set_fake_outputs(app *a, const char *names)
+{
+    a->fake_out_on = names != NULL;
+    a->fake_out_n = 0;
+    for (const char *p = names; p && *p && a->fake_out_n < APP_MAX_INPUTS;) {
+        const char *e = strchr(p, ';');
+        size_t len = e ? (size_t)(e - p) : strlen(p);
+        if (len) snprintf(a->fake_out[a->fake_out_n++], sizeof a->fake_out[0], "%.*s", (int)len, p);
+        p = e ? e + 1 : p + len;
+    }
+    app_refresh_outputs(a);
+}
+
+int app_dock_output(app *a, SDL_AudioDeviceID *dev, char *why, size_t cap)
+{
+    *dev = 0;
+    if (a->output_dock < 0 || a->output_dock >= a->n_outputs) {
+        snprintf(why, cap, "the dock's sound output is not in this computer's list of playback devices: is the "
+                           "dock's USB socket plugged in?");
+        return -1;
+    }
+    if (a->fake_out_on) {
+        /* a list of names only: played on SDL's dummy device (tests), never on a real one */
+        const char *drv = SDL_GetCurrentAudioDriver();
+        if (!drv || strcmp(drv, "dummy")) {
+            snprintf(why, cap, "the playback devices are a list of names (--fake-outputs): nothing is played");
+            return -1;
+        }
+        *dev = SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
+        return 0;
+    }
+    *dev = a->outputs[a->output_dock].id;
+    return 0;
+}
+
 int app_use_dock_input(app *a)
 {
     if (a->input_dock < 0) {
@@ -385,12 +421,24 @@ void app_pending_reload(app *a)
 
 /* ---- playback devices ---- */
 
-void app_refresh_outputs(app *a)
+/* The playback devices as SDL lists them, or the fake list (ids 2001 on, the first the default). Whether
+ * the dock's names may be the test USB ID's (as list_inputs). */
+static int list_outputs(app *a, const char **def_out)
 {
+    a->n_outputs = 0;
+    if (a->fake_out_on) {
+        for (int i = 0; i < a->fake_out_n && a->n_outputs < APP_MAX_INPUTS; i++) {
+            app_output *o = &a->outputs[a->n_outputs++];
+            o->id = (SDL_AudioDeviceID)(2001 + i);
+            snprintf(o->name, sizeof o->name, "%s", a->fake_out[i]);
+            o->is_default = i == 0;
+        }
+        *def_out = a->fake_out_n ? a->fake_out[0] : NULL;
+        return a->fake_in_test_id;
+    }
     int n = 0;
     SDL_AudioDeviceID *ids = SDL_GetAudioPlaybackDevices(&n);
     const char *def = SDL_GetAudioDeviceName(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK);
-    a->n_outputs = 0;
     for (int i = 0; ids && i < n && a->n_outputs < APP_MAX_INPUTS; i++) {
         const char *name = SDL_GetAudioDeviceName(ids[i]);
         app_output *o = &a->outputs[a->n_outputs++];
@@ -399,6 +447,17 @@ void app_refresh_outputs(app *a)
         o->is_default = def && name && !strcmp(def, name);
     }
     SDL_free(ids);
+    *def_out = def;
+    for (int i = 0; i < a->n_outputs; i++)
+        if (dockname_audio(a->outputs[i].name, 0) != dockname_audio(a->outputs[i].name, 1))
+            return dockname_test_id_present(NULL);
+    return 0;
+}
+
+void app_refresh_outputs(app *a)
+{
+    const char *def = NULL;
+    int test_id = list_outputs(a, &def);
     if (a->n_outputs && def) {
         for (int i = 1; i < a->n_outputs; i++)
             if (a->outputs[i].is_default) {
@@ -419,8 +478,16 @@ void app_refresh_outputs(app *a)
         else snprintf(a->output_missing, sizeof a->output_missing, "%s", a->set.output);
     }
     snprintf(a->output_name, sizeof a->output_name, "%s", a->output_sel >= 0 ? a->outputs[a->output_sel].name : "no output");
-    /* the chosen device by id, the default (0) when it is the default or missing */
-    SDL_AudioDeviceID dev = a->output_sel > 0 || (a->output_sel == 0 && !a->outputs[0].is_default)
+    /* the dock's own output: Copy to tape plays there, and only there */
+    a->output_dock = -1;
+    a->output_dock_raw[0] = 0;
+    for (int i = 0; i < a->n_outputs && a->output_dock < 0; i++)
+        if (dockname_audio(a->outputs[i].name, test_id)) {
+            a->output_dock = i;
+            snprintf(a->output_dock_raw, sizeof a->output_dock_raw, "%s", a->outputs[i].name);
+        }
+    /* the chosen device by id, the default (0) when it is the default or missing (a fake list: the default) */
+    SDL_AudioDeviceID dev = !a->fake_out_on && (a->output_sel > 0 || (a->output_sel == 0 && !a->outputs[0].is_default))
                                 ? a->outputs[a->output_sel].id : 0;
     if (a->pl) player_set_device(a->pl, dev);
     if (a->rec) recorder_set_output(a->rec, dev);
@@ -1922,7 +1989,7 @@ int app_init(app *a, const app_options *o)
     int saved_root = !(o->library && *o->library) && a->set.root[0];    /* not the first run's default folder */
     if (choose_root(a, o) != 0) return -1;
 
-    Uint32 ev = SDL_RegisterEvents(7);
+    Uint32 ev = SDL_RegisterEvents(8);
     if (ev == 0) { fprintf(stderr, "tapes: no user events\n"); return -1; }
     a->ev_wake = ev;
     a->ev_folder = ev + 1;
@@ -1931,6 +1998,7 @@ int app_init(app *a, const app_options *o)
     a->ev_export_dir = ev + 4;
     a->ev_model_file = ev + 5;
     a->ev_flash_file = ev + 6;
+    a->ev_totape_file = ev + 7;
 
     if (create_target(a, o) != 0) {
         fprintf(stderr, "tapes: cannot create the %s: %s\n", o->headless ? "surface" : "window", SDL_GetError());
@@ -2000,7 +2068,9 @@ int app_init(app *a, const app_options *o)
     player_set_volume(a->pl, a->set.volume);
     if (o->fake_inputs) app_set_fake_inputs(a, o->fake_inputs);
     else app_refresh_inputs(a);
-    app_refresh_outputs(a);
+    if (o->fake_outputs) app_set_fake_outputs(a, o->fake_outputs);
+    else app_refresh_outputs(a);
+    totape_init(a);
     app_pending_reload(a);
 
     a->screens[a->n_screens++] = &library_screen;
@@ -2033,6 +2103,7 @@ void app_shutdown(app *a)
     a->models = NULL;
     if (a->n_screens && a->state[TAB_RECORD]) record_stop_keep(a);   /* a recording is never lost */
     flashdlg_free(a);                /* a flash under way stops (Ctrl+Q asked first) */
+    totape_quit(a);                  /* Copy to tape stops its sound and presses STOP */
     dock_destroy(a->dock);           /* presses STOP: the recorder is not left running */
     a->dock = NULL;
     fakedock_destroy(a->fake_dock);
@@ -2043,6 +2114,7 @@ void app_shutdown(app *a)
     recorder_destroy(a->rec);
     player_destroy(a->pl);
     jobs_destroy(a->jobs);           /* before the views: jobs may point into them */
+    totape_free(a);
     prefs_closed(a);
     if (a->lib) care_quit(a);        /* "on quit": a copy of tapes.db, now nothing else uses it */
     for (int i = 0; i < a->n_screens; i++)
@@ -2244,6 +2316,12 @@ void app_handle_event(app *a, SDL_Event *e)
     if (e->type == a->ev_file) {
         char *path = e->user.data1;
         if (path) record_import(a, path);
+        SDL_free(path);
+        return;
+    }
+    if (e->type == a->ev_totape_file) {
+        char *path = e->user.data1;
+        if (path) totape_set_file(a, path);
         SDL_free(path);
         return;
     }
@@ -2788,6 +2866,7 @@ void app_draw(app *a)
     models_tick(a);
     if (a->n_screens && a->screens[a->cur]->tick) a->screens[a->cur]->tick(a, a->state[a->cur]);
     if (a->n_screens > TAB_RECORD && a->cur != TAB_RECORD) record_background_tick(a);   /* the dock and a copy go on */
+    totape_tick(a);                  /* Copy to tape goes on whatever the view */
     rcv_frame(a);                    /* what was written goes to the disk, off this thread */
 
     ui *u = &a->ui;
