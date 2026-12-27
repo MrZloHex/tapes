@@ -1324,6 +1324,84 @@ int lib_notes_tags(lib *l, const lib_note *v, size_t n, char **csv)
     return rc;
 }
 
+int lib_notes_lead(lib *l, const lib_note *v, size_t n, size_t max, char **text)
+{
+    if (!l || (n && (!v || !text))) return TC_E_ARG;
+    for (size_t i = 0; i < n; i++) text[i] = NULL;
+    if (!n) return TC_OK;
+    id_at *ix = malloc(n * sizeof *ix);
+    char *ids = malloc(n * 22 + 3);
+    size_t *len = calloc(n, sizeof *len);
+    int rc = ix && ids && len ? TC_OK : TC_E_NOMEM;
+    if (rc == TC_OK) {
+        size_t o = 0;
+        ids[o++] = '[';
+        for (size_t i = 0; i < n; i++) {
+            ix[i] = (id_at){ v[i].id, i };
+            o += (size_t)snprintf(ids + o, 23, "%s%lld", i ? "," : "", (long long)v[i].id);
+        }
+        ids[o++] = ']';
+        ids[o] = 0;
+        qsort(ix, n, sizeof *ix, id_at_cmp);
+    }
+    sqlite3_stmt *st = NULL;
+    /* each note's first segments only (a whole library's text is not read for its first words) */
+    if (rc == TC_OK)
+        rc = cached(l, &st, "SELECT note_id, text FROM (SELECT note_id, text, row_number() OVER"
+                            " (PARTITION BY note_id ORDER BY t0_ms, rowid) AS k FROM transcript_segment"
+                            " WHERE note_id IN (SELECT value FROM json_each(?1))) WHERE k <= 8"
+                            " ORDER BY note_id, k", "t", ids);
+    if (rc == TC_OK) {
+        int step;
+        size_t p = 0;
+        while ((step = sqlite3_step(st)) == SQLITE_ROW) {
+            int64_t id = sqlite3_column_int64(st, 0);
+            const char *t = nz((const char *)sqlite3_column_text(st, 1));
+            while (*t == ' ' || *t == '\t' || *t == '\n' || *t == '\r') t++;
+            if (!*t) continue;
+            while (p < n && ix[p].id < id) p++;
+            for (size_t q = p; q < n && ix[q].id == id; q++) {
+                size_t at = ix[q].at, o = len[at];
+                if (o > max) continue;
+                size_t k = strlen(t);
+                char *nt = realloc(text[at], o + 1 + k + 1);
+                if (!nt) {
+                    rc = TC_E_NOMEM;
+                    break;
+                }
+                if (o) nt[o++] = ' ';
+                memcpy(nt + o, t, k + 1);
+                text[at] = nt;
+                len[at] = o + k;
+            }
+            if (rc != TC_OK) break;
+        }
+        if (rc == TC_OK && step != SQLITE_DONE) rc = TC_E_DB;
+        stmt_done(l, st);
+    }
+    /* cut at a word: a long one at a character */
+    for (size_t i = 0; rc == TC_OK && i < n; i++) {
+        char *t = text[i];
+        if (!t || len[i] <= max) continue;
+        size_t c = max;
+        while (c > 0 && t[c] != ' ') c--;
+        if (!c) {
+            c = max;
+            while (c > 0 && ((unsigned char)t[c] & 0xC0) == 0x80) c--;
+        }
+        t[c] = 0;
+    }
+    if (rc != TC_OK)
+        for (size_t i = 0; i < n; i++) {
+            free(text[i]);
+            text[i] = NULL;
+        }
+    free(ix);
+    free(ids);
+    free(len);
+    return rc;
+}
+
 int lib_tags_list(lib *l, lib_tag_count **out, size_t *n, int64_t *untagged)
 {
     sqlite3_stmt *st;

@@ -1,5 +1,7 @@
 /* What an export writes beside the sound: plain text, SRT and VTT from a transcript's segments, and
- * the file names from the pattern ("{n} - {title}" gives the names exports always had). */
+ * the file names from the pattern ("{n} - {title}" gives the names exports always had). Many notes
+ * as one document (TXT, Markdown, RTF, one SRT timeline) and its name; the titles a text proposes. */
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -84,9 +86,179 @@ static void test_names(void)
     CHECK(!strcmp(out, "con_a_b__c__d__e"));
 }
 
+
+/* Three notes: one with marks of every kind in its text, one in Russian (and a character past
+ * U+FFFF, and one past U+7FFF), one without text. The date is noon UTC: the same day in any zone. */
+static lib_segment doc_a[3] = {
+    { 1200, 3400, " Hello {there} \\ \"quoted\" *star* _u_ [x] #1 <b> a|b ~ AT&T &amp;", NULL },
+    { 65000, 0, "Line\ntwo", NULL },
+    { 3723000, 3725000, "late", NULL },
+};
+static lib_segment doc_b[2] = {
+    { 0, 2000, "\xD0\x9F\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82, \xD0\xBC\xD0\xB8\xD1\x80 \xF0\x9F\x98\x80 \xEA\xB0\x80", NULL },
+    { 2500, 4000, "  ", NULL },                                 /* nothing said: no line */
+};
+#define ZAMETKA "\xD0\x97\xD0\xB0\xD0\xBC\xD0\xB5\xD1\x82\xD0\xBA\xD0\xB0"             /* Заметка */
+#define PRIVET "\xD0\x9F\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82, \xD0\xBC\xD0\xB8\xD1\x80 \xF0\x9F\x98\x80 \xEA\xB0\x80"
+#define MD "\xC2\xB7"
+
+static void test_doc(void)
+{
+    textout_doc_note v[3] = {
+        { "Second: draft", "Tape 01", 'A', 1766577600, "", "errands, home", 222, 10, doc_a, 3 },
+        { ZAMETKA, "Tape 01", 'B', 1766577600, "spring 1996", "", 4, 5, doc_b, 2 },
+        { "", "Tape 01", 'B', 1766577600, NULL, NULL, 33, 20, NULL, 0 },
+    };
+    char *t = textout_doc(TEXTOUT_DOC_TXT, "Tape 01", v, 3);
+    CHECK(t && !strcmp(t, "Tape 01\n=======\n\n"
+                          "Second: draft\n-------------\nTape 01, side A " MD " 2025-12-24 " MD " 03:42\nTags: errands, home\n\n"
+                          "[00:01] Hello {there} \\ \"quoted\" *star* _u_ [x] #1 <b> a|b ~ AT&T &amp;\n"
+                          "[01:05] Line two\n[1:02:03] late\n\n"
+                          ZAMETKA "\n-------\nTape 01, side B " MD " 2025-12-24 " MD " 00:04 " MD " recorded spring 1996\n\n"
+                          "[00:00] " PRIVET "\n\n"
+                          "Untitled note\n-------------\nTape 01, side B " MD " 2025-12-24 " MD " 00:33\n\n(no text)\n"));
+    free(t);
+    t = textout_doc(TEXTOUT_DOC_MD, "Tape 01", v, 3);
+    CHECK(t && !strcmp(t, "# Tape 01\n\n"
+                          "## Second: draft\n\n*Tape 01, side A " MD " 2025-12-24 " MD " 03:42*\n\nTags: errands, home\n\n"
+                          "- `00:01` Hello {there} \\\\ \"quoted\" \\*star\\* \\_u\\_ \\[x\\] \\#1 \\<b\\> a\\|b \\~ AT&T \\&amp;\n"
+                          "- `01:05` Line two\n- `1:02:03` late\n\n"
+                          "## " ZAMETKA "\n\n*Tape 01, side B " MD " 2025-12-24 " MD " 00:04 " MD " recorded spring 1996*\n\n"
+                          "- `00:00` " PRIVET "\n\n"
+                          "## Untitled note\n\n*Tape 01, side B " MD " 2025-12-24 " MD " 00:33*\n\n*(no text)*\n"));
+    free(t);
+    t = textout_doc(TEXTOUT_DOC_RTF, "Tape 01", v, 3);
+    CHECK(t && !strcmp(t,
+        "{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n{\\fonttbl{\\f0\\fswiss\\fcharset0 Arial;}}\n"
+        "{\\colortbl;\\red110\\green110\\blue110;}\n\\viewkind4\\pard\\plain\\f0\\fs22\n"
+        "{\\pard\\plain\\f0\\sa240\\b\\fs36 Tape 01\\par}\n"
+        "{\\pard\\plain\\f0\\keepn\\sb240\\sa60\\b\\fs28 Second: draft\\par}\n"
+        "{\\pard\\plain\\f0\\keepn\\sa60\\cf1\\fs20 Tape 01, side A \\u183? 2025-12-24 \\u183? 03:42\\par}\n"
+        "{\\pard\\plain\\f0\\keepn\\sa60\\fs20 Tags: errands, home\\par}\n"
+        "{\\pard\\plain\\f0\\fi-900\\li900\\tx900\\sa60\\fs22{\\cf1 [00:01]}\\tab Hello \\{there\\} \\\\ \"quoted\" *star* _u_ [x] #1 <b> a|b ~ AT&T &amp;\\par}\n"
+        "{\\pard\\plain\\f0\\fi-900\\li900\\tx900\\sa60\\fs22{\\cf1 [01:05]}\\tab Line two\\par}\n"
+        "{\\pard\\plain\\f0\\fi-900\\li900\\tx900\\sa60\\fs22{\\cf1 [1:02:03]}\\tab late\\par}\n"
+        "{\\pard\\plain\\f0\\keepn\\sb240\\sa60\\b\\fs28 \\u1047?\\u1072?\\u1084?\\u1077?\\u1090?\\u1082?\\u1072?\\par}\n"
+        "{\\pard\\plain\\f0\\keepn\\sa60\\cf1\\fs20 Tape 01, side B \\u183? 2025-12-24 \\u183? 00:04 \\u183? recorded spring 1996\\par}\n"
+        "{\\pard\\plain\\f0\\fi-900\\li900\\tx900\\sa60\\fs22{\\cf1 [00:00]}\\tab "
+        "\\u1055?\\u1088?\\u1080?\\u1074?\\u1077?\\u1090?, \\u1084?\\u1080?\\u1088? \\u-10179?\\u-8704? \\u-21504?\\par}\n"
+        "{\\pard\\plain\\f0\\keepn\\sb240\\sa60\\b\\fs28 Untitled note\\par}\n"
+        "{\\pard\\plain\\f0\\keepn\\sa60\\cf1\\fs20 Tape 01, side B \\u183? 2025-12-24 \\u183? 00:33\\par}\n"
+        "{\\pard\\plain\\f0\\sa60\\i\\cf1\\fs22 (no text)\\par}\n}\n"));
+    /* every byte of it ASCII */
+    int ascii = 1;
+    for (const char *p = t; p && *p; p++) ascii &= (unsigned char)*p < 0x80;
+    CHECK(ascii);
+    free(t);
+    /* one timeline: each note at its place on its side, the second one after the first one's last line */
+    t = textout_doc(TEXTOUT_DOC_SRT, "Tape 01", v, 3);
+    CHECK(t && !strcmp(t, "1\n00:00:11,200 --> 00:00:13,400\nHello {there} \\ \"quoted\" *star* _u_ [x] #1 <b> a|b ~ AT&T &amp;\n\n"
+                          "2\n00:01:15,000 --> 01:02:13,000\nLine two\n\n"
+                          "3\n01:02:13,000 --> 01:02:15,000\nlate\n\n"
+                          "4\n01:02:15,000 --> 01:02:17,000\n" PRIVET "\n\n"));
+    free(t);
+    textout_doc_note w[2] = { { "a", "T", 'A', 0, NULL, NULL, 10, 60, doc_b, 1 }, { "b", "T", 'A', 0, NULL, NULL, 10, 90, doc_b, 1 } };
+    t = textout_doc(TEXTOUT_DOC_SRT, NULL, w, 2);
+    CHECK(t && !strcmp(t, "1\n00:01:00,000 --> 00:01:02,000\n" PRIVET "\n\n2\n00:01:30,000 --> 00:01:32,000\n" PRIVET "\n\n"));
+    free(t);
+    /* no title, no date: no heading, no date */
+    t = textout_doc(TEXTOUT_DOC_TXT, "", w, 1);
+    CHECK(t && !strcmp(t, "a\n-\nT, side A " MD " 00:10\n\n[00:00] " PRIVET "\n"));
+    free(t);
+    t = textout_doc(TEXTOUT_DOC_MD, NULL, NULL, 0);
+    CHECK(t && !strcmp(t, ""));
+    free(t);
+    CHECK(textout_doc(TEXTOUT_DOC_COUNT, "x", w, 1) == NULL && textout_doc(-1, "x", w, 1) == NULL);
+    CHECK(!strcmp(textout_doc_ext(TEXTOUT_DOC_MD), ".md") && !strcmp(textout_doc_ext(TEXTOUT_DOC_RTF), ".rtf") &&
+          !strcmp(textout_doc_label(TEXTOUT_DOC_MD), "Markdown") && !strcmp(textout_doc_ext(9), ""));
+
+    /* its name: the pattern without one note's fields */
+    char out[160];
+    textout_fields f = { 0, 2, "Tape 01", "Tape 01", 0, 1766577600, 600 };
+    CHECK(textout_doc_name(TEXTOUT_PATTERN_DEFAULT, &f, out, sizeof out) == 0 && !strcmp(out, "Tape 01"));
+    CHECK(textout_doc_name("{date} {tape} {side}{n}", &f, out, sizeof out) == 0 && !strcmp(out, "2025-12-24 Tape 01"));
+    CHECK(textout_doc_name("{n}", &f, out, sizeof out) == 0 && !strcmp(out, "Tape 01"));
+    CHECK(textout_doc_name("", &f, out, sizeof out) == -1 && !strcmp(out, "Tape 01"));
+    f.title = "Tape 01, 3 notes";
+    CHECK(textout_doc_name("{title} ({length})", &f, out, sizeof out) == 0 && !strcmp(out, "Tape 01, 3 notes (10m00s)"));
+}
+
+static int proposes(const char *text, const char *want)
+{
+    char out[200];
+    int r = textout_propose_title(text, out, sizeof out);
+    int ok = want ? r == 1 && !strcmp(out, want) : r == 0 && !out[0];
+    if (!ok) printf("proposed \"%s\" for \"%s\", not \"%s\"\n", out, text ? text : "(null)", want ? want : "");
+    return ok;
+}
+
+#define ELL "\xE2\x80\xA6"
+
+static void test_propose(void)
+{
+    /* English: the first sentence, or eight words cut at a word, not on "the" or "about" */
+    CHECK(proposes("Where did I put the keys? I can't find them.", "Where did I put the keys?"));
+    CHECK(proposes(" the garden needs water. Tomorrow the fence.", "The garden needs water"));
+    CHECK(proposes("um so today I want to talk about the garden and the new fence", "So today I want to talk about" ELL));
+    CHECK(proposes("Uhh, well, okay. The meeting moved to Friday at ten", "The meeting moved to Friday at ten"));
+    /* a sentence of fewer than three words goes on into the next one */
+    CHECK(proposes("Hello. Today I went to the shop and bought bread.", "Hello. Today I went to the shop" ELL));
+    CHECK(proposes("Mr. Smith called about the roof.", "Mr. Smith called about the roof"));
+    /* whisper's marks, dashes and dots before the words */
+    CHECK(proposes("[music] (laughs) *sigh* -- ...and then it rained!", "And then it rained!"));
+    CHECK(proposes("(this is not closed and goes on and on for a while", "(This is not closed and goes" ELL));
+    /* a word not after a comma is said: kept */
+    CHECK(proposes("So I went home", "So I went home"));
+    CHECK(proposes("Okay", "Okay"));
+    /* Russian: fillers, "а" alone kept, "а-а" not; capitals for ё too */
+    CHECK(proposes(" \xD0\xAD-\xD1\x8D-\xD1\x8D, \xD0\xBD\xD1\x83, \xD0\xB7\xD0\xBD\xD0\xB0\xD1\x87\xD0\xB8\xD1\x82, "
+                   "\xD0\xB7\xD0\xB0\xD0\xB2\xD1\x82\xD1\x80\xD0\xB0 \xD0\xBA\xD1\x83\xD0\xBF\xD0\xB8\xD1\x82\xD1\x8C "
+                   "\xD1\x85\xD0\xBB\xD0\xB5\xD0\xB1. \xD0\x98 \xD0\xB5\xD1\x89\xD1\x91.",
+                   "\xD0\x97\xD0\xB0\xD0\xB2\xD1\x82\xD1\x80\xD0\xB0 \xD0\xBA\xD1\x83\xD0\xBF\xD0\xB8\xD1\x82\xD1\x8C "
+                   "\xD1\x85\xD0\xBB\xD0\xB5\xD0\xB1"));                  /* Э-э-э, ну, значит, завтра купить хлеб. И ещё. */
+    CHECK(proposes("\xD0\xB0-\xD0\xB0, \xD0\xB0 \xD0\xBF\xD0\xBE\xD1\x82\xD0\xBE\xD0\xBC \xD0\xB4\xD0\xBE\xD0\xBC\xD0\xBE\xD0\xB9",
+                   "\xD0\x90 \xD0\xBF\xD0\xBE\xD1\x82\xD0\xBE\xD0\xBC \xD0\xB4\xD0\xBE\xD0\xBC\xD0\xBE\xD0\xB9"));   /* а-а, а потом домой */
+    CHECK(proposes("\xD0\xBC\xD0\xBC\xD0\xBC \xD1\x91\xD0\xBB\xD0\xBA\xD0\xB0", "\xD0\x81\xD0\xBB\xD0\xBA\xD0\xB0"));  /* ммм ёлка */
+    /* это было в девяносто шестом году, летом, на даче у бабушки: eight words, the comma goes */
+    CHECK(proposes("\xD1\x8D\xD1\x82\xD0\xBE \xD0\xB1\xD1\x8B\xD0\xBB\xD0\xBE \xD0\xB2 "
+                   "\xD0\xB4\xD0\xB5\xD0\xB2\xD1\x8F\xD0\xBD\xD0\xBE\xD1\x81\xD1\x82\xD0\xBE "
+                   "\xD1\x88\xD0\xB5\xD1\x81\xD1\x82\xD0\xBE\xD0\xBC \xD0\xB3\xD0\xBE\xD0\xB4\xD1\x83, "
+                   "\xD0\xBB\xD0\xB5\xD1\x82\xD0\xBE\xD0\xBC, \xD0\xBD\xD0\xB0 \xD0\xB4\xD0\xB0\xD1\x87\xD0\xB5 "
+                   "\xD1\x83 \xD0\xB1\xD0\xB0\xD0\xB1\xD1\x83\xD1\x88\xD0\xBA\xD0\xB8",
+                   "\xD0\xAD\xD1\x82\xD0\xBE \xD0\xB1\xD1\x8B\xD0\xBB\xD0\xBE \xD0\xB2 "
+                   "\xD0\xB4\xD0\xB5\xD0\xB2\xD1\x8F\xD0\xBD\xD0\xBE\xD1\x81\xD1\x82\xD0\xBE "
+                   "\xD1\x88\xD0\xB5\xD1\x81\xD1\x82\xD0\xBE\xD0\xBC \xD0\xB3\xD0\xBE\xD0\xB4\xD1\x83, "
+                   "\xD0\xBB\xD0\xB5\xD1\x82\xD0\xBE\xD0\xBC" ELL));
+    /* a long first word: cut at 49 characters, never inside one */
+    CHECK(proposes("Supercalifragilisticexpialidocioussupercalifragilisticexpialidocious is a word",
+                   "Supercalifragilisticexpialidocioussupercalifragil" ELL));
+    {
+        char ru[200] = "";
+        for (int i = 0; i < 60; i++) strcat(ru, "\xD1\x8F");              /* яяя...: 60 letters, 2 bytes each */
+        char want[200] = "\xD0\xAF";
+        for (int i = 1; i < 49; i++) strcat(want, "\xD1\x8F");
+        strcat(want, ELL);
+        CHECK(proposes(ru, want));
+    }
+    /* a short buffer: cut, never inside a character */
+    char tiny[8];
+    CHECK(textout_propose_title("\xD0\xBF\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82 \xD0\xB2\xD1\x81\xD0\xB5\xD0\xBC", tiny, sizeof tiny) == 1 &&
+          !strcmp(tiny, "\xD0\x9F\xD1\x80\xD0\xB8"));
+    /* nothing to propose */
+    CHECK(proposes("", NULL));
+    CHECK(proposes(NULL, NULL));
+    CHECK(proposes("   \n ", NULL));
+    CHECK(proposes("Um... uh, hmm.", NULL));
+    CHECK(proposes("[music]", NULL));
+    CHECK(proposes("\xD1\x8D-\xD1\x8D, \xD0\xBD\xD1\x83", NULL));               /* э-э, ну */
+    CHECK(textout_propose_title("x", NULL, 0) == 0);
+}
+
 int main(void)
 {
     test_texts();
     test_names();
+    test_doc();
+    test_propose();
     TEST_DONE();
 }

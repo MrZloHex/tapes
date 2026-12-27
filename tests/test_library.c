@@ -1002,6 +1002,25 @@ int main(void)
     CHECK(lib_transcript_get(l, ids[2], &got, &ngot) == TC_OK && ngot == 2);
     if (ngot == 2) CHECK(got[0].t0_ms == 0 && !strcmp(got[1].text, ru[0].text));
     lib_transcript_free(got, ngot);
+    {   /* the start of each note's text in one query: in order, joined, cut at a word; none: NULL */
+        lib_note nv[4];
+        memset(nv, 0, sizeof nv);
+        nv[0].id = ids[2];
+        nv[1].id = ids[1];                                          /* no text */
+        nv[2].id = ids[0];
+        nv[3].id = ids[2];                                          /* the same note twice */
+        char *lead[4];
+        CHECK(lib_notes_lead(l, nv, 4, 200, lead) == TC_OK);
+        CHECK(lead[0] && !strcmp(lead[0], "first \xD0\xBF\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82") && lead[1] == NULL &&
+              lead[2] && !strcmp(lead[2], "first take the flour then sugar and cinnamon") && lead[3] &&
+              !strcmp(lead[3], lead[0]));
+        for (int i = 0; i < 4; i++) free(lead[i]);
+        CHECK(lib_notes_lead(l, nv + 2, 1, 24, lead) == TC_OK && lead[0] && !strcmp(lead[0], "first take the flour"));
+        free(lead[0]);
+        CHECK(lib_notes_lead(l, nv, 1, 7, lead) == TC_OK && lead[0] && !strcmp(lead[0], "first"));
+        free(lead[0]);
+        CHECK(lib_notes_lead(l, nv, 0, 10, NULL) == TC_OK);
+    }
     CHECK(lib_transcript_replace(l, ids[2], NULL, 0) == TC_OK);
     CHECK(lib_transcript_get(l, ids[2], &got, &ngot) == TC_OK && ngot == 0 && got == NULL);
     CHECK(lib_transcript_get(l, 99999, &got, &ngot) == TC_OK && ngot == 0);   /* unknown note: empty */
