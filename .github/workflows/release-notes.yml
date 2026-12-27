@@ -1,0 +1,37 @@
+# Puts docs/releases/<version>.md onto the page of a release that is already out, when the
+# file changes on master: what's new can be written or corrected after the tag.
+name: release notes
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - docs/releases/**
+      - .github/release-notes.sh
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  notes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Update the releases that have notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for f in docs/releases/*.md; do
+            tag="v$(basename "$f" .md)"
+            if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              .github/release-notes.sh "$tag" > notes.md
+              gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
+              echo "updated $tag"
+            else
+              echo "$tag: not released yet"
+            fi
+          done

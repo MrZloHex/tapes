@@ -147,6 +147,9 @@ it also checks that the programs do not need the Vulkan loader, on Windows with
 Apple silicon. The runners have no GPU, so there the tests run on the CPU.
 Started by hand, it can download a model from the whisper.cpp Hugging Face
 repository (checked against a pinned SHA-256) and bundle it. A tag `v*` publishes the packages as a release.
+Its page says what's new from `docs/releases/<version>.md` (write it before the tag), then the
+downloads (`.github/release-notes.sh`). Changing such a file on master later updates the page of a
+release that is already out (`.github/workflows/release-notes.yml`).
 
 The icon is drawn by `tools/make_icons.py` (Python standard library only); its
 outputs in `assets/icon/` are committed, so a build does not need it.
