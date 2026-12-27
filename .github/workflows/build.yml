@@ -26,6 +26,11 @@ permissions:
 env:
   # ggerganov/whisper.cpp on Hugging Face, the revision the hashes below belong to
   HF_REVISION: 5359861c739e955e79d9a303bcbc70fb988958b1
+  # the LunarG Vulkan SDK for building the Vulkan backend (Linux, Windows); the SHA-256 of each
+  # download as https://vulkan.lunarg.com/sdk/files.json lists it
+  VULKAN_SDK_VERSION: 1.4.357.0
+  VULKAN_SDK_LINUX_SHA256: 0f09bf6a0625e346bf004be70b92907e934a4c76606b323441b2baf3a5a0e66d
+  VULKAN_SDK_WINDOWS_SHA256: 81f474711e9042f4cd22b31b2f7a8870db2e428b21586fb43dd80150be97310d
 
 jobs:
   build:
@@ -52,6 +57,38 @@ jobs:
             libxss-dev libxtst-dev libxkbcommon-dev libdrm-dev libgbm-dev libgl1-mesa-dev \
             libgles2-mesa-dev libegl1-mesa-dev libwayland-dev wayland-protocols libdecor-0-dev
 
+      # Speech to text on the graphics card (TAPES_GPU): the LunarG Vulkan SDK for the Vulkan
+      # headers, glslc and SPIRV-Headers (Ubuntu 22.04's own are too old for ggml-vulkan). Needed
+      # to build only: the program opens the system's Vulkan loader at run time, when there is one.
+      - name: Vulkan SDK (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/vulkansdk.tar.xz" \
+            "https://sdk.lunarg.com/sdk/download/$VULKAN_SDK_VERSION/linux/vulkansdk-linux-x86_64-$VULKAN_SDK_VERSION.tar.xz"
+          echo "$VULKAN_SDK_LINUX_SHA256  $RUNNER_TEMP/vulkansdk.tar.xz" | sha256sum -c
+          mkdir -p "$RUNNER_TEMP/vulkan"
+          tar -xJf "$RUNNER_TEMP/vulkansdk.tar.xz" -C "$RUNNER_TEMP/vulkan" --strip-components=1
+          sdk="$RUNNER_TEMP/vulkan/x86_64"
+          echo "VULKAN_SDK=$sdk" >> "$GITHUB_ENV"
+          echo "CMAKE_PREFIX_PATH=$sdk:$sdk/lib/VulkanLoader" >> "$GITHUB_ENV"
+          echo "$sdk/bin" >> "$GITHUB_PATH"
+
+      - name: Vulkan SDK (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $exe = "$env:RUNNER_TEMP\vulkansdk.exe"
+          curl.exe -fsSL -o $exe "https://sdk.lunarg.com/sdk/download/$env:VULKAN_SDK_VERSION/windows/vulkansdk-windows-X64-$env:VULKAN_SDK_VERSION.exe"
+          $sha = (Get-FileHash -Algorithm SHA256 $exe).Hash.ToLower()
+          if ($sha -ne $env:VULKAN_SDK_WINDOWS_SHA256) { throw "Vulkan SDK: SHA-256 $sha is not the pinned one" }
+          $root = "C:\VulkanSDK\$env:VULKAN_SDK_VERSION"
+          $p = Start-Process -FilePath $exe -Wait -PassThru -ArgumentList `
+                 '--root', $root, '--accept-licenses', '--default-answer', '--confirm-command', 'install'
+          if ($p.ExitCode -ne 0) { throw "Vulkan SDK: the installer failed ($($p.ExitCode))" }
+          if (-not (Test-Path "$root\Bin\glslc.exe")) { throw "Vulkan SDK: no glslc.exe in $root\Bin" }
+          "VULKAN_SDK=$root" >> $env:GITHUB_ENV
+          "$root\Bin" >> $env:GITHUB_PATH
+
       - name: Speech model to bundle
         if: github.event_name == 'workflow_dispatch' && inputs.model != 'none'
         shell: bash
@@ -77,8 +114,12 @@ jobs:
         run: |
           gen=()
           if [ "$RUNNER_OS" = Linux ]; then gen=(-G Ninja); fi
+          # the GPU: Vulkan on Linux and Windows (a missing SDK fails here); macOS keeps the
+          # default, Metal on Apple silicon and the CPU on Intel
+          gpu=()
+          if [ "$RUNNER_OS" != macOS ]; then gpu=(-DTAPES_GPU=ON); fi
           set -o pipefail
-          cmake -S . -B build "${gen[@]}" -DCMAKE_BUILD_TYPE=Release \
+          cmake -S . -B build "${gen[@]}" "${gpu[@]}" -DCMAKE_BUILD_TYPE=Release \
                 -DTAPES_PORTABLE_CPU=ON -DTAPES_VENDOR_SDL=ON $BUNDLE 2>&1 | tee "$RUNNER_TEMP/step.log"
 
       - name: Build
@@ -89,6 +130,32 @@ jobs:
           keep=()
           if [ "$RUNNER_OS" = macOS ]; then keep=(-- -k); fi   # make: every error in one run
           cmake --build build --config Release --parallel "${keep[@]}" 2>&1 | tee "$RUNNER_TEMP/step.log"
+
+      - name: The programs do not need the Vulkan loader to start
+        if: runner.os == 'Linux'
+        run: |
+          if readelf -d build/tapes build/tapes-cli | grep -i "NEEDED.*vulkan"; then
+            echo "::error title=vulkan::the programs link the Vulkan loader: they would not start without one"
+            exit 1
+          fi
+
+      - name: The programs do not need the Vulkan loader to start (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
+          if (-not $dumpbin) { throw "no dumpbin.exe under $vs" }
+          $exes = Get-ChildItem build -Recurse -Include tapes.exe, tapes-cli.exe | Where-Object { $_.FullName -notmatch '\\_deps\\' }
+          if ($exes.Count -lt 2) { throw "tapes.exe and tapes-cli.exe not found under build" }
+          foreach ($exe in $exes) {
+            $deps = & $dumpbin.FullName /nologo /dependents $exe.FullName
+            if ($deps -match 'vulkan-1\.dll') {
+              Write-Output "::error title=vulkan::$($exe.Name) depends on vulkan-1.dll: it would not start without it"
+              exit 1
+            }
+            Write-Output "$($exe.FullName): no vulkan-1.dll"
+          }
 
       - name: Test (the tests that need a speech model report Skipped)
         working-directory: build

@@ -380,6 +380,8 @@ int settings_load(settings *s, const char *path)
             s->tr_threads = whole_in(v, 0, SET_THREADS_MAX, 0);
         } else if (!strcmp(k, "unsure_pct")) {
             s->unsure_pct = whole_in(v, SET_UNSURE_MIN, SET_UNSURE_MAX, 50);
+        } else if (!strcmp(k, "speech_gpu")) {
+            s->gpu_off = !strcmp(v, "off");                         /* anything else: auto */
         } else if (!strcmp(k, "spec_colours")) {
             int m = spectro_cmap_find(v);
             s->spec_cmap = m >= 0 ? m : SPEC_CMAP_TAPES;
@@ -425,7 +427,7 @@ int settings_load(settings *s, const char *path)
         } else if (!strcmp(k, "backup_audio")) {
             s->backup_audio = !strcmp(v, "1");
         } else if (!strcmp(k, "speed")) {
-            /* audio:wall:model file name */
+            /* audio:wall:model file name, "@device" after it on a GPU */
             double au, wa;
             int used = 0;
             if (s->n_speed < SETTINGS_SPEEDS && sscanf(v, "%lf:%lf:%n", &au, &wa, &used) == 2 && used > 0 &&
@@ -500,6 +502,7 @@ int settings_save(const settings *s, const char *path)
             s->spec_range_db >= SET_RANGE_MIN && s->spec_range_db <= SET_RANGE_MAX ? s->spec_range_db
                                                                                    : (int)SPECTRO_RANGE_DB,
             s->ask_delete ? 1 : 0);
+    fprintf(f, "speech_gpu=%s\n", s->gpu_off ? "off" : "auto");
     {
         const store_codec *ec = store_codec_of(s->export_format);
         fprintf(f, "export_format=%s\nexport_txt=%d\nexport_srt=%d\nexport_vtt=%d\nexport_ask=%d\nexport_name=%s\n"

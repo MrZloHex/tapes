@@ -32,6 +32,8 @@ typedef struct {
     int (*abort)(void *ud);                              /* nonzero: stop soon */
     void *ud;
     float unsure_p;     /* a word is unsure under this probability (speech_unsure_at); 0: SPEECH_UNSURE_P */
+    void (*restart)(void *ud);  /* the run starts again (on the CPU, after the GPU failed): the
+                                   segments given so far are dropped, they come again */
 } speech_cb;
 
 /* Threads for whisper: the physical cores, at most 8. More (the hyperthreads)
@@ -40,10 +42,60 @@ int speech_threads(void);
 int speech_physical_cores(void);    /* where the system says; else logical / 2, at least 1 */
 int speech_logical_cores(void);
 
-/* Loads a model; NULL with a readable message in err. */
+/* ---- the graphics card ----
+ * whisper runs on the GPU where the build has a GPU backend (Metal on Apple silicon, Vulkan on
+ * Windows and Linux), the setting is Auto and a device is found; else on the CPU. Every model
+ * size, live text's too: each measured faster there, even on an integrated GPU (docs/manual.md).
+ * A model that will not load on the GPU (no room for it) runs on the CPU, the others stay on the
+ * GPU. A run that fails there, or anything the GPU throws (a lost device: caught, guard.h), runs
+ * again on the CPU and leaves the GPU alone until the process ends. Each says why in
+ * speech_gpu_failures. */
+enum { SPEECH_GPU_AUTO = 0, SPEECH_GPU_OFF = 1 };
+/* For the models loaded after this (speech_model_current says which are not). Vulkan: Off before
+ * speech first runs leaves the graphics driver unopened for the whole process. Metal: Off before
+ * speech_gpu_early makes no Metal device. */
+void speech_gpu_set(int mode);
+int speech_gpu_get(void);
+/* On the main thread at startup, after speech_gpu_set and before other threads use speech: on
+ * macOS ggml sets Metal up here (it calls setenv while doing so, which must not race with getenv
+ * on another thread). Elsewhere nothing. */
+void speech_gpu_early(void);
+
+enum {
+    SPEECH_GPU_FOUND,               /* name: the device, "AMD Radeon Graphics (RADV RENOIR) (Vulkan)" */
+    SPEECH_GPU_NONE,                /* no device (no driver, no Vulkan) */
+    SPEECH_GPU_NOT_BUILT,           /* this build has no GPU backend */
+    SPEECH_GPU_LOOKING,             /* not looked for yet (speech_gpu_peek) */
+    SPEECH_GPU_NOT_LOOKED,          /* the setting was Off when speech first ran: looked for at the next start */
+    SPEECH_GPU_FAILED               /* name: the device; it failed, the CPU until the process ends */
+};
+/* Looks for the device once per process (opens the graphics driver: not on the UI thread).
+ * Fills name ("" when there is none) and returns SPEECH_GPU_*. */
+int speech_gpu_find(char *name, size_t cap);
+/* The same without looking or waiting: SPEECH_GPU_LOOKING until it has been looked for. */
+int speech_gpu_peek(char *name, size_t cap);
+/* What a model of this file runs on when loaded now, without looking: the GPU's name (returns 1)
+ * or "CPU" (0; also while not looked for yet). */
+int speech_gpu_device_for(const char *file_name, char *out, size_t cap);
+/* Bumps with each GPU failure and model that would not load there; msg: what happened, for a notice. */
+unsigned speech_gpu_failures(char *msg, size_t cap);
+/* Tests: the next load or run on the GPU fails as if the device had. */
+enum {
+    SPEECH_GPU_TEST_LOAD_FAILS = 1, /* the load says no (no room): that model on the CPU */
+    SPEECH_GPU_TEST_LOAD_THROWS,    /* the load throws: the GPU off for the process */
+    SPEECH_GPU_TEST_RUN_FAILS,      /* the run returns an error: again on the CPU, the GPU off */
+    SPEECH_GPU_TEST_RUN_THROWS      /* the run throws (a lost device): the same */
+};
+void speech_gpu_fail_next(int how);
+
+/* Loads a model, on the GPU as above; NULL with a readable message in err. */
 speech_model *speech_load(const char *path, char *err, size_t err_cap);
 void speech_free(speech_model *m);
 const char *speech_model_file(const speech_model *m);    /* "ggml-base.bin" */
+/* What it runs on: the GPU's name (as speech_gpu_find), or "CPU". */
+const char *speech_model_device(const speech_model *m);
+/* 0 when the GPU setting or a failure since it was loaded wants it on another device: load it again. */
+int speech_model_current(const speech_model *m);
 
 /* Transcribes n frames of 16 kHz mono audio.
  * lang: "auto" (or NULL / "") to detect, else a code such as "ru".

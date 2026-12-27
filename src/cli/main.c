@@ -26,9 +26,10 @@ static int usage(void)
           "      [--click 0..100] [--gate DB]   (--hum-strength after --hum; --target also turns --level on)\n"
           "  tapes-cli split in.wav [--pause S] [--quieter DB] [--shortest S]\n"
           "  tapes-cli seed-demo <new-or-empty-dir>   (demo library for GUI development)\n"
-          "  tapes-cli transcribe <model.bin> <in.wav> [--lang xx] [--vad FILE] [--threads N]\n"
+          "  tapes-cli transcribe <model.bin> <in.wav> [--lang xx] [--vad FILE] [--threads N] [--cpu]\n"
           "      prints \"mm:ss  text\" lines and the language; --lang auto (default) detects it;\n"
-          "      --threads defaults to the physical cores, at most 8.\n"
+          "      --threads defaults to the physical cores, at most 8; --cpu: on the processor\n"
+          "      even where a graphics card is found.\n"
           "      The speech detector " TAPES_VAD_FILE " is looked for next to tapes-cli.\n"
           "  tapes-cli flash-dock <port> <tapes-dock-version.bin>\n"
           "      writes the dock's firmware through the board's COM socket (the USB-to-serial one),\n"
@@ -160,6 +161,7 @@ static int cmd_transcribe(int argc, char **argv, const char *argv0)
     for (int i = 2; i < argc; i++) {
         if (!strcmp(argv[i], "--lang") && i + 1 < argc) lang = argv[++i];
         else if (!strcmp(argv[i], "--vad") && i + 1 < argc) vad = argv[++i];
+        else if (!strcmp(argv[i], "--cpu")) speech_gpu_set(SPEECH_GPU_OFF);    /* the driver stays unopened */
         else if (!strcmp(argv[i], "--threads") && i + 1 < argc) {
             threads = atoi(argv[++i]);
             if (threads < 1 || threads > 64) return usage();
@@ -187,13 +189,15 @@ static int cmd_transcribe(int argc, char **argv, const char *argv0)
         return 1;
     }
     double t_load = now_s() - t0 - t_read;
-    speech_cb cb = { NULL, print_segment, NULL, NULL, 0 };
+    speech_cb cb = { NULL, print_segment, NULL, NULL, 0, NULL };
     speech_seg *segs;
     size_t ns;
     char used[16];
     double t1 = now_s();
     rc = speech_run(m, pcm, n, lang, vad, threads, &cb, &segs, &ns, used, sizeof used, err, sizeof err);
     double t_run = now_s() - t1;
+    char device[200];
+    snprintf(device, sizeof device, "%s", speech_model_device(m));
     free(pcm);
     speech_free(m);
     if (rc != SPEECH_OK) {
@@ -206,8 +210,8 @@ static int cmd_transcribe(int argc, char **argv, const char *argv0)
            auto_lang && used[0] ? " (detected)" : "");
     double audio = (double)n / SPEECH_RATE;
     fprintf(stderr, "%.1f s of audio: read %.2f s, model load %.2f s, transcription %.2f s "
-            "(%.1f s of audio per second, %d threads)\n",
-            audio, t_read, t_load, t_run, t_run > 0 ? audio / t_run : 0.0, threads);
+            "(%.1f s of audio per second, %d threads, on %s)\n",
+            audio, t_read, t_load, t_run, t_run > 0 ? audio / t_run : 0.0, threads, device);
     return 0;
 }
 

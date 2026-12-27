@@ -1234,9 +1234,40 @@ static void live_model_refresh(app *a)
     live_set_model(a->live, app_quality_model(a, Q_QUICK, path, sizeof path) ? path : "");
 }
 
+/* Looking for the graphics card opens its driver, which can take a moment: a job does it, once. */
+static void gpu_find_run(void *d)
+{
+    (void)d;
+    speech_gpu_find(NULL, 0);
+}
+
+static void gpu_find_done(void *ctx, void *d)
+{
+    (void)ctx;
+    (void)d;
+}
+
+void app_gpu_find(app *a)
+{
+    if (a->gpu_find_sent || !a->jobs || a->set.gpu_off || speech_gpu_peek(NULL, 0) != SPEECH_GPU_LOOKING) return;
+    a->gpu_find_sent = 1;
+    jobs_submit(a->jobs, gpu_find_run, gpu_find_done, NULL);
+}
+
+void app_speed_key(const char *model, const char *device, char *out, size_t cap)
+{
+    if (!device || !device[0] || !strcmp(device, "CPU")) snprintf(out, cap, "%s", model);
+    else snprintf(out, cap, "%.95s@%.150s", model, device);
+}
+
 double app_model_speed(app *a, const char *path)
 {
-    return path && path[0] ? settings_speed(&a->set, path_name(path)) : 0;
+    if (!path || !path[0]) return 0;
+    char dev[160], key[256];
+    app_gpu_find(a);                    /* until it is known: the CPU's */
+    speech_gpu_device_for(path_name(path), dev, sizeof dev);     /* where it would run now */
+    app_speed_key(path_name(path), dev, key, sizeof key);
+    return settings_speed(&a->set, key);
 }
 
 int app_has_model(const app *a) { return a->model_path[0] != 0; }
@@ -1425,7 +1456,9 @@ static void transcribe_poll(app *a)
         if (r.status == SPEECH_OK && r.n && r.audio_s >= 5 && r.took_s > 0.1) {
             /* how fast this model runs here, for the time-left estimate (notes
              * without speech only run the detector and would flatter it) */
-            settings_add_speed(&a->set, r.model, r.audio_s, r.took_s);
+            char key[256];
+            app_speed_key(r.model, r.device, key, sizeof key);
+            settings_add_speed(&a->set, key, r.audio_s, r.took_s);
             save_settings(a);
         }
         if (r.status == SPEECH_OK) {
@@ -1439,6 +1472,13 @@ static void transcribe_poll(app *a)
         tr_result_free(&r);
     }
     if (changed) app_library_changed(a);
+    /* the graphics card failed (the transcription or live text): they go on on the CPU */
+    char msg[400];
+    unsigned g = speech_gpu_failures(msg, sizeof msg);
+    if (g != a->gpu_fail_seen) {
+        a->gpu_fail_seen = g;
+        app_notice(a, K_ORANGE, 12000, "%s", msg);
+    }
 }
 
 /* ---- library folder ---- */
@@ -1625,6 +1665,7 @@ void app_apply_settings(app *a)
     }
     /* the drafts get a third of whisper's threads: recording and the rest come first */
     if (a->live) live_set_threads(a->live, (n > 0 ? n : speech_threads()) / 3);
+    speech_gpu_set(a->set.gpu_off ? SPEECH_GPU_OFF : SPEECH_GPU_AUTO);   /* for the models loaded next */
     sg_set_look(a->spec, a->set.spec_cmap, (float)a->set.spec_range_db);
 }
 
@@ -1919,6 +1960,10 @@ int app_init(app *a, const app_options *o)
         a->save_settings = 0;
     }
     if (o->style >= 0 && o->style < STYLE_COUNT) a->set.style = o->style;
+    /* the GPU setting before speech first runs (Off never opens the driver); macOS sets Metal up
+     * now, on this thread (speech.h) */
+    speech_gpu_set(a->set.gpu_off ? SPEECH_GPU_OFF : SPEECH_GPU_AUTO);
+    speech_gpu_early();
     int saved_root = !(o->library && *o->library) && a->set.root[0];    /* not the first run's default folder */
     if (choose_root(a, o) != 0) return -1;
 

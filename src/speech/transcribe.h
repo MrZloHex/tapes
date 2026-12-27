@@ -36,6 +36,7 @@ typedef struct {
     size_t n;
     char lang[16];              /* language used ("" if nothing was said) */
     char model[96];             /* model file name */
+    char device[160];           /* what it ran on: "CPU" or the GPU's name (speech_model_device) */
     double audio_s, took_s;     /* note length and wall time of the run */
 } tr_result;
 

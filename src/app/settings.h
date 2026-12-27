@@ -84,6 +84,7 @@ typedef struct {
     int reduce_motion;          /* no turning jog wheel or reels, no running bars */
     int tr_threads;             /* whisper's threads for speech to text, 0 = as many as the cores (at most 8) */
     int unsure_pct;             /* a word whose least sure piece whisper gives under this % is marked (50) */
+    int gpu_off;                /* speech to text on the CPU only (0: Auto, the graphics card where it helps) */
     int spec_cmap;              /* the spectrogram's colours: SPEC_CMAP_* (spectro.h) */
     int spec_range_db;          /* how far under the top the colours reach, dB (84) */
     int ask_delete;             /* the Library asks once before deleting a note or a tape */
@@ -104,10 +105,11 @@ typedef struct {
     int backup_auto;            /* SET_BACKUP_*: copies of tapes.db by themselves */
     int backup_keep;            /* the newest this many backups stay (5) */
     int backup_audio;           /* Back up now and the daily one copy the sound files too */
-    /* measured transcription speed per model file name: audio and wall seconds
-     * of the notes done, older runs counting half each time a new one is added */
+    /* measured transcription speed per model file name and device (app_speed_key: "ggml-base.bin"
+     * on the CPU, "ggml-base.bin@<GPU>" on a graphics card): audio and wall seconds of the notes
+     * done, older runs counting half each time a new one is added */
     int n_speed;
-    struct { char model[96]; double audio_s, wall_s; } speed[SETTINGS_SPEEDS];
+    struct { char model[256]; double audio_s, wall_s; } speed[SETTINGS_SPEEDS];
 } settings;
 
 enum { SET_VIEW_WAVE, SET_VIEW_SPECTRUM, SET_VIEW_BOTH };

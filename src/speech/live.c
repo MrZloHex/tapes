@@ -398,7 +398,7 @@ static int ensure_model(live *l)
         set_state(l, LIVE_NO_MODEL);
         return 0;
     }
-    if (l->model && !strcmp(want, l->loaded)) return 1;
+    if (l->model && !strcmp(want, l->loaded) && speech_model_current(l->model)) return 1;
     if (l->model) speech_free(l->model);
     l->model = NULL;
     Sint64 size;

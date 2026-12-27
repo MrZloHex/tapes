@@ -503,6 +503,43 @@ faster than this. When several models are found, Tapes uses small, then medium,
 large-v3-turbo, base, tiny. After the first note, the estimate of the time
 left is measured on your own computer.
 
+**The graphics card.** With **Use the graphics card (GPU)** on **Auto** (the
+default, in **Preferences → Speech to text**) speech to text and live text run
+on the computer's graphics card where there is one: through Vulkan on Windows
+and Linux (AMD, Intel and NVIDIA, also the graphics built into the processor)
+and Metal on Macs with Apple silicon. Beside the setting Tapes shows what it
+uses, for example "GPU: AMD Radeon Graphics (RADV RENOIR) (Vulkan)" or
+"Apple M2 (Metal)", or "none found: the processor" on a computer without one
+(or without its Vulkan driver), where everything runs on the processor as
+before. **Off** keeps it on the processor; set Off before speech to text first
+runs and Tapes does not open the graphics driver at all (switching back to
+Auto then takes effect when Tapes starts again). A model that does not fit on
+the graphics card runs on the processor, with a notice; the other models stay on
+the card. If a note fails on the card (the driver reset it, say), the note is
+done again on the processor, a notice says so, and the card is left alone until
+Tapes starts again. Intel Macs use the processor (whisper.cpp's Metal code is
+made for Apple's chips).
+
+On the test laptop's built-in graphics (AMD Radeon of the Ryzen 5 7530U, same
+2.0 GHz power-saving mode, on mains power, 2 minutes of speech: `jfk.wav` ten
+times) every model was faster on the graphics card and wrote the same text:
+
+| Model | Processor (6 threads) | Graphics card (Vulkan) |
+| --- | --- | --- |
+| `ggml-base.bin` | 7.3–7.7 s (16× real time) | 3.5–4.0 s (30–35× real time) |
+| `ggml-small-q5_1.bin` | 24.8–25.1 s (4.8×) | 6.1–6.3 s (19×) |
+| `ggml-large-v3-turbo-q5_0.bin` | 107 s (1.1×) | 16–22 s (5.5–7.5×) |
+
+Compare the two columns, not this table with the one above: this short clip,
+said ten times with the language given, goes faster than continuous speech, and
+the processor was also busy with other work during these runs, which slows it
+more than the card. An 11-second note took 0.5 s on the card and 1.5 s on the processor
+(base), and live text took 0.04 of the speech's length instead of about 0.2,
+also with a transcription running on the card at the same time. **The first
+time** a model runs on the graphics card, the driver prepares its programs for
+it: that took 13 s (base, small) to 54 s (large-v3-turbo) once; the driver keeps
+them, and later starts load the model in a fraction of a second.
+
 **Language.** Tapes detects the language of each note, but the small models
 guess wrong now and then on short or noisy notes (a Russian note came out in
 Polish once in the tests). If your tapes are in one language, set it with the
@@ -511,7 +548,7 @@ Polish once in the tests). If your tapes are in one language, set it with the
 **Live text.** While a side records, Record shows a rough draft of what is
 said, in short pieces stamped with the tape time. It uses the Quick model
 (base), whatever **Quality** is set to, so that model's file has to be in the
-models folder for live text (the panel says so when it is not); it runs on two threads at low priority and is never saved as a note's text;
+models folder for live text (the panel says so when it is not); it runs on two threads at low priority (on the graphics card where speech to text does) and is never saved as a note's text;
 when the computer falls behind it skips ahead instead of slowing the
 recording. With the language on Auto, once two of the first pieces agree the
 draft keeps that language for the following ones (the Language box then says,
@@ -557,6 +594,13 @@ warn about them once:
   in Review and adjust; the untouched original is always kept.
 - The speeds above are from one laptop held at a low clock; your computer may
   be faster or slower. Large models need a fast processor.
+- Speech to text on the graphics card is new. A failure the driver reports, a
+  lost device included, is caught and the note done again on the processor; but
+  if the graphics driver itself crashes, Tapes goes down with it: set **Use the
+  graphics card** to Off.
+  It was tried on one AMD laptop (Linux, Vulkan); Windows, NVIDIA, Intel and
+  Apple's Metal are built and tested headless by GitHub Actions only, which has
+  no graphics card.
 - Packages need a processor with AVX2 on x86-64 (most PCs from 2015 on; some
   low-cost Celeron/Pentium Silver laptops lack it). Building from source on
   such a computer works.
