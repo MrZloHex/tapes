@@ -1132,7 +1132,7 @@ static void test_context(void)
     /* a tape: Rename in the browser's row (Enter keeps it, Esc and an empty name do not change it) */
     CHECK(rclick(LH_TAPE, 1));
     CHECK(menu_is(MENU_LIB_TAPE, 4) && s->view_tape == s->tapes[1].id && s->focus == LF_LEFT &&
-          !strcmp(m->item[0].name, "Rename") && !strcmp(m->item[1].name, "Export as one document") &&
+          !strcmp(m->item[0].name, "Rename") && !strcmp(m->item[1].name, "Export as one document\xE2\x80\xA6") &&
           !strcmp(m->item[2].name, "Copy to tape\xE2\x80\xA6") &&
           !strcmp(m->item[3].name, "Delete tape"));     /* no "Use proposed titles": none of its notes has one */
     pick(0);

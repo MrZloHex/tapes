@@ -1503,7 +1503,7 @@ static void doc_opts(const settings *st, textout_doc_opts *o)
     o->notes = st->doc_notes != 0;
     o->empty = st->doc_empty != 0;
     o->layout = st->doc_layout == TEXTOUT_PARAS ? TEXTOUT_PARAS : TEXTOUT_LINES;
-    o->proposed = st->doc_proposed != 0;
+    o->proposed = settings_doc_proposed(st);
     o->order = format == TEXTOUT_DOC_SRT || st->doc_order == TEXTOUT_TAPE_ORDER ? TEXTOUT_TAPE_ORDER : TEXTOUT_AS_LISTED;
 }
 
@@ -2319,7 +2319,7 @@ static void tape_menu(app *a, libscreen *s)
     s->ctx_noprop = !np;                /* the row only where there are some */
     ui_menu_open(u, MENU_LIB_TAPE, 0, s->ctx_x, s->ctx_y, 0, 0, 0, 0);
     ui_menu_add(u, "Rename", "", 0);
-    ui_menu_add(u, "Export as one document", textout_doc_label(a->set.export_doc), 0);
+    ui_menu_add(u, "Export as one document" ELLIPSIS, textout_doc_label(a->set.export_doc), 0);
     if (np) ui_menu_add(u, "Use proposed titles", pc, 0);
     ui_menu_add(u, "Copy to tape" ELLIPSIS, "", 0);
     ui_menu_add(u, s->ctx_ask == CT_DELETE ? "Click again to delete" : "Delete tape", "del", s->ctx_ask == CT_DELETE);
@@ -2403,7 +2403,7 @@ static void group_menu(app *a, libscreen *s)
     ui_menu_open(u, MENU_LIB_NOTE, 0, s->ctx_x, s->ctx_y, 0, 0, 0, 0);
     ui_menu_add(u, t, "t", 0);
     ui_menu_add(u, e, "x", 0);
-    ui_menu_add(u, "Export as one document", "shift x", 0);
+    ui_menu_add(u, "Export as one document" ELLIPSIS, "shift x", 0);
     size_t np = picked_proposed(s);
     char pt[64];
     snprintf(pt, sizeof pt, "Use proposed titles" DOT "%u", (unsigned)np);
@@ -3820,7 +3820,7 @@ static void draw_group(app *a, libscreen *s, float x, float y, float w, float h)
     ui_key(u, cx, cy, cw, 30, buf, KEY_PLAIN, s->exporting, LH_GROUP, GA_EXPORT);
     ui_tip(u, "Their sound files with their text into a folder \xC2\xB7 X");
     cy += 30 + 8;
-    ui_key(u, cx, cy, cw, 30, "Export as one document", KEY_PLAIN, s->exporting, LH_GROUP, GA_DOC);
+    ui_key(u, cx, cy, cw, 30, "Export as one document" ELLIPSIS, KEY_PLAIN, s->exporting, LH_GROUP, GA_DOC);
     ui_tip(u, "Their titles, dates, tags and text with times in one document, set up in its dialog \xC2\xB7 Shift+X");
     cy += 30 + 8;
     {

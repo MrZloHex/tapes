@@ -77,7 +77,7 @@ static unsigned settings_key(const app *a, const docdlg *d)
     const settings *st = &a->set;
     char v[96];
     snprintf(v, sizeof v, "%d %d %d %d %d %d %d %d %d %d %d", st->export_doc, st->doc_times, st->doc_details, st->doc_tags,
-             st->doc_recorded, st->doc_notes, st->doc_empty, st->doc_layout, st->doc_proposed, st->doc_order,
+             st->doc_recorded, st->doc_notes, st->doc_empty, st->doc_layout, settings_doc_proposed(st), st->doc_order,
              st->export_ask);
     unsigned h = hash_str(2166136261u, v);
     h = hash_str(h, st->export_name);
@@ -282,7 +282,7 @@ static float draw_settings(app *a, docdlg *d, float x, float y, float w)
     section(u, x, cy, w, "Titles", 1);
     {
         static const char *const cells[2] = { "As kept", "With proposed titles" };
-        float r = seg(u, cx, cy, cw, cells, 2, st->doc_proposed != 0, srt ? -1 : 0, DC_TITLES,
+        float r = seg(u, cx, cy, cw, cells, 2, settings_doc_proposed(st), srt ? -1 : 0, DC_TITLES,
                       "An untitled note with text: the title its text proposes (greyed in the Library), in this document "
                       "only; the file names follow Preferences, Export");
         if (srt) snprintf(line, sizeof line, "subtitles have no titles");

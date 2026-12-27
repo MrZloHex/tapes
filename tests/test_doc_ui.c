@@ -280,7 +280,7 @@ int main(void)
     A.set.export_ask = 0;
     CHECK(app_set_export_dir(&A, ROOT "/docs") == 0);
     CHECK(click_button(LH_TAPE, 0, SDL_BUTTON_RIGHT) && m->open && m->id == MENU_LIB_TAPE && m->n == 5 &&
-          !strcmp(m->item[1].name, "Export as one document") && !strcmp(m->item[1].info, "Markdown") &&
+          !strcmp(m->item[1].name, "Export as one document\xE2\x80\xA6") && !strcmp(m->item[1].info, "Markdown") &&
           !strcmp(m->item[2].name, "Use proposed titles") && !strcmp(m->item[2].info, "1"));
     pick(1);
     CHECK(dialog_open() && s->export_doc && !s->exporting);

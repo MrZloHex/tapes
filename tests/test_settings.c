@@ -1099,7 +1099,7 @@ static void test_pref_settings_file(void)
     CHECK(d.export_doc == TEXTOUT_DOC_TXT && !d.export_proposed);       /* one document: plain text, real titles */
     /* and as it always was: times, details, tags, Recorded, no Notes field, "(no text)", lines, as listed */
     CHECK(d.doc_times == 1 && d.doc_details == 1 && d.doc_tags == 1 && d.doc_recorded == 1 && d.doc_notes == 0 &&
-          d.doc_empty == 1 && d.doc_layout == TEXTOUT_LINES && d.doc_proposed == 0 && d.doc_order == TEXTOUT_AS_LISTED);
+          d.doc_empty == 1 && d.doc_layout == TEXTOUT_LINES && d.doc_proposed == -1 && d.doc_order == TEXTOUT_AS_LISTED);
     CHECK(d.time_fmt == SET_TIME_MMSS && !d.reduce_motion && d.rec_autostop_s == REC_AUTOSTOP_S &&
           d.rec_autostop_s == 30 && d.disk_warn_min == 10 && d.split.shortest_s == 5 && d.tr_threads == 0 &&
           d.unsure_pct == 50 && d.spec_cmap == SPEC_CMAP_TAPES && d.spec_range_db == 84 && d.ask_delete == 1 &&
@@ -1156,6 +1156,16 @@ static void test_pref_settings_file(void)
     /* the document's titles apart from the names' */
     a.export_proposed = 0;
     CHECK(settings_save(&a, path) == 0 && settings_load(&b, path) == 0 && !b.export_proposed && b.doc_proposed == 1);
+    /* not chosen in the dialog yet: the document follows Preferences' Proposed titles; a choice wins after */
+    a.doc_proposed = -1;
+    a.export_proposed = 1;
+    CHECK(settings_save(&a, path) == 0 && settings_load(&b, path) == 0 && b.doc_proposed == -1 &&
+          settings_doc_proposed(&b) == 1);
+    b.export_proposed = 0;
+    CHECK(settings_doc_proposed(&b) == 0);
+    b.doc_proposed = 0;
+    b.export_proposed = 1;
+    CHECK(settings_doc_proposed(&b) == 0);
     CHECK(b.time_fmt == SET_TIME_HMS && b.reduce_motion == 1 && b.rec_autostop_s == 60 && b.disk_warn_min == 30 &&
           b.split.shortest_s == 12 && b.tr_threads == 3 && b.unsure_pct == 70 && b.spec_cmap == SPEC_CMAP_ICE &&
           b.spec_range_db == 120 && b.ask_delete == 0 && b.gpu_off == 1);
@@ -1184,7 +1194,7 @@ static void test_pref_settings_file(void)
           b.dock_auto && b.dock_hear_s == 120 && b.backup_auto == SET_BACKUP_OFF && b.backup_keep == 5 &&
           b.export_doc == TEXTOUT_DOC_TXT && !b.export_proposed);
     CHECK(b.doc_times == 1 && b.doc_details == 1 && b.doc_tags == 1 && b.doc_recorded == 1 && b.doc_notes == 0 &&
-          b.doc_empty == 1 && b.doc_layout == TEXTOUT_LINES && b.doc_proposed == 0 && b.doc_order == TEXTOUT_AS_LISTED);
+          b.doc_empty == 1 && b.doc_layout == TEXTOUT_LINES && b.doc_proposed == -1 && b.doc_order == TEXTOUT_AS_LISTED);
     CHECK(b.time_fmt == d.time_fmt && b.reduce_motion == d.reduce_motion && b.rec_autostop_s == d.rec_autostop_s &&
           b.disk_warn_min == d.disk_warn_min && b.split.shortest_s == d.split.shortest_s &&
           b.tr_threads == d.tr_threads && b.unsure_pct == d.unsure_pct && b.spec_cmap == d.spec_cmap &&
@@ -1207,7 +1217,7 @@ static void test_pref_settings_file(void)
           !strcmp(b.export_name, "{n} - {title}") && b.dock_auto == 1 && b.dock_hear_s == 120 && b.dock_margin_pct == 10 &&
           b.dock_margin_min_s == 120 && b.backup_auto == SET_BACKUP_OFF && b.backup_keep == 5 && !b.backup_audio &&
           b.export_doc == TEXTOUT_DOC_TXT && !b.export_proposed);
-    CHECK(b.doc_times == 1 && b.doc_notes == 0 && b.doc_empty == 1 && b.doc_layout == TEXTOUT_LINES && !b.doc_proposed &&
+    CHECK(b.doc_times == 1 && b.doc_notes == 0 && b.doc_empty == 1 && b.doc_layout == TEXTOUT_LINES && b.doc_proposed == -1 &&
           b.doc_order == TEXTOUT_AS_LISTED);
     write_file(path, "rec_autostop_s=2\nsplit_shortest=inf\nspec_range=12\nunsure_pct=99\nsplit_shortest=45\n");
     CHECK(settings_load(&b, path) == 0);

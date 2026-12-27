@@ -179,4 +179,10 @@ int settings_gpu_ready(const settings *s, const char *key);
 /* Keeps that it has (the one prepared longest ago drops out when there are too many). */
 void settings_add_gpu_ready(settings *s, const char *key);
 
+/* One document's titles: the dialog's last choice, else as Preferences' Proposed titles says. */
+static inline int settings_doc_proposed(const settings *s)
+{
+    return s->doc_proposed < 0 ? s->export_proposed != 0 : s->doc_proposed != 0;
+}
+
 #endif
