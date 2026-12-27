@@ -199,7 +199,7 @@ static void test_propose(void)
     /* English: the first sentence, or eight words cut at a word, not on "the" or "about" */
     CHECK(proposes("Where did I put the keys? I can't find them.", "Where did I put the keys?"));
     CHECK(proposes(" the garden needs water. Tomorrow the fence.", "The garden needs water"));
-    CHECK(proposes("um so today I want to talk about the garden and the new fence", "So today I want to talk about" ELL));
+    CHECK(proposes("um so today I want to talk about the garden and the new fence", "So today I want to talk" ELL));
     CHECK(proposes("Uhh, well, okay. The meeting moved to Friday at ten", "The meeting moved to Friday at ten"));
     /* a sentence of fewer than three words goes on into the next one */
     CHECK(proposes("Hello. Today I went to the shop and bought bread.", "Hello. Today I went to the shop" ELL));
@@ -229,6 +229,14 @@ static void test_propose(void)
                    "\xD0\xB4\xD0\xB5\xD0\xB2\xD1\x8F\xD0\xBD\xD0\xBE\xD1\x81\xD1\x82\xD0\xBE "
                    "\xD1\x88\xD0\xB5\xD1\x81\xD1\x82\xD0\xBE\xD0\xBC \xD0\xB3\xD0\xBE\xD0\xB4\xD1\x83, "
                    "\xD0\xBB\xD0\xB5\xD1\x82\xD0\xBE\xD0\xBC" ELL));
+    /* завтра нужно позвонить в архив и спросить про письма: not ending on "про" */
+    CHECK(proposes("\xD0\xB7\xD0\xB0\xD0\xB2\xD1\x82\xD1\x80\xD0\xB0 \xD0\xBD\xD1\x83\xD0\xB6\xD0\xBD\xD0\xBE "
+                   "\xD0\xBF\xD0\xBE\xD0\xB7\xD0\xB2\xD0\xBE\xD0\xBD\xD0\xB8\xD1\x82\xD1\x8C \xD0\xB2 "
+                   "\xD0\xB0\xD1\x80\xD1\x85\xD0\xB8\xD0\xB2 \xD0\xB8 \xD1\x81\xD0\xBF\xD1\x80\xD0\xBE\xD1\x81\xD0\xB8\xD1\x82\xD1\x8C "
+                   "\xD0\xBF\xD1\x80\xD0\xBE \xD0\xBF\xD0\xB8\xD1\x81\xD1\x8C\xD0\xBC\xD0\xB0",
+                   "\xD0\x97\xD0\xB0\xD0\xB2\xD1\x82\xD1\x80\xD0\xB0 \xD0\xBD\xD1\x83\xD0\xB6\xD0\xBD\xD0\xBE "
+                   "\xD0\xBF\xD0\xBE\xD0\xB7\xD0\xB2\xD0\xBE\xD0\xBD\xD0\xB8\xD1\x82\xD1\x8C \xD0\xB2 "
+                   "\xD0\xB0\xD1\x80\xD1\x85\xD0\xB8\xD0\xB2 \xD0\xB8 \xD1\x81\xD0\xBF\xD1\x80\xD0\xBE\xD1\x81\xD0\xB8\xD1\x82\xD1\x8C" ELL));
     /* a long first word: cut at 49 characters, never inside one */
     CHECK(proposes("Supercalifragilisticexpialidocioussupercalifragilisticexpialidocious is a word",
                    "Supercalifragilisticexpialidocioussupercalifragil" ELL));

@@ -788,13 +788,16 @@ static int weak(span w)
 {
     static const char *const list[] = {
         "a", "an", "the", "and", "or", "but", "of", "to", "in", "on", "at", "for", "with", "from", "by", "is",
-        "that", "so", "as", "if",
+        "that", "so", "as", "if", "about", "into", "than", "my", "your", "our", "his", "her", "their", "its", "are",
+        "was", "were", "be",
         "\xD0\xB8", "\xD0\xB0", "\xD0\xBD\xD0\xBE", "\xD0\xB2", "\xD0\xB2\xD0\xBE", "\xD0\xBD\xD0\xB0",
         "\xD1\x81", "\xD1\x81\xD0\xBE", "\xD0\xBA", "\xD0\xBF\xD0\xBE", "\xD0\xBE", "\xD0\xBE\xD0\xB1",
         "\xD0\xBE\xD1\x82", "\xD0\xB4\xD0\xBE", "\xD0\xB7\xD0\xB0", "\xD0\xB8\xD0\xB7", "\xD1\x83",
         "\xD1\x87\xD1\x82\xD0\xBE", "\xD0\xBA\xD0\xB0\xD0\xBA", "\xD0\xBD\xD0\xB5", "\xD0\xB6\xD0\xB5",
-        "\xD0\xBB\xD0\xB8", "\xD0\xB1\xD1\x8B",
-        /* и а но в во на с со к по о об от до за из у что как не же ли бы */
+        "\xD0\xBB\xD0\xB8", "\xD0\xB1\xD1\x8B", "\xD0\xBF\xD1\x80\xD0\xBE", "\xD0\xBF\xD1\x80\xD0\xB8",
+        "\xD0\xB4\xD0\xBB\xD1\x8F", "\xD0\xBF\xD0\xBE\xD0\xB4", "\xD0\xBD\xD0\xB0\xD0\xB4",
+        "\xD0\xB1\xD0\xB5\xD0\xB7", "\xD0\xB8\xD0\xBB\xD0\xB8", "\xD1\x87\xD1\x82\xD0\xBE\xD0\xB1\xD1\x8B",
+        /* и а но в во на с со к по о об от до за из у что как не же ли бы про при для под над без или чтобы */
         NULL,
     };
     if (ends_marked(w)) return 0;       /* "and," ends a clause: keep the mark's word as said */

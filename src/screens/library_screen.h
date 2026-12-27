@@ -38,14 +38,16 @@ enum {  /* hit ids */
     LH_UNTAG,                 /* takes a tag off the picked notes, arg = index */
     LH_TEXTPANE,              /* the text panel under the notes */
     LH_VIEW,                  /* the Note panel's WAVE | SPECTRUM | BOTH, arg 0..2 */
-    LH_GET_MODEL              /* no speech model: Preferences at Speech to text */
+    LH_GET_MODEL,             /* no speech model: Preferences at Speech to text */
+    LH_PROPOSE,               /* the Inspector's Use: the chosen note takes its proposed title */
+    LH_DOC                    /* Export as one document: the notes listed (or the picked ones) */
 };
 
 enum { LF_LEFT, LF_CENTRE, LF_RIGHT, LF_SEARCH };            /* focus */
 enum { LE_NONE, LE_NEWTAPE, LE_DETAILS, LE_LINE, LE_RENAME, LE_GROUPTAG };   /* text editing */
 enum { SORT_NONE, SORT_TITLE, SORT_WHERE, SORT_DATE, SORT_TEXT, SORT_TIME };  /* the notes' order */
 enum { FL_ALL, FL_NOTEXT, FL_TEXT, FL_UNTITLED, FL_COUNT };                    /* which notes show */
-enum { GA_TEXT, GA_EXPORT, GA_MOVE, GA_DELETE, GA_CLEAR };                     /* on the picked notes */
+enum { GA_TEXT, GA_EXPORT, GA_MOVE, GA_DELETE, GA_CLEAR, GA_DOC, GA_PROPOSED };  /* on the picked notes */
 enum { LV_TAPE, LV_ALL, LV_TAG, LV_UNTAGGED, LV_SEARCH };    /* what the list shows */
 enum { DEL_NONE, DEL_NOTE, DEL_TAPE, DEL_GROUP };
 enum { FD_TITLE, FD_TAGS, FD_RECORDED, FD_NOTES, FD_COUNT };
@@ -127,6 +129,7 @@ typedef struct libscreen {
     float ctx_x, ctx_y;
     int ctx_ask;                    /* item index shown as "Click again", -1: none */
     int ctx_group;                  /* the menu is for the picked notes */
+    int ctx_noprop;                 /* it was opened without its row "Use proposed title(s)": there are none */
     int64_t rename_id;              /* the tape being renamed (LE_RENAME, in newtape) */
     int del_kind;                   /* Delete pressed once: DEL_NOTE, DEL_TAPE; 0: no */
     int64_t del_id;
@@ -149,6 +152,14 @@ typedef struct libscreen {
     Uint64 status_until;
     int exporting;
     int64_t export_one;             /* the next export is this note alone (its menu's Export this note), 0 the list */
+    int export_doc;                 /* the next export is one document: of the tape export_tape, or (0) of the
+                                     * notes listed or picked */
+    int64_t export_tape;
+    /* the titles the texts of the untitled notes propose (textout_propose_title), by note id: shown
+     * greyed until taken; not stored as their titles until then */
+    int64_t *prop_id;
+    char **prop;
+    size_t n_prop;
 
     /* the whole library at a glance (reload_all): every note, for the tapes' maps and the totals */
     lib_note *every;

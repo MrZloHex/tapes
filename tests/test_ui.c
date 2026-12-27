@@ -1130,8 +1130,9 @@ static void test_context(void)
 
     /* a tape: Rename in the browser's row (Enter keeps it, Esc and an empty name do not change it) */
     CHECK(rclick(LH_TAPE, 1));
-    CHECK(menu_is(MENU_LIB_TAPE, 2) && s->view_tape == s->tapes[1].id && s->focus == LF_LEFT &&
-          !strcmp(m->item[0].name, "Rename") && !strcmp(m->item[1].name, "Delete tape"));
+    CHECK(menu_is(MENU_LIB_TAPE, 3) && s->view_tape == s->tapes[1].id && s->focus == LF_LEFT &&
+          !strcmp(m->item[0].name, "Rename") && !strcmp(m->item[1].name, "Export as one document") &&
+          !strcmp(m->item[2].name, "Delete tape"));     /* no "Use proposed titles": none of its notes has one */
     pick(0);
     CHECK(s->edit == LE_RENAME && !strcmp(s->newtape.s, "Beta") && A.text_input);
     step();
@@ -1205,7 +1206,7 @@ static void test_context(void)
     step();
     CHECK(rclick(LH_ROW, s->cur) && menu_is(MENU_LIB_NOTE, 8));
     key(SDLK_ESCAPE, 0);
-    CHECK(rclick(LH_TAPE, 1) && menu_is(MENU_LIB_TAPE, 2));
+    CHECK(rclick(LH_TAPE, 1) && menu_is(MENU_LIB_TAPE, 3));
     key(SDLK_ESCAPE, 0);
     app_set_size(&A, 0);
     step();
@@ -1234,23 +1235,23 @@ static void test_context(void)
     A.has_pending = 1;
     A.pending.tape_id = s->tapes[1].id;
     CHECK(rclick(LH_TAPE, 1));
-    pick(1);
-    pick(1);
+    pick(2);
+    pick(2);
     CHECK(tape_named("Long") && exists(ROOT "/audio/long.wav"));
     A.has_pending = 0;
 
     /* the tape by its menu: asked twice, its notes and sound file go, the view moves to the one left */
     CHECK(rclick(LH_TAPE, 1));
-    pick(1);
-    CHECK(menu_is(MENU_LIB_TAPE, 2) && !strcmp(m->item[1].name, "Click again to delete") && tape_named("Long"));
-    pick(1);
+    pick(2);
+    CHECK(menu_is(MENU_LIB_TAPE, 3) && !strcmp(m->item[2].name, "Click again to delete") && tape_named("Long"));
+    pick(2);
     CHECK(!tape_named("Long") && s->n_tapes == 1 && !exists(ROOT "/audio/long.wav") && s->view == LV_TAPE &&
           s->view_tape == s->tapes[0].id);
 
     /* Preferences, Safety: with "Ask before deleting" off, the menu deletes a tape at the first click */
     A.set.ask_delete = 0;
     CHECK(s->n_tapes == 1 && rclick(LH_TAPE, 0));
-    pick(1);
+    pick(2);
     CHECK(s->n_tapes == 0);
     A.set.ask_delete = 1;
 
