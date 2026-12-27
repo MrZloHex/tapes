@@ -121,9 +121,9 @@ static lib_segment doc_b[2] = {
 static void test_doc(void)
 {
     textout_doc_note v[3] = {
-        { "Second: draft", "Tape 01", 'A', 1766577600, "", "errands, home", 222, 10, doc_a, 3 },
-        { ZAMETKA, "Tape 01", 'B', 1766577600, "spring 1996", "", 4, 5, doc_b, 2 },
-        { "", "Tape 01", 'B', 1766577600, NULL, NULL, 33, 20, NULL, 0 },
+        { "Second: draft", "Tape 01", 'A', 1766577600, "", "errands, home", 222, 10, doc_a, 3, NULL, NULL, 0 },
+        { ZAMETKA, "Tape 01", 'B', 1766577600, "spring 1996", "", 4, 5, doc_b, 2, NULL, NULL, 0 },
+        { "", "Tape 01", 'B', 1766577600, NULL, NULL, 33, 20, NULL, 0, NULL, NULL, 0 },
     };
     char *t = textout_doc(TEXTOUT_DOC_TXT, "Tape 01", v, 3);
     CHECK(t && !strcmp(t, "Tape 01\n=======\n\n"
@@ -173,7 +173,8 @@ static void test_doc(void)
                           "3\n01:02:13,000 --> 01:02:15,000\nlate\n\n"
                           "4\n01:02:15,000 --> 01:02:17,000\n" PRIVET "\n\n"));
     free(t);
-    textout_doc_note w[2] = { { "a", "T", 'A', 0, NULL, NULL, 10, 60, doc_b, 1 }, { "b", "T", 'A', 0, NULL, NULL, 10, 90, doc_b, 1 } };
+    textout_doc_note w[2] = { { "a", "T", 'A', 0, NULL, NULL, 10, 60, doc_b, 1, NULL, NULL, 0 },
+                              { "b", "T", 'A', 0, NULL, NULL, 10, 90, doc_b, 1, NULL, NULL, 0 } };
     t = textout_doc(TEXTOUT_DOC_SRT, NULL, w, 2);
     CHECK(t && !strcmp(t, "1\n00:01:00,000 --> 00:01:02,000\n" PRIVET "\n\n2\n00:01:30,000 --> 00:01:32,000\n" PRIVET "\n\n"));
     free(t);
@@ -203,6 +204,115 @@ static void test_doc(void)
     f.date = 1766577600;
     f.title = "Tape 01, 3 notes";
     CHECK(textout_doc_name("{title} ({length})", &f, out, sizeof out) == 0 && !strcmp(out, "Tape 01, 3 notes (10m00s)"));
+}
+
+/* The document's options. Paragraphs: a pause of 3 s or more starts one, and so does a sentence's end
+ * once one holds six segments. A note on another tape, one untitled with a proposed title, one
+ * without text. */
+static lib_segment para_a[4] = {
+    { 0, 2000, "First one.", NULL },
+    { 2500, 4000, "- dash, not a list", NULL },
+    { 9000, 10000, "After a pause", NULL },
+    { 10200, 0, "goes on.", NULL },
+};
+static lib_segment para_b[8] = {
+    { 0, 1000, "One.", NULL }, { 1000, 2000, "Two.", NULL }, { 2000, 3000, "Three.", NULL },
+    { 3000, 4000, "Four", NULL }, { 4000, 5000, "five.", NULL }, { 5000, 6000, "Six.", NULL },
+    { 6000, 7000, "Seven.", NULL }, { 62000, 63000, "1. Late", NULL },
+};
+
+static void test_doc_options(void)
+{
+    textout_doc_note p[3] = {
+        { "Walk", "Tape 02", 'B', 1766577600, "spring 1996", "park", 70, 30, para_a, 4, "Bring\r\n  the  map \n\n- and water",
+          NULL, 2 },
+        { "", "Tape 01", 'A', 0, NULL, NULL, 63, 0, para_b, 8, NULL, "Counting to seven", 1 },
+        { "Silent", "Tape 01", 'A', 0, NULL, NULL, 5, 90, NULL, 0, NULL, NULL, 1 },
+    };
+    textout_doc_opts o;
+    textout_doc_opts_default(&o, TEXTOUT_DOC_TXT);
+    CHECK(o.times && o.details && o.tags && o.recorded && !o.notes && o.empty && o.layout == TEXTOUT_LINES && !o.proposed &&
+          o.order == TEXTOUT_AS_LISTED);
+
+    /* paragraphs with their times, the Notes field */
+    o.layout = TEXTOUT_PARAS;
+    o.notes = 1;
+    char *t = textout_doc_with(&o, "Doc", p, 3);
+    CHECK(t && !strcmp(t, "Doc\n===\n\n"
+                          "Walk\n----\nTape 02, side B " MD " 2025-12-24 " MD " 01:10 " MD " recorded spring 1996\nTags: park\n"
+                          "Notes: Bring\nthe  map\n- and water\n\n"
+                          "[00:00] First one. - dash, not a list\n\n[00:09] After a pause goes on.\n\n"
+                          "Untitled note\n-------------\nTape 01, side A " MD " 01:03\n\n"
+                          "[00:00] One. Two. Three. Four five. Six.\n\n[00:06] Seven.\n\n[01:02] 1. Late\n\n"
+                          "Silent\n------\nTape 01, side A " MD " 00:05\n\n(no text)\n"));
+    free(t);
+
+    /* Markdown paragraphs without times, the proposed titles, in tape order, no details line (the
+     * Recorded field alone), the note without text left out */
+    o.format = TEXTOUT_DOC_MD;
+    o.times = o.details = o.empty = 0;
+    o.proposed = 1;
+    o.order = TEXTOUT_TAPE_ORDER;
+    t = textout_doc_with(&o, "Doc", p, 3);
+    CHECK(t && !strcmp(t, "# Doc\n\n"
+                          "## Counting to seven\n\n"
+                          "One. Two. Three. Four five. Six.\n\nSeven.\n\n1\\. Late\n\n"
+                          "## Walk\n\n*Recorded spring 1996*\n\nTags: park\n\nNotes: Bring\\\nthe  map\\\n\\- and water\n\n"
+                          "First one. - dash, not a list\n\nAfter a pause goes on.\n"));
+    free(t);
+
+    /* plain text a line for each segment without times, no tags, no Recorded field, no Notes field,
+     * the note without text left out, as listed */
+    textout_doc_opts_default(&o, TEXTOUT_DOC_TXT);
+    o.times = o.tags = o.recorded = o.empty = 0;
+    t = textout_doc_with(&o, NULL, p, 3);
+    CHECK(t && !strcmp(t, "Walk\n----\nTape 02, side B " MD " 2025-12-24 " MD " 01:10\n\n"
+                          "First one.\n- dash, not a list\nAfter a pause\ngoes on.\n\n"
+                          "Untitled note\n-------------\nTape 01, side A " MD " 01:03\n\n"
+                          "One.\nTwo.\nThree.\nFour\nfive.\nSix.\nSeven.\n1. Late\n"));
+    free(t);
+    /* no details and no Recorded field: no line under the title */
+    o.details = 0;
+    t = textout_doc_with(&o, NULL, p, 1);
+    CHECK(t && !strcmp(t, "Walk\n----\n\nFirst one.\n- dash, not a list\nAfter a pause\ngoes on.\n"));
+    free(t);
+    /* Markdown without times: still a list, nothing in it read as markup */
+    o.format = TEXTOUT_DOC_MD;
+    t = textout_doc_with(&o, NULL, &p[1], 1);
+    CHECK(t && !strcmp(t, "## Untitled note\n\n- One.\n- Two.\n- Three.\n- Four\n- five.\n- Six.\n- Seven.\n- 1\\. Late\n"));
+    free(t);
+    t = textout_doc_with(&o, NULL, p, 1);
+    CHECK(t && strstr(t, "\n- First one.\n- \\- dash, not a list\n"));
+    free(t);
+
+    /* RTF: paragraphs with times, a line for each segment without; the Notes field's lines kept */
+    textout_doc_opts_default(&o, TEXTOUT_DOC_RTF);
+    o.details = o.recorded = o.tags = 0;
+    o.notes = 1;
+    o.layout = TEXTOUT_PARAS;
+    t = textout_doc_with(&o, NULL, p, 1);
+    const char *body = t ? strstr(t, "{\\pard\\plain\\f0\\keepn\\sb240") : NULL;
+    CHECK(body && !strcmp(body, "{\\pard\\plain\\f0\\keepn\\sb240\\sa60\\b\\fs28 Walk\\par}\n"
+                                "{\\pard\\plain\\f0\\keepn\\sa60\\fs20 Notes: Bring\\line the  map\\line - and water\\par}\n"
+                                "{\\pard\\plain\\f0\\sa120\\fs22{\\cf1 [00:00]} First one. - dash, not a list\\par}\n"
+                                "{\\pard\\plain\\f0\\sa120\\fs22{\\cf1 [00:09]} After a pause goes on.\\par}\n}\n"));
+    free(t);
+    o.layout = TEXTOUT_LINES;
+    o.times = o.notes = 0;
+    t = textout_doc_with(&o, NULL, p, 1);
+    CHECK(t && strstr(t, "Walk\\par}\n{\\pard\\plain\\f0\\sa60\\fs22 First one.\\par}\n{\\pard\\plain\\f0\\sa60\\fs22 - dash"));
+    free(t);
+
+    /* SRT: by tape, side and place whatever the order asked; the rest does not apply */
+    textout_doc_opts_default(&o, TEXTOUT_DOC_SRT);
+    o.empty = o.times = 0;
+    o.layout = TEXTOUT_PARAS;
+    t = textout_doc_with(&o, "Doc", p, 3);
+    const char *first = "1\n00:00:00,000 --> 00:00:01,000\nOne.\n\n";
+    CHECK(t && !strncmp(t, first, strlen(first)));
+    CHECK(t && strstr(t, "8\n00:01:02,000 --> 00:01:03,000\n1. Late\n\n9\n00:01:03,000 --> 00:01:05,000\nFirst one.\n\n"));
+    free(t);
+    CHECK(textout_doc_with(NULL, "x", p, 1) == NULL);
 }
 
 static int proposes(const char *text, const char *want)
@@ -332,6 +442,7 @@ int main(void)
     test_texts();
     test_names();
     test_doc();
+    test_doc_options();
     test_propose();
     TEST_DONE();
 }

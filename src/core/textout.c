@@ -396,20 +396,32 @@ static void put_day(buf *b, int64_t date)
 
 static int has(const char *s) { return s && *s; }
 
-/* A note's line under its title: "Tape 01, side A · 2026-12-24 · 03:42 · recorded spring 1996". */
-static char *meta_of(const textout_doc_note *n)
+void textout_doc_opts_default(textout_doc_opts *o, int format)
+{
+    memset(o, 0, sizeof *o);
+    o->format = format;
+    o->times = o->details = o->tags = o->recorded = o->empty = 1;
+    o->layout = TEXTOUT_LINES;
+    o->order = TEXTOUT_AS_LISTED;
+}
+
+/* A note's line under its title: "Tape 01, side A · 2026-12-24 · 03:42 · recorded spring 1996"; its
+ * details, its Recorded field or both ("" when neither). */
+static char *meta_of(const textout_doc_note *n, int details, int recorded)
 {
     buf b = { 0 };
     put(&b, "%s", "");
-    if (has(n->tape)) put(&b, "%s", n->tape);
-    if (n->side) put(&b, "%sside %c", has(n->tape) ? ", " : "", n->side);
-    if (n->date > 0) {
+    if (details) {
+        if (has(n->tape)) put(&b, "%s", n->tape);
+        if (n->side) put(&b, "%sside %c", has(n->tape) ? ", " : "", n->side);
+        if (n->date > 0) {
+            if (b.n) put(&b, " " MDOT " ");
+            put_day(&b, n->date);
+        }
         if (b.n) put(&b, " " MDOT " ");
-        put_day(&b, n->date);
+        put_clock(&b, n->length_s);
     }
-    if (b.n) put(&b, " " MDOT " ");
-    put_clock(&b, n->length_s);
-    if (has(n->recorded)) put(&b, " " MDOT " recorded %s", n->recorded);
+    if (recorded && has(n->recorded)) put(&b, b.n ? " " MDOT " recorded %s" : "Recorded %s", n->recorded);
     return done(&b);
 }
 
@@ -433,19 +445,50 @@ static char *one_line(const char *t)
     return done(&b);
 }
 
-/* A note's lines (its segments with text), each as one line, and when each starts in the note. */
+/* The Notes field as the document has it: its lines without spaces at their ends, no empty lines,
+ * no control characters (tabs as spaces); "" when nothing is left. */
+static char *notes_of(const char *t)
+{
+    buf b = { 0 };
+    put(&b, "%s", "");
+    size_t line = 0;                    /* where the line being written starts */
+    for (const char *p = t ? t : ""; *p; p++) {
+        unsigned char c = (unsigned char)*p;
+        if (c == '\n') {
+            while (b.n > line && b.s[b.n - 1] == ' ') b.n--;
+            if (b.n > line) {
+                put(&b, "\n");
+                line = b.n;
+            }
+            continue;
+        }
+        if (c == '\t') c = ' ';
+        if (c < 0x20 || c == 0x7F) continue;
+        if (c == ' ' && b.n == line) continue;
+        put(&b, "%c", c);
+    }
+    if (b.s) {
+        while (b.n && (b.s[b.n - 1] == ' ' || b.s[b.n - 1] == '\n')) b.n--;
+        b.s[b.n] = 0;
+    }
+    return done(&b);
+}
+
+/* A note's lines (its segments with text), each as one line, and when each starts and ends in it. */
 typedef struct {
     char **text;
-    int64_t *ms;
+    int64_t *ms, *end;
     size_t n;
 } lines;
 
 static int lines_of(const textout_doc_note *nt, lines *ls)
 {
+    size_t cap = nt->n_segs ? nt->n_segs : 1;
     ls->n = 0;
-    ls->text = calloc(nt->n_segs ? nt->n_segs : 1, sizeof *ls->text);
-    ls->ms = calloc(nt->n_segs ? nt->n_segs : 1, sizeof *ls->ms);
-    if (!ls->text || !ls->ms) return -1;
+    ls->text = calloc(cap, sizeof *ls->text);
+    ls->ms = calloc(cap, sizeof *ls->ms);
+    ls->end = calloc(cap, sizeof *ls->end);
+    if (!ls->text || !ls->ms || !ls->end) return -1;
     for (size_t i = 0; i < nt->n_segs; i++) {
         char *t = one_line(nt->segs[i].text);
         if (!t) return -1;
@@ -453,8 +496,10 @@ static int lines_of(const textout_doc_note *nt, lines *ls)
             free(t);
             continue;
         }
+        int64_t t0 = nt->segs[i].t0_ms > 0 ? nt->segs[i].t0_ms : 0;
         ls->text[ls->n] = t;
-        ls->ms[ls->n++] = nt->segs[i].t0_ms > 0 ? nt->segs[i].t0_ms : 0;
+        ls->ms[ls->n] = t0;
+        ls->end[ls->n++] = nt->segs[i].t1_ms > t0 ? nt->segs[i].t1_ms : t0;
     }
     return 0;
 }
@@ -464,42 +509,99 @@ static void lines_free(lines *ls)
     for (size_t i = 0; ls->text && i < ls->n; i++) free(ls->text[i]);
     free(ls->text);
     free(ls->ms);
+    free(ls->end);
 }
 
-static const char *title_of(const textout_doc_note *n) { return has(n->title) ? n->title : "Untitled note"; }
+/* Whether a line ends a sentence: . ! ? or "…" at its end (a closing quote or bracket after it). */
+static int sentence_end(const char *t)
+{
+    size_t k = strlen(t);
+    while (k && strchr("\"')]", t[k - 1])) k--;
+    if (k >= 2 && (unsigned char)t[k - 2] == 0xC2 && (unsigned char)t[k - 1] == 0xBB) k -= 2;      /* » */
+    if (k >= 3 && (unsigned char)t[k - 3] == 0xE2 && (unsigned char)t[k - 2] == 0x80 &&
+        ((unsigned char)t[k - 1] == 0x9D || (unsigned char)t[k - 1] == 0x99)) k -= 3;             /* ” ’ */
+    if (k && strchr(".!?", t[k - 1])) return 1;
+    return k >= 3 && (unsigned char)t[k - 3] == 0xE2 && (unsigned char)t[k - 2] == 0x80 && (unsigned char)t[k - 1] == 0xA6;
+}
+
+/* Paragraphs: whether line k starts one, the one before it holding in lines. */
+static int para_starts(const lines *ls, size_t k, size_t in)
+{
+    if (!k) return 1;
+    if (ls->ms[k] - ls->end[k - 1] >= TEXTOUT_PARA_PAUSE_MS) return 1;
+    return in >= TEXTOUT_PARA_LINES && sentence_end(ls->text[k - 1]);
+}
+
+static const char *title_of(const textout_doc_note *n, const textout_doc_opts *o)
+{
+    if (o->proposed && has(n->proposed)) return n->proposed;
+    return has(n->title) ? n->title : "Untitled note";
+}
 
 /* Plain text: titles underlined. */
-static void doc_txt(buf *b, const char *title, const textout_doc_note *v, size_t n)
+static void doc_txt(buf *b, const textout_doc_opts *o, const char *title, const textout_doc_note *v, size_t n)
 {
     if (has(title)) {
         put(b, "%s\n", title);
         for (size_t k = chars(title); k; k--) put(b, "=");
         put(b, "\n\n");
     }
+    int first = 1;
     for (size_t i = 0; i < n && !b->oom; i++) {
-        const char *t = title_of(&v[i]);
-        put(b, "%s\n", t);
-        for (size_t k = chars(t); k; k--) put(b, "-");
-        char *meta = meta_of(&v[i]);
-        put(b, "\n%s\n", meta ? meta : "");
-        free(meta);
-        if (has(v[i].tags)) put(b, "Tags: %s\n", v[i].tags);
-        put(b, "\n");
         lines ls;
         if (lines_of(&v[i], &ls) != 0) b->oom = 1;
-        for (size_t k = 0; k < ls.n; k++) {
-            put(b, "[");
-            put_clock(b, (double)(ls.ms[k] / 1000));
-            put(b, "] %s\n", ls.text[k]);
+        if (b->oom || (!ls.n && !o->empty)) {
+            lines_free(&ls);
+            continue;
+        }
+        if (!first) put(b, "\n");
+        first = 0;
+        const char *t = title_of(&v[i], o);
+        put(b, "%s\n", t);
+        for (size_t k = chars(t); k; k--) put(b, "-");
+        put(b, "\n");
+        char *meta = meta_of(&v[i], o->details, o->recorded);
+        if (!meta) b->oom = 1;
+        else if (*meta) put(b, "%s\n", meta);
+        free(meta);
+        if (o->tags && has(v[i].tags)) put(b, "Tags: %s\n", v[i].tags);
+        char *nf = o->notes ? notes_of(v[i].notes) : NULL;
+        if (nf && *nf) put(b, "Notes: %s\n", nf);
+        free(nf);
+        put(b, "\n");
+        if (o->layout == TEXTOUT_PARAS) {
+            for (size_t k = 0, in = 0; k < ls.n; k++, in++) {
+                if (para_starts(&ls, k, in)) {
+                    if (k) put(b, "\n\n");
+                    in = 0;
+                    if (o->times) {
+                        put(b, "[");
+                        put_clock(b, (double)(ls.ms[k] / 1000));
+                        put(b, "] ");
+                    }
+                } else {
+                    put(b, " ");
+                }
+                put(b, "%s", ls.text[k]);
+            }
+            if (ls.n) put(b, "\n");
+        } else {
+            for (size_t k = 0; k < ls.n; k++) {
+                if (o->times) {
+                    put(b, "[");
+                    put_clock(b, (double)(ls.ms[k] / 1000));
+                    put(b, "] ");
+                }
+                put(b, "%s\n", ls.text[k]);
+            }
         }
         if (!ls.n) put(b, "(no text)\n");
         lines_free(&ls);
-        if (i + 1 < n) put(b, "\n");
     }
 }
 
 /* Markdown: what would be read as markup is escaped (\* \_ \# ...), and an & only where it would
- * start an entity ("&amp;"). The text is never at the start of a line. */
+ * start an entity ("&amp;"). */
 static void md_text(buf *b, const char *s)
 {
     for (const char *p = s ? s : ""; *p; p++) {
@@ -515,38 +617,104 @@ static void md_text(buf *b, const char *s)
     }
 }
 
-static void doc_md(buf *b, const char *title, const textout_doc_note *v, size_t n)
+/* The same at the start of a line (or of a list item): a dash, plus or equals sign there, or a
+ * number with a dot or bracket, is not a list or an underline. */
+static void md_line(buf *b, const char *s)
+{
+    s = s ? s : "";
+    size_t d = strspn(s, "0123456789");
+    if (*s == '-' || *s == '+' || *s == '=') {
+        put(b, "\\%c", *s);
+        s++;
+    } else if (d && d <= 9 && (s[d] == '.' || s[d] == ')')) {
+        put(b, "%.*s\\%c", (int)d, s, s[d]);
+        s += d + 1;
+    }
+    md_text(b, s);
+}
+
+static void doc_md(buf *b, const textout_doc_opts *o, const char *title, const textout_doc_note *v, size_t n)
 {
     if (has(title)) {
         put(b, "# ");
         md_text(b, title);
         put(b, "\n\n");
     }
+    int first = 1;
     for (size_t i = 0; i < n && !b->oom; i++) {
+        lines ls;
+        if (lines_of(&v[i], &ls) != 0) b->oom = 1;
+        if (b->oom || (!ls.n && !o->empty)) {
+            lines_free(&ls);
+            continue;
+        }
+        if (!first) put(b, "\n");
+        first = 0;
         put(b, "## ");
-        md_text(b, title_of(&v[i]));
-        char *meta = meta_of(&v[i]);
-        put(b, "\n\n*");
-        md_text(b, meta);
-        put(b, "*\n\n");
+        md_text(b, title_of(&v[i], o));
+        put(b, "\n\n");
+        char *meta = meta_of(&v[i], o->details, o->recorded);
+        if (!meta) {
+            b->oom = 1;
+        } else if (*meta) {
+            put(b, "*");
+            md_text(b, meta);
+            put(b, "*\n\n");
+        }
         free(meta);
-        if (has(v[i].tags)) {
+        if (o->tags && has(v[i].tags)) {
             put(b, "Tags: ");
             md_text(b, v[i].tags);
             put(b, "\n\n");
         }
-        lines ls;
-        if (lines_of(&v[i], &ls) != 0) b->oom = 1;
-        for (size_t k = 0; k < ls.n; k++) {
-            put(b, "- `");
-            put_clock(b, (double)(ls.ms[k] / 1000));
-            put(b, "` ");
-            md_text(b, ls.text[k]);
-            put(b, "\n");
+        char *nf = o->notes ? notes_of(v[i].notes) : NULL;
+        if (nf && *nf) {
+            put(b, "Notes: ");
+            for (char *l = nf, *e; l; l = e ? e + 1 : NULL) {
+                e = strchr(l, '\n');
+                if (e) *e = 0;
+                if (l == nf) md_text(b, l);
+                else md_line(b, l);
+                if (e) put(b, "\\\n");                 /* a line break, the same paragraph */
+            }
+            put(b, "\n\n");
+        }
+        free(nf);
+        if (o->layout == TEXTOUT_PARAS) {
+            for (size_t k = 0, in = 0; k < ls.n; k++, in++) {
+                if (para_starts(&ls, k, in)) {
+                    if (k) put(b, "\n\n");
+                    in = 0;
+                    if (o->times) {
+                        put(b, "`");
+                        put_clock(b, (double)(ls.ms[k] / 1000));
+                        put(b, "` ");
+                        md_text(b, ls.text[k]);
+                    } else {
+                        md_line(b, ls.text[k]);
+                    }
+                } else {
+                    put(b, " ");
+                    md_text(b, ls.text[k]);
+                }
+            }
+            if (ls.n) put(b, "\n");
+        } else {
+            for (size_t k = 0; k < ls.n; k++) {
+                put(b, "- ");
+                if (o->times) {
+                    put(b, "`");
+                    put_clock(b, (double)(ls.ms[k] / 1000));
+                    put(b, "` ");
+                    md_text(b, ls.text[k]);
+                } else {
+                    md_line(b, ls.text[k]);
+                }
+                put(b, "\n");
+            }
         }
         if (!ls.n) put(b, "*(no text)*\n");
         lines_free(&ls);
-        if (i + 1 < n) put(b, "\n");
     }
 }
 
@@ -571,7 +739,7 @@ static void rtf_text(buf *b, const char *s)
     }
 }
 
-static void doc_rtf(buf *b, const char *title, const textout_doc_note *v, size_t n)
+static void doc_rtf(buf *b, const textout_doc_opts *o, const char *title, const textout_doc_note *v, size_t n)
 {
     put(b, "{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n"
            "{\\fonttbl{\\f0\\fswiss\\fcharset0 Arial;}}\n"
@@ -583,26 +751,66 @@ static void doc_rtf(buf *b, const char *title, const textout_doc_note *v, size_t
         put(b, "\\par}\n");
     }
     for (size_t i = 0; i < n && !b->oom; i++) {
+        lines ls;
+        if (lines_of(&v[i], &ls) != 0) b->oom = 1;
+        if (b->oom || (!ls.n && !o->empty)) {
+            lines_free(&ls);
+            continue;
+        }
         put(b, "{\\pard\\plain\\f0\\keepn\\sb240\\sa60\\b\\fs28 ");
-        rtf_text(b, title_of(&v[i]));
-        put(b, "\\par}\n{\\pard\\plain\\f0\\keepn\\sa60\\cf1\\fs20 ");
-        char *meta = meta_of(&v[i]);
-        rtf_text(b, meta);
-        free(meta);
+        rtf_text(b, title_of(&v[i], o));
         put(b, "\\par}\n");
-        if (has(v[i].tags)) {
+        char *meta = meta_of(&v[i], o->details, o->recorded);
+        if (!meta) {
+            b->oom = 1;
+        } else if (*meta) {
+            put(b, "{\\pard\\plain\\f0\\keepn\\sa60\\cf1\\fs20 ");
+            rtf_text(b, meta);
+            put(b, "\\par}\n");
+        }
+        free(meta);
+        if (o->tags && has(v[i].tags)) {
             put(b, "{\\pard\\plain\\f0\\keepn\\sa60\\fs20 Tags: ");
             rtf_text(b, v[i].tags);
             put(b, "\\par}\n");
         }
-        lines ls;
-        if (lines_of(&v[i], &ls) != 0) b->oom = 1;
-        for (size_t k = 0; k < ls.n; k++) {
-            put(b, "{\\pard\\plain\\f0\\fi-900\\li900\\tx900\\sa60\\fs22{\\cf1 [");
-            put_clock(b, (double)(ls.ms[k] / 1000));
-            put(b, "]}\\tab ");
-            rtf_text(b, ls.text[k]);
+        char *nf = o->notes ? notes_of(v[i].notes) : NULL;
+        if (nf && *nf) {
+            put(b, "{\\pard\\plain\\f0\\keepn\\sa60\\fs20 Notes: ");
+            rtf_text(b, nf);
             put(b, "\\par}\n");
+        }
+        free(nf);
+        if (o->layout == TEXTOUT_PARAS) {
+            for (size_t k = 0, in = 0; k < ls.n; k++, in++) {
+                if (para_starts(&ls, k, in)) {
+                    if (k) put(b, "\\par}\n");
+                    in = 0;
+                    put(b, "{\\pard\\plain\\f0\\sa120\\fs22");
+                    if (o->times) {
+                        put(b, "{\\cf1 [");
+                        put_clock(b, (double)(ls.ms[k] / 1000));
+                        put(b, "]}");
+                    }
+                    put(b, " ");
+                } else {
+                    put(b, " ");
+                }
+                rtf_text(b, ls.text[k]);
+            }
+            if (ls.n) put(b, "\\par}\n");
+        } else {
+            for (size_t k = 0; k < ls.n; k++) {
+                if (o->times) {
+                    put(b, "{\\pard\\plain\\f0\\fi-900\\li900\\tx900\\sa60\\fs22{\\cf1 [");
+                    put_clock(b, (double)(ls.ms[k] / 1000));
+                    put(b, "]}\\tab ");
+                } else {
+                    put(b, "{\\pard\\plain\\f0\\sa60\\fs22 ");
+                }
+                rtf_text(b, ls.text[k]);
+                put(b, "\\par}\n");
+            }
         }
         if (!ls.n) put(b, "{\\pard\\plain\\f0\\sa60\\i\\cf1\\fs22 (no text)\\par}\n");
         lines_free(&ls);
@@ -640,18 +848,57 @@ static void doc_srt(buf *b, const textout_doc_note *v, size_t n)
     }
 }
 
-char *textout_doc(int format, const char *title, const textout_doc_note *v, size_t n)
+/* The order "as on the tape": by tape, side and place on the side; notes alike stay as given. */
+typedef struct {
+    const textout_doc_note *p;
+    size_t i;
+} placed;
+
+static int placed_cmp(const void *pa, const void *pb)
 {
-    if (format < 0 || format >= TEXTOUT_DOC_COUNT || (n && !v)) return NULL;
+    const placed *a = pa, *b = pb;
+    if (a->p->tape_rank != b->p->tape_rank) return a->p->tape_rank < b->p->tape_rank ? -1 : 1;
+    if (a->p->side != b->p->side) return a->p->side < b->p->side ? -1 : 1;
+    if (a->p->place_s != b->p->place_s) return a->p->place_s < b->p->place_s ? -1 : 1;
+    return a->i < b->i ? -1 : a->i > b->i;
+}
+
+char *textout_doc_with(const textout_doc_opts *o, const char *title, const textout_doc_note *v, size_t n)
+{
+    if (!o || o->format < 0 || o->format >= TEXTOUT_DOC_COUNT || (n && !v)) return NULL;
+    /* by tape: a shallow copy in that order */
+    textout_doc_note *sv = NULL;
+    if (n > 1 && (o->order == TEXTOUT_TAPE_ORDER || o->format == TEXTOUT_DOC_SRT)) {
+        placed *pv = malloc(n * sizeof *pv);
+        sv = malloc(n * sizeof *sv);
+        if (!pv || !sv) {
+            free(pv);
+            free(sv);
+            return NULL;
+        }
+        for (size_t i = 0; i < n; i++) pv[i] = (placed){ &v[i], i };
+        qsort(pv, n, sizeof *pv, placed_cmp);
+        for (size_t i = 0; i < n; i++) sv[i] = *pv[i].p;
+        free(pv);
+        v = sv;
+    }
     buf b = { 0 };
     put(&b, "%s", "");                  /* nothing: still a string */
-    switch (format) {
-    case TEXTOUT_DOC_TXT: doc_txt(&b, title, v, n); break;
-    case TEXTOUT_DOC_MD: doc_md(&b, title, v, n); break;
-    case TEXTOUT_DOC_RTF: doc_rtf(&b, title, v, n); break;
+    switch (o->format) {
+    case TEXTOUT_DOC_TXT: doc_txt(&b, o, title, v, n); break;
+    case TEXTOUT_DOC_MD: doc_md(&b, o, title, v, n); break;
+    case TEXTOUT_DOC_RTF: doc_rtf(&b, o, title, v, n); break;
     default: doc_srt(&b, v, n); break;
     }
+    free(sv);
     return done(&b);
+}
+
+char *textout_doc(int format, const char *title, const textout_doc_note *v, size_t n)
+{
+    textout_doc_opts o;
+    textout_doc_opts_default(&o, format);
+    return textout_doc_with(&o, title, v, n);
 }
 
 int textout_doc_name(const char *pattern, const textout_fields *f, char *out, size_t cap)

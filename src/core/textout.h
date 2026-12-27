@@ -1,7 +1,8 @@
 /* What an export writes beside each sound file: the transcript as plain text ("mm:ss  text"
  * lines), as SubRip (.srt) and as WebVTT (.vtt) subtitles with the segments' own times; and the
  * file names, from a pattern the user sets ("{n} - {title}"). Many notes as one document (plain
- * text, Markdown, RTF or one SubRip timeline), and the title a note's text proposes. No SDL. */
+ * text, Markdown, RTF or one SubRip timeline, with options), and the title a note's text proposes.
+ * No SDL. */
 #ifndef TC_TEXTOUT_H
 #define TC_TEXTOUT_H
 
@@ -62,17 +63,47 @@ typedef struct {
     double place_s;             /* where it starts on its side (the SRT's timeline) */
     const lib_segment *segs;    /* its text, in order; none: "(no text)" */
     size_t n_segs;
+    const char *notes;          /* the user's own Notes field ("" or NULL: none) */
+    const char *proposed;       /* the title its text proposes, for an untitled note ("" or NULL: none) */
+    int tape_rank;              /* its tape's place in the library: the order "as on the tape" */
 } textout_doc_note;
 
 /* ".txt", ".md", ".rtf", ".srt"; and "TXT", "Markdown", "RTF", "SRT" ("" for another number). */
 const char *textout_doc_ext(int format);
 const char *textout_doc_label(int format);
+
+/* How a document is made (Export as one document's dialog). */
+enum { TEXTOUT_LINES, TEXTOUT_PARAS };              /* a note's text: a line for each segment, or paragraphs */
+enum { TEXTOUT_AS_LISTED, TEXTOUT_TAPE_ORDER };     /* the notes as given, or by tape, side and place */
+#define TEXTOUT_PARA_PAUSE_MS 3000  /* paragraphs: a pause this long before a segment starts a new one ... */
+#define TEXTOUT_PARA_LINES 6        /* ... and so does a sentence's end once one has this many segments */
+typedef struct {
+    int format;                 /* TEXTOUT_DOC_* */
+    int times;                  /* the time a line (or a paragraph) starts in the note, "[01:05]" */
+    int details;                /* the line under a note's title: its tape, side, date and length */
+    int tags;                   /* "Tags: a, b" */
+    int recorded;               /* the Recorded field, on that line ("recorded spring 1996") */
+    int notes;                  /* the Notes field, "Notes: ..." under the tags */
+    int empty;                  /* a note without text: its heading and "(no text)"; 0: left out */
+    int layout;                 /* TEXTOUT_LINES or TEXTOUT_PARAS */
+    int proposed;               /* an untitled note is headed by the title its text proposes */
+    int order;                  /* TEXTOUT_AS_LISTED or TEXTOUT_TAPE_ORDER (SRT: always by tape) */
+} textout_doc_opts;
+/* The document as it always was: times, the details line with the Recorded field, tags, no Notes
+ * field, "(no text)", a line for each segment, the titles as kept, the notes as given. */
+void textout_doc_opts_default(textout_doc_opts *o, int format);
+
 /* The document of n notes, malloc'd; NULL only when there is no memory (or no such format).
  * TXT, Markdown and RTF: the document's title, then each note's title as a heading, a line with
  * its tape, side, date and length, its tags, and its text a line for each segment with the time
- * it starts in the note ("[01:05]"). SRT: every note's lines on one timeline, each note at its
- * place on its side; a note that would start before the cue before it has ended (another side,
- * another tape) goes on after it. Text is UTF-8; RTF writes all of it as plain ASCII. */
+ * it starts in the note ("[01:05]"); the options leave parts out, or make the text paragraphs
+ * (the segments run on; a new paragraph after a pause of TEXTOUT_PARA_PAUSE_MS, or at a sentence's
+ * end once one holds TEXTOUT_PARA_LINES segments; with times, the time its first one starts).
+ * SRT: every note's lines on one timeline, each note at its place on its side, the notes by tape,
+ * side and place; a note that would start before the cue before it has ended (another side,
+ * another tape) goes on after it; the other options do not apply. Text is UTF-8; RTF writes all of
+ * it as plain ASCII. textout_doc is textout_doc_with the default options. */
+char *textout_doc_with(const textout_doc_opts *o, const char *title, const textout_doc_note *v, size_t n);
 char *textout_doc(int format, const char *title, const textout_doc_note *v, size_t n);
 /* The name pattern filled for a document (textout_name): {title} and {tape} as given, {date} of
  * the first note, {length} of them all, and the fields of one note ({n}, {side}) left out with the
