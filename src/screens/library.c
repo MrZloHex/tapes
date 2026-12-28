@@ -5177,7 +5177,7 @@ static const help_row lib_help[] = {
     { "x", "export the notes as sound files with their text" },
     { "shift x", "export the notes (or the picked ones) as one document: titles, dates, tags and text with times" },
     { "p", "the greyed title its text proposes becomes the note's title (or the picked notes')" },
-    { "right click", "a menu for the note (move it to another tape, delete it) or the tape (rename, delete it)" },
+    { "right click", "a menu for the note (rename, move to another tape, copy to tape, delete) or the tape (rename, export as one document, proposed titles, copy to tape, delete)" },
     { "del", "delete the note, or the tape when the browser has the keys; press it twice" },
 };
 
