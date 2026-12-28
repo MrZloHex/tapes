@@ -100,7 +100,7 @@ The base model is enough; the tests check the words of whisper.cpp's own
 and Review views and the live text draft with its speed.
 
 The graphics card: `gpu` transcribes `jfk.wav` with the setting Auto (on the GPU
-when one is found, else the CPU), Off (the CPU, the same words) and with a run
+when one is found, else the CPU) and Off (the CPU, the same words);
 `gpu_none` runs as if there were no graphics driver (`TAPES_NO_GPU=1`: the
 Vulkan loader is never opened, everything on the CPU); `gpu_off_first` has the
 setting Off before speech first runs (the loader stays closed);
@@ -109,7 +109,8 @@ whisper.cpp, as a lost device does) or fail (done again on the CPU, the
 segments so far dropped, the GPU then left alone); `gpu_load_throws` and
 `gpu_load_fails` do the same to a model load (a failed load puts only that
 model on the CPU). They print what they ran on
-and its real-time factor. `TAPES_NO_GPU=1` works for the programs too, and
+and its real-time factor. `gpu_notice` checks the "Preparing the graphics
+card" notice of a model's first run on a card, without a GPU or a model. `TAPES_NO_GPU=1` works for the programs too, and
 `tapes-cli transcribe ... --cpu` runs on the processor; its last line says
 which device it used.
 
@@ -157,5 +158,6 @@ outputs in `assets/icon/` are committed, so a build does not need it.
 ## The user guide
 
 `docs/user-guide.html` is built from `docs/guide/` (the English and Russian text,
-the screenshots and the fonts) with `python3 docs/guide/build.py`; see
-`docs/guide/README.md`.
+the screenshots and the fonts) with `python3 docs/guide/build.py`; the
+screenshots are shot with `docs/guide/shoot.py` from the app's headless mode.
+See `docs/guide/README.md`.

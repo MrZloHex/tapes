@@ -32,8 +32,9 @@ play them, and export them as audio and text files.
 
 > [!NOTE]
 > **Everything stays on your computer.** Nothing is uploaded, there is no
-> account and no cloud. Speech to text runs on your own processor with
-> [whisper.cpp](https://github.com/ggml-org/whisper.cpp).
+> account and no cloud. Speech to text runs on your own processor or graphics
+> card with [whisper.cpp](https://github.com/ggml-org/whisper.cpp). Tapes goes
+> online only when you press Download for a speech model.
 
 ## What it does
 
@@ -42,10 +43,10 @@ play them, and export them as audio and text files.
 | **Record** | Copies a whole side from the recorder's EAR socket. It checks the level live, shows the tape running on a cassette and stops by itself after the end of the tape. |
 | **Split** | Finds the pauses and cuts a side into separate notes. You can move, join and drop cuts on a zoomable waveform or spectrogram before anything is saved. |
 | **Clean** | A rack of hiss, hum, click, gate, low/high cut, clarity and loudness modules, with before/after meters. The untouched original is always kept. |
-| **Speech to text** | Offline transcription in many languages, with a live draft while you record. Click a line of text to hear it. |
+| **Speech to text** | Offline transcription in many languages, with a live draft while you record, on the graphics card where there is one (Vulkan, Metal). Models download from Preferences. Click a line of text to hear it. |
 | **Library** | Tapes, sides, tags and dates in one place. Search by any spoken word; every note has its measurements (loudness, noise floor, SNR, hum). |
-| **Export** | WAV, FLAC, MP3, Opus or M4A, plus the text. You can also bring in existing sound files. |
-| **Dock** *(optional)* | A small ESP32 board presses the recorder's keys over USB, so a whole tape rewinds and copies by itself, both sides with auto reverse. |
+| **Export** | WAV, FLAC, MP3, Opus or M4A, plus the text, or a tape as one document (TXT, Markdown, RTF, SRT). You can also bring in existing sound files. |
+| **Dock** *(optional)* | A small ESP32 board presses the recorder's keys over USB, so a whole tape rewinds and copies by itself, both sides with auto reverse. It also writes notes back onto a cassette. |
 | **Survives a power cut** | After a crash or a flat battery, the next start keeps the recording that was cut off and brings back unsaved work in Review. |
 
 ## Download

@@ -82,8 +82,10 @@ program silence, not an error.
 
 The ESP32 dock on the recorder's REMOTE jack is controlled in the **Dock** view
 (key `4`), next to Library, Record and Review. It has **Dock** across the
-top, **Copy whole tape** and **On the recorder** side by side under it, and
-**Copy to tape** under those.
+top, **Copy whole tape** and **On the recorder** side by side under it,
+**Copy to tape** under those, and the **Dock log** and **Level · dock and
+recording** at the bottom (in a shorter window Copy to tape is a tab beside
+them; see The window below).
 
 - **Dock**: its title strip holds the recorder's keys **REVIEW**, **PLAY**,
   **STOP** and **REC**, small icon keys like the toolbar's (hover for their
@@ -147,13 +149,15 @@ top, **Copy whole tape** and **On the recorder** side by side under it, and
   counter is said). **Level to tape** (− and +, 1 dB steps, −30 to 0 dB,
   −6 dB to start with) sets how loud it reaches the MIC jack: 0 dB is about
   21 mV there. **Test 10 s** writes 10 seconds of 1 kHz at that level; copy it
-  back with Record to see the level it gives. **Header** On writes a tape header
-  first (below). **Copy to tape** presses REC, waits until the dock says it
+  back with Record to see the level it gives. **Header** On (the default) writes a tape
+  header first (below). **Copy to tape** presses REC, waits until the dock says it
   pressed it, plays 2 s of silence (`totape_leadin_s=` in the settings, 1 to
   10), the header and a second of silence, the sound (1.5 s of silence
   between notes or sides), 1.5 s more, and presses STOP. **Write header only**
   labels a tape before use. All three keys record over the tape, so each asks
-  every time: press it again within 5 seconds. It needs the dock, its sound
+  every time: press it again within 5 seconds. There is no rewind: it records
+  from wherever the tape is, so wind it there first and say the Counter for
+  the room left. It needs the dock, its sound
   output, MAN · REMOTE on REMOTE, and the sound must fit the room. The tape and
   side are those chosen on Record (a new tape is made when the header needs
   it). The lane shows the lead-in, the header, the sound and the tail, with a
@@ -360,7 +364,10 @@ long, and **Undo my cuts** takes these edits back too. Then the things to
 hear it with: **5 s back** and **5 s on** (`,` and `.`) move the blue line, and
 the sound with it if it is playing; **Loop note** (`l`) plays the chosen note
 again and again; **Zoom out** and **Zoom in** (`−` and `+`) look closer at the
-sound (turn the mouse wheel over it to move along). At the right, the **jog
+sound, twice as far each time, down to about a quarter of a second across (turn
+the mouse wheel over it to move along). A pinch on a touchpad, or Ctrl and the
+mouse wheel, over the sound, the overview or the ruler zooms by any amount and
+keeps the moment under the pointer where it is. At the right, the **jog
 wheel** moves the line along the side when you drag it sideways or turn the
 mouse wheel over it, and the **Speed** knob plays faster or slower, from 0.5 to
 2 times (double-click: 1 times); the pitch moves with it, like on a real deck,
@@ -412,14 +419,16 @@ right, the mains where the tape was made (50 or 60 Hz, for the hum); under it,
 after cleaning.
 Every change makes the cleaned note again, so you can hear it with **Cleaned**.
 
-**Panel sizes.** In the Library and in Review the panels are sized by
-proportion, so they grow with the window, and the borders between them can be
-dragged (the pointer turns into a resize arrow, and a line shows which border):
-the Library's browser, middle and inspector, and Notes over Text; Review's
-waveform over the lower row, and Notes, Split and Clean side by side. A panel
-never gets smaller than what its contents need; a double click on a border puts
-that part back to its usual sizes, and **Reset layout** in Preferences all of
-them. The sizes are kept between runs.
+**Panel sizes.** The panels are sized by proportion, so they grow with the
+window, and the borders between them can be dragged (the pointer turns into a
+resize arrow, and a line shows which border): the Library's browser, middle and
+inspector, and Notes over Text; Review's waveform over the lower row, and Notes,
+Split and Clean side by side; Record's three columns and the panels in them;
+Dock's Copy whole tape beside On the recorder (the Dock log and Level below
+follow it). A panel never gets smaller than what its contents need; a double
+click on a border puts that part back to its usual sizes, and **Reset layout**
+in Preferences all of them. The sizes are kept between runs. (Version 1.2.1
+put the Dock view's kept sizes back once, as the view got Copy to tape.)
 
 **Preferences** (the gear, or Ctrl , ; Cmd , on a Mac): five styles (Dark studio, Light desk,
 Tape deck, Classic editor and Pearlcorder L400; Tape deck is the default;
@@ -432,8 +441,9 @@ titles** in them, off at first, the **One document** format, TXT at first, the
 same setting as its dialog's, and the folder), the
 **recording quality** of new recordings (24 bit, or 16 bit for files a third
 smaller), **Playback** (**Play through**: the speakers or headphones the
-notes play on, the same setting as in the Library's player), which **speech to text** qualities are installed (**Open folder**
-opens the folder they are read from), and three resets: **Reset split and
+notes play on, the same setting as in the Library's player), **Speech to text** (the
+**Models** list to download, add and delete models, **Open folder**, **Quality**,
+**Use the graphics card (GPU)**, the threads and more: see Speech to text below), and three resets: **Reset split and
 clean** puts the Split and Clean starting values back to the factory ones,
 **Reset all settings** every setting but the library folder, **Reset layout**
 the panel sizes (see below). Each reset asks for a second click; none touches
@@ -446,10 +456,13 @@ Screenshots of the views are on the [front page](../README.md#screenshots) and i
 **Rename, move and delete.** Right-click a **note**, in the
 table or on its side's lane, for a menu with the same things the keys do (play,
 rename, **Use proposed title** when it has one, speech to text, copy the text,
-**Export this note**, original or cleaned), and **Move
-to tape**, which lists the other tapes. Right-click a **tape** in the browser to
-rename it (type the new name, Enter), export it as one document, give its notes
-their proposed titles, or delete it. **Delete note** and **Delete
+**Export this note**, original or cleaned), **Move
+to tape…**, which lists the other tapes, and **Copy to tape…** (onto a cassette,
+with the dock). Right-click a **tape** in the browser to
+rename it (type the new name, Enter), **Export as one document…**, give its notes
+their proposed titles (**Use proposed titles**), **Copy to tape…**, or delete it.
+With several notes picked, their menu acts on all of them (speech to text,
+export, as one document, proposed titles, move, copy to tape, delete). **Delete note** and **Delete
 tape** ask twice: the item turns into "Click again to delete" (when it is the
 last note of its side, it says the side's recording goes too), and Esc or a
 click elsewhere takes it back. The **Del** key does the same on the chosen note
@@ -494,6 +507,19 @@ the dialog is wide enough, the first lines of the document show beside the
 choices (an RTF as the text it holds). Every choice is kept at once and is
 chosen again next time. **Save** (Enter) writes it; **Cancel** (Esc, or a
 click outside) exports nothing.
+
+### After a crash or a power cut
+
+While recording, Tapes puts the sound on the disk every two seconds, and every
+change in the library reaches the disk a moment after it is made. When Tapes
+starts after it did not quit the normal way (a power cut, a flat battery, a
+crash), it puts right what was left half done and says so in one message: a
+side that was recording (or being copied with Copy whole tape) is kept up to
+the last seconds and waits in Review; work in Review (cuts, titles, Keep,
+Split and Clean) comes back; a save that was cut off either counts in full or
+not at all (the side still waits); speech to text that was waiting starts
+again; a half-made import, export or backup is removed. A damaged `tapes.db`
+is not repaired: restore a backup (Preferences, Library).
 
 ### Where your recordings are
 

@@ -27,7 +27,7 @@
 <h2 class="ch first" id="what">What Tapes does</h2>
 
 <p>Tapes copies microcassettes from an Olympus L400 dictaphone into your computer. It records one side of a tape at a time, finds the pauses and splits the side into separate <strong>notes</strong>, takes away hiss and hum, and writes down what is said. You can then search your notes by title, tag or any word that was spoken, play them, and export them as sound and text files.</p>
-<p>Everything happens on your computer. Nothing is uploaded, and the speech to text runs on your own processor. The recording of each side is kept untouched, so a cleaning setting that turns out wrong never loses anything.</p>
+<p>Everything happens on your computer. Nothing is uploaded, and the speech to text runs on your own processor, or on the graphics card where there is one. Tapes goes online only when you press <span class="ui">Download</span> for a speech model. The recording of each side is kept untouched, so a cleaning setting that turns out wrong never loses anything.</p>
 
 <div class="flow" aria-label="The flow of work">
 <div><b>RECORD</b><span>Play the tape into the computer. One side becomes one recording.</span></div>
@@ -74,7 +74,9 @@
 <li><b>Presses the recorder's keys</b><span class="rk">REVIEW</span> <span class="rk">PLAY</span> <span class="rk">STOP</span> <span class="rk">REC</span> through the REMOTE jack. REC always asks twice.</li>
 <li><b>Copy whole tape</b>Rewinds, plays, records until the side has ended and presses STOP, while you do something else. With auto reverse, side A and side B come out as two separate sides, both waiting in Review.</li>
 <li><b>Careful by design</b>Stops when nothing is heard for 2 minutes or the side runs far too long (both adjustable), never presses REC, and stops the recorder if Tapes quits or the cable comes out.</li>
+<li><b>Copy to tape<span class="new">new</span></b>Notes, a whole tape or a sound file go back onto a cassette: the dock presses REC and STOP, Tapes plays the sound to the dock. A short tape header first says the tape, the side and the speed, and Review reads it when that cassette is copied back.</li>
 <li><b>Shows what happened</b>The link, a log of every key sent, and the level at the dock.</li>
+<li><b>Firmware update</b>Writes a new firmware into the dock from one file, from the Dock view; the dock keeps its settings.</li>
 </ul>
 </section>
 
@@ -85,7 +87,7 @@
 <li><b>Lets you correct the cuts</b>Cut, join, move where a note starts or ends, undo your cuts.</li>
 <li><b>Shows the sound</b>Waveform, spectrogram or both; zoom, jog wheel, loop, and listening at 0.5 to 2 times the speed.</li>
 <li><b>Cleaning presets</b>Off, Light, Strong and Auto. It says Custom as soon as you set a knob yourself.</li>
-<li><b>Auto<span class="new">new</span></b>Measures each side and sets every tool to suit it: hiss reduction from how far the voice stands above the hiss (off on a very clean tape, up to 60&nbsp;% on a hissy one), hum removal only when hum is found, low cut only with rumble, high cut only when the top is mostly hiss, click repair from the clicks per minute, and the loudness always evened out. A line says what it chose.</li>
+<li><b>Auto</b>Measures each side and sets every tool to suit it: hiss reduction from how far the voice stands above the hiss (off on a very clean tape, up to 60&nbsp;% on a hissy one), hum removal only when hum is found, low cut only with rumble, high cut only when the top is mostly hiss, click repair from the clicks per minute, and the loudness always evened out. A line says what it chose.</li>
 <li><b>Eight tools</b>HISS, HUM (50 or 60&nbsp;Hz), CLICKS, GATE, LOW CUT, HIGH CUT, CLARITY and LOUDNESS.</li>
 <li><b>Mends the wrong tape speed</b>Half, Right or Double, and a fine speed knob for a recorder that ran fast or slow.</li>
 <li><b>Before and after</b>Switch between Original and Cleaned at any moment. The original recording is never changed.</li>
@@ -95,7 +97,9 @@
 <section class="feat">
 <h3><span class="led"></span>Speech to text<a class="cnt" href="#speech">chapter {{n speech}}</a></h3>
 <ul>
-<li><b>Runs on this computer</b>whisper writes down what is said on your own processor. Nothing is sent anywhere.</li>
+<li><b>Runs on this computer</b>whisper writes down what is said on your own computer. Nothing is sent anywhere.</li>
+<li><b>On the graphics card<span class="new">new</span></b>Where there is one (Vulkan on Windows and Linux, Metal on Macs with Apple silicon): several times faster, the same text.</li>
+<li><b>Models from Preferences<span class="new">new</span></b>Download a model with one key; Tapes checks the file. The only time Tapes goes online.</li>
 <li><b>Three qualities</b>Quick, Balanced and Most careful. Tapes shows which are installed and how long a side takes on your computer.</li>
 <li><b>Many languages</b>Auto finds the language of each note, or you choose one.</li>
 <li><b>Skips the pauses</b>A speech detector saves time and removes most of the made-up words whisper may write in noise.</li>
@@ -111,7 +115,7 @@
 <li><b>Searches every spoken word</b>Titles, tags, your remarks and the text. Accents do not matter; the words found light up.</li>
 <li><b>Plays from any line</b>Click a line of the text to hear the note from there.</li>
 <li><b>Notes with a story</b>A title, tags (offered as you type), when it was said in your own words ("winter 1995"), and your remarks.</li>
-<li><b>Proposed titles</b>An untitled note with text shows a title made from its first words, greyed until you take it.</li>
+<li><b>Proposed titles<span class="new">new</span></b>An untitled note with text shows a title made from its first words, greyed until you take it.</li>
 <li><b>Many notes at once</b>Pick several to tag, move, export, turn into text or delete together.</li>
 <li><b>Keeps things tidy</b>Rename, move notes to another tape, delete tapes and notes.</li>
 <li><b>Never loses track of the folder</b>If the library folder has been moved or its drive is not connected, Tapes asks where it is instead of starting an empty library.</li>
@@ -123,7 +127,7 @@
 <ul>
 <li><b>Originals the way you like</b>WAV, FLAC (same sound, smaller), MP3, Opus or M4A. A smaller file is checked before the full-quality copy is removed, or you keep both.</li>
 <li><b>Exports sound and text</b>The notes in the list, or just one (<span class="ui">Export this note</span>), as WAV, FLAC, MP3, Opus or M4A, with a text file that has the time of every line.</li>
-<li><b>One document</b>A tape or the picked notes as one document, set up in a dialog: TXT, Markdown, RTF (Word, Pages, LibreOffice) or one SRT; with or without times, details, tags and notes; lines or paragraphs.</li>
+<li><b>One document<span class="new">new</span></b>A tape or the picked notes as one document, set up in a dialog: TXT, Markdown, RTF (Word, Pages, LibreOffice) or one SRT; with or without times, details, tags and notes; lines or paragraphs.</li>
 <li><b>Subtitles too</b>SRT and VTT files with each line's start and end, for a video player or editor.</li>
 <li><b>Your own file names</b>A pattern such as <code>{tape} {side} - {n} {title}</code>, and an export folder it can go straight to.</li>
 <li><b>Copies text</b>Paste a note's text into a letter or a document.</li>
@@ -285,7 +289,7 @@
 
 <!-- ============================================================ 5 -->
 <h2 class="ch" id="dock">DOCK: hands-free copying (optional)</h2>
-<p>The <strong>dock</strong> is a small box (built around an ESP32) that plugs into the recorder's <span class="ui">REMOTE</span> jack and into the computer by USB. It presses the recorder's keys for Tapes, so <span class="ui">Copy whole tape</span> can rewind, play and record a side while you do something else. Without a dock, use the recorder's own keys as in <a href="#record">chapter {{n record}}</a>; everything else works the same.</p>
+<p>The <strong>dock</strong> is a small box (built around an ESP32) that plugs into the recorder's <span class="ui">REMOTE</span> jack and into the computer by USB. It presses the recorder's keys for Tapes, so <span class="ui">Copy whole tape</span> can rewind, play and record a side while you do something else, and <span class="ui">Copy to tape</span> can write sound from the computer back onto a cassette. Without a dock, use the recorder's own keys as in <a href="#record">chapter {{n record}}</a>; everything else works the same.</p>
 {{img dock|The DOCK view during Copy whole tape|DOCK during <strong>Copy whole tape</strong>. Top: the <strong>Dock</strong> panel with the recorder's keys in its title strip, the connection, <strong>Link</strong> and <strong>Input at the dock</strong>. Middle: <strong>Copy whole tape</strong> and <strong>On the recorder</strong>, and under them <strong>Copy to tape</strong>. Bottom: the <strong>Dock log</strong> and <strong>Level · dock and recording</strong>.|wide}}
 
 <h3 id="dock-connect">Connecting the dock</h3>
@@ -335,12 +339,14 @@
 </ul></p></aside>
 
 <h3 id="copy-to-tape">Copy to tape</h3>
-<p><span class="ui">Copy to tape</span> (the panel under Copy whole tape) writes sound from the computer onto the cassette: Tapes plays it to the <strong>dock's own sound output</strong> (the dock's DAC, wired to the recorder's <span class="ui">MIC</span> jack) while the dock presses <span class="rk">REC</span>. It never plays to your speakers; if the dock's output is not in the computer's list, it refuses and says so. It writes onto the <strong>tape and side chosen in <span class="ui">RECORD</span></strong>.</p>
+<p><span class="ui">Copy to tape</span> (the panel under Copy whole tape) writes sound from the computer onto the cassette: Tapes plays it to the <strong>dock's own sound output</strong> (the dock's DAC, wired to the recorder's <span class="ui">MIC</span> jack) while the dock presses <span class="rk">REC</span>. It never plays to your speakers; if the dock's output is not in the computer's list, it refuses and says so. It writes onto the <strong>tape and side chosen in <span class="ui">RECORD</span></strong>. In a shorter window it is a tab, <span class="ui">Copy to tape</span>, beside <span class="ui">Log · Level</span>.</p>
+{{img dock-totape|The Copy to tape panel while it writes|<strong>Copy to tape</strong> while it writes a tape's two sides: the source, the length and the room left, the header, the level, and the strip with the header, the sound and a red line where it is.|wide}}
+<p>It <strong>does not rewind</strong>: it records from wherever the tape is. Wind the tape to where the sound should go first, and say the <span class="ui">Counter</span> so that Tapes knows how much room is left on the side.</p>
 <ul>
 <li><span class="ui">Source</span>: what is copied. <span class="ui">From Library</span> takes the picked notes in the Library (or the chosen note). In the Library you can also right-click a note, the picked notes or a tape and choose <span class="ui">Copy to tape…</span> (a tape: the whole recording of each side, A then B). <span class="ui">Choose file…</span> takes any WAV, FLAC, MP3, Opus or M4A file.</li>
 <li><span class="ui">Length</span>: the sound, what goes onto the tape with the silences and the header, and the room left on the side (by the <span class="ui">Counter</span>; the whole side when no counter is said). Sound longer than the room is refused.</li>
-<li><span class="ui">Level to tape</span> (<span class="ui">−</span> and <span class="ui">+</span>, 1 dB steps): how loud the sound reaches the recorder's MIC jack. −6 dB suits most recorders. <span class="ui">Test 10 s</span> records 10 seconds of a 1 kHz tone at that level; copy it back with RECORD and look at the level it gives.</li>
-<li><span class="ui">Header</span> On writes a tape header first (see below). <span class="ui">Write header only</span> labels a tape before you use it.</li>
+<li><span class="ui">Level to tape</span> (<span class="ui">−</span> and <span class="ui">+</span>, 1 dB steps): how loud the sound reaches the recorder's MIC jack, from −30 to 0 dB (−6 dB at first). <span class="ui">Test 10 s</span> records 10 seconds of a 1 kHz tone at that level; copy it back with RECORD and look at the level it gives.</li>
+<li><span class="ui">Header</span> On (the usual setting) writes a tape header first (see below). <span class="ui">Write header only</span> labels a tape before you use it.</li>
 <li><span class="ui">Copy to tape</span> presses <span class="rk">REC</span>, waits until the dock says it pressed it, plays 2 seconds of silence, the header, the sound and a short silence, then presses <span class="rk">STOP</span>. The strip under the keys shows the lead-in, the header, the sound and the tail, with a red line where it is.</li>
 </ul>
 <aside class="callout warn"><span class="co-h">Careful</span><p><b>All three keys record over the tape</b>, so each asks every time, as <span class="rk">REC</span> does: the first press only asks (in red), a second press <strong>within 5 seconds</strong> writes. <span class="ui">Cancel</span>, <span class="rk">STOP</span> or <kbd>S</kbd> stops the sound and presses STOP. If the dock refuses a key, the cable comes out or the sound stops, Tapes stops the same way and says what part of the tape got written ("the lead-in, the header and 0:42 of the 3:10 of sound").</p></aside>
@@ -563,15 +569,17 @@ For a 30-minute side: WAV about 259&nbsp;MB (24 bit), FLAC about 190&nbsp;MB, MP
 <li><span class="ui">Notes</span>: your own remarks about the note. They are searched too.</li>
 <li><strong>Proposed titles:</strong> a note that has no title of its own ("Untitled note 3") but has text shows a title made from its first words: the first sentence, or the first words with "…", without "um", "э-э", "ну" and the like. It is greyed, in the list, the Inspector and the player, until you take it: <span class="ui">Use</span> beside it in the Inspector, <kbd>P</kbd>, or <span class="ui">Use proposed title</span> in the note's menu. Only then is it stored as the title; until then the search finds the note by its text anyway. <span class="ui">Use proposed titles</span> in a tape's menu (or with several notes picked) takes them all.</li>
 </ul>
+{{img lib-proposed|A proposed title in the Inspector|A proposed title, greyed, with <strong>Use</strong> beside it.|small}}
 
 <h3 id="several">Working with several notes</h3>
 <p><kbd>Ctrl</kbd>-click picks one more note (or one less); <kbd>Shift</kbd>-click picks all from the last one; <kbd>Ctrl</kbd>+<kbd>A</kbd> picks every note listed; <kbd>Esc</kbd> goes back to one. With several picked, the Inspector can tag, move, export (also as one document), turn into text, give them their proposed titles or delete them together.</p>
 
 <h3 id="menus">Right-click menus: rename, move, delete</h3>
-{{img menus|The right-click menus of a note, Move to tape, and a tape|Right-click a note (left) for its menu; <strong>Move to tape…</strong> lists the other tapes (middle). Right-click a tape in the Browser (right) to rename or delete it.|wide}}
+{{img menus|The right-click menus of a note, Move to tape, and a tape|Right-click a note (left) for its menu; <strong>Move to tape…</strong> lists the other tapes (middle). Right-click a tape in the Browser (right) to rename it, export it as one document, give its notes their proposed titles, copy it to a cassette or delete it.|wide}}
 <ul>
-<li><strong>A note</strong> (in the list or on its lane): <span class="ui">Play</span>, <span class="ui">Rename</span>, <span class="ui">Use proposed title</span> (when it has one), <span class="ui">Speech to text</span> (or <span class="ui">Redo speech to text</span>), <span class="ui">Copy text</span>, <span class="ui">Export this note</span>, <span class="ui">Hear the original</span> (or the cleaned), <span class="ui">Move to tape…</span> and <span class="ui">Delete note</span>.</li>
-<li><strong>A tape</strong> in the Browser: <span class="ui">Rename</span> (type the new name, <kbd>Enter</kbd>), <span class="ui">Export as one document</span>, <span class="ui">Use proposed titles</span> (when some of its notes have one) and <span class="ui">Delete tape</span>.</li>
+<li><strong>A note</strong> (in the list or on its lane): <span class="ui">Play</span>, <span class="ui">Rename</span>, <span class="ui">Use proposed title</span> (when it has one), <span class="ui">Speech to text</span> (or <span class="ui">Redo speech to text</span>), <span class="ui">Copy text</span>, <span class="ui">Export this note</span>, <span class="ui">Hear the original</span> (or the cleaned), <span class="ui">Move to tape…</span>, <span class="ui">Copy to tape…</span> (onto a cassette, with the dock: <a href="#copy-to-tape">chapter {{n dock}}</a>) and <span class="ui">Delete note</span>.</li>
+<li><strong>A tape</strong> in the Browser: <span class="ui">Rename</span> (type the new name, <kbd>Enter</kbd>), <span class="ui">Export as one document…</span>, <span class="ui">Use proposed titles</span> (when some of its notes have one), <span class="ui">Copy to tape…</span> and <span class="ui">Delete tape</span>.</li>
+<li><strong>Several picked notes</strong>: the same things for all of them together (speech to text, export, as one document, proposed titles, move, copy to tape, delete), and <span class="ui">Unpick</span>.</li>
 <li><strong>Moving</strong> a note to another tape keeps it playing from the same sound file.</li>
 </ul>
 
@@ -591,7 +599,7 @@ For a 30-minute side: WAV about 259&nbsp;MB (24 bit), FLAC about 190&nbsp;MB, MP
 <li>A note with text also gets a text file of the same name (<code>01 - Voice letter, part one.txt</code>) with one line per piece, each starting with its time ("00:31  We arrived on Tuesday…").</li>
 <li>The format (WAV, FLAC, MP3, Opus or M4A), subtitles (SRT, VTT), the file names and the folder are chosen in Preferences, <a href="#pref-export">Export</a>.</li>
 </ul>
-<p><strong>One document.</strong> <span class="ui">Export as one document</span> in a tape's menu is for the whole tape; <span class="ui">One document</span> at the top of the list (or <kbd>Shift</kbd>+<kbd>X</kbd>) for the notes listed; with several picked, the Inspector's <span class="ui">Export as one document</span> (or the same row in their menu) for those. Each opens the <span class="ui">Export as one document</span> dialog, which says at its top what is exported ("Tape 02 · 7 notes", "4 picked notes") and sets the document up before it is saved:</p>
+<p><strong>One document.</strong> <span class="ui">Export as one document…</span> in a tape's menu is for the whole tape; <span class="ui">One document</span> at the top of the list (or <kbd>Shift</kbd>+<kbd>X</kbd>) for the notes listed; with several picked, the Inspector's <span class="ui">Export as one document…</span> (or the same row in their menu) for those. Each opens the <span class="ui">Export as one document</span> dialog, which says at its top what is exported ("Tape 02 · 7 notes", "4 picked notes") and sets the document up before it is saved:</p>
 <ul>
 <li><span class="ui">Format</span>: <span class="ui">TXT</span>, <span class="ui">Markdown</span>, <span class="ui">RTF</span> (opens in Word, Pages and LibreOffice) or <span class="ui">SRT</span> (all the lines on one timeline, each note where it sits on its side).</li>
 <li><span class="ui">Include</span>, each on or off: <span class="ui">Times</span> ("[00:31] We arrived on Tuesday…"), the <span class="ui">Details line</span> under each title (tape, side, date, length), <span class="ui">Tags</span>, <span class="ui">Recorded</span>, the <span class="ui">Notes field</span> (what you wrote in the Inspector; off at first) and <span class="ui">Notes without text</span> (on: their title and "(no text)"; off: left out).</li>
@@ -600,6 +608,7 @@ For a 30-minute side: WAV about 259&nbsp;MB (24 bit), FLAC about 190&nbsp;MB, MP
 <li><span class="ui">Order</span>: <span class="ui">As listed</span> (the list's order and sorting) or <span class="ui">As on the tape</span>.</li>
 <li><span class="ui">Where</span>: the file name, from the export's pattern without the note's number (a tape's: <code>Tape 02.txt</code>; some of its notes: <code>Tape 02, 3 notes.txt</code>; click it to type another for this export), the export folder with <span class="ui">Choose folder…</span>, and <span class="ui">Go straight there</span> or <span class="ui">Ask each time</span>. Under it the name it will be saved as, or that <span class="ui">Save</span> asks for the folder.</li>
 </ul>
+{{img doc-dialog|The Export as one document dialog|The <strong>Export as one document</strong> dialog for a tape, as TXT, with the first lines of the document at the right.|wide}}
 <p>For SRT what it has no use for is greyed. Where there is room, the first lines of the document show beside the choices. Every choice is kept and is there the next time. <span class="ui">Save</span> (<kbd>Enter</kbd>) writes it; <span class="ui">Cancel</span> (<kbd>Esc</kbd>, or a click outside) exports nothing.</p>
 
 <h3 id="delete">Deleting</h3>
@@ -634,7 +643,17 @@ For a 30-minute side: WAV about 259&nbsp;MB (24 bit), FLAC about 190&nbsp;MB, MP
 <tr><td>Balanced (<code>small</code>)</td><td class="wrap">About 2–3× real time.</td></tr>
 <tr><td>Most careful (<code>large-v3-turbo</code>)</td><td class="wrap">About 0.2× real time: 45 minutes of speech take almost 4 hours.</td></tr>
 </table></div>
-<p>Your computer may be faster or slower. After Tapes has turned a note into text, the <span class="ui">Quality</span> drop-down shows the time measured on your own computer, for example "about 6 min a side".</p>
+<p>Your computer may be faster or slower. After Tapes has turned a note into text, the <span class="ui">Quality</span> drop-down shows the time measured on your own computer, for example "about 6 min a side". It keeps that time for each model and for where the model ran (the processor or the graphics card).</p>
+
+<h3 id="gpu">The graphics card</h3>
+<p>Where the computer has a graphics card, speech to text and the live text run on it: through Vulkan on Windows and Linux (AMD, Intel and NVIDIA, also the graphics built into the processor), and through Metal on Macs with Apple silicon. On the test laptop's built-in graphics every model was 2 to 7 times faster than on its processor, with the same text. Macs with an Intel processor use the processor.</p>
+<ul>
+<li>The setting is <span class="ui">Use the graphics card (GPU)</span> in Preferences, <a href="#pref-speech">Speech to text</a>: <span class="ui">Auto</span> (the usual setting) uses the card when one is found, <span class="ui">Off</span> only the processor. Beside it Tapes says what it uses, for example "GPU: AMD Radeon Graphics (RADV RENOIR) (Vulkan)", or "none found: the processor".</li>
+<li><strong>The first time</strong> a model runs on a card, the card's driver prepares it, which takes up to a minute, once. Until the first progress shows, the text panel says <span class="ui">Preparing the graphics card, once, up to a minute…</span>, and the text key, the toolbar and RECORD's live text say so too. The next times start at once.</li>
+<li>A model that does not fit on the card runs on the processor, and a notice says so. If a note fails on the card, it is done again on the processor, and Tapes leaves the card alone until it starts again.</li>
+</ul>
+{{img pref-gpu|Preferences, Speech to text, the lower part|The lower part of Preferences, <strong>Speech to text</strong>: the language, live text, speech to text after saving, the processor threads, <strong>Use the graphics card (GPU)</strong> with the card found beside it, and how unsure a word must be to be marked.|wide}}
+{{img lib-gpu|The text panel while the graphics card is being prepared|A model's first run on the graphics card.|small}}
 
 <h3 id="languages">Languages</h3>
 <ul>
@@ -649,8 +668,8 @@ For a 30-minute side: WAV about 259&nbsp;MB (24 bit), FLAC about 190&nbsp;MB, MP
 <!-- ============================================================ 9 -->
 <h2 class="ch" id="layout">Layout, styles and sizes</h2>
 <ul>
-<li><strong>Resizing panels.</strong> In the <span class="ui">LIBRARY</span> and in <span class="ui">REVIEW</span> the borders between panels can be dragged: the pointer turns into a resize arrow, and a line shows which border. Panels grow and shrink with the window, and never get smaller than their contents need. A double-click on a border puts that part back to its usual size. <span class="ui">Reset layout</span> in Preferences, <a href="#pref-safety">Safety</a>, puts back all of them. Your sizes are kept between runs.</li>
-<li><strong>Tabs in narrow windows.</strong> When a window is too narrow (or too short) for all the panels side by side, a view shows some of them as tabs. REVIEW then has the tabs <span class="ui">Notes</span> · <span class="ui">Split</span> · <span class="ui">Clean</span> · <span class="ui">Spectrum</span>. RECORD has <span class="ui">Recorder</span>, <span class="ui">Deck</span> and <span class="ui">Live text</span>, and DOCK has tabs in a very short window. The keys of a view bring up the tab they act on, and the tab you chose is remembered.</li>
+<li><strong>Resizing panels.</strong> The borders between panels can be dragged, in every view (in DOCK, the one between Copy whole tape and On the recorder): the pointer turns into a resize arrow, and a line shows which border. Panels grow and shrink with the window, and never get smaller than their contents need. A double-click on a border puts that part back to its usual size. <span class="ui">Reset layout</span> in Preferences, <a href="#pref-safety">Safety</a>, puts back all of them. Your sizes are kept between runs.</li>
+<li><strong>Tabs in narrow windows.</strong> When a window is too narrow (or too short) for all the panels side by side, a view shows some of them as tabs. REVIEW then has the tabs <span class="ui">Notes</span> · <span class="ui">Split</span> · <span class="ui">Clean</span> · <span class="ui">Spectrum</span>. RECORD has <span class="ui">Recorder</span>, <span class="ui">Deck</span> and <span class="ui">Live text</span>. DOCK puts <span class="ui">Copy to tape</span> beside <span class="ui">Log · Level</span> as a tab where the window is not tall enough for both, and in a very short window has the tabs <span class="ui">Dock</span>, <span class="ui">Copy whole tape · On the recorder</span> and <span class="ui">Log · Level · Copy to tape</span>. The keys of a view bring up the tab they act on, and the tab you chose is remembered.</li>
 <li><strong>Interface size.</strong> <kbd>Ctrl</kbd>+<kbd>+</kbd> makes everything bigger, <kbd>Ctrl</kbd>+<kbd>−</kbd> smaller, <kbd>Ctrl</kbd>+<kbd>0</kbd> back to normal. There are three sizes. A size that does not fit the window is refused; and if the window gets smaller than the chosen size needs (a narrow tile, say), Tapes draws everything a little smaller until there is room again, without changing your setting.</li>
 <li><strong>Styles.</strong> Tapes has five visual styles. The pictures in this guide show the default, Tape deck, in its dark look and Light desk in its light look (the Dark / Light switch at the top of this page). The style is chosen in Preferences, <a href="#pref-general">General</a>.</li>
 </ul>
@@ -707,6 +726,7 @@ For a 30-minute side: WAV about 259&nbsp;MB (24 bit), FLAC about 190&nbsp;MB, MP
 <tr><td><span class="ui">Live text while recording</span></td><td class="wrap">The rough draft in RECORD (needs the Quick model).</td><td class="wrap">On</td></tr>
 <tr><td><span class="ui">Speech to text after saving</span></td><td class="wrap">Saved notes get their text in the background.</td><td class="wrap">On</td></tr>
 <tr><td><span class="ui">Processor threads</span></td><td class="wrap">How much of the processor speech to text uses. More is faster, fewer leaves the computer freer for other work.</td><td class="wrap">Auto</td></tr>
+<tr><td><span class="ui">Use the graphics card (GPU)</span></td><td class="wrap"><span class="ui">Auto</span>: speech to text and the live text run on the graphics card when one is found; <span class="ui">Off</span>: on the processor only. Beside it, what Tapes uses (<a href="#gpu">chapter {{n speech}}</a>). Set Off before speech to text first runs and Tapes never opens the graphics driver; Auto again then takes effect when Tapes starts again.</td><td class="wrap">Auto</td></tr>
 <tr><td><span class="ui">Mark words as unsure</span></td><td class="wrap">How unsure whisper must be before a word gets the dotted underline (30 to 70&nbsp;%). Applies to text made from now on.</td><td class="wrap">50 %</td></tr>
 </table></div>
 
@@ -785,7 +805,7 @@ For a 30-minute side: WAV about 259&nbsp;MB (24 bit), FLAC about 190&nbsp;MB, MP
 <!-- ============================================================ 11 -->
 <h2 class="ch" id="keys">Keyboard shortcuts</h2>
 <p>Press <kbd>?</kbd> or <kbd>F1</kbd> in any view to see its keys on screen. On a Mac, use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>.</p>
-{{img help|The help window of the LIBRARY|The help window (here for the LIBRARY): the view's keys, and under the line the keys that work everywhere.|small}}
+{{img help|The help window of the LIBRARY|The help window (here for the LIBRARY): the view's keys, and at the right under the line the keys that work everywhere.|wide}}
 
 <h3 id="keys-all">Everywhere</h3>
 <div class="tbl"><table class="keys">
@@ -821,7 +841,7 @@ For a 30-minute side: WAV about 259&nbsp;MB (24 bit), FLAC about 190&nbsp;MB, MP
 <tr><td><kbd>X</kbd></td><td class="wrap">export the notes as sound files with their text</td></tr>
 <tr><td><kbd>Shift</kbd>+<kbd>X</kbd></td><td class="wrap">export the notes (or the picked ones) as one document</td></tr>
 <tr><td><kbd>P</kbd></td><td class="wrap">the greyed proposed title becomes the note's title (or the picked notes')</td></tr>
-<tr><td>right-click</td><td class="wrap">a menu for the note (move it to another tape, delete it) or the tape (rename, delete it)</td></tr>
+<tr><td>right-click</td><td class="wrap">a menu for the note (rename, move to another tape, copy to tape, delete…) or the tape (rename, export as one document, proposed titles, copy to tape, delete)</td></tr>
 <tr><td><kbd>Del</kbd></td><td class="wrap">delete the note, or the tape when the Browser has the keys; press it twice</td></tr>
 </table></div>
 
@@ -864,7 +884,7 @@ For a 30-minute side: WAV about 259&nbsp;MB (24 bit), FLAC about 190&nbsp;MB, MP
 <tr><th>Key</th><th>Does</th></tr>
 <tr><td><kbd>C</kbd></td><td class="wrap">Copy whole tape, or cancel it</td></tr>
 <tr><td><kbd>W</kbd></td><td class="wrap">rewind to the start of the tape by the Counter (<span class="rk">STOP</span> ends it)</td></tr>
-<tr><td><kbd>S</kbd></td><td class="wrap"><span class="rk">STOP</span> on the recorder; during a copy: end it; while Tapes records by hand: end the recording (the tape plays on)</td></tr>
+<tr><td><kbd>S</kbd></td><td class="wrap"><span class="rk">STOP</span> on the recorder; during a copy or Copy to tape: end it; while Tapes records by hand: end the recording (the tape plays on)</td></tr>
 <tr><td><kbd>Space</kbd></td><td class="wrap">while Tapes records: pause or go on (not during a copy)</td></tr>
 </table></div>
 
@@ -915,7 +935,7 @@ For a 30-minute side: WAV about 259&nbsp;MB (24 bit), FLAC about 190&nbsp;MB, MP
 <dd>Download a model (<span class="ui">Get a model…</span> in the Inspector, or Preferences, Speech to text; <a href="#model-install">chapter {{n before}}</a>) and choose it under <span class="ui">Quality</span>. Check that <span class="ui">Speech to text after saving</span> is on in Save options, or start it in the Library with <kbd>T</kbd>. Live text in RECORD needs the <span class="ui">Quick</span> model in particular.</dd>
 
 <dt>Speech to text is very slow.</dt>
-<dd>Choose a smaller <span class="ui">Quality</span> (Quick or Balanced). Most careful is meant for fast computers. Switch off live text while recording if the computer is busy. A laptop runs faster on mains power.</dd>
+<dd>Choose a smaller <span class="ui">Quality</span> (Quick or Balanced). Most careful is meant for fast computers. On a computer with a graphics card, check that <span class="ui">Use the graphics card (GPU)</span> is on <span class="ui">Auto</span> in Preferences, Speech to text, and what it says beside it (<a href="#gpu">chapter {{n speech}}</a>); the first note on the card is slow once. Switch off live text while recording if the computer is busy. A laptop runs faster on mains power.</dd>
 
 <dt>The text is in the wrong language.</dt>
 <dd>Choose the language in the <span class="ui">Language</span> drop-down instead of Auto, then use <span class="ui">Redo speech to text</span>.</dd>
@@ -987,7 +1007,7 @@ Your notes are not lost. Later you can switch folders in Preferences, <a href="#
 <p>It holds no recordings. Preferences names it at the bottom of its list (<span class="ui">Kept in</span>), and About opens it. Deleting it gives you the factory settings; Tapes then uses the library in <code>Documents/Tapes</code> again.</p>
 
 <footer class="doc-foot">
-<p>Tapes user guide. Everything described here runs on your own computer; Tapes sends nothing anywhere.</p>
+<p>Tapes user guide. Everything described here runs on your own computer; Tapes sends nothing anywhere, and goes online only to download a speech model when you press Download.</p>
 <p>Typefaces: Inter, Barlow and JetBrains Mono, under the SIL Open Font License 1.1.</p>
 </footer>
 
