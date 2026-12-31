@@ -147,7 +147,7 @@ static int save_doc(void)
 static char *read_file(const char *path)
 {
     size_t n = 0;
-    return SDL_LoadFile(path, &n);
+    return testdir_load(path, &n);
 }
 
 static int exists(const char *path) { return SDL_GetPathInfo(path, NULL); }

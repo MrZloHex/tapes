@@ -128,7 +128,7 @@ static const char *notice(void)
 static int file_has(const char *s)
 {
     size_t n = 0;
-    char *t = SDL_LoadFile(SETTINGS, &n);
+    char *t = testdir_load(SETTINGS, &n);
     int ok = t && strstr(t, s) != NULL;
     SDL_free(t);
     return ok;

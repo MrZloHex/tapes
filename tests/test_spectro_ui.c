@@ -148,7 +148,7 @@ static float lum_at(float x, float y)
 static int settings_say(const char *line)
 {
     size_t len;
-    char *t = SDL_LoadFile(SETTINGS, &len);
+    char *t = testdir_load(SETTINGS, &len);
     int ok = t && strstr(t, line);
     SDL_free(t);
     return ok;

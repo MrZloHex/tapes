@@ -22,6 +22,18 @@
 
 static char g_testdir[128];
 
+/* SDL_LoadFile for a file the app may just have saved. Windows: the app's background sync has it open
+ * for a moment, and SDL's reading then refuses it (it shares with readers only): tried again for 2 s. */
+static inline void *testdir_load(const char *path, size_t *n)
+{
+    void *t = SDL_LoadFile(path, n);
+    for (int i = 0; !t && i < 100 && SDL_GetPathInfo(path, NULL); i++) {
+        SDL_Delay(20);
+        t = SDL_LoadFile(path, n);
+    }
+    return t;
+}
+
 /* Makes name.<pid> in the current folder and goes into it; 0 on success. */
 static inline int testdir_enter(const char *name)
 {

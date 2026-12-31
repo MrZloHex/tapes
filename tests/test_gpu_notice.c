@@ -34,7 +34,7 @@ static int drawn(const char *s)
 static int file_has(const char *want)
 {
     size_t n = 0;
-    char *t = SDL_LoadFile(SETTINGS, &n);
+    char *t = testdir_load(SETTINGS, &n);
     int ok = t && strstr(t, want) != NULL;
     SDL_free(t);
     return ok;

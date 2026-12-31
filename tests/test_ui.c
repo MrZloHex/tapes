@@ -114,7 +114,7 @@ static int click(int id, int arg, int clicks)
 static char *read_file(const char *path)
 {
     size_t n = 0;
-    return SDL_LoadFile(path, &n);
+    return testdir_load(path, &n);
 }
 
 static int tr_idle(void) { return !tr_busy(A.tr, NULL, NULL, NULL); }

@@ -167,7 +167,7 @@ int main(void)
     CHECK(took >= 2.0 && took < 15.0);
 
     /* the settings and the library were closed properly before that */
-    char *txt = SDL_LoadFile(SETTINGS, NULL);
+    char *txt = testdir_load(SETTINGS, NULL);
     CHECK(txt && strstr(txt, "language=de\n"));
     SDL_free(txt);
     lib *l = NULL;

@@ -216,10 +216,11 @@ jobs:
             build/tapes-*.dmg
           if-no-files-found: error
 
-  # A tag v* (e.g. v1.0.0-beta.1) publishes a release with the packages that were made;
-  # a tag with a dash in it is marked as a pre-release.
+  # A tag v* (e.g. v1.0.0-beta.1) publishes a release, only when every system built and passed its
+  # tests: the app's Update takes the newest release, which must have each system's package. Else
+  # nothing is published (push the tag again). A tag with a dash in it is marked as a pre-release.
   release:
-    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') }}
+    if: ${{ needs.build.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -243,10 +244,11 @@ jobs:
           case "$GITHUB_REF_NAME" in *-*) pre=--prerelease ;; esac
           # what's new (docs/releases/<version>.md), the downloads, how to open them
           .github/release-notes.sh "$GITHUB_REF_NAME" > notes.md
-          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
-          else
-            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+          # a draft until its packages are there; the tag must exist (gh would make one of master)
+          if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
               --title "Tapes ${GITHUB_REF_NAME#v}" --notes-file notes.md $pre
           fi
           gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --notes-file notes.md \
+            --verify-tag --draft=false
