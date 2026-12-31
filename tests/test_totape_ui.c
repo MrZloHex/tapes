@@ -10,6 +10,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include <SDL3/SDL.h>
 
@@ -472,9 +473,13 @@ static void write_side(const char *path, uint32_t id, const char *label, int end
     h.tape_id = id;
     h.side = 'B';
     snprintf(h.label, sizeof h.label, "%s", label);
-    h.year = 2026;
-    h.month = 12;
-    h.day = 27;
+    /* written today: the library's tapes are made as the test runs, and a header older than a tape is not that
+     * tape's (header_names) */
+    time_t now = time(NULL);
+    struct tm *tm = localtime(&now);
+    h.year = tm->tm_year + 1900;
+    h.month = tm->tm_mon + 1;
+    h.day = tm->tm_mday;
     h.speed10 = 24;
     float *hd;
     int64_t hn;
