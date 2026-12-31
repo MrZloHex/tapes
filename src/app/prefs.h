@@ -25,7 +25,8 @@ enum { PD_SECTION, PD_INPUT, PD_LANG, PD_QUALITY, PD_PORT };
 enum { PK_PAUSE, PK_QUIET, PK_SHORTEST };
 /* the keys (HIT_PREF_ACT) */
 enum { PA_NOTICES, PA_SETTINGS_FILE, PA_EXPORT_DIR, PA_EXPORT_DIR_CLEAR, PA_NAME_FIELD, PA_NAME_DEFAULT,
-       PA_DOCK_CONNECT, PA_LIST_PORTS, PA_BACKUP, PA_CHECK, PA_OPEN_BACKUPS };
+       PA_DOCK_CONNECT, PA_LIST_PORTS, PA_BACKUP, PA_CHECK, PA_OPEN_BACKUPS,
+       PA_UPDATE, PA_UPDATE_PAGE };
 
 /* "general", "audio", "clean", "speech", "export", "dock", "library", "display", "safety", "keyboard",
  * "about" */

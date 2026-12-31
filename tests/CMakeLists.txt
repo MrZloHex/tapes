@@ -230,6 +230,15 @@ project_warnings(test_models)
 add_test(NAME models COMMAND test_models)
 set_tests_properties(models PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 300)
 
+# Update, never online (file:// addresses): real packages of this system's kind made and put in place
+# of a copy in a folder of the test's own.
+add_executable(test_update test_update.c)
+target_link_libraries(test_update PRIVATE tapesapp)
+target_compile_definitions(test_update PRIVATE _POSIX_C_SOURCE=200809L)  # testdir.h: getpid, chdir
+project_warnings(test_update)
+add_test(NAME update COMMAND test_update)
+set_tests_properties(update PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 300)
+
 # Speech to text on the graphics card: Auto on the GPU found (or the CPU), Off; as without a
 # graphics driver (TAPES_NO_GPU); Off from the start (the Vulkan loader never opened); the GPU
 # throwing or failing in a run or a load (caught, the CPU). The words need TAPES_TEST_MODEL;

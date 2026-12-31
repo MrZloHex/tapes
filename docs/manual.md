@@ -638,8 +638,8 @@ model has run. Every other `ggml-*.bin` found shows in the list too.
   **Cancel** stops it and removes what came so far; a download that is
   damaged is removed and says "download damaged, try again". Quitting during
   a download keeps the part already fetched, and the next **Download** goes
-  on from there. **This is the only time Tapes goes online**, and only when you
-  press Download; nothing about you is sent. Without `curl` the row offers
+  on from there. **Only this and Update (Preferences, About) go online**, and
+  only when you press them; nothing about you is sent. Without `curl` the row offers
   **Open download page** instead: download the file in the browser, then add
   it as below.
 - **Add a model file…** (or dropping a `.bin` file on the Tapes window, from
@@ -737,6 +737,36 @@ like) are left out instead of showing as boxes. On the test laptop (same
 2.0 GHz power-saving mode, on battery) a draft took about 0.1–0.2 of the
 speech's length. Switch it off in the Live text panel if the computer is
 busy.
+
+### Updating Tapes
+
+**Preferences → About → Update** looks at Tapes' releases on GitHub. When there
+is a newer one it downloads it, checks it, puts it in place of the one you have
+and offers **Restart Tapes**; when there is none it says so. You can go on
+working meanwhile, also recording: the running program is not disturbed, and
+the new one is there at the next start even if you do not press Restart. While
+something is at work (a recording, a copy, saving, speech to text) Restart
+says what, and waits.
+
+- Nothing happens by itself: Tapes never looks for a new version unless you
+  press the key, and nothing about you or your tapes is sent.
+- The download comes from Tapes' own releases with the computer's `curl`, over
+  HTTPS only; its size and SHA-256 have to be the ones GitHub gives for it. It
+  is unpacked beside the program, and the new program has to start on your
+  computer before any file is replaced. If a step fails, the old files are put
+  back, the version you have stays, and **Download page** is offered.
+- Your library, settings and speech models are elsewhere and are not touched. A
+  newer Tapes keeps a copy of the library's list before it changes it
+  ([Where your recordings are](#where-your-recordings-are)).
+- **Mac:** Tapes has to be in Applications (not opened from the disk image or
+  the Downloads folder). macOS may ask again whether Tapes may use the
+  microphone: allow it. If macOS does not let Tapes replace itself, allow Tapes
+  under System Settings → Privacy & Security → App Management, or use the
+  download page.
+- **Windows:** the folder has to be one you may write to (not Program Files).
+  The old program is removed the next time Tapes starts.
+- **Linux:** the files are replaced where you unpacked or copied them. A Tapes
+  built from its source is not updated this way; About says so.
 
 ### Opening the program the first time
 

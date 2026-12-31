@@ -18,6 +18,7 @@
 #include "library.h"
 #include "live.h"
 #include "models.h"
+#include "update.h"
 #include "player.h"
 #include "recorder.h"
 #include "layout.h"
@@ -297,6 +298,10 @@ struct app {
     char model_dirs[2][1100];   /* where models are looked for: <library>/models, the program's */
     char vad_path[1100];
     models *models;             /* downloading or adding a model file (models.h) */
+    updater *up;                /* a newer Tapes from GitHub, when asked (update.h) */
+    int up_seen;                /* its state as last said, UP_* */
+    int restart;                /* quitting to start again (after an update) */
+    const char *re_args[9];     /* what it is started with again: --library and the like, NULL-terminated */
 
     /* notes measured in the background (app_measure), one at a time */
     int64_t meas_q[64];
@@ -347,6 +352,10 @@ const char *app_notice_text(app *a);          /* NULL when none or expired */
  * (a->notified). It goes with app_notice, not instead of it. */
 void app_notify(app *a, int bad, const char *fmt, ...);
 void app_save_settings(app *a);
+/* The Update key (Preferences, About): looks for a newer Tapes and installs it; while that runs, stops it;
+ * once it is in, starts Tapes again (refused, and why said, while something is at work). */
+void app_update_key(app *a);
+void app_update_page(app *a);                 /* the download page, in the browser */
 void app_shutdown(app *a);
 /* Waits up to timeout_ms for events (-1: as long as nothing needs updating),
  * handles them, ticks and draws one frame. Returns 0 once the app quits. */

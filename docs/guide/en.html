@@ -27,7 +27,7 @@
 <h2 class="ch first" id="what">What Tapes does</h2>
 
 <p>Tapes copies microcassettes from an Olympus L400 dictaphone into your computer. It records one side of a tape at a time, finds the pauses and splits the side into separate <strong>notes</strong>, takes away hiss and hum, and writes down what is said. You can then search your notes by title, tag or any word that was spoken, play them, and export them as sound and text files.</p>
-<p>Everything happens on your computer. Nothing is uploaded, and the speech to text runs on your own processor, or on the graphics card where there is one. Tapes goes online only when you press <span class="ui">Download</span> for a speech model. The recording of each side is kept untouched, so a cleaning setting that turns out wrong never loses anything.</p>
+<p>Everything happens on your computer. Nothing is uploaded, and the speech to text runs on your own processor, or on the graphics card where there is one. Tapes goes online only when you press <span class="ui">Download</span> for a speech model, or <span class="ui">Update</span>. The recording of each side is kept untouched, so a cleaning setting that turns out wrong never loses anything.</p>
 
 <div class="flow" aria-label="The flow of work">
 <div><b>RECORD</b><span>Play the tape into the computer. One side becomes one recording.</span></div>
@@ -100,7 +100,7 @@
 <ul>
 <li><b>Runs on this computer</b>whisper writes down what is said on your own computer. Nothing is sent anywhere.</li>
 <li><b>On the graphics card<span class="new">new</span></b>Where there is one (Vulkan on Windows and Linux, Metal on Macs with Apple silicon): several times faster, the same text.</li>
-<li><b>Models from Preferences<span class="new">new</span></b>Download a model with one key; Tapes checks the file. The only time Tapes goes online.</li>
+<li><b>Models from Preferences<span class="new">new</span></b>Download a model with one key; Tapes checks the file.</li>
 <li><b>Three qualities</b>Quick, Balanced and Most careful. Tapes shows which are installed and how long a side takes on your computer.</li>
 <li><b>Many languages</b>Auto finds the language of each note, or you choose one.</li>
 <li><b>Skips the pauses</b>A speech detector saves time and removes most of the made-up words whisper may write in noise.</li>
@@ -154,6 +154,7 @@
 <ul>
 <li><b>Five styles, three sizes</b>Tape deck and Light desk (the two looks of this guide: switch at the top of the page) and three more; everything bigger or smaller with <kbd>Ctrl</kbd>+<kbd>+</kbd> and <kbd>Ctrl</kbd>+<kbd>−</kbd>.</li>
 <li><b>Panels to your taste</b>Drag the borders between panels. Small windows show panels as tabs.</li>
+<li><b>Updates with one key<span class="new">new</span></b>Preferences, About, Update: gets a newer Tapes and installs it. Only when you ask.</li>
 <li><b>Preferences in one place</b>Eleven sections, from General to About. Every change is kept at once.</li>
 <li><b>Help where you are</b><kbd>?</kbd> or <kbd>F1</kbd> shows the keys of the view, and every control explains itself when you hover over it.</li>
 </ul>
@@ -181,7 +182,16 @@
 <li>If the Mac says Tapes "is damaged", open Terminal, run <code>xattr -dr com.apple.quarantine /Applications/Tapes.app</code> and open Tapes again.</li>
 </ol>
 <p><strong>Linux.</strong> Unpack the file that ends in <code>Linux-x86_64.tar.gz</code> and start <code>bin/tapes</code> in it.</p>
-<aside class="callout tip"><span class="co-h">Tip</span><p><b>A newer version.</b> Close Tapes, download the new one the same way and put it in place of the old one. Your tapes, notes and settings are kept elsewhere (<a href="#files">chapter {{n files}}</a>) and stay. The warning may come once more.</p></aside>
+
+<h3 id="update">Updating Tapes</h3>
+<ol class="steps">
+<li>Open Preferences (the gear at the top right), the last section, <a href="#pref-about">About</a>.</li>
+<li>Press <span class="ui">Update</span>. If there is a newer Tapes, it is downloaded, checked and installed. If not, it says "This is the newest version."</li>
+<li>Press <span class="ui">Restart Tapes</span>. If you would rather finish something first, simply go on: the new version opens the next time you start Tapes.</li>
+</ol>
+{{img pref-about|Preferences, About, with the Update key|Preferences, <strong>About</strong>: the version you have, and <strong>Update</strong> at the right.|wide}}
+<p>Your tapes, notes, settings and speech models are kept elsewhere (<a href="#files">chapter {{n files}}</a>) and stay as they are. Tapes never looks for a new version by itself. If something goes wrong, the version you have stays, and <span class="ui">Download page</span> opens the page to get the new one by hand, as above.</p>
+<aside class="callout tip"><span class="co-h">Tip</span><p><b>On a Mac</b>, Tapes has to be in Applications to update itself. Afterwards the Mac may ask once more whether Tapes may use the microphone: allow it. <b>On Windows</b>, keep Tapes in a folder of your own, not in Program Files.</p></aside>
 
 <h3 id="connect">Connecting the recorder</h3>
 <ol class="steps">
@@ -204,7 +214,7 @@
 <li>When the download ends, Tapes checks the file and the row says <span class="ui">installed</span>. Choose it with the <span class="ui">Quality</span> drop-down (in Preferences, in the <span class="ui">LIBRARY</span>'s Inspector, or in <span class="ui">REVIEW</span>'s <span class="ui">Save options</span>).</li>
 </ol>
 {{img pref-speech|Preferences, Speech to text|Preferences, <strong>Speech to text</strong>: the models with their quality, size and state, and <strong>Download</strong> or <strong>Delete</strong> beside each. Below: <strong>Add a model file…</strong>, the models folder and <strong>Quality</strong>.|wide}}
-<p><span class="ui">Download</span> is the only time Tapes goes online. It fetches the file from whisper.cpp's models at Hugging Face and checks it (SHA-256) before using it; nothing about you is sent. Speech to text itself always runs on this computer.</p>
+<p>Tapes goes online only for this and for <a href="#update">Update</a>. <span class="ui">Download</span> fetches the file from whisper.cpp's models at Hugging Face and checks it (SHA-256) before using it; nothing about you is sent. Speech to text itself always runs on this computer.</p>
 <p>Already have a model file, from another computer or a browser download? Press <span class="ui">Add a model file…</span> or drop the file on the Tapes window. A known model must match its checksum; another <code>ggml-*.bin</code> is added when whisper can read it. You can also put files into the models folder yourself (<span class="ui">Open folder</span>).</p>
 <div class="tbl"><table>
 <tr><th>Quality</th><th>Model files it uses</th><th>Good for</th></tr>
@@ -836,7 +846,7 @@ For a 30-minute side: WAV about 259&nbsp;MB (24 bit), FLAC about 190&nbsp;MB, MP
 <p>Every key, view by view: the same lists as the help (<kbd>?</kbd> or <kbd>F1</kbd>) and <a href="#keys">chapter {{n keys}}</a>.</p>
 
 <h3 id="pref-about">About</h3>
-<p>The version of Tapes and of the speech recognizer, a reminder that everything runs on this computer, and <span class="ui">Where things are</span>: the settings file, the library, the speech models and the program, each of which can be opened. <span class="ui">Third-party notices</span> opens the licences of the parts Tapes is built from.</p>
+<p>The version of Tapes and of the speech recognizer, <span class="ui">Update</span> (<a href="#update">Updating Tapes</a>), a reminder that everything runs on this computer, and <span class="ui">Where things are</span>: the settings file, the library, the speech models and the program, each of which can be opened. <span class="ui">Third-party notices</span> opens the licences of the parts Tapes is built from.</p>
 
 <!-- ============================================================ 11 -->
 <h2 class="ch" id="keys">Keyboard shortcuts</h2>
@@ -1043,7 +1053,7 @@ Your notes are not lost. Later you can switch folders in Preferences, <a href="#
 <p>It holds no recordings. Preferences names it at the bottom of its list (<span class="ui">Kept in</span>), and About opens it. Deleting it gives you the factory settings; Tapes then uses the library in <code>Documents/Tapes</code> again.</p>
 
 <footer class="doc-foot">
-<p>Tapes user guide. Everything described here runs on your own computer; Tapes sends nothing anywhere, and goes online only to download a speech model when you press Download.</p>
+<p>Tapes user guide. Everything described here runs on your own computer; Tapes sends nothing anywhere, and goes online only when you press Download (a speech model) or Update.</p>
 <p>Typefaces: Inter, Barlow and JetBrains Mono, under the SIL Open Font License 1.1.</p>
 </footer>
 

@@ -62,6 +62,7 @@ SHOTS = {
 }
 for _sec in ("speech", "export", "library", "dock", "display"):          # Preferences, cropped to the dialog
     SHOTS["pref-" + _sec] = ("Tapes", "1280x800", ["--tab", "library", "--preferences", _sec], None)
+SHOTS["pref-about"] = ("Tapes", "1280x800", ["--tab", "library", "--preferences", "about", "--update-demo", "0"], None)
 
 # guide picture: (source shot, x, y, w, h)   composites are made in crops()
 CROPS = {
@@ -84,6 +85,7 @@ CROPS = {
     "pref-speech": ("pref-speech", 140, 20, 1000, 759), "pref-gpu": ("pref-gpu", 314, 352, 820, 384),
     "pref-export": ("pref-export", 140, 20, 1000, 759), "pref-library": ("pref-library", 140, 20, 1000, 759),
     "pref-dock": ("pref-dock", 140, 20, 1000, 759), "pref-display": ("pref-display", 140, 20, 1000, 759),
+    "pref-about": ("pref-about", 140, 20, 1000, 360),
 }
 
 # the front page's pictures, deck style, kept as shot (name: library, size, args)
@@ -102,7 +104,7 @@ def run_tapes(lib, size, style, args, seed, out):
     work = H / "work"; shutil.rmtree(work, ignore_errors=True)
     home = work / "home"; (home / "Documents").mkdir(parents=True)
     shutil.copytree(G / "home" / "Documents" / lib, home / "Documents" / lib)
-    st = work / "settings.txt"
+    st = home / "settings.txt"
     st.write_text(seed or "")
     bmp = work / "shot.bmp"
     cmd = [TAPES, "--library", str(home / "Documents" / lib), "--settings", str(st), "--size", size,

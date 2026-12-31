@@ -334,7 +334,7 @@ static void check_prefs_layout(const char *where)
         { PS_DISPLAY, HIT_PREF_PICK + PC_CMAP, 3 }, { PS_DISPLAY, HIT_PREF_PICK + PC_RANGE, 4 },
         { PS_DISPLAY, HIT_PREF_PICK + PC_VIEW_REVIEW, 2 }, { PS_DISPLAY, HIT_PREF_PICK + PC_VIEW_LIBRARY, 2 },
         { PS_SAFETY, HIT_PREF_PICK + PC_ASK_DELETE, 0 }, { PS_SAFETY, HIT_PREF_RESET, 1 }, { PS_SAFETY, HIT_PREF_RESET, 2 },
-        { PS_ABOUT, HIT_PREF_ACT, PA_NOTICES },
+        { PS_ABOUT, HIT_PREF_ACT, PA_NOTICES }, { PS_ABOUT, HIT_PREF_ACT, PA_UPDATE_PAGE },
     };
     enum { N = (int)(sizeof want / sizeof *want) };
     for (int sec = 0; sec < PS_COUNT; sec++) {
@@ -1619,7 +1619,8 @@ static void test_pref_controls(void)
 
     /* About and Keyboard: what they show */
     pref_section(PS_ABOUT);
-    CHECK(drawn("Everything runs on this computer. Nothing is sent anywhere: no account, no cloud, no network "));
+    CHECK(drawn("Everything runs on this computer. Nothing is sent anywhere: no account, no cloud. Recordings, "));
+    CHECK(drawn("This copy of Tapes was built from its source"));          /* no update for it, but the page */
     CHECK(drawn("Settings file\n") && drawn("Speech models\n"));
     pref_section(PS_KEYS);
     CHECK(drawn("Every view") && drawn("cut at the line (the \\ key)\n") && !drawn("Cable from EAR"));

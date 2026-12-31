@@ -435,6 +435,10 @@ static void act(app *a, int which)
         a->pref_ports_state = 0;                        /* listed again at the next frame */
     } else if (which == PA_BACKUP) {
         if (care_backup(a, a->set.backup_audio) == 0) app_notice(a, K_TEXT, 4000, "backing up the library" ELLIPSIS);
+    } else if (which == PA_UPDATE) {
+        app_update_key(a);
+    } else if (which == PA_UPDATE_PAGE) {
+        app_update_page(a);
     } else if (which == PA_CHECK) {
         if (care_check(a) == 0) app_notice(a, K_TEXT, 4000, "checking the library" ELLIPSIS);
     } else if (which == PA_OPEN_BACKUPS) {
@@ -1085,8 +1089,8 @@ static void draw_model_list(pf *p)
                 key = no_curl ? "Open download page" : "Download";
                 dim = !no_curl && st.job != MJ_NONE;    /* one at a time */
                 tip = no_curl ? "Opens the file's page at Hugging Face in the browser; drop the file on the window then"
-                              : "From whisper.cpp's models at huggingface.co, checked by its SHA-256: the only time "
-                                "Tapes goes online";
+                              : "From whisper.cpp's models at huggingface.co, checked by its SHA-256: only this and "
+                                "Update (About) go online";
             }
         }
         if (tw > 30) {
@@ -1114,7 +1118,7 @@ static void draw_model_list(pf *p)
     }
     /* what Download does, and the qualities */
     static const char *const say = "Download fetches the file from whisper.cpp's models at Hugging Face and checks "
-                                   "its SHA-256: the only time Tapes goes online. Quick has more mistakes, Most "
+                                   "its SHA-256: only this and Update (About) go online. Quick has more mistakes, Most "
                                    "careful the fewest; each runs only here.";
     ui_span sp[3];
     int nl = ui_wrap(u, nf, say, w, sp, 3);
@@ -1716,6 +1720,78 @@ static void draw_keys(pf *p)
     p->y = fmaxf(coly[0], coly[1]);
 }
 
+/* The Update key, at the right of the version: Update, Cancel, Restart; with it the way to the download
+ * page where an update cannot be done here or did not work. */
+static void draw_update_keys(pf *p)
+{
+    app *a = p->a;
+    ui *u = p->u;
+    update_status st;
+    updater_get(a->up, &st);
+    int cannot = updater_cannot(a->up) != NULL;
+    float x = p->x + p->w, y = p->y - 5;
+    if (!cannot) {
+        int busy = st.state == UP_LOOKING || st.state == UP_DOWNLOADING;
+        const char *key = st.state == UP_DONE ? "Restart Tapes" : busy ? "Cancel" : st.state == UP_INSTALLING
+                        ? "Installing" ELLIPSIS : st.state == UP_FAILED ? "Try again" : "Update";
+        float w = ui_key_w(u, key);
+        x -= w;
+        ui_key(u, x, y, w, 30, key, st.state == UP_DONE ? KEY_GO : KEY_PLAIN, st.state == UP_INSTALLING, HIT_PREF_ACT,
+               PA_UPDATE);
+        ui_tip(u, st.state == UP_DONE ? "Closes Tapes and opens the new one" : busy ? "Stops it; nothing was changed"
+                  : "Looks on GitHub for a newer Tapes; if there is one, downloads, checks and installs it");
+        x -= 8;
+    }
+    if (cannot || st.state == UP_FAILED) {
+        float w = ui_key_w(u, "Download page");
+        ui_key(u, x - w, y, w, 30, "Download page", KEY_PLAIN, 0, HIT_PREF_ACT, PA_UPDATE_PAGE);
+        ui_tip(u, "Opens Tapes' page at GitHub in the browser");
+    }
+}
+
+/* What it came to, or how far it is, under the version. */
+static void draw_update_line(pf *p)
+{
+    app *a = p->a;
+    ui *u = p->u;
+    update_status st;
+    char s[500];
+    int k = K_DIM;
+    updater_get(a->up, &st);
+    const char *cannot = updater_cannot(a->up);
+    if (cannot) snprintf(s, sizeof s, "%s", cannot);
+    else switch (st.state) {
+    case UP_LOOKING: snprintf(s, sizeof s, "Looking for a newer Tapes" ELLIPSIS); k = K_TEXT; break;
+    case UP_CURRENT: snprintf(s, sizeof s, "This is the newest version."); k = K_GREEN; break;
+    case UP_DOWNLOADING:
+        snprintf(s, sizeof s, "Downloading Tapes %s" DOT "%.0f of %.0f MB", st.version, (double)st.done / 1e6,
+                 (double)st.total / 1e6);
+        k = K_ACCENT;
+        break;
+    case UP_INSTALLING: snprintf(s, sizeof s, "Installing Tapes %s" ELLIPSIS, st.version); k = K_ACCENT; break;
+    case UP_DONE:
+        snprintf(s, sizeof s, "Tapes %s is installed. Restart Tapes to use it.", st.version);
+        k = K_GREEN;
+        break;
+    case UP_FAILED: snprintf(s, sizeof s, "%s", st.msg); k = K_RED; break;
+    default:
+        snprintf(s, sizeof s, "Update looks on GitHub for a newer Tapes and installs it. Your tapes and settings stay as they are.");
+    }
+    ui_font f = ui_body(u);
+    ui_span sp[3];
+    int n = ui_wrap(u, f, s, p->w, sp, 3);
+    if (n > 3) n = 3;
+    for (int i = 0; i < n; i++) ui_strn(u, f, p->x, p->y + 8 + i * 16, s + sp[i].start, sp[i].len, UK(u, k));
+    p->y += n * 16 + 4;
+    if (st.state == UP_DOWNLOADING) {
+        float w = fminf(p->w, 460), frac = st.total > 0 ? (float)((double)st.done / (double)st.total) : 0;
+        ui_rrect(u, p->x, p->y + 2, w, 4, 2, UK(u, K_WELL));
+        ui_rrect(u, p->x, p->y + 2, fmaxf(4, w * fminf(frac, 1)), 4, 2, UK(u, K_ACCENT));
+        p->y += 8;
+    }
+    p->y += 8;
+}
+
 static void draw_about(pf *p)
 {
     app *a = p->a;
@@ -1723,16 +1799,19 @@ static void draw_about(pf *p)
     char line[300];
     pf_group(p, "Tapes", NULL);
     ui_str(u, ui_f(T_SEMI, 18), p->x, p->y + 10, "Tapes " TAPES_VERSION, UK(u, K_TEXT));
+    if (a->up) draw_update_keys(p);
     snprintf(line, sizeof line, "Olympus L400 microcassettes to notes" DOT "speech to text by whisper.cpp %s, %d languages",
              speech_engine_version(), speech_lang_count());
     ui_str_fit(u, f_note(), p->x, p->y + 32, p->w, line, UK(u, K_DIM));
     p->y += 48;
+    if (a->up) draw_update_line(p);
 
     pf_group(p, "On this computer only", NULL);
     ui_led(u, p->x + 4, p->y + 8, 1, UK(u, K_GREEN), 1);
     ui_span sp[4];
-    const char *priv = "Everything runs on this computer. Nothing is sent anywhere: no account, no cloud, no network "
-                       "at all. Recordings, text and settings stay in the folders below.";
+    const char *priv = "Everything runs on this computer. Nothing is sent anywhere: no account, no cloud. Recordings, "
+                       "text and settings stay in the folders below. Tapes goes online only when you press Download "
+                       "(a speech model) or Update.";
     ui_font b = ui_body(u);
     int nl = ui_wrap(u, b, priv, p->w - 20, sp, 4);
     if (nl > 4) nl = 4;

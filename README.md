@@ -34,7 +34,7 @@ play them, and export them as audio and text files.
 > **Everything stays on your computer.** Nothing is uploaded, there is no
 > account and no cloud. Speech to text runs on your own processor or graphics
 > card with [whisper.cpp](https://github.com/ggml-org/whisper.cpp). Tapes goes
-> online only when you press Download for a speech model.
+> online only when you press Download for a speech model, or Update.
 
 ## What it does
 

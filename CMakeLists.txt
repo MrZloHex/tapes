@@ -551,6 +551,7 @@ add_library(tapesapp STATIC
   src/app/prefs.c
   src/app/recovery.c
   src/app/settings.c
+  src/app/update.c
   src/ui/utf8.c
   src/ui/gfx.c
   src/ui/font.c
@@ -585,6 +586,7 @@ project_warnings(tapesapp)
 
 add_executable(tapes src/app/main.c)
 target_link_libraries(tapes PRIVATE tapesapp)
+target_compile_definitions(tapes PRIVATE TAPES_VERSION="${PROJECT_VERSION}")
 project_warnings(tapes)
 static_runtime(tapes)
 

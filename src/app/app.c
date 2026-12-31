@@ -1596,6 +1596,72 @@ static void models_tick(app *a)
     if (st.job != MJ_NONE) app_wake_in(a, 250);     /* its progress */
 }
 
+/* ---- the update (update.h) ---- */
+
+/* Why Tapes cannot start again just now, NULL it can. */
+static int model_job(app *a);
+static const char *restart_held(app *a)
+{
+    record_dock_view dv;
+    record_dock_view_get(a, &dv);
+    return flashdlg_busy(a) ? "the dock's firmware is being written"
+         : totape_running(a) ? "Copy to tape is writing onto the tape"
+         : app_recording(a) || dv.running ? "a recording is running"
+         : review_autosaving(a) || jobs_lane_busy(a->jobs, JOB_LANE_LIBRARY) ? "the library is being written to"
+         : tr_busy(a->tr, NULL, NULL, NULL) ? "speech to text is running"
+         : model_job(a) ? "a model file is being downloaded or added" : NULL;
+}
+
+void app_update_key(app *a)
+{
+    update_status st;
+    if (!a->up) return;
+    updater_get(a->up, &st);
+    if (st.state == UP_DONE) {
+        const char *why = restart_held(a);
+        if (why) {
+            app_notice(a, K_ORANGE, 8000, "not now: %s. Tapes %s is there at the next start too", why, st.version);
+            return;
+        }
+        a->restart = 1;
+        a->quit = 1;
+    } else if (!updater_cancel(a->up)) {
+        updater_start(a->up);
+    }
+}
+
+void app_update_page(app *a)
+{
+    if (a->win && !SDL_OpenURL(UPDATE_PAGE)) app_notice(a, K_RED, 8000, "cannot open " UPDATE_PAGE ": %s", SDL_GetError());
+}
+
+/* Each frame: what an update came to is said, whatever is on the screen. */
+static void update_tick(app *a)
+{
+    update_status st;
+    if (!a->up) return;
+    updater_get(a->up, &st);
+    if (st.state == UP_LOOKING || st.state == UP_DOWNLOADING || st.state == UP_INSTALLING) app_wake_in(a, 250);
+    if (st.state == a->up_seen) return;
+    a->up_seen = st.state;
+    if (st.state == UP_CURRENT) {
+        app_notice(a, K_GREEN, 8000, "this is the newest Tapes");
+    } else if (st.state == UP_DONE) {
+        app_notice(a, K_GREEN, 30000, "Tapes %s is installed" DOT "restart Tapes to use it", st.version);
+        app_notify(a, 0, "Tapes %s is installed. Restart Tapes to use it.", st.version);
+    } else if (st.state == UP_FAILED) {
+        app_notice(a, K_RED, 15000, "no update: %s", st.msg);
+    }
+}
+
+/* The last thing a restart does: the program again (after an update the new one). */
+static void relaunch(app *a)
+{
+    if (a->restart && a->up && updater_relaunch(a->up, a->re_args) != 0)
+        fprintf(stderr, "tapes: cannot start again: %s\n", SDL_GetError());
+    a->restart = 0;
+}
+
 /* A file dropped on the window: a .bin is a model to add; anything else is left as it was. */
 static int ends_bin(const char *path)
 {
@@ -2216,6 +2282,16 @@ int app_init(app *a, const app_options *o)
     a->live = live_create(a->ev_wake);
     a->models = models_create(a->ev_wake);
     if (!a->jobs || !a->pl || !a->rec || !a->tr || !a->live || !a->models) { fprintf(stderr, "tapes: out of memory\n"); return -1; }
+    a->up = updater_create(TAPES_VERSION, a->ev_wake);          /* none: no Update key */
+    {
+        const char *k[4] = { "--library", "--settings", "--dock-port", "--model" };
+        const char *v[4] = { o->library, o->settings_path, o->dock_port, o->model };
+        for (int i = 0, n = 0; i < 4; i++)
+            if (v[i] && *v[i]) {
+                a->re_args[n++] = k[i];
+                a->re_args[n++] = v[i];
+            }
+    }
     a->spec = sg_create(a->ren, a->ev_wake);       /* none: the views show the waveform only */
     if (o->dock_port) snprintf(a->dock_cli_port, sizeof a->dock_cli_port, "%s", o->dock_port);
     if (o->serial_dev_dir) snprintf(a->serial_dev_dir, sizeof a->serial_dev_dir, "%s", o->serial_dev_dir);
@@ -2312,18 +2388,26 @@ void app_shutdown(app *a)
      * cancelling between its steps only, one step of a big model on a slow computer
      * takes long, and a model load cannot be cancelled at all: wait for the live text
      * and the transcriber at most 2 s each, then end the process without them. */
+    if (!a->restart) {
+        updater_destroy(a->up);      /* a download stops; files being swapped are finished */
+        a->up = NULL;
+    }
     if (a->live && !live_destroy_wait(a->live, 2000)) {
+        relaunch(a);
         fprintf(stderr, "tapes: the live text did not end within 2 s; quitting without it\n");
         fflush(NULL);
         _Exit(0);
     }
     a->live = NULL;
     if (a->tr && !tr_destroy_wait(a->tr, 2000)) {
+        relaunch(a);
         fprintf(stderr, "tapes: the speech step did not end within 2 s; quitting without it\n");
         fflush(NULL);
         _Exit(0);
     }
     a->tr = NULL;
+    relaunch(a);
+    updater_destroy(a->up);
     SDL_Quit();
     memset(a, 0, sizeof *a);
 }
@@ -2986,6 +3070,18 @@ static void draw_status(app *a, const view_info *vi)
         vals[0] = mjob;
         nkv = 5;
     }
+    update_status us;
+    memset(&us, 0, sizeof us);
+    if (a->up) updater_get(a->up, &us);
+    if (nkv == 4 && (us.state == UP_DOWNLOADING || us.state == UP_INSTALLING)) {
+        if (us.state == UP_INSTALLING) snprintf(mjob, sizeof mjob, "installing %s", us.version);
+        else snprintf(mjob, sizeof mjob, "downloading %d %%", us.total > 0 ? (int)(us.done * 100 / us.total) : 0);
+        memmove(keys + 1, keys, 4 * sizeof *keys);
+        memmove(vals + 1, vals, 4 * sizeof *vals);
+        keys[0] = "Update";
+        vals[0] = mjob;
+        nkv = 5;
+    }
     /* at the full width the status text keeps 360 px, as it always had; narrower, what it needs to say something */
     float min_left = w >= 1100 ? x + 360 : left_end + 150;
     int shown = 0;
@@ -3055,6 +3151,7 @@ void app_draw(app *a)
     transcribe_poll(a);
     gpu_ready_poll(a);
     models_tick(a);
+    update_tick(a);
     doomed_tick(a, 0);
     if (a->n_screens && a->screens[a->cur]->tick) a->screens[a->cur]->tick(a, a->state[a->cur]);
     if (a->n_screens > TAB_RECORD && a->cur != TAB_RECORD) record_background_tick(a);   /* the dock and a copy go on */

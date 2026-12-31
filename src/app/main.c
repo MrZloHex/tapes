@@ -18,7 +18,7 @@
 
 static int usage(void)
 {
-    fputs("usage: tapes [--library DIR] [--settings FILE] [--size WxH] [--style NAME] [--ui-size N]\n"
+    fputs("usage: tapes [--version] [--library DIR] [--settings FILE] [--size WxH] [--style NAME] [--ui-size N]\n"
           "             [--tab library|record|review|dock] [--import FILE] [--model FILE.bin]\n"
           "             [--screenshot OUT.bmp [--scale F] [--select-tape N|all] [--select-note N]\n"
           "              [--pick-notes FIRST-LAST]\n"
@@ -29,7 +29,7 @@ static int usage(void)
           "              [--cleaned] [--review-zoom TIMES[@SECONDS]] [--transcribing-demo PERCENT [--gpu-first-demo]]\n"
           "              [--menu NAME] [--help-overlay]\n"
           "              [--preferences [SECTION] [--reset-asking 0|1]] [--dialog-scroll PX] [--tip]\n"
-          "              [--downloading-demo PERCENT] [--firmware-dialog [FILE]] [--flash-demo PERCENT]\n"
+          "              [--downloading-demo PERCENT] [--update-demo PERCENT] [--firmware-dialog [FILE]] [--flash-demo PERCENT]\n"
           "              [--doc-dialog [txt|md|rtf|srt]]]\n"
           "--size is the logical window size; a screenshot is size x scale x interface\n"
           "size pixels. --style (studio, light, deck, classic, l400) and --ui-size\n"
@@ -72,7 +72,8 @@ static int usage(void)
           "display, safety, keyboard or about; --reset-asking: a Reset key of Preferences clicked once, 0 split\n"
           "and clean, 1 all settings); --tip shows the tooltip of the play key;\n"
           "--downloading-demo shows ggml-small-q5_1.bin as being downloaded at PERCENT (nothing\n"
-          "is downloaded, nothing runs); --firmware-dialog opens Firmware update (with FILE chosen),\n"
+          "is downloaded, nothing runs); --update-demo shows an update of Tapes at PERCENT (0 none yet, 100\n"
+          "installed; nothing runs) on Preferences, About; --firmware-dialog opens Firmware update (with FILE chosen),\n"
           "--flash-demo shows it writing the dock's firmware at PERCENT (no port is opened);\n"
           "--doc-dialog opens Export as one document for the notes listed (or picked), in that format\n"
           "(for this run; without it the one chosen last).\n", stderr);
@@ -81,6 +82,10 @@ static int usage(void)
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--version")) {      /* an update tries the new program with it (update.h) */
+        puts("Tapes " TAPES_VERSION);
+        return 0;
+    }
     app_options o;
     memset(&o, 0, sizeof o);
     o.save_settings = 1;
@@ -93,7 +98,7 @@ int main(int argc, char **argv)
     const char *import = NULL, *feed_wav = NULL, *dock_demo = NULL, *totape_demo_name = NULL, *totape_file = NULL;
     int feed_end = 0, dock_counter = -1;
     float dlg_scroll = 0;
-    int dl_demo = -1, fw_dialog = 0, flash_demo = -1, doc_dialog = 0, doc_format = -1;
+    int up_demo = -1, dl_demo = -1, fw_dialog = 0, flash_demo = -1, doc_dialog = 0, doc_format = -1;
     const char *fw_file = NULL;
     int gpu_first = 0;
     int tab = -1, cleaned = 0, listen = 0, tr_demo = -1, help = 0, prefs = 0, tip = 0, asking = -1, pref_sec = -1;
@@ -171,6 +176,11 @@ int main(int argc, char **argv)
         else if (!strcmp(k, "--downloading-demo") && v) {
             dl_demo = atoi(v);
             if (dl_demo < 0 || dl_demo > 100) return usage();
+            i++;
+        }
+        else if (!strcmp(k, "--update-demo") && v) {
+            up_demo = atoi(v);
+            if (up_demo < 0 || up_demo > 100) return usage();
             i++;
         }
         else if (!strcmp(k, "--firmware-dialog")) {
@@ -335,6 +345,8 @@ int main(int argc, char **argv)
         app_draw(&a);
         while (app_busy(&a) && SDL_GetTicks() < deadline) app_step(&a, 20);
     }
+    if (up_demo >= 0 && a.up)
+        updater_demo(a.up, !up_demo ? UP_IDLE : up_demo == 100 ? UP_DONE : UP_DOWNLOADING, "1.2.5", 380000LL * up_demo, 38000000);
     if (dl_demo >= 0) {
         const mdl_entry *e = mdl_find("ggml-small-q5_1.bin");
         if (e) models_demo(a.models, e->file, (e->size * dl_demo + 99) / 100);
