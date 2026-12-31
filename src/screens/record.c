@@ -99,6 +99,9 @@ typedef struct {
     long play_ticket;                   /* the copy's PLAY */
     long stop_ticket;                   /* the last STOP the program sent, for saying when it was not obeyed */
     int stop_told;
+    int by_hand;                        /* the recording that runs was started by Record, not by a copy */
+    long auto_ticket;                   /* Auto control's PLAY, until the dock answered it; 0 none */
+    long long pause_at;                 /* Auto control pressed STOP for a pause: when the recording pauses (ms), 0 none */
     long long ct_rewind_end;            /* when the rewind is meant to end (ms ticks), for its bar */
     int ct_hear_ms, ct_max_ms;          /* record_dock_copy_limits (tests): 0 = the usual */
     int ct_turn_ms;                     /* record_dock_copy_turn (tests): 0 = the usual */
@@ -143,6 +146,7 @@ static recscreen *self(app *a) { return a->n_screens > TAB_RECORD ? a->state[TAB
 
 static void chk_load(app *a, recscreen *s);
 static void dock_drain(app *a, recscreen *s);
+static void dock_hold_off(recscreen *s);
 static void stop_and_review(app *a, recscreen *s);
 static int copy_line(app *a, recscreen *s, const rec_status *st, char *out, size_t n);
 static void set_speed(app *a, recscreen *s, int slow, int said);
@@ -602,6 +606,75 @@ static void unmake_tape(app *a, recscreen *s, int64_t id)
     app_library_changed(a);
 }
 
+/* Auto control works the recorder for the recording that runs: it is on, there is a dock, and the
+ * recording is Record's own (a copy presses its own keys). */
+static int auto_on(const app *a, const recscreen *s)
+{
+    return s->by_hand && a->set.dock_autoctl && a->dock && dock_here(s);
+}
+
+/* Auto control: the recording runs (Record was pressed, or it goes on after a pause); now PLAY on the
+ * recorder. When it cannot be pressed the recording goes on, and what to do is said. */
+static void auto_play(app *a, recscreen *s)
+{
+    s->auto_ticket = 0;
+    s->pause_at = 0;
+    if (!auto_on(a, s)) return;
+    dock_hold_off(s);
+    dock_rec_disarm(&s->recg);
+    long t = dock_send(a->dock, DOCK_CMD_PLAY, 0);
+    if (t < 0) {
+        app_notice(a, K_RED, 15000, "Auto control: PLAY could not be sent to the dock: press PLAY on the recorder");
+        return;
+    }
+    s->auto_ticket = t;
+    int on[3];
+    chk_state(s, on);
+    if (!on[0]) app_notice(a, K_ORANGE, 10000, "Auto control pressed PLAY: if the tape does not move, set MAN " DOT
+                           " REMOTE on the recorder to REMOTE");
+}
+
+/* Auto control: STOP on the recorder. A STOP the dock does not obey is said by dock_tick. */
+static void auto_stop_key(app *a, recscreen *s)
+{
+    s->auto_ticket = 0;                 /* STOP throws away a PLAY still waiting: that is no failure */
+    s->pause_at = 0;
+    if (!auto_on(a, s)) return;
+    dock_hold_off(s);
+    dock_rec_disarm(&s->recg);
+    long t = dock_send(a->dock, DOCK_CMD_STOP, 0);
+    if (t > 0) {
+        s->stop_ticket = t;
+        s->stop_told = 0;
+    }
+}
+
+/* The recording Record started has ended (Stop, the auto-stop, a problem). */
+static void auto_stop(app *a, recscreen *s)
+{
+    auto_stop_key(a, s);
+    s->by_hand = 0;
+}
+
+/* Pauses the recording, or goes on. With Auto control the tape stops and starts with it: STOP goes out
+ * first and the recording pauses when the tape stands still, so what still plays is recorded; going on,
+ * it records before PLAY. */
+#define AUTO_PAUSE_MS 300
+static void rec_pause(app *a, recscreen *s, int paused)
+{
+    if (!paused) {
+        recorder_pause(a->rec, 0);
+        auto_play(a, s);
+    } else if (auto_on(a, s)) {
+        if (s->pause_at) return;                        /* pausing already */
+        auto_stop_key(a, s);
+        s->pause_at = (long long)SDL_GetTicks() + AUTO_PAUSE_MS;
+        app_wake_in(a, AUTO_PAUSE_MS);
+    } else {
+        recorder_pause(a->rec, 1);
+    }
+}
+
 int record_start(app *a)
 {
     recscreen *s = self(a);
@@ -682,6 +755,8 @@ int record_start(app *a)
         snprintf(det, sizeof det, "%s" DOT "side %c" DOT "%s", nm, s->side, path_name(s->rel));
         dock_event(a, "recording started", det);
     }
+    s->by_hand = !ct_running(&s->ct);
+    auto_play(a, s);
     return 0;
 }
 
@@ -714,6 +789,7 @@ static void stop_and_review(app *a, recscreen *s)
     if (ct_running(&s->ct)) ct_cancel(&s->ct, (long long)SDL_GetTicks());     /* stopping ends the copy: STOP to the dock */
     int64_t f = finish(a, s);
     dock_drain(a, s);
+    auto_stop(a, s);
     if (f == 0) {
         app_notice(a, K_ORANGE, 6000, "nothing was recorded");
         monitor(a, s);
@@ -742,6 +818,7 @@ void record_discard(app *a)
         pending_drop(a, s);
         s->next_side = 0;
         app_pending_reload(a);
+        auto_stop(a, s);
         gone = 1;
     } else if (s->ended && a->has_pending && a->pending.path && !strcmp(a->pending.path, s->rel)) {
         remove_file(s->abs);
@@ -771,6 +848,7 @@ static void stop_for(app *a, recscreen *s, const char *why)
     ct_recording_ended(&s->ct, (long long)SDL_GetTicks(), 0, why);
     int64_t frames = finish(a, s);
     dock_drain(a, s);
+    auto_stop(a, s);
     recorder_close(a->rec);
     if (frames) app_notice(a, K_RED, 30000, "%s: recording stopped, %lld s kept for Review", why,
                            (long long)(frames / REC_RATE));
@@ -2527,6 +2605,19 @@ static void dock_tick(app *a, recscreen *s)
         long long left = s->ct.state == CT_REWIND ? s->ct_rewind_end - now : 100;
         app_wake_in(a, left < 100 ? (Uint32)(left > 0 ? left : 0) : 100);
     }
+    if (s->pause_at) {                                  /* Auto control pressed STOP for a pause: the tape stands now */
+        if (now >= s->pause_at) {
+            s->pause_at = 0;
+            recorder_pause(a->rec, 1);
+        } else app_wake_in(a, (Uint32)(s->pause_at - now));
+    }
+    /* Auto control's PLAY the dock did not press: the recording goes on, the tape is started by hand */
+    if (s->auto_ticket > 0 && s->dst.done_seq >= s->auto_ticket) {
+        if (s->dst.failed_seq >= s->auto_ticket)
+            app_notice(a, K_RED, 20000, "Auto control: the dock did not confirm PLAY: press PLAY on the recorder (%s)",
+                       s->dst.failed_text);
+        s->auto_ticket = 0;
+    }
     /* a STOP the dock did not obey: the recorder may still be running */
     if (s->stop_ticket > 0 && !s->stop_told && s->dst.done_seq >= s->stop_ticket &&
         s->dst.stop_failed_seq == s->stop_ticket) {    /* that STOP itself, not a later command */
@@ -3035,14 +3126,27 @@ static void draw_deck(app *a, recscreen *s, float x, float y, float w, float h, 
         int recording = busy(st->state);
         int can_rec = st->state == REC_MONITORING && !a->has_pending && a->n_inputs && !s->importing && !running;
         float bw = fmaxf(150, icon_key(u, 0, -100, 0, kh, ICON_STOP, 0, "Stop (S)", KEY_PLAIN, 0, 0));
+        int autoctl = dock_here(s) && a->set.dock_autoctl;
+        const char *al = "Auto control";
+        float aw = dock_here(s) ? ui_key_w(u, al) : 0;
+        if (aw > 0 && rw - bw - 8 - aw - 12 < 140)      /* a narrow deck: room for the words about the dock */
+            bw = fmaxf(icon_key(u, 0, -100, 0, kh, ICON_STOP, 0, "Stop (S)", KEY_PLAIN, 0, 0),
+                       icon_key(u, 0, -100, 0, kh, ICON_RECORD, 0, "Record (R)", KEY_PLAIN, 0, 0));
         if (recording || running) {
             icon_key(u, kend - bw, ky, bw, kh, ICON_STOP, UK(u, K_TEXT), "Stop (S)", KEY_PLAIN, 0, RH_REC_STOP);
             ui_tip(u, running ? "Stops the recorder and ends the copy; what was copied is kept for Review"
-                              : "Stops the recording and opens it in Review");
+                              : autoctl ? "Stops the recording and the recorder, and opens it in Review"
+                                        : "Stops the recording and opens it in Review");
         } else {
             icon_key(u, kend - bw, ky, bw, kh, ICON_RECORD, UK(u, K_RED), "Record (R)", KEY_PLAIN, !can_rec,
                      can_rec ? RH_REC_START : 0);
-            if (can_rec) ui_tip(u, "Starts recording here; then press PLAY on the recorder");
+            if (can_rec) ui_tip(u, autoctl ? "Starts recording here and presses PLAY on the recorder"
+                                           : "Starts recording here; then press PLAY on the recorder");
+        }
+        if (aw > 0) {                                   /* left of it; what follows is laid out beside both */
+            ui_key(u, kend - bw - 8 - aw, ky, aw, kh, al, autoctl ? KEY_ON : KEY_PLAIN, running, running ? 0 : RH_AUTOCTL, 0);
+            if (!running) ui_tip(u, "On: Record also presses PLAY on the recorder; Pause and Stop press STOP");
+            bw += 8 + aw;
         }
         char tt[16];
         fmt_mmss(tt, sizeof tt, secs);
@@ -3086,7 +3190,9 @@ static void draw_deck(app *a, recscreen *s, float x, float y, float w, float h, 
                 lw = ui_str(u, f2, rx + 14, ky + kh / 2, m1, UK(u, K_TEXT));
             } else {                                    /* two lines rather than "(4)" cut off */
                 lw = ui_str_fit(u, f2, rx + 14, ky + kh / 2 - 7, tx_w - 14, "Dock connected", UK(u, K_TEXT));
-                lw = fmaxf(lw, ui_str_fit(u, f2, rx + 14, ky + kh / 2 + 7, tx_w - 14, "control it in Dock (4)", UK(u, K_TEXT)));
+                const char *m1b = "control it in Dock (4)";
+                if (ui_str_w(u, f2, m1b) > tx_w - 14) m1b = "see Dock (4)";
+                lw = fmaxf(lw, ui_str_fit(u, f2, rx + 14, ky + kh / 2 + 7, tx_w - 14, m1b, UK(u, K_TEXT)));
             }
             ui_hit(u, rx, ky + 2, fmaxf(lw + 14, 1), kh - 4, RH_GO_DOCK, 0);
             ui_tip(u, "The dock's keys, Copy whole tape and MAN " DOT " REMOTE are on the Dock view");
@@ -3353,7 +3459,7 @@ static void rec_transport(app *a, void *st_, int action)
     switch (action) {
     case TP_REC:
         if (rs == REC_MONITORING || rs == REC_OFF) record_start(a);
-        else if (rs == REC_PAUSED) recorder_pause(a->rec, 0);
+        else if (rs == REC_PAUSED) rec_pause(a, s, 0);
         break;
     case TP_PLAY:
         /* a copy of the dock is not paused: the recorder plays on, and what it played meanwhile
@@ -3361,7 +3467,7 @@ static void rec_transport(app *a, void *st_, int action)
         if (ct_running(&s->ct) && rs == REC_RECORDING)
             app_notice(a, K_ORANGE, 8000, "Copy whole tape cannot pause: the recorder plays on. Stop (S) ends the copy "
                        "and keeps what was copied");
-        else if (rs == REC_RECORDING || rs == REC_PAUSED) recorder_pause(a->rec, rs == REC_RECORDING);
+        else if (rs == REC_RECORDING || rs == REC_PAUSED) rec_pause(a, s, rs == REC_RECORDING);
         break;
     case TP_STOP:
         if (busy(rs)) stop_and_review(a, s);
@@ -3415,6 +3521,10 @@ static int on_click(app *a, recscreen *s, const SDL_MouseButtonEvent *b)
     case RH_OPEN_REVIEW: app_set_tab(a, TAB_REVIEW); break;
     case RH_GO_DOCK: app_set_tab(a, TAB_DOCK); break;
     case RH_REC_START: rec_transport(a, s, TP_REC); break;
+    case RH_AUTOCTL:
+        a->set.dock_autoctl = !a->set.dock_autoctl;
+        app_save_settings(a);
+        break;
     case RH_REC_STOP: rec_transport(a, s, TP_STOP); break;
     case RH_DOCK_AUTOREV: chk_toggle(a, s, 2 + arg); break;
     case RH_DD_INPUT: open_dd(a, s, RH_DD_INPUT); break;
@@ -3595,6 +3705,7 @@ static void rec_tick(app *a, void *st_)
         app_notice(a, K_GREEN, 8000, "side finished: stopped after %d s of silence", autostop_s(a));
         ct_recording_ended(&s->ct, ms_now(), 1, NULL);  /* the copy: STOP to the dock */
         dock_drain(a, s);
+        auto_stop(a, s);
         return;
     }
     if (rs.failed && busy(rs.state)) {
@@ -3761,6 +3872,7 @@ static const help_row rec_help[] = {
     { "5", "Review the notes and save them." },
     { "input", "the level of the last 60 s, the live spectrum with the hum and the hiss, and the readings under them; Recording file says what is being written" },
     { "dock", "With the dock connected, its keys, Copy whole tape and MAN \xC2\xB7 REMOTE are on the Dock view (4). A copy records here like any other side; Stop ends it." },
+    { "auto", "Auto control, beside Record with the dock connected: Record also presses PLAY on the recorder, and STOP when the recording ends (Stop, the end of the side) or is paused; going on presses PLAY again. It never presses REC and does not rewind." },
     { "r", "record" },
     { "space", "pause or go on (not during a copy of the dock: the recorder would play on)" },
     { "s", "stop and review (during a copy of the dock: end the copy)" },

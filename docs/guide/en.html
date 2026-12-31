@@ -73,6 +73,7 @@
 <ul>
 <li><b>Presses the recorder's keys</b><span class="rk">REVIEW</span> <span class="rk">PLAY</span> <span class="rk">STOP</span> <span class="rk">REC</span> through the REMOTE jack. REC always asks twice.</li>
 <li><b>Copy whole tape</b>Rewinds, plays, records until the side has ended and presses STOP, while you do something else. With auto reverse, side A and side B come out as two separate sides, both waiting in Review.</li>
+<li><b>Auto control<span class="new">new</span></b>Record, Pause and Stop in Tapes also press <span class="rk">PLAY</span> and <span class="rk">STOP</span> on the recorder: one press starts both.</li>
 <li><b>Careful by design</b>Stops when nothing is heard for 2 minutes or the side runs far too long (both adjustable), never presses REC, and stops the recorder if Tapes quits or the cable comes out.</li>
 <li><b>Copy to tape<span class="new">new</span></b>Notes, a whole tape or a sound file go back onto a cassette: the dock presses REC and STOP, Tapes plays the sound to the dock. A short tape header first says the tape, the side and the speed, and Review reads it when that cassette is copied back.</li>
 <li><b>Shows what happened</b>The link, a log of every key sent, and the level at the dock.</li>
@@ -252,8 +253,8 @@
 
 <h3 id="start-stop">Starting, pausing and stopping</h3>
 <ul>
-<li><strong>Start:</strong> <span class="ui">Record (R)</span> on the Deck, the red key in the toolbar, or <kbd>R</kbd>. Then press <span class="rk">PLAY</span> on the recorder. The Deck shows <span class="ui">RECORDING</span>, the time, the time left on the side and when it should end.</li>
-<li><strong>Pause:</strong> <kbd>Space</kbd> or the pause key in the toolbar pauses the recording; press again to go on. During <a href="#copy-whole">Copy whole tape</a> the recorder keeps playing, so Pause is refused: <kbd>S</kbd> ends the copy and keeps what was copied.</li>
+<li><strong>Start:</strong> <span class="ui">Record (R)</span> on the Deck, the red key in the toolbar, or <kbd>R</kbd>. Then press <span class="rk">PLAY</span> on the recorder (with a dock and <a href="#dock-auto">Auto control</a> on, Tapes presses it for you). The Deck shows <span class="ui">RECORDING</span>, the time, the time left on the side and when it should end.</li>
+<li><strong>Pause:</strong> <kbd>Space</kbd> or the pause key in the toolbar pauses the recording; press again to go on. The tape plays on meanwhile, unless <a href="#dock-auto">Auto control</a> stops it too. During <a href="#copy-whole">Copy whole tape</a> the recorder keeps playing, so Pause is refused: <kbd>S</kbd> ends the copy and keeps what was copied.</li>
 <li><strong>Stop:</strong> <span class="ui">Stop (S)</span> or <kbd>S</kbd> stops and opens the side in <span class="ui">REVIEW</span>.</li>
 <li><strong>Stop by itself:</strong> with <span class="ui">Stop at the end</span> on (the usual setting, under <span class="ui">Options</span>), Tapes ends the side after <strong>30 seconds of silence</strong>; the counter under the option shows the silence so far ("12.0 / 30 s"). If your tapes have long pauses in the middle, make it longer in Preferences, <a href="#pref-audio">Audio</a>, <span class="ui">Silence that ends a side</span> (10&nbsp;s to 2&nbsp;minutes). Two seconds of the silence are kept. The Deck then shows <span class="ui">SIDE FINISHED</span> and <span class="ui">Open in Review</span>.</li>
 <li><span class="ui">Start with the sound</span> (under <span class="ui">Options</span>): the recording begins only when sound arrives, so you can press <span class="ui">Record (R)</span> and then take your time with <span class="rk">PLAY</span>.</li>
@@ -308,6 +309,16 @@
 <li><span class="rk">REC</span> records over what is on the tape, so it always asks: the first press only shows "Press REC again to record over the tape" in red. Press <span class="rk">REC</span> again <strong>within 5 seconds</strong> to send it. Anything else takes it back.</li>
 <li>The lit key, named beside them, is the key the dock pressed last. It is not what the tape is doing: the recorder gives no feedback.</li>
 </ul>
+
+<h3 id="dock-auto">Auto control: Tapes and the recorder together</h3>
+{{img rec-auto|The Deck in RECORD with a dock connected and Auto control on|The Deck in RECORD with a dock connected. <strong>Auto control</strong>, left of Record (R), is orange: it is on.|wide}}
+<p>With a dock connected, <span class="ui">Auto control</span> appears on the Deck in <span class="ui">RECORD</span>, beside <span class="ui">Record (R)</span>. Click it, and the keys you press in Tapes work the recorder too:</p>
+<ul>
+<li><span class="ui">Record (R)</span> starts the recording and presses <span class="rk">PLAY</span>;</li>
+<li>a pause (<kbd>Space</kbd>) also presses <span class="rk">STOP</span>, and going on presses <span class="rk">PLAY</span> again, so the tape waits with the recording;</li>
+<li><span class="ui">Stop (S)</span>, or the silence at the end of the side, ends the recording and presses <span class="rk">STOP</span>.</li>
+</ul>
+<p>It begins wherever the tape is: it does not rewind, and it <strong>never presses REC</strong>. To copy a side from its very beginning without winding the tape yourself, use <a href="#copy-whole">Copy whole tape</a>. Auto control is off until you click it, and Tapes remembers how you left it. The recorder's <span class="ui">MAN · REMOTE</span> switch must be on <strong>REMOTE</strong>.</p>
 
 <h3 id="copy-whole">Copy whole tape</h3>
 <p>Say what the recorder's counter shows under <span class="ui">Counter</span>, then press <span class="ui">Copy whole tape</span> (or <kbd>C</kbd>). It copies the <strong>tape and side chosen in <span class="ui">RECORD</span></strong>:</p>
@@ -404,6 +415,8 @@
 <dd>Check the cassette, the battery and the cable. What was recorded is kept. (The 120 s is the <span class="ui">No sound after PLAY</span> limit in Preferences, Dock.)</dd>
 <dt>"nothing was heard on side B for 120 s after the turn"</dt>
 <dd>Side B is blank, or the recorder did not turn over. Side A is kept and waits in Review.</dd>
+<dt>"Auto control: the dock did not confirm PLAY: press PLAY on the recorder"</dt>
+<dd>The recording is running, but the tape may not be. Press <span class="rk">PLAY</span> by hand. Then look at the <span class="ui">Dock log</span> and the cable.</dd>
 <dt>"the dock did not confirm STOP: press STOP on the recorder"</dt>
 <dd>Press <span class="rk">STOP</span> by hand. Then look at the <span class="ui">Dock log</span> and the cable.</dd>
 <dt>"it clipped at …: lower the volume on the recorder before the next copy"</dt>

@@ -107,6 +107,8 @@ typedef struct {
     int export_proposed;        /* 1: an untitled note's proposed title in the file names (documents: doc_proposed) */
     /* the dock */
     int dock_auto;              /* look for the dock by itself (0: only after Search or Connect) */
+    int dock_autoctl;           /* Auto control on Record's Deck: Record presses PLAY on the recorder, a pause
+                                 * and the end of the recording STOP (0) */
     int dock_hear_s;            /* Copy whole tape: nothing heard this long after PLAY ends it (120) */
     int dock_margin_pct;        /* and it ends past the side's length and this much more (10 %) ... */
     int dock_margin_min_s;      /* ... at least this much more (120 s) */

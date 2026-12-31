@@ -180,6 +180,15 @@ Dock and Record (and only those) to watch the input and the live text; Record's
 Record Deck says so in one line (a click on it opens Dock); its Record (R) and
 Stop (S) stay for Tapes' own recording.
 
+**Auto control**, beside Record (R) while a dock is connected, makes that
+recording work the recorder too: Record starts recording and presses PLAY, and
+when the recording ends (Stop, the silence at the end of the side, a problem)
+the dock presses STOP. Pausing the recording stops the tape too, and going on
+presses PLAY again. It does not rewind and never presses REC. If the dock does not
+confirm PLAY the recording goes on and Tapes says to press PLAY on the recorder.
+It is off until switched on, and stays as it was left. The recorder's MAN / REMOTE
+switch must be on REMOTE.
+
 The dock's sound is found by its name: "Tapes Dock" in the system's list
 ("Line (Tapes Dock)" on Windows; on Linux with PipeWire also "pid.codes Test
 PID Mono", the database's name for the dock's test USB ID, while the dock is

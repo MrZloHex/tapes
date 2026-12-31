@@ -108,6 +108,7 @@ void settings_default(settings *s)
     s->doc_proposed = -1;               /* not chosen in the dialog yet: as export_proposed says */
     s->doc_order = TEXTOUT_AS_LISTED;
     s->dock_auto = 1;
+    s->dock_autoctl = 0;                /* the recorder's keys are pressed only when asked to */
     s->dock_hear_s = 120;               /* CT_HEAR_MS */
     s->dock_margin_pct = 10;
     s->dock_margin_min_s = 120;
@@ -440,6 +441,8 @@ int settings_load(settings *s, const char *path)
             }
         } else if (!strcmp(k, "dock_auto")) {
             s->dock_auto = strcmp(v, "0") != 0;                    /* anything but 0: looks by itself */
+        } else if (!strcmp(k, "dock_autoctl")) {
+            s->dock_autoctl = !strcmp(v, "1");                     /* anything but 1: off */
         } else if (!strcmp(k, "dock_hear_s")) {
             s->dock_hear_s = whole_in(v, SET_HEAR_MIN, SET_HEAR_MAX, 120);
         } else if (!strcmp(k, "dock_margin_pct")) {
@@ -563,7 +566,8 @@ int settings_save(const settings *s, const char *path)
             char ek[64];
             if (export_key(c, ek, sizeof ek)) fprintf(f, "%s=%d\n", ek, store_value(c, s->export_value[c->format]));
         }
-        fprintf(f, "dock_auto=%d\ndock_hear_s=%d\ndock_margin_pct=%d\ndock_margin_min_s=%d\n", s->dock_auto ? 1 : 0,
+        fprintf(f, "dock_auto=%d\ndock_autoctl=%d\ndock_hear_s=%d\ndock_margin_pct=%d\ndock_margin_min_s=%d\n",
+                s->dock_auto ? 1 : 0, s->dock_autoctl ? 1 : 0,
                 s->dock_hear_s >= SET_HEAR_MIN && s->dock_hear_s <= SET_HEAR_MAX ? s->dock_hear_s : 120,
                 s->dock_margin_pct >= 0 && s->dock_margin_pct <= SET_MARGIN_MAX ? s->dock_margin_pct : 10,
                 s->dock_margin_min_s >= 0 && s->dock_margin_min_s <= SET_MARGIN_MIN_MAX ? s->dock_margin_min_s : 120);

@@ -1094,7 +1094,7 @@ static void test_pref_settings_file(void)
     settings_default(&d);
     CHECK(d.export_format == AF_WAV && d.export_txt == 1 && !d.export_srt && !d.export_vtt && d.export_ask == 1 &&
           !strcmp(d.export_name, "{n} - {title}") && !d.export_dir[0] && d.export_value[AF_MP3] == 128 &&
-          d.dock_auto == 1 && d.dock_hear_s == 120 && d.dock_margin_pct == 10 && d.dock_margin_min_s == 120 &&
+          d.dock_auto == 1 && d.dock_autoctl == 0 && d.dock_hear_s == 120 && d.dock_margin_pct == 10 && d.dock_margin_min_s == 120 &&
           d.backup_auto == SET_BACKUP_OFF && d.backup_keep == 5 && !d.backup_audio);
     CHECK(d.export_doc == TEXTOUT_DOC_TXT && !d.export_proposed);       /* one document: plain text, real titles */
     /* and as it always was: times, details, tags, Recorded, no Notes field, "(no text)", lines, as listed */
@@ -1139,6 +1139,7 @@ static void test_pref_settings_file(void)
     a.doc_proposed = 1;
     a.doc_order = TEXTOUT_TAPE_ORDER;
     a.dock_auto = 0;
+    a.dock_autoctl = 1;
     a.dock_hear_s = 300;
     a.dock_margin_pct = 20;
     a.dock_margin_min_s = 60;
@@ -1148,7 +1149,7 @@ static void test_pref_settings_file(void)
     CHECK(settings_save(&a, path) == 0 && settings_load(&b, path) == 0);
     CHECK(b.export_format == AF_FLAC && b.export_value[AF_FLAC] == 8 && b.export_value[AF_OPUS] == 24 && !b.export_txt &&
           b.export_srt && b.export_vtt && !b.export_ask && !strcmp(b.export_name, "{tape} {side} {n} {title}") &&
-          !strcmp(b.export_dir, "/some where/exports") && !b.dock_auto && b.dock_hear_s == 300 && b.dock_margin_pct == 20 &&
+          !strcmp(b.export_dir, "/some where/exports") && !b.dock_auto && b.dock_autoctl == 1 && b.dock_hear_s == 300 && b.dock_margin_pct == 20 &&
           b.dock_margin_min_s == 60 && b.backup_auto == SET_BACKUP_DAILY && b.backup_keep == 10 && b.backup_audio);
     CHECK(b.export_doc == TEXTOUT_DOC_RTF && b.export_proposed == 1);
     CHECK(b.doc_times == 0 && b.doc_details == 0 && b.doc_tags == 0 && b.doc_recorded == 0 && b.doc_notes == 1 &&
@@ -1208,13 +1209,13 @@ static void test_pref_settings_file(void)
           b.split.shortest_s == 5 && b.tr_threads == 0 && b.unsure_pct == 50 && b.spec_cmap == SPEC_CMAP_TAPES &&
           b.spec_range_db == 84 && b.ask_delete == 1 && !b.gpu_off);
     write_file(path, "export_format=wma\nexport_txt=yes\nexport_srt=2\nexport_mp3_kbps=100\nexport_name=   \n"
-                     "dock_auto=maybe\ndock_hear_s=1\ndock_margin_pct=-3\ndock_margin_min_s=x\nbackup_auto=hourly\n"
+                     "dock_auto=maybe\ndock_autoctl=maybe\ndock_hear_s=1\ndock_margin_pct=-3\ndock_margin_min_s=x\nbackup_auto=hourly\n"
                      "backup_keep=0\nbackup_audio=2\nexport_doc=docx\nexport_proposed=yes\nexport_doc_times=no\n"
                      "export_doc_notes=2\nexport_doc_empty=\nexport_doc_layout=columns\nexport_doc_titles=1\n"
                      "export_doc_order=random\n");
     CHECK(settings_load(&b, path) == 0);
     CHECK(b.export_format == AF_WAV && b.export_txt == 1 && b.export_srt == 0 && b.export_value[AF_MP3] == 128 &&
-          !strcmp(b.export_name, "{n} - {title}") && b.dock_auto == 1 && b.dock_hear_s == 120 && b.dock_margin_pct == 10 &&
+          !strcmp(b.export_name, "{n} - {title}") && b.dock_auto == 1 && !b.dock_autoctl && b.dock_hear_s == 120 && b.dock_margin_pct == 10 &&
           b.dock_margin_min_s == 120 && b.backup_auto == SET_BACKUP_OFF && b.backup_keep == 5 && !b.backup_audio &&
           b.export_doc == TEXTOUT_DOC_TXT && !b.export_proposed);
     CHECK(b.doc_times == 1 && b.doc_notes == 0 && b.doc_empty == 1 && b.doc_layout == TEXTOUT_LINES && b.doc_proposed == -1 &&

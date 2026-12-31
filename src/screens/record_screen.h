@@ -18,7 +18,9 @@
  * state as of the last tick, the copy (it records like any other side, whichever view shows), and
  * what the remote cannot set, said once per tape: MAN / REMOTE, the speed switch and auto reverse
  * (kept per tape in <library>/dock.txt). Copy whole tape needs REMOTE, the speed, and what the
- * recorder's counter shows, said each time: it rewinds by it. REC asks twice. Stop (S) on the Deck
+ * recorder's counter shows, said each time: it rewinds by it. With Auto control on (the Deck,
+ * settings.dock_autoctl) Record also presses PLAY on the recorder, and STOP when that recording ends
+ * (Stop, the auto-stop, a problem) or is paused, PLAY again when it goes on; never REC. REC asks twice. Stop (S) on the Deck
  * during a copy ends it, as Cancel copy does. Level and input problems are said on Input; disk,
  * write, lost-frames and clipping problems as notices and in the status bar. */
 #ifndef SCREENS_RECORD_SCREEN_H
@@ -46,7 +48,8 @@ enum {  /* hit ids */
     RH_NONE_TIP,                      /* only carries a tooltip; a click does nothing */
     RH_REC_START, RH_REC_STOP,        /* Record (R) / Stop (S) on the Deck (Stop also ends a copy of the dock) */
     RH_DOCK_AUTOREV,                  /* arg 0 auto reverse off, 1 on (the recorder's switch, as set) */
-    RH_GO_DOCK                        /* the Deck's "Dock connected" line: to the Dock view */
+    RH_GO_DOCK,                       /* the Deck's "Dock connected" line: to the Dock view */
+    RH_AUTOCTL                        /* Auto control, beside Record (R) with a dock: on / off */
 };
 enum { RO_AUTOSTOP, RO_SPEAKERS, RO_WAIT, RO_COUNT };
 enum { MENU_CHANNEL = 100 };          /* rows in REC_CH_* order */

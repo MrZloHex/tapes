@@ -73,6 +73,7 @@
 <ul>
 <li><b>Нажимает кнопки диктофона</b><span class="rk">REVIEW</span> <span class="rk">PLAY</span> <span class="rk">STOP</span> <span class="rk">REC</span> через гнездо REMOTE. Перед REC всегда переспрашивает.</li>
 <li><b>Copy whole tape</b>Перематывает, включает воспроизведение, записывает до конца стороны и нажимает STOP&nbsp;— пока вы заняты своими делами. С автореверсом стороны A и B получаются двумя отдельными сторонами, и обе ждут в Review.</li>
+<li><b>Auto control<span class="new">новое</span></b>Запись, пауза и стоп в Tapes заодно нажимают <span class="rk">PLAY</span> и <span class="rk">STOP</span> на диктофоне: одно нажатие запускает и то и другое.</li>
 <li><b>Осторожность прежде всего</b>Останавливается, если 2&nbsp;минуты ничего не слышно или сторона идёт подозрительно долго (оба предела настраиваются); никогда не нажимает REC; останавливает диктофон, если Tapes закрылся или кабель выпал.</li>
 <li><b>Copy to tape<span class="new">новое</span></b>Заметки, целая кассета или звуковой файл записываются обратно на кассету: док нажимает REC и STOP, а Tapes проигрывает звук в док. Сначала идёт короткий заголовок кассеты: он называет кассету, сторону и скорость, и Review читает его, когда эту кассету оцифровывают снова.</li>
 <li><b>Показывает, что произошло</b>Связь, журнал всех отправленных нажатий и уровень звука на самом доке.</li>
@@ -252,8 +253,8 @@
 
 <h3 id="start-stop">Начать, приостановить, остановить</h3>
 <ul>
-<li><strong>Начать:</strong> <span class="ui">Record (R)</span> на панели Deck, красная кнопка на панели инструментов или клавиша <kbd>R</kbd>. Затем <span class="rk">PLAY</span> на диктофоне. Панель Deck покажет <span class="ui">RECORDING</span>, время, сколько осталось до конца стороны и когда примерно она закончится.</li>
-<li><strong>Пауза:</strong> <kbd>Space</kbd> (пробел) или кнопка паузы на панели инструментов приостанавливает запись; повторное нажатие продолжает её. Во время <a href="#copy-whole">Copy whole tape</a> диктофон продолжает играть, поэтому пауза не ставится: <kbd>S</kbd> завершает копирование и сохраняет то, что уже скопировано.</li>
+<li><strong>Начать:</strong> <span class="ui">Record (R)</span> на панели Deck, красная кнопка на панели инструментов или клавиша <kbd>R</kbd>. Затем <span class="rk">PLAY</span> на диктофоне (если подключён док и включён <a href="#dock-auto">Auto control</a>, Tapes нажмёт её сам). Панель Deck покажет <span class="ui">RECORDING</span>, время, сколько осталось до конца стороны и когда примерно она закончится.</li>
+<li><strong>Пауза:</strong> <kbd>Space</kbd> (пробел) или кнопка паузы на панели инструментов приостанавливает запись; повторное нажатие продолжает её. Кассета при этом играет дальше, если только её не остановит <a href="#dock-auto">Auto control</a>. Во время <a href="#copy-whole">Copy whole tape</a> диктофон продолжает играть, поэтому пауза не ставится: <kbd>S</kbd> завершает копирование и сохраняет то, что уже скопировано.</li>
 <li><strong>Стоп:</strong> <span class="ui">Stop (S)</span> или <kbd>S</kbd> останавливает запись и открывает сторону в <span class="ui">REVIEW</span>.</li>
 <li><strong>Остановка сама собой:</strong> если включено <span class="ui">Stop at the end</span> (обычная настройка, в блоке <span class="ui">Options</span>), Tapes заканчивает сторону после <strong>30&nbsp;секунд тишины</strong>; счётчик под этой настройкой показывает, сколько тишины уже набралось («12.0 / 30 s»). Если на ваших кассетах длинные паузы посередине, увеличьте это время в Preferences, раздел <a href="#pref-audio">Audio</a>, <span class="ui">Silence that ends a side</span> (от 10&nbsp;с до 2&nbsp;минут). Две секунды тишины остаются в записи. Затем панель Deck показывает <span class="ui">SIDE FINISHED</span> и <span class="ui">Open in Review</span>.</li>
 <li><span class="ui">Start with the sound</span> (в блоке <span class="ui">Options</span>): запись начнётся, только когда придёт звук. Можно нажать <span class="ui">Record (R)</span> и спокойно, не торопясь, нажать <span class="rk">PLAY</span>.</li>
@@ -308,6 +309,16 @@
 <li><span class="rk">REC</span> записывает поверх того, что на кассете, поэтому всегда переспрашивает: первое нажатие только показывает красным «Press REC again to record over the tape» («нажмите REC ещё раз, чтобы записать поверх»). Нажмите <span class="rk">REC</span> ещё раз <strong>в течение 5&nbsp;секунд</strong>, чтобы команда ушла. Любое другое действие её отменяет.</li>
 <li>Подсвеченная кнопка (её название написано рядом)&nbsp;— та, которую док нажал последней. Это не то, что сейчас делает кассета: диктофон ничего не сообщает обратно.</li>
 </ul>
+
+<h3 id="dock-auto">Auto control: Tapes и диктофон вместе</h3>
+{{img rec-auto|Панель Deck в разделе RECORD: док подключён, Auto control включён|Панель Deck в разделе RECORD, когда подключён док. Кнопка <strong>Auto control</strong> слева от Record (R) оранжевая&nbsp;— значит, включена.|wide}}
+<p>Когда док подключён, на панели Deck в разделе <span class="ui">RECORD</span> рядом с <span class="ui">Record (R)</span> появляется кнопка <span class="ui">Auto control</span>. Включите её, и кнопки Tapes будут управлять и диктофоном:</p>
+<ul>
+<li><span class="ui">Record (R)</span> начинает запись и нажимает <span class="rk">PLAY</span>;</li>
+<li>пауза (<kbd>Space</kbd>, пробел) заодно нажимает <span class="rk">STOP</span>, а продолжение&nbsp;— снова <span class="rk">PLAY</span>, так что лента ждёт вместе с записью;</li>
+<li><span class="ui">Stop (S)</span> или тишина в конце стороны завершает запись и нажимает <span class="rk">STOP</span>.</li>
+</ul>
+<p>Запись начинается с того места, где сейчас стоит лента: Auto control не перематывает и <strong>никогда не нажимает REC</strong>. Чтобы переписать сторону с самого начала и не перематывать кассету вручную, есть <a href="#copy-whole">Copy whole tape</a>. Сначала Auto control выключен; Tapes запоминает, как вы его оставили. Переключатель <span class="ui">MAN · REMOTE</span> на диктофоне должен стоять на <strong>REMOTE</strong>.</p>
 
 <h3 id="copy-whole">Copy whole tape: переписать всю кассету</h3>
 <p>Укажите в поле <span class="ui">Counter</span>, что показывает счётчик диктофона, и нажмите <span class="ui">Copy whole tape</span> (или <kbd>C</kbd>). Переписывается <strong>кассета и сторона, выбранные в <span class="ui">RECORD</span></strong>:</p>
@@ -404,6 +415,8 @@
 <dd>После PLAY две минуты ничего не было слышно. Проверьте кассету, батарейку и кабель. Записанное сохранено. (120&nbsp;с&nbsp;— это предел <span class="ui">No sound after PLAY</span> в Preferences, раздел Dock.)</dd>
 <dt>«nothing was heard on side B for 120 s after the turn»</dt>
 <dd>После переворота на стороне B ничего не слышно: она пустая, или диктофон не перевернул кассету. Сторона A сохранена и ждёт в Review.</dd>
+<dt>«Auto control: the dock did not confirm PLAY: press PLAY on the recorder»</dt>
+<dd>Запись идёт, но кассета, возможно, стоит: док не подтвердил PLAY. Нажмите <span class="rk">PLAY</span> на диктофоне сами, а потом посмотрите <span class="ui">Dock log</span> и проверьте кабель.</dd>
 <dt>«the dock did not confirm STOP: press STOP on the recorder»</dt>
 <dd>Док не подтвердил STOP. Нажмите <span class="rk">STOP</span> на диктофоне сами, а потом посмотрите <span class="ui">Dock log</span> и проверьте кабель.</dd>
 <dt>«it clipped at …: lower the volume on the recorder before the next copy»</dt>

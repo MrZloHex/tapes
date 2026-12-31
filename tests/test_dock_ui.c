@@ -171,7 +171,7 @@ static void check_record(int dock)
     for (int i = 0; i < 3; i++) CHECK(has_hit(RH_LISTEN, i));
     CHECK(has_hit(RH_DD_INPUT, 0) && has_hit(RH_LIVE, 0) && has_hit(RH_DD_LANG, 0));
     CHECK(has_hit(RH_REC_START, 0) || has_hit(RH_REC_STOP, 0));     /* Record (R) / Stop (S), dock or not */
-    CHECK(has_hit(RH_GO_DOCK, 0) == dock);
+    CHECK(has_hit(RH_GO_DOCK, 0) == dock && has_hit(RH_AUTOCTL, 0) == dock);
     for (int i = 0; i < A.ui.n_hits; i++) {
         const ui_hitbox *h = &A.ui.hits[i];
         CHECK(h->id < DH_REVIEW || h->id > DH_NONE_TIP);     /* nothing of the Dock view */
@@ -303,6 +303,8 @@ static rec_state rstate(void)
     recorder_status(A.rec, &st);
     return st.state;
 }
+
+static int is_paused(void) { return rstate() == REC_PAUSED; }
 
 static int wait_fake(const char *name, int review);
 
@@ -1170,6 +1172,108 @@ int main(void)
     fakedock_set_fail(A.fake_dock, NULL);
     click(DH_STOP, 0);
     CHECK(wait_fake("STOP", 0));
+
+    /* ---- Auto control: Record presses PLAY on the recorder, the end of the recording STOP ---- */
+    {
+        if (A.has_pending) drop_pending();
+        key(SDLK_2);
+        pump(100);
+        int plays = fakedock_count(A.fake_dock, "PLAY"), stops = fakedock_count(A.fake_dock, "STOP");
+        int recs = fakedock_count(A.fake_dock, "REC");
+        /* off (as it starts): no key is pressed */
+        CHECK(!A.set.dock_autoctl && has_hit(RH_AUTOCTL, 0));
+        click(RH_REC_START, 0);
+        CHECK(rstate() == REC_RECORDING || rstate() == REC_ARMED);
+        feed_noise(1);
+        pump(300);
+        click(RH_REC_STOP, 0);
+        pump(300);
+        CHECK(fakedock_count(A.fake_dock, "PLAY") == plays && fakedock_count(A.fake_dock, "STOP") == stops);
+        CHECK(A.has_pending);
+        drop_pending();
+        /* on: PLAY once the recording runs, STOP with Stop (S) */
+        click(RH_AUTOCTL, 0);
+        CHECK(A.set.dock_autoctl == 1);
+        click(RH_REC_START, 0);
+        CHECK(rstate() == REC_RECORDING || rstate() == REC_ARMED);
+        CHECK(wait_fake("PLAY", 0) && fakedock_count(A.fake_dock, "PLAY") == plays + 1);
+        feed_noise(1);
+        pump(200);
+        CHECK(!strstr(notice(), "did not confirm PLAY"));
+        click(RH_REC_STOP, 0);
+        CHECK(wait_fake("STOP", 0) && fakedock_count(A.fake_dock, "STOP") == stops + 1);
+        CHECK(rstate() != REC_RECORDING && A.has_pending && A.cur == TAB_REVIEW);
+        drop_pending();
+        /* a pause stops the tape, and pauses once it stands still; going on presses PLAY again */
+        key(SDLK_R);
+        CHECK(wait_fake("PLAY", 0));
+        feed_noise(1);
+        plays = fakedock_count(A.fake_dock, "PLAY");
+        stops = fakedock_count(A.fake_dock, "STOP");
+        key(SDLK_SPACE);
+        CHECK(wait_for(is_paused, 3000) && wait_fake("STOP", 0));
+        CHECK(fakedock_count(A.fake_dock, "STOP") == stops + 1 && fakedock_count(A.fake_dock, "PLAY") == plays);
+        pump(500);
+        CHECK(rstate() == REC_PAUSED);
+        key(SDLK_SPACE);
+        CHECK(rstate() == REC_RECORDING);
+        CHECK(wait_fake("PLAY", 0) && fakedock_count(A.fake_dock, "PLAY") == plays + 1);
+        feed_noise(1);
+        pump(500);
+        CHECK(rstate() == REC_RECORDING);
+        /* Stop while the pause is still on its way: it ends, and nothing pauses later */
+        key(SDLK_SPACE);
+        key(SDLK_S);
+        CHECK(wait_fake("STOP", 0) && rstate() != REC_RECORDING && A.has_pending);
+        pump(500);
+        CHECK(rstate() != REC_PAUSED);
+        drop_pending();
+        /* the auto-stop at the end of the side presses STOP too */
+        key(SDLK_R);
+        CHECK(wait_fake("PLAY", 0));
+        feed_noise(2);
+        record_feed_end(&A);
+        CHECK(wait_fake("STOP", 0));
+        CHECK(rstate() != REC_RECORDING && A.has_pending);
+        drop_pending();
+        /* Stop straight after Record: the recorder ends on STOP, and nothing is said to have failed */
+        key(SDLK_R);
+        key(SDLK_S);
+        pump(500);
+        CHECK(wait_fake("STOP", 0) && !strstr(notice(), "did not confirm PLAY"));
+        CHECK(rstate() != REC_RECORDING && rstate() != REC_ARMED);
+        if (A.has_pending) drop_pending();
+        /* a PLAY the dock does not press: said, and the recording goes on */
+        key(SDLK_2);
+        pump(100);
+        fakedock_set_fail(A.fake_dock, "PLAY");
+        key(SDLK_R);
+        for (Uint64 end = SDL_GetTicks() + 6000; SDL_GetTicks() < end && !strstr(notice(), "did not confirm PLAY");)
+            app_step(&A, 10);
+        CHECK(strstr(notice(), "did not confirm PLAY") != NULL);
+        CHECK(rstate() == REC_RECORDING || rstate() == REC_ARMED);
+        fakedock_set_fail(A.fake_dock, NULL);
+        feed_noise(1);
+        key(SDLK_S);
+        pump(300);
+        if (A.has_pending) drop_pending();
+        /* Copy whole tape presses its own keys: PLAY once */
+        record_select(&A, t1, 'B', 2.4);
+        key(SDLK_4);
+        pump(100);
+        g_counter = 2;
+        plays = fakedock_count(A.fake_dock, "PLAY");
+        copy_click();
+        CHECK(wait_for(copying, 20000));
+        pump(300);
+        CHECK(fakedock_count(A.fake_dock, "PLAY") == plays + 1);
+        copy_cancel_now();
+        CHECK(fakedock_count(A.fake_dock, "REC") == recs);   /* never REC */
+        key(SDLK_2);
+        pump(100);
+        click(RH_AUTOCTL, 0);
+        CHECK(!A.set.dock_autoctl);
+    }
     app_shutdown(&A);
 
     /* ---- sizes: everything lays out at 1100 x 700, 800 x 940 and 640 x 480 ---- */
