@@ -249,6 +249,11 @@ jobs:
             gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
               --title "Tapes ${GITHUB_REF_NAME#v}" --notes-file notes.md $pre
           fi
-          gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          # an upload can fail for a moment (it did for 1.2.5): again, the draft is not seen meanwhile
+          for try in 1 2 3; do
+            gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber && break
+            [ "$try" = 3 ] && exit 1
+            sleep 15
+          done
           gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --notes-file notes.md \
             --verify-tag --draft=false
