@@ -46,6 +46,13 @@ int speech_threads(void);
 int speech_physical_cores(void);    /* where the system says; else logical / 2, at least 1 */
 int speech_logical_cores(void);
 
+/* Why speech to text cannot run on this computer, as a sentence without its full stop; NULL when it
+ * can. The packages' whisper.cpp is built for processors with AVX2 (TAPES_PORTABLE_CPU) and would
+ * end the program on another one, also while only looking for the graphics card: there nothing here
+ * calls it, speech_load says this and speech_gpu_find finds none. TAPES_NO_AVX2=1 (tests): as if
+ * the processor had none. */
+const char *speech_cannot(void);
+
 /* ---- the graphics card ----
  * whisper runs on the GPU where the build has a GPU backend (Metal on Apple silicon, Vulkan on
  * Windows and Linux), the setting is Auto and a device is found; else on the CPU. Every model

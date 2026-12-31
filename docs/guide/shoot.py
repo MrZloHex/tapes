@@ -125,10 +125,10 @@ def crops(style):
     for pic, (src, x, y, w, h) in CROPS.items():
         Image.open(raw / f"{src}.png").crop((x, y, x + w, y + h)).save(q / f"{pic}.png")
     gut = (255, 255, 255)
-    m = Image.new("RGB", (780, 255), gut)          # menus: note menu | move to tape | tape menu
-    m.paste(Image.open(raw / "lib-menu-note.png").crop((330, 370, 600, 625)), (0, 0))
-    m.paste(Image.open(raw / "lib-menu-move.png").crop((330, 370, 520, 625)), (290, 0))
-    m.paste(Image.open(raw / "lib-menu-tape.png").crop((0, 190, 280, 445)), (500, 0))
+    m = Image.new("RGB", (780, 280), gut)          # menus: note menu | move to tape | tape menu
+    m.paste(Image.open(raw / "lib-menu-note.png").crop((330, 370, 600, 650)), (0, 0))
+    m.paste(Image.open(raw / "lib-menu-move.png").crop((330, 370, 520, 650)), (290, 0))
+    m.paste(Image.open(raw / "lib-menu-tape.png").crop((0, 190, 280, 470)), (500, 0))
     m.save(q / "menus.png")
     c = Image.new("RGB", (760, 400))               # ql: quality | language
     c.paste(Image.open(raw / "lib-q.png").crop((900, 400, 1280, 800)), (0, 0))

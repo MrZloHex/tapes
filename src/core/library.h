@@ -92,6 +92,22 @@ void lib_pending_free(lib_pending *p);
 int lib_side_add_pending(lib *l, const lib_side_new *side, const lib_note_new *notes, size_t n_notes,
                          int64_t *side_id, int64_t *note_ids);
 
+/* ---- a saved side opened in Review again ----
+ * The side becomes the pending one (there must be none: TC_E_ARG), under its own original. Its rows
+ * and files stay as they are until lib_side_resave; lib_pending_clear leaves them so. TC_E_FORMAT:
+ * notes of it overlap (moved to another tape and back), Review cannot show that. While it is open its
+ * notes cannot be deleted or moved, nor its tape deleted: TC_E_INREVIEW. */
+int lib_side_reopen(lib *l, int64_t side_id);
+/* The side of the library lib_pending_get gives (its file is that side's original: never to be removed
+ * with the pending side), or 0: a recording or an import, or none pending. */
+int64_t lib_reopened(lib *l);
+
+typedef struct {
+    int64_t id;
+    int changed;                    /* its range or its cleaned copy: to be measured again */
+    int fresh;                      /* of sound no note had: it has no text */
+} lib_resaved;
+
 typedef struct {
     int64_t id, side_id, tape_id;
     char side;
@@ -128,6 +144,7 @@ typedef struct lib_meas lib_meas;
 
 int lib_notes_of_tape(lib *l, int64_t tape_id, lib_note **out, size_t *n); /* by side, idx */
 int lib_notes_all(lib *l, lib_note **out, size_t *n);
+int lib_side_notes(lib *l, int64_t side_id, lib_note **out, size_t *n);     /* by start_frame */
 /* Notes carrying a tag (case-insensitive); tag NULL = notes without any tag. */
 int lib_notes_with_tag(lib *l, const char *tag, lib_note **out, size_t *n);
 void lib_notes_free(lib_note *v, size_t n);
@@ -198,6 +215,17 @@ int lib_tape_delete(lib *l, int64_t id, lib_paths *paths);
  * tape gets a side that names the same original. A note already on that tape:
  * TC_OK, nothing done; no such note or tape: TC_E_NOTFOUND. All or nothing. */
 int lib_note_move(lib *l, int64_t note_id, int64_t tape_id);
+
+/* The notes of a side as Review left them (in order, at least one, none overlapping), in place of the
+ * ones it has, and its Clean settings; the pending side goes with it, all in one transaction. A note
+ * keeps its row where most of it stays: its tags, notes, date and, unless title is not NULL, its title.
+ * What was joined into it adds its tags and notes; a part cut off gets the tags and the date. The text
+ * moves with the sound: each line to the note its middle is in now, at its new time (a line whose sound
+ * is in no note goes). Notes whose sound is in none are deleted. recorded_text and notes_text of notes
+ * are not looked at. out (n entries, may be NULL); gone: the cleaned copies no note names now, for the
+ * caller to remove. TC_E_NOTFOUND: no such side. */
+int lib_side_resave(lib *l, int64_t side_id, const clean_settings *clean, const lib_note_new *notes, size_t n,
+                    lib_resaved *out, lib_paths *gone);
 
 /* ---- after an unexpected stop (a crash, a power cut) ----
  * Durability: most commits are only appended to tapes.db-wal (synchronous=NORMAL, a fraction of a

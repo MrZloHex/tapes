@@ -16,6 +16,7 @@
 #include "peaks.h"
 #include "prefs.h"
 #include "record_screen.h"
+#include "review_screen.h"
 #include "recovery.h"
 #include "speech.h"
 #include "store.h"
@@ -1180,7 +1181,7 @@ static int count_need(app *a, const libscreen *s)
 static int model_or_say(app *a)
 {
     if (app_has_model(a)) return 1;
-    app_notice(a, K_ORANGE, 6000, "no speech model installed: choose Quality");
+    app_notice(a, K_ORANGE, 6000, "%s", speech_cannot() ? speech_cannot() : "no speech model installed: choose Quality");
     return 0;
 }
 
@@ -1930,8 +1931,18 @@ static void remove_files(app *a, const lib_paths *p)
     }
 }
 
+/* A note of the side open in Review again (review_open_saved) stays where it is until that is done. */
+static int held_by_review(app *a, libscreen *s, int64_t id)
+{
+    int i = note_index(s, id);
+    if (i < 0 || !a->pending_saved || s->notes[i].side_id != a->pending_saved) return 0;
+    say(a, s, 6000, "%s", tc_strerror(TC_E_INREVIEW));
+    return 1;
+}
+
 static void delete_note(app *a, libscreen *s, int64_t id)
 {
+    if (held_by_review(a, s, id)) return;
     int at = s->cur;
     app_transcribe_cancel(a, id);               /* its audio is about to go */
     app_play_drop(a, id, 0);
@@ -1957,7 +1968,8 @@ static void delete_tape(app *a, libscreen *s, int64_t id)
         return;
     }
     if (a->has_pending && a->pending.tape_id == id) {      /* its row would take the waiting side with it */
-        app_notice(a, K_ORANGE, 6000, "a recording of this tape waits in Review: save or discard it first");
+        app_notice(a, K_ORANGE, 6000, a->pending_saved ? "a side of this tape is open in Review: save or close it first"
+                                                       : "a recording of this tape waits in Review: save or discard it first");
         return;
     }
     lib_note *v = NULL;
@@ -2087,6 +2099,8 @@ static void group_delete_ask(app *a, libscreen *s)
         int64_t *ids = malloc((n ? n : 1) * sizeof *ids);
         if (!ids) return;
         memcpy(ids, s->picks, n * sizeof *ids);
+        for (size_t k = 0; k < n; k++)
+            if (held_by_review(a, s, ids[k])) { free(ids); return; }
         int at = s->cur;
         for (size_t k = 0; k < n; k++) {
             app_transcribe_cancel(a, ids[k]);
@@ -2280,7 +2294,7 @@ static void grouptag_end(app *a, libscreen *s, int save)
 /* The menus: a row's index is what it does. A row asked once (ctx_ask) is shown
  * as "Click again", so the menu is opened anew at the same place. */
 enum { CT_RENAME, CT_DOC, CT_PROPOSED, CT_TOTAPE, CT_DELETE };
-enum { CN_PLAY, CN_RENAME, CN_PROPOSED, CN_TEXT, CN_COPY, CN_EXPORT, CN_VERSION, CN_MOVE, CN_TOTAPE, CN_DELETE };
+enum { CN_PLAY, CN_RENAME, CN_PROPOSED, CN_TEXT, CN_COPY, CN_EXPORT, CN_VERSION, CN_MOVE, CN_TOTAPE, CN_REVIEW, CN_DELETE };
 
 /* The notes of a tape (0: the picked ones) that have a proposed title: their ids (malloc'd, *n of them).
  * The picked ones by their ids: no walk over the whole library for each. */
@@ -2381,6 +2395,9 @@ static void note_menu(app *a, libscreen *s)
     ui_menu_add(u, cleaned ? "Hear the original" : "Hear the cleaned", n->cleaned_path ? "o" : "not cleaned", 0);
     ui_menu_add(u, "Move to tape" ELLIPSIS, "", 0);
     ui_menu_add(u, "Copy to tape" ELLIPSIS, "", 0);
+    char again[48];
+    snprintf(again, sizeof again, "Open side %c in Review", n->side);
+    ui_menu_add(u, again, "", 0);
     ui_menu_add(u, s->ctx_ask == CN_DELETE ? (last_of_side(a, n) ? "Click again: deletes the side's recording too"
                                                                   : "Click again to delete")
                                            : "Delete note", "del", s->ctx_ask == CN_DELETE);
@@ -2571,6 +2588,7 @@ static void ctx_choose(app *a, libscreen *s, int menu, int index)
             dock_show_totape(a);
         }
         break;
+    case CN_REVIEW: review_open_saved(a, n->id); break;
     case CN_DELETE:
         if (s->ctx_ask != CN_DELETE && a->set.ask_delete) {
             s->ctx_ask = CN_DELETE;
@@ -3500,6 +3518,15 @@ static void draw_text(app *a, libscreen *s, const lib_note *n, float x, float w,
     s->tr_view_h = vh;
     size_t ns;
     const lib_segment *segs = shown_segs(s, &ns);
+    if (!ns && ts == TR_NONE && !n->transcript_at && speech_cannot()) {
+        const char *why = speech_cannot();
+        ui_span sp[3];
+        int nl = ui_wrap(u, b, why, cw, sp, 3);
+        if (nl > 3) nl = 3;
+        for (int k = 0; k < nl && cy + 8 + k * 16 <= bottom; k++)
+            ui_strn(u, b, cx, cy + 8 + k * 16, why + sp[k].start, sp[k].len, UK(u, K_DIM));
+        return;
+    }
     if (!ns) {
         /* a model's first run on the graphics card builds its shaders first: up to a minute without progress */
         int prep = ts == TR_RUNNING && app_tr_preparing(a, n->id);

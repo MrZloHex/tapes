@@ -556,6 +556,10 @@ static void ports_list(app *a)
 /* What speech to text runs on, beside the setting. */
 static void gpu_readout(app *a, char *out, size_t cap)
 {
+    if (speech_cannot()) {
+        snprintf(out, cap, "not used: speech to text cannot run here");
+        return;
+    }
     if (a->set.gpu_off) {
         snprintf(out, cap, "the processor");
         return;
@@ -1087,7 +1091,7 @@ static void draw_model_list(pf *p)
             }
             if (r->e) {
                 key = no_curl ? "Open download page" : "Download";
-                dim = !no_curl && st.job != MJ_NONE;    /* one at a time */
+                dim = speech_cannot() || (!no_curl && st.job != MJ_NONE);   /* of no use; one at a time */
                 tip = no_curl ? "Opens the file's page at Hugging Face in the browser; drop the file on the window then"
                               : "From whisper.cpp's models at huggingface.co, checked by its SHA-256: only this and "
                                 "Update (About) go online";
@@ -1134,9 +1138,20 @@ static void draw_speech(pf *p)
     char line[200];
 
     pf_group(p, "Models", "whisper.cpp, on this computer");
+    if (speech_cannot()) {
+        ui_font b = ui_body(u);
+        ui_span sp[3];
+        snprintf(line, sizeof line, "%s. Everything else in Tapes works.", speech_cannot());
+        int nl = ui_wrap(u, b, line, p->w, sp, 3);
+        if (nl > 3) nl = 3;
+        for (int k = 0; k < nl; k++)
+            ui_strn(u, b, p->x, p->y + 8 + k * 16, line + sp[k].start, sp[k].len, UK(u, K_ORANGE));
+        p->y += nl * 16 + ROW_GAP;
+    }
     draw_model_list(p);
     pf_row(p, "Your own file", "A ggml-*.bin you have already; dropping it on the window does the same", 30);
-    ui_key(u, p->cx, p->cy, ui_key_w(u, "Add a model file" ELLIPSIS), 30, "Add a model file" ELLIPSIS, KEY_PLAIN, 0,
+    ui_key(u, p->cx, p->cy, ui_key_w(u, "Add a model file" ELLIPSIS), 30, "Add a model file" ELLIPSIS, KEY_PLAIN,
+           speech_cannot() != NULL,
            HIT_PREF_MODEL_ADD, 0);
     ui_tip(u, "Copied into the models folder; one of the known models is checked by its SHA-256");
     pf_next(p);

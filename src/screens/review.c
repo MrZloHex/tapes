@@ -30,6 +30,7 @@
 #include "recovery.h"
 #include "specgram.h"
 #include "split.h"
+#include "speech.h"
 #include "store.h"
 #include "tcfile.h"
 #include "textfield.h"
@@ -51,7 +52,7 @@
 #define ZOOM_NOTCH 0.5                  /* Ctrl+wheel: a notch zooms by 2^this (the square root of 2) */
 
 enum { RV_NONE, RV_LOADING, RV_READY, RV_FAILED };
-enum { CF_NONE, CF_RESPLIT, CF_DISCARD, CF_AGAIN };
+enum { CF_NONE, CF_RESPLIT, CF_DISCARD, CF_AGAIN, CF_LOSE };  /* CF_LOSE: Save would delete notes of a saved side */
 
 typedef struct {
     int id;
@@ -88,6 +89,14 @@ struct review {
     lib_pending p;
     int has_p;
     char tape_name[256];
+    /* a side of the library open again (review_open_saved): its id, its notes and cleaning as they are
+     * there, and the notes' key as they came (saved_changed) */
+    int64_t saved;
+    lib_note *was;
+    size_t n_was;
+    clean_settings was_cs;
+    uint64_t was_key;
+    int64_t want_note;                  /* the note to choose once it is read */
     /* a tape header found at the start (or end) of the side (tapehdr.h): shown, and offered: the tape and
      * side it names (when they differ), the speed it measured; no note is made of it */
     th_found hdr;
@@ -378,6 +387,68 @@ static void remove_note(review *s, int at)
     memmove(&s->notes[at], &s->notes[at + 1], (size_t)(s->n_notes - at - 1) * sizeof *s->notes);
     s->n_notes--;
     s->notes_gen++;
+}
+
+/* ---- a side of the library open again ---- */
+
+/* The notes as they stand: where each is, whether it is kept, its title. */
+static uint64_t notes_key(const review *s)
+{
+    uint64_t h = 1469598103934665603ull;
+    for (int i = 0; i < s->n_notes; i++) {
+        const rv_note *n = &s->notes[i];
+        const char *t = n->title ? n->title : "";
+        int64_t v[3] = { n->a, n->b, n->keep };
+        for (size_t k = 0; k < sizeof v; k++) h = (h ^ ((const unsigned char *)v)[k]) * 1099511628211ull;
+        for (; *t; t++) h = (h ^ (unsigned char)*t) * 1099511628211ull;
+        h = (h ^ 1) * 1099511628211ull;
+    }
+    return h;
+}
+
+static int saved_cuts_changed(const review *s) { return notes_key(s) != s->was_key; }
+static int saved_changed(const review *s) { return saved_cuts_changed(s) || !cs_same(&s->cs, &s->was_cs); }
+
+/* There is something Undo my cuts takes back. */
+static int can_undo(const review *s) { return s->saved ? saved_cuts_changed(s) : s->edited; }
+
+/* The notes as the library has them; they count as cut by hand, so a knob of Split asks first. */
+static int saved_notes(review *s)
+{
+    free_notes(s);
+    for (size_t i = 0; i < s->n_was; i++) {
+        const lib_note *w = &s->was[i];
+        int64_t b = w->end_frame < s->n ? w->end_frame : s->n;
+        char *t = dupstr(w->title);
+        if (w->start_frame >= b || insert_note(s, s->n_notes, w->start_frame, b, t, 1) != 0) {
+            free(t);
+            return -1;
+        }
+    }
+    s->edited = 1;
+    s->was_key = notes_key(s);
+    return s->n_notes ? 0 : -1;
+}
+
+/* Notes of the library none of the kept ones has any sound of: Save would delete them. */
+static int saved_lost(const review *s)
+{
+    int lost = 0;
+    for (size_t i = 0; i < s->n_was; i++) {
+        int in = 0;
+        for (int k = 0; !in && k < s->n_notes; k++)
+            in = s->notes[k].keep && s->notes[k].a < s->was[i].end_frame && s->notes[k].b > s->was[i].start_frame;
+        lost += !in;
+    }
+    return lost;
+}
+
+/* The note of the library that note i still is: the same sound; NULL when it was changed. */
+static const lib_note *saved_same(const review *s, const rv_note *n)
+{
+    for (size_t i = 0; i < s->n_was; i++)
+        if (s->was[i].start_frame == n->a && s->was[i].end_frame == n->b) return &s->was[i];
+    return NULL;
 }
 
 /* ---- previews ---- */
@@ -1712,6 +1783,21 @@ static void load_done(void *ctx, void *d)
     if (s->has_hdr) j->nnotes = header_cut(&s->hdr, s->hdr_end, s->sr, j->notes, j->nnotes);
     install_split(a, s, j->notes, j->nnotes);
     free_load_job(j);
+    if (s->saved) {                             /* not a new split: the side as it is in the library */
+        s->cs = s->was_cs;
+        s->sp.trim_ends = s->was_cs.trim_on != 0;
+        if (saved_notes(s) != 0) {
+            free_notes(s);
+            s->state = RV_FAILED;
+            snprintf(s->err, sizeof s->err, "the file is shorter than its notes say: %s", s->orig);
+            return;
+        }
+        int at = 0;
+        for (size_t i = 0; i < s->n_was; i++)
+            if (s->was[i].id == s->want_note) at = (int)i;
+        prune_previews(s, 1);
+        select_note(a, s, at);
+    }
     s->jr_edit = jr_edit_key(s);                /* as read: nothing to keep until something changes */
     s->jr_view = jr_view_key(a, s);
     if (rcv_restore_review(a)) jr_restore(a, s);
@@ -1795,6 +1881,10 @@ static void reset(app *a, review *s)
     s->nfine = 0;
     if (s->has_p) lib_pending_free(&s->p);
     s->has_p = 0;
+    lib_notes_free(s->was, s->n_was);
+    s->was = NULL;
+    s->n_was = 0;
+    s->saved = 0;
     s->has_hdr = 0;
     s->hdr_end = 0;
     s->hdr_other = 0;
@@ -1842,9 +1932,14 @@ static void load_pending(app *a, review *s)
     }
     app_path(a, s->p.path, s->orig, sizeof s->orig);
     snprintf(s->stem, sizeof s->stem, "%s", s->p.path);
+    s->saved = a->pending_saved;
     size_t L = strlen(s->stem);
-    const char *suf = "-original.wav";
-    if (L > strlen(suf) && !strcmp(s->stem + L - strlen(suf), suf)) s->stem[L - strlen(suf)] = 0;
+    const char *suf = "-original.wav", *ext = strrchr(s->stem, '.');
+    if (s->saved && ext && !strchr(ext, '/')) {         /* stored as FLAC, MP3...: named as the WAV was */
+        s->stem[ext - s->stem] = 0;
+        L = strlen(s->stem);
+        if (L > 9 && !strcmp(s->stem + L - 9, "-original")) s->stem[L - 9] = 0;
+    } else if (L > strlen(suf) && !strcmp(s->stem + L - strlen(suf), suf)) s->stem[L - strlen(suf)] = 0;
     else if (L > 4 && !SDL_strcasecmp(s->stem + L - 4, ".wav")) s->stem[L - 4] = 0;
 
     /* previews left behind by a crash */
@@ -1871,6 +1966,15 @@ static void load_pending(app *a, review *s)
     s->auto_on = a->set.clean.auto_on;              /* Auto kept: this side is measured for it */
     start_clean(a, s, &s->cs);
     s->cleaned = 0;
+    if (s->saved) {
+        s->auto_on = 0;                             /* the cleaning it was saved with */
+        if (lib_side_notes(a->lib, s->saved, &s->was, &s->n_was) != TC_OK || !s->n_was ||
+            lib_side_clean(a->lib, s->saved, &s->was_cs) != TC_OK) {
+            s->state = RV_FAILED;
+            snprintf(s->err, sizeof s->err, "its notes cannot be read from the library: %s", lib_errmsg(a->lib));
+            return;
+        }
+    }
     load_job *j = calloc(1, sizeof *j);
     if (!j) return;
     snprintf(j->path, sizeof j->path, "%s", s->orig);
@@ -2251,6 +2355,7 @@ typedef struct {
     char title[512];
     char rel[800], abs[1100], prev[1100];
     int rc, written;                    /* how its file went; it was made */
+    int same;                           /* a saved side's: the note and its cleaned copy are as they were */
 } save_item;
 
 #define SAVE_SKIPPED 1                  /* a note not made: another one failed first (not a TC_E_*) */
@@ -2306,6 +2411,7 @@ static void save_part(void *d, int part)
         return;
     }
     save_item *it = &j->items[part - j->conv];
+    if (it->same) { SDL_AddAtomicInt(j->done, 1); return; }
     if (save_stop(j)) { it->rc = SDL_GetAtomicInt(j->stopping) ? TC_E_IO : SAVE_SKIPPED; return; }
     if (it->prev[0] && SDL_RenamePath(it->prev, it->abs)) {
         it->prev[0] = 0;                /* the preview became the note */
@@ -2372,6 +2478,86 @@ static void autosave_hold(app *a, review *s, const char *why)
     app_notify(a, 1, "%s" DOT "side %c waits in Review: %s.", s->tape_name, s->p.side, why);
 }
 
+/* A side of the library saved again: its rows changed in place, then the files no note names go. */
+static void saved_done(app *a, review *s, save_job *j)
+{
+    int n = j->n;
+    lib_note_new *nn = calloc((size_t)n, sizeof *nn);
+    lib_resaved *res = calloc((size_t)n, sizeof *res);
+    lib_paths gone = { NULL, 0 };
+    int rc = nn && res ? TC_OK : TC_E_NOMEM;
+    for (int i = 0; rc == TC_OK && i < n; i++) {
+        nn[i].title = j->items[i].title;
+        nn[i].start_frame = j->items[i].a;
+        nn[i].end_frame = j->items[i].b;
+        nn[i].cleaned_path = j->clean ? j->items[i].rel : NULL;
+        /* renamed in the Library meanwhile, and not here: that title */
+        for (size_t k = 0; k < s->n_was; k++) {
+            const lib_note *w = &s->was[k];
+            lib_note now;
+            if (w->start_frame >= nn[i].end_frame || w->end_frame <= nn[i].start_frame || strcmp(w->title, j->items[i].title))
+                continue;
+            if (lib_note_get(a->lib, w->id, &now) != TC_OK) continue;
+            snprintf(j->items[i].title, sizeof j->items[i].title, "%s", now.title);
+            lib_note_clear(&now);
+            break;
+        }
+    }
+    clean_settings cs = s->cs;
+    cs.trim_on = s->sp.trim_ends;
+    rcv_crash_point("save-files");
+    if (rc == TC_OK) rc = lib_side_resave(a->lib, s->saved, &cs, nn, (size_t)n, res, &gone);
+    if (rc != TC_OK) {
+        remove_written(j);
+        unmark_moving(s);
+        say(a, s, K_RED, 15000, "could not save: %s (nothing was changed)", rc == TC_E_DB ? lib_errmsg(a->lib) : tc_strerror(rc));
+        free(nn);
+        free(res);
+        return;
+    }
+    rcv_crash_point("save-commit");
+    int64_t tape = s->p.tape_id, show = res[0].id;
+    for (int i = 0, m = 0; i < s->n_notes; i++) {
+        if (i == s->sel && m < n) show = res[m].id;
+        m += s->notes[i].keep != 0;
+    }
+    /* what was playing, waiting for its text or measured is of the notes as they were */
+    int queued = 0;
+    for (size_t k = 0; k < s->n_was; k++) {
+        int64_t id = s->was[k].id;
+        int at = -1;
+        for (int i = 0; i < n; i++)
+            if (res[i].id == id) at = i;
+        if (at >= 0 && !res[at].changed) continue;
+        int asked = tr_note_state(a->tr, id, NULL) != TR_NONE;
+        if (asked) app_transcribe_cancel(a, id);
+        app_note_forgotten(a, id);
+        if (at >= 0 && asked) queued += app_transcribe(a, id) == 0;
+    }
+    for (int i = 0; i < n; i++) {
+        if (res[i].fresh && a->set.tr_after_save) queued += app_transcribe(a, res[i].id) == 0;
+        if (res[i].changed) app_measure(a, res[i].id);
+    }
+    char side = s->p.side, name[256];
+    snprintf(name, sizeof name, "%s", s->tape_name);
+    reset(a, s);
+    for (size_t k = 0; k < gone.n; k++) {
+        char abs[1400];
+        app_path(a, gone.v[k], abs, sizeof abs);
+        app_remove_later(a, abs);
+    }
+    lib_paths_free(&gone);
+    app_pending_reload(a);
+    s->pending_gen = a->pending_gen;
+    app_library_changed(a);
+    app_set_tab(a, TAB_LIBRARY);
+    library_show(a, tape, show);
+    app_notice(a, K_TEXT, 6000, "%s" DOT "side %c is saved again" DOT "%d note%s%s", name, side, n, n == 1 ? "" : "s",
+               queued ? DOT "speech to text is running" : "");
+    free(nn);
+    free(res);
+}
+
 static void save_done(void *ctx, void *d)
 {
     app *a = ctx;
@@ -2389,6 +2575,12 @@ static void save_done(void *ctx, void *d)
         unmark_moving(s);
         say(a, s, K_RED, 15000, "could not save: %s (nothing was saved)", tc_strerror(j->rc));
         autosave_hold(a, s, "it could not be saved");
+        free(j->items);
+        free(j);
+        return;
+    }
+    if (s->saved) {
+        saved_done(a, s, j);
         free(j->items);
         free(j);
         return;
@@ -2474,6 +2666,13 @@ static void save(app *a, review *s)
     rename_commit(a, s);
     int k = kept(s, NULL);
     if (!k) { say(a, s, K_ORANGE, 5000, "keep at least one note to save"); return; }
+    if (s->saved && a->set.ask_delete && saved_lost(s) && !(s->confirm == CF_LOSE && SDL_GetTicks() < s->confirm_until)) {
+        s->confirm = CF_LOSE;
+        s->confirm_until = SDL_GetTicks() + 5000;
+        app_wake_in(a, 5001);
+        return;
+    }
+    if (s->confirm == CF_LOSE) s->confirm = CF_NONE;
     save_job *j = calloc(1, sizeof *j);
     save_item *items = calloc((size_t)k, sizeof *items);
     if (!j || !items) { free(j); free(items); return; }
@@ -2485,7 +2684,7 @@ static void save(app *a, review *s)
     j->n = k;
     j->done = &s->save_done;
     const store_codec *codec = store_codec_of(a->set.save_format);
-    j->conv = codec && codec->encode;
+    j->conv = codec && codec->encode && !s->saved;      /* a saved side's original stays as it is stored */
     j->store = (store_opts){ codec ? codec->format : AF_WAV, codec ? a->set.save_value[codec->format] : 0,
                              save_stop, j };     /* stops too when a note cannot be made */
     j->jq = a->jobs;
@@ -2503,8 +2702,25 @@ static void save(app *a, review *s)
         it->a = s->notes[i].a;
         it->b = s->notes[i].b;
         note_title(s, i, it->title, sizeof it->title);
+        for (size_t v = 0; s->saved && v < s->n_was; v++)      /* it has none in the library: it stays so */
+            if (!s->was[v].title[0] && !(s->notes[i].title && s->notes[i].title[0]) &&
+                s->was[v].start_frame < it->b && s->was[v].end_frame > it->a) it->title[0] = 0;
         snprintf(it->rel, sizeof it->rel, "%s-note-%02d.wav", s->stem, m);
         app_path(a, it->rel, it->abs, sizeof it->abs);
+        if (s->saved) {
+            const lib_note *w = saved_same(s, &s->notes[i]);
+            if (w && w->cleaned_path && cs_same(&s->cs, &s->was_cs)) {
+                snprintf(it->rel, sizeof it->rel, "%s", w->cleaned_path);
+                app_path(a, it->rel, it->abs, sizeof it->abs);
+                it->same = SDL_GetPathInfo(it->abs, NULL);
+            }
+            /* never over a file the library plays from: the notes had theirs already */
+            for (int v = 2; !it->same && SDL_GetPathInfo(it->abs, NULL); v++) {
+                snprintf(it->rel, sizeof it->rel, "%s-note-%02d-%d.wav", s->stem, m, v);
+                app_path(a, it->rel, it->abs, sizeof it->abs);
+            }
+            if (it->same) continue;
+        }
         rv_prev *p = find_preview(s, it->a, it->b);
         if (j->clean && p && p->state == 2) {
             snprintf(it->prev, sizeof it->prev, "%s", p->path);
@@ -2517,7 +2733,8 @@ static void save(app *a, review *s)
         const char **lp = calloc((size_t)k + 3, sizeof *lp);
         char conv_part[820];
         size_t nl = 0;
-        for (int i = 0; lp && j->clean && i < k; i++) lp[nl++] = items[i].rel;
+        for (int i = 0; lp && j->clean && i < k; i++)
+            if (!items[i].same) lp[nl++] = items[i].rel;
         if (lp && j->conv) {
             snprintf(conv_part, sizeof conv_part, "%s.part", j->conv_rel);
             lp[nl++] = j->conv_rel;
@@ -2538,7 +2755,7 @@ static void save(app *a, review *s)
 void review_autosave(app *a)
 {
     review *s = self(a);
-    if (!s || !a->has_pending || s->saving) return;
+    if (!s || !a->has_pending || a->pending_saved || s->saving) return;
     s->autosave = 1;
     s->as_notes = s->as_sides = 0;
     app_wake_in(a, 50);
@@ -2548,6 +2765,55 @@ int review_autosaving(app *a)
 {
     review *s = self(a);
     return s && s->autosave;
+}
+
+int review_open_saved(app *a, int64_t note_id)
+{
+    review *s = self(a);
+    lib_note n;
+    float fr;
+    const char *name;
+    if (!s) return -1;
+    if (app_recording(a)) {
+        app_notice(a, K_ORANGE, 5000, "recording: stop it first (S)");
+        return -1;
+    }
+    record_dock_view dv;
+    record_dock_view_get(a, &dv);
+    if (dv.running) {
+        app_notice(a, K_ORANGE, 6000, "a copy is running: its side goes to Review next");
+        return -1;
+    }
+    if (lib_note_get(a->lib, note_id, &n) != TC_OK) return -1;
+    int64_t side = n.side_id;
+    char file[1100];
+    app_path(a, n.original_path, file, sizeof file);
+    lib_note_clear(&n);
+    s->want_note = note_id;
+    if (a->pending_saved == side) {                     /* it is open: there */
+        app_set_tab(a, TAB_REVIEW);
+        for (size_t i = 0; s->state == RV_READY && !saved_changed(s) && i < s->n_was; i++)
+            if (s->was[i].id == note_id) select_note(a, s, (int)i);
+        return 0;
+    }
+    if (a->has_pending || record_import_progress(a, &fr, &name)) {
+        app_notice(a, K_ORANGE, 6000, "%s", a->has_pending ? app_pending_says(a) : "a file is being imported: wait for it first");
+        return -1;
+    }
+    if (!SDL_GetPathInfo(file, NULL)) {
+        app_notice(a, K_ORANGE, 8000, "the original of this side is missing: %s", file);
+        return -1;
+    }
+    int rc = lib_side_reopen(a->lib, side);
+    if (rc != TC_OK) {
+        app_notice(a, K_ORANGE, 8000, "cannot open it in Review: %s", rc == TC_E_FORMAT ? "notes of this side overlap"
+                                                                     : rc == TC_E_DB ? lib_errmsg(a->lib) : tc_strerror(rc));
+        return -1;
+    }
+    app_pending_reload(a);
+    app_library_changed(a);
+    app_set_tab(a, TAB_REVIEW);
+    return 0;
 }
 
 static int header_file_offered(const review *s);
@@ -2588,9 +2854,33 @@ void review_autosave_tick(app *a)
     }
 }
 
+/* Close: a side of the library stays as it is there. */
+static void close_saved(app *a, review *s)
+{
+    int64_t tape = s->p.tape_id, show = s->n_was ? s->was[0].id : 0;
+    if (s->sel >= 0 && s->sel < s->n_notes)
+        for (size_t i = 0; i < s->n_was; i++)
+            if (s->notes[s->sel].a < s->was[i].end_frame && s->notes[s->sel].b > s->was[i].start_frame) show = s->was[i].id;
+    reset(a, s);
+    if (lib_pending_clear(a->lib) != TC_OK) {
+        say(a, s, K_RED, 8000, "cannot update the library: %s", lib_errmsg(a->lib));
+        return;
+    }
+    app_pending_reload(a);
+    s->pending_gen = a->pending_gen;
+    app_library_changed(a);
+    app_set_tab(a, TAB_LIBRARY);
+    library_show(a, tape, show);
+    app_notice(a, K_TEXT, 6000, "closed: the side is as it was");
+}
+
 static void discard(app *a, review *s)
 {
     if (s->saving) return;
+    if (a->pending_saved) {
+        close_saved(a, s);
+        return;
+    }
     char path[1100];
     snprintf(path, sizeof path, "%s", s->orig);
     reset(a, s);
@@ -3056,7 +3346,7 @@ static int header_fix_offered(const review *s)
 /* The header names a tape of the library and a side other than the ones the side is filed under. */
 static int header_file_offered(const review *s)
 {
-    if (!s->has_hdr || !s->hdr_tape[0]) return 0;
+    if (!s->has_hdr || !s->hdr_tape[0] || s->saved) return 0;
     return (int64_t)s->hdr.info.tape_id != s->p.tape_id || (s->hdr.info.side && s->hdr.info.side != s->p.side);
 }
 
@@ -3210,7 +3500,9 @@ static void draw_editor(app *a, review *s, float x, float y, float w, float h)
     join[0] = 0;
     if (can_join) snprintf(join, sizeof join, "Join note %d with %d \xC2\xB7 J", s->sel + 1, s->sel + 2);
     ed_key(u, &bx, ky, ICON_JOIN, KEY_PLAIN, !can_join, VH_JOIN, 0, join);
-    ed_key(u, &bx, ky, ICON_UNDO, KEY_PLAIN, !s->edited, VH_UNDO, 0, "Undo my cuts: back to the cuts the split found \xC2\xB7 U");
+    ed_key(u, &bx, ky, ICON_UNDO, KEY_PLAIN, !can_undo(s), VH_UNDO, 0,
+           s->saved ? "Undo my cuts: back to the notes as they are saved \xC2\xB7 U"
+                    : "Undo my cuts: back to the cuts the split found \xC2\xB7 U");
     int asking = s->confirm == CF_AGAIN && SDL_GetTicks() < s->confirm_until;
     ed_key(u, &bx, ky, ICON_RESPLIT, asking ? KEY_REC : KEY_PLAIN, s->saving, VH_AGAIN, 0,
            asking ? "Click again to split once more; the cuts I made go"
@@ -4826,6 +5118,7 @@ static void save_summary(app *a, char *out, size_t cap)
     store_describe(st->save_format, st->save_value[st->save_format], fmt, sizeof fmt);
     lang_value(a, lang, sizeof lang);
     if (!st->tr_after_save) snprintf(out, cap, "%s" DOT "text: off", fmt);
+    else if (speech_cannot()) snprintf(out, cap, "%s" DOT "text: not on this computer", fmt);
     else if (!app_has_model(a)) snprintf(out, cap, "%s" DOT "text: on, no model", fmt);
     else snprintf(out, cap, "%s" DOT "text: %s, %s", fmt, lang, quality_value(a));
 }
@@ -4867,7 +5160,9 @@ static void save_panel(app *a, review *s)
     ui_menu_reading(u, "This side", size);
     /* speech to text, for the notes once they are saved */
     ui_menu_rule(u);
-    ui_menu_toggle(u, app_has_model(a) ? AFTER_LABEL : AFTER_LABEL " (no model: see Quality)", st->tr_after_save);
+    ui_menu_toggle(u, app_has_model(a) ? AFTER_LABEL
+                      : speech_cannot() ? AFTER_LABEL " (not on this computer)"
+                                        : AFTER_LABEL " (no model: see Quality)", st->tr_after_save);
     char cell[UI_MENU_CELLS][UI_MENU_CELL];
     const char *cells[UI_MENU_CELLS];
     int sel, n = lang_cells(a, cell, &sel);
@@ -4912,7 +5207,7 @@ static void draw_bar(app *a, review *s, float x, float y, float w, float h, int 
     char l1[16], l2[16], goes[300], size[96] = "";
     fmt_mmss(l1, sizeof l1, kl);
     fmt_mmss(l2, sizeof l2, secs(s, s->n));
-    snprintf(goes, sizeof goes, "goes to %s" DOT "side %c", s->tape_name, s->p.side);
+    snprintf(goes, sizeof goes, s->saved ? "saved: %s" DOT "side %c" : "goes to %s" DOT "side %c", s->tape_name, s->p.side);
     {   /* what the kept notes take in the format they are saved in (an estimate, as store.h makes it) */
         const store_codec *c = store_codec_of(a->set.save_format);
         int64_t frames = (int64_t)(kl * s->sr), est = c ? store_estimate(a->set.save_format,
@@ -4927,22 +5222,26 @@ static void draw_bar(app *a, review *s, float x, float y, float w, float h, int 
     /* from the right: save, discard, save options */
     float r = x + w - 8;
     char save[48];
-    if (s->saving) snprintf(save, sizeof save, "Saving %d of %d" ELLIPSIS, SDL_GetAtomicInt(&s->save_done) + 1, s->save_total);
+    int lose = s->confirm == CF_LOSE && SDL_GetTicks() < s->confirm_until ? saved_lost(s) : 0;
+    if (lose) snprintf(save, sizeof save, "Deletes %d note%s. Again", lose, lose == 1 ? "" : "s");
+    else if (s->saving) snprintf(save, sizeof save, "Saving %d of %d" ELLIPSIS, SDL_GetAtomicInt(&s->save_done) + 1, s->save_total);
     else snprintf(save, sizeof save, "Save %d %s", k, k == 1 ? "note" : "notes");
     float kh = 30, sw = ui_key_w(u, save);
     r -= sw;
-    ui_key(u, r, cy - kh / 2, sw, kh, save, KEY_GO, !k || s->saving, k && !s->saving ? VH_SAVE : 0, 0);
-    ui_tip(u, "Put the kept notes into the library \xC2\xB7 W");
+    ui_key(u, r, cy - kh / 2, sw, kh, save, lose ? KEY_REC : KEY_GO, !k || s->saving, k && !s->saving ? VH_SAVE : 0, 0);
+    ui_tip(u, s->saved ? "Change the side in the library to this: titles, tags and text stay with their sound \xC2\xB7 W"
+                       : "Put the kept notes into the library \xC2\xB7 W");
     if (!k && !s->saving) {                 /* say why it cannot be pressed */
         ui_hit(u, r, cy - kh / 2, sw, kh, VH_PANEL, 0);
         ui_tip(u, "No note is kept: switch Keep on for the notes to save");
     }
     int asking = s->confirm == CF_DISCARD && SDL_GetTicks() < s->confirm_until;
-    const char *dl = asking ? (w < 760 ? "Delete? Again" : "Delete the side? Click again") : "Discard";
+    const char *dl = s->saved ? (!asking ? "Close" : w < 760 ? "Undo all? Again" : "Drop the changes? Click again")
+                   : asking ? (w < 760 ? "Delete? Again" : "Delete the side? Click again") : "Discard";
     float dw = ui_key_w(u, dl);
     r -= 10 + dw;
     ui_key(u, r, cy - kh / 2, dw, kh, dl, asking ? KEY_REC : KEY_PLAIN, s->saving, s->saving ? 0 : VH_DISCARD, 0);
-    ui_tip(u, "Delete this recording without saving");
+    ui_tip(u, s->saved ? "Leave the side in the library as it was" : "Delete this recording without saving");
     /* the options as they stand; it gives way to the summary on its left when the bar is short
      * (first its label, then its text) */
     char opt[160];
@@ -4960,13 +5259,17 @@ static void draw_bar(app *a, review *s, float x, float y, float w, float h, int 
         ow = ceilf(8 + ui_str_w(u, bf, opt) + 28);
     }
     if (ow > avail) ow = fmaxf(120, avail);
-    r -= 12 + ow;
-    s->r_save[0] = r;
-    s->r_save[1] = cy - 12;
-    s->r_save[2] = ow;
-    s->r_save[3] = 24;
-    ui_dd(u, r, cy - 12, ow, 24, olabel, opt, s->saving ? 0 : VH_DD_SAVE, 0);
-    if (!s->saving) ui_tip(u, "Format, speech to text, language and quality for saving");
+    if (s->saved) {                         /* its original stays as it is stored, its text with it: no options */
+        s->r_save[2] = 0;
+    } else {
+        r -= 12 + ow;
+        s->r_save[0] = r;
+        s->r_save[1] = cy - 12;
+        s->r_save[2] = ow;
+        s->r_save[3] = 24;
+        ui_dd(u, r, cy - 12, ow, 24, olabel, opt, s->saving ? 0 : VH_DD_SAVE, 0);
+        if (!s->saving) ui_tip(u, "Format, speech to text, language and quality for saving");
+    }
 
     /* the summary (on two lines when narrow), or a message */
     float lx = x + 14, room = r - 12 - lx;
@@ -5038,7 +5341,7 @@ static void draw_empty(app *a, review *s, float x, float y, float w, float h)
         ui_str_c(u, hf, x + w / 2, cy - 30, "This side cannot be read", UK(u, K_TEXT));
         ui_str_c(u, ui_body(u), x + w / 2, cy - 4, s->err, UK(u, K_DIM));
         int asking = s->confirm == 2 && SDL_GetTicks() < s->confirm_until;
-        const char *dl = asking ? "Delete the side? Click again" : "Discard";
+        const char *dl = a->pending_saved ? "Close" : asking ? "Delete the side? Click again" : "Discard";
         float dw = ui_key_w(u, dl);
         ui_key(u, x + (w - dw) / 2, cy + 16, dw, 30, dl, asking ? KEY_REC : KEY_PLAIN, 0, VH_DISCARD, 0);
         return;
@@ -5185,7 +5488,16 @@ static void clean_changed(app *a, review *s)
 
 static void undo_cuts(app *a, review *s)
 {
-    if (!s->edited) return;
+    if (!can_undo(s)) return;
+    if (s->saved) {                         /* back to the library's notes, whatever the split was set to since */
+        s->split_done_gen = ++s->split_gen;
+        s->confirm = CF_NONE;
+        if (saved_notes(s) != 0) return;
+        prune_previews(s, 1);
+        s->top = 0;
+        select_note(a, s, s->sel < s->n_notes ? s->sel : 0);
+        return;
+    }
     /* asked whether the cuts may go for a knob's values: undoing them answers it, so the
      * side is split with those values; a Split again waiting for its second click is done too */
     if (s->confirm == CF_RESPLIT) s->sp = s->sp_ask;
@@ -5202,6 +5514,11 @@ static void open_save(app *a, review *s)
 static void ask_discard(app *a, review *s)
 {
     if (s->saving) return;
+    if (a->pending_saved && (s->state != RV_READY || !saved_changed(s))) {     /* nothing to lose */
+        s->confirm = 0;
+        discard(a, s);
+        return;
+    }
     if (s->confirm == 2 && SDL_GetTicks() < s->confirm_until) {
         s->confirm = 0;
         discard(a, s);
@@ -5472,7 +5789,8 @@ static int on_click(app *a, review *s, const SDL_MouseButtonEvent *b)
         arg = 0;
     }
     if (s->renaming && !(id == VH_TITLE && arg == s->sel)) rename_commit(a, s);
-    if ((s->confirm == CF_DISCARD && id != VH_DISCARD) || (s->confirm == CF_AGAIN && id != VH_AGAIN)) s->confirm = 0;
+    if ((s->confirm == CF_DISCARD && id != VH_DISCARD) || (s->confirm == CF_AGAIN && id != VH_AGAIN) ||
+        (s->confirm == CF_LOSE && id != VH_SAVE)) s->confirm = 0;
     switch (id) {
     case VH_WAVE: drag_start(a, s, b->x); break;
     case VH_MARK:
@@ -6063,7 +6381,8 @@ static void rv_info(app *a, void *st, view_info *vi)
     }
     int k = kept(s, NULL);
     snprintf(vi->status, sizeof vi->status, "%d of %d %s kept", k, s->n_notes, s->n_notes == 1 ? "note" : "notes");
-    snprintf(vi->status_sub, sizeof vi->status_sub, DOT "not saved yet");
+    snprintf(vi->status_sub, sizeof vi->status_sub, DOT "%s", !s->saved ? "not saved yet"
+             : saved_changed(s) ? "changes not saved" : "as saved in the Library");
 }
 
 static void rv_tick(app *a, void *st)
@@ -6088,7 +6407,8 @@ static void rv_tick(app *a, void *st)
     view_follow(s);
     if (s->state == RV_READY) want_clicks(a, s);
     if (s->state == RV_READY) want_vol_hiss(a, s);
-    if ((s->confirm == CF_DISCARD || s->confirm == CF_AGAIN) && SDL_GetTicks() >= s->confirm_until) s->confirm = 0;
+    if ((s->confirm == CF_DISCARD || s->confirm == CF_AGAIN || s->confirm == CF_LOSE) &&
+        SDL_GetTicks() >= s->confirm_until) s->confirm = 0;
     if (s->saving || s->state == RV_LOADING || s->play_wait || s->clicks_state == 1 || s->side_state == 1 ||
         record_import_progress(a, NULL, NULL))
         app_wake_in(a, 100);
@@ -6312,7 +6632,8 @@ int review_confirm(app *a)
 {
     review *s = self(a);
     if (!s) return 0;
-    if ((s->confirm == CF_DISCARD || s->confirm == CF_AGAIN) && SDL_GetTicks() >= s->confirm_until) return 0;
+    if ((s->confirm == CF_DISCARD || s->confirm == CF_AGAIN || s->confirm == CF_LOSE) &&
+        SDL_GetTicks() >= s->confirm_until) return 0;
     return s->confirm;
 }
 

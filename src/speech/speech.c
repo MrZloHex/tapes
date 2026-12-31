@@ -20,6 +20,14 @@
 #include <sys/types.h>
 #endif
 
+#ifdef TAPES_NEEDS_AVX2
+#ifdef _MSC_VER
+#include <intrin.h>
+#else
+#include <cpuid.h>
+#endif
+#endif
+
 #include "tcfile.h"
 #include "whisper.h"
 #include "guard.h"
@@ -209,7 +217,7 @@ static gpu_mutex look_lock = GPU_MUTEX_INIT, state_lock = GPU_MUTEX_INIT;   /* t
 /* look_lock: set once, before gpu_ready */
 static int gpu_looked;                  /* the backends are set up */
 static int gpu_allowed;                 /* ... with the GPU allowed (Auto then, not hidden) */
-static int gpu_hidden;                  /* TAPES_NO_GPU */
+static int gpu_hidden;                  /* TAPES_NO_GPU, or speech_cannot */
 static char gpu_name[160];              /* the device whisper takes, "" none */
 static ggml_backend_dev_t gpu_dev;      /* ... and its ggml device */
 /* state_lock */
@@ -221,6 +229,67 @@ static int n_too_big;
 static unsigned gpu_fail_gen;
 static char gpu_fail_msg[500];
 static int gpu_test;                    /* speech_gpu_fail_next */
+
+/* ---- the processor ---- */
+
+#ifdef TAPES_NEEDS_AVX2
+static void cpu_leaf(unsigned leaf, unsigned r[4])
+{
+#ifdef _MSC_VER
+    __cpuidex((int *)r, (int)leaf, 0);
+#else
+    __cpuid_count(leaf, 0, r[0], r[1], r[2], r[3]);
+#endif
+}
+
+/* What ggml is built with (CMakeLists.txt: AVX, AVX2, FMA, F16C, BMI2), and a system that keeps the
+ * AVX registers. */
+static int cpu_has_all(void)
+{
+    const unsigned c1 = 1u << 12 | 1u << 27 | 1u << 28 | 1u << 29;      /* FMA, OSXSAVE, AVX, F16C */
+    const unsigned b7 = 1u << 5 | 1u << 8;                              /* AVX2, BMI2 */
+    unsigned r[4], xcr0;
+    cpu_leaf(0, r);
+    if (r[0] < 7) return 0;
+    cpu_leaf(1, r);
+    if ((r[2] & c1) != c1) return 0;
+#ifdef _MSC_VER
+    xcr0 = (unsigned)_xgetbv(0);
+#else
+    unsigned hi;
+    __asm__ volatile("xgetbv" : "=a"(xcr0), "=d"(hi) : "c"(0));
+    (void)hi;
+#endif
+    if ((xcr0 & 6) != 6) return 0;
+    cpu_leaf(7, r);
+    return (r[1] & b7) == b7;
+}
+#else
+static int cpu_has_all(void) { return 1; }      /* built for this computer, or not x86-64 */
+#endif
+
+const char *speech_cannot(void)
+{
+    static const char *why;
+    static int known;                   /* state_lock */
+    mutex_take(&state_lock);
+    if (!known) {
+        const char *none = getenv("TAPES_NO_AVX2");
+        if ((none && none[0] && strcmp(none, "0")) || !cpu_has_all())
+            why = "Speech to text cannot run on this computer: its processor lacks AVX2";
+#if defined(__APPLE__) && defined(__x86_64__)
+        /* Rosetta: an Apple chip running the package for Intel Macs */
+        int rosetta = 0;
+        size_t n = sizeof rosetta;
+        if (why && sysctlbyname("sysctl.proc_translated", &rosetta, &n, NULL, 0) == 0 && rosetta)
+            why = "This is Tapes for Intel Macs: speech to text on this Mac needs the macOS-arm64 one";
+#endif
+        known = 1;
+    }
+    const char *w = why;
+    mutex_give(&state_lock);
+    return w;
+}
 
 static int mode_now(void)
 {
@@ -238,6 +307,13 @@ static void gpu_look(void)
     /* TAPES_NO_GPU (tests): as if there were no graphics driver at all */
     const char *hide = getenv("TAPES_NO_GPU");
     gpu_hidden = hide && hide[0] && strcmp(hide, "0");
+    if (speech_cannot()) {              /* not a call into ggml */
+        gpu_hidden = 1;
+        mutex_take(&state_lock);
+        gpu_ready = 1;
+        mutex_give(&state_lock);
+        return;
+    }
     gpu_allowed = mode_now() == SPEECH_GPU_AUTO && !gpu_hidden;
 #ifdef TAPES_GPU_VULKAN
     vkload_allow(gpu_allowed);
@@ -402,6 +478,10 @@ int speech_gpu_device_for(const char *file_name, char *out, size_t cap)
 
 speech_model *speech_load(const char *path, char *err, size_t cap)
 {
+    if (speech_cannot()) {
+        snprintf(err, cap, "%s", speech_cannot());
+        return NULL;
+    }
     if (!path || !path[0]) {
         snprintf(err, cap, "no model file given");
         return NULL;

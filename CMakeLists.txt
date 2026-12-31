@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.28)
 # macOS: the oldest system the app is built for (before project(): it sets the compiler flags)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Oldest macOS the app runs on")
-project(l400 VERSION 1.2.4 LANGUAGES C)
+project(l400 VERSION 1.2.5 LANGUAGES C)
 # macOS: SDL (Cocoa) and whisper.cpp (Metal) have Objective-C sources and enable the language
 # in their own scopes; enabled here, at the top, so the generator has its rules for every target
 if(APPLE)
@@ -228,6 +228,7 @@ if(TAPES_PORTABLE_CPU)
     foreach(ext AVX AVX2 FMA F16C BMI2)
       set(GGML_${ext} ON)
     endforeach()
+    set(TAPES_NEEDS_AVX2 ON)               # speech.c looks for them before it calls ggml
   endif()
 endif()
 set(TAPES_WHISPER_VERSION 1.9.6)
@@ -441,6 +442,9 @@ target_include_directories(tapespeech PUBLIC src/speech)
 target_link_libraries(tapespeech PUBLIC tapecore PRIVATE whisper)
 target_compile_definitions(tapespeech PUBLIC TAPES_VAD_FILE="${VAD_FILE}"
                            PRIVATE _POSIX_C_SOURCE=200809L TAPES_WHISPER_VERSION="${TAPES_WHISPER_VERSION}")
+if(TAPES_NEEDS_AVX2)
+  target_compile_definitions(tapespeech PRIVATE TAPES_NEEDS_AVX2)
+endif()
 if(GGML_VULKAN)
   target_compile_definitions(tapespeech PRIVATE TAPES_GPU_VULKAN)
   target_link_libraries(tapespeech PRIVATE tapes_vkload)

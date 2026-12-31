@@ -285,6 +285,8 @@ struct app {
     lib_pending pending;
     int has_pending;
     int pending_gen;            /* bumps whenever it changes */
+    int64_t pending_saved;      /* the pending side is this side of the library, open in Review again
+                                   (lib_side_reopen): its file is never removed with it; 0: a recording */
     /* files to delete that something still held open (Windows refuses then): retried (app_remove_later) */
     char doomed[4][1100];
     int n_doomed;
@@ -345,6 +347,7 @@ void app_set_fake_outputs(app *a, const char *names);
  * a fake list plays only on SDL's dummy driver, never on a real device). */
 int app_dock_output(app *a, SDL_AudioDeviceID *dev, char *why, size_t cap);
 void app_pending_reload(app *a);              /* after the pending side changed */
+const char *app_pending_says(const app *a);   /* why nothing can be recorded or imported while one is pending */
 void app_notice(app *a, int k, Uint32 ms, const char *fmt, ...);
 const char *app_notice_text(app *a);          /* NULL when none or expired */
 /* The system's notification (notify.h), for what happens while nobody looks at the window: a side is

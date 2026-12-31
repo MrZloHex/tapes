@@ -580,6 +580,16 @@ For a 30-minute side: WAV about 259&nbsp;MB (24 bit), FLAC about 190&nbsp;MB, MP
 </ul>
 
 <!-- ============================================================ 7 -->
+<h3 id="reopen">Changing a side you have already saved</h3>
+<p>The cuts can be changed later. In LIBRARY, right-click a note and choose <span class="ui">Open side A in Review</span> (or B). The side comes back with the notes and cleaning you saved. Cut, join, move the edges, rename or clean as before. <kbd>U</kbd> takes your cuts back to the saved ones.</p>
+<ul>
+<li><span class="ui">Save</span> changes the side in the Library. Titles, tags, your notes and the text stay with their pieces of sound, so your corrections are not lost. Notes you join get the tags and notes of both.</li>
+<li>If a piece now has sound that was in no note before, that part has no text yet: use <span class="ui">Redo speech to text</span> on it.</li>
+<li>If saving would delete a note (you switched <strong>Keep</strong> off), the key says so ("Deletes 1 note. Again") and waits for a second click.</li>
+<li><span class="ui">Close</span> leaves the side as it was. The original recording is never deleted here.</li>
+</ul>
+<p>While a saved side is open you cannot record or import, or delete or move its notes: save or close it first.</p>
+
 <h2 class="ch" id="library">LIBRARY: finding and using your notes</h2>
 {{img library|The LIBRARY view showing one tape|The LIBRARY with Tape 02 open. Left: the <strong>Browser</strong> (search, tapes, tags, In the library, Library folder). Middle: the tape's two sides as lanes, the <strong>Note</strong> panel, the <strong>Notes</strong> list and the <strong>Text</strong>. Right: the <strong>Inspector</strong>. Bottom: the player.|wide}}
 
@@ -621,7 +631,7 @@ For a 30-minute side: WAV about 259&nbsp;MB (24 bit), FLAC about 190&nbsp;MB, MP
 <h3 id="menus">Right-click menus: rename, move, delete</h3>
 {{img menus|The right-click menus of a note, Move to tape, and a tape|Right-click a note (left) for its menu; <strong>Move to tape…</strong> lists the other tapes (middle). Right-click a tape in the Browser (right) to rename it, export it as one document, give its notes their proposed titles, copy it to a cassette or delete it.|wide}}
 <ul>
-<li><strong>A note</strong> (in the list or on its lane): <span class="ui">Play</span>, <span class="ui">Rename</span>, <span class="ui">Use proposed title</span> (when it has one), <span class="ui">Speech to text</span> (or <span class="ui">Redo speech to text</span>), <span class="ui">Copy text</span>, <span class="ui">Export this note</span>, <span class="ui">Hear the original</span> (or the cleaned), <span class="ui">Move to tape…</span>, <span class="ui">Copy to tape…</span> (onto a cassette, with the dock: <a href="#copy-to-tape">chapter {{n dock}}</a>) and <span class="ui">Delete note</span>.</li>
+<li><strong>A note</strong> (in the list or on its lane): <span class="ui">Play</span>, <span class="ui">Rename</span>, <span class="ui">Use proposed title</span> (when it has one), <span class="ui">Speech to text</span> (or <span class="ui">Redo speech to text</span>), <span class="ui">Copy text</span>, <span class="ui">Export this note</span>, <span class="ui">Hear the original</span> (or the cleaned), <span class="ui">Move to tape…</span>, <span class="ui">Copy to tape…</span> (onto a cassette, with the dock: <a href="#copy-to-tape">chapter {{n dock}}</a>), <span class="ui">Open side A in Review</span> (to change the cuts or the cleaning: <a href="#reopen">chapter {{n review}}</a>) and <span class="ui">Delete note</span>.</li>
 <li><strong>A tape</strong> in the Browser: <span class="ui">Rename</span> (type the new name, <kbd>Enter</kbd>), <span class="ui">Export as one document…</span>, <span class="ui">Use proposed titles</span> (when some of its notes have one), <span class="ui">Copy to tape…</span> and <span class="ui">Delete tape</span>.</li>
 <li><strong>Several picked notes</strong>: the same things for all of them together (speech to text, export, as one document, proposed titles, move, copy to tape, delete), and <span class="ui">Unpick</span>.</li>
 <li><strong>Moving</strong> a note to another tape keeps it playing from the same sound file.</li>
@@ -667,6 +677,7 @@ For a 30-minute side: WAV about 259&nbsp;MB (24 bit), FLAC about 190&nbsp;MB, MP
 <!-- ============================================================ 8 -->
 <h2 class="ch" id="speech">Speech to text</h2>
 <p>Tapes writes down what is said with whisper, a speech recognizer that runs entirely on your computer. Nothing is sent anywhere. It needs a model file (<a href="#model-install">chapter {{n before}}</a>). A separate speech detector skips the pauses and removes most of the made-up words whisper may produce in noise.</p>
+<p>It needs a processor with AVX2. Most PCs from 2015 on have it; older ones and some low-cost Celeron and Pentium laptops do not. There Tapes says "Speech to text cannot run on this computer", and everything else works. If a Mac says "This is Tapes for Intel Macs", install the file that ends in <code>macOS-arm64.dmg</code> instead.</p>
 
 <h3 id="when">When the text is made</h3>
 <ul>
@@ -971,8 +982,8 @@ For a 30-minute side: WAV about 259&nbsp;MB (24 bit), FLAC about 190&nbsp;MB, MP
 <dt>The recording stopped in the middle of the side.</dt>
 <dd>The tape has a pause longer than the silence that ends a side. Make it longer in Preferences, <a href="#pref-audio">Audio</a>, <span class="ui">Silence that ends a side</span>, and record the rest of the side: it is added after what was recorded.</dd>
 
-<dt>I cannot record: "a side is waiting in Review".</dt>
-<dd>Only one recorded side can wait at a time. Go to REVIEW and save or discard it.</dd>
+<dt>I cannot record: "a side is waiting in Review" or "a saved side is open in Review".</dt>
+<dd>Only one side can be in REVIEW at a time. Go to REVIEW and save or discard it (a saved side: save or close it).</dd>
 
 <dt>The dock is not found.</dt>
 <dd>See <a href="#dock-problems">Common dock problems</a>.</dd>

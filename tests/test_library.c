@@ -839,6 +839,158 @@ static void test_recovery(void)
     cleanup();
 }
 
+/* ---- a saved side opened in Review again ---- */
+
+static int tags_are(lib *l, int64_t id, const char *want)
+{
+    char *csv = NULL;
+    int ok = lib_note_get_tags(l, id, &csv) == TC_OK && !strcmp(csv ? csv : "", want);
+    if (!ok) printf("tags of %lld: \"%s\", not \"%s\"\n", (long long)id, csv ? csv : "", want);
+    free(csv);
+    return ok;
+}
+
+/* The text as "t0-t1:text|...". */
+static int text_is(lib *l, int64_t id, const char *want)
+{
+    lib_segment *v;
+    size_t n;
+    char got[600] = "";
+    if (lib_transcript_get(l, id, &v, &n) != TC_OK) return 0;
+    for (size_t i = 0; i < n; i++)
+        snprintf(got + strlen(got), sizeof got - strlen(got), "%lld-%lld:%s|", (long long)v[i].t0_ms,
+                 (long long)v[i].t1_ms, v[i].text);
+    lib_transcript_free(v, n);
+    if (strcmp(got, want)) printf("text of %lld: \"%s\", not \"%s\"\n", (long long)id, got, want);
+    return !strcmp(got, want);
+}
+
+static void test_reopen(void)
+{
+    lib *l;
+    CHECK(lib_open(ROOT, &l) == TC_OK);
+    int64_t t1, t2, side, id[4];
+    CHECK(lib_tape_create(l, "One", "MC-60", &t1) == TC_OK && lib_tape_create(l, "Two", "MC-60", &t2) == TC_OK);
+    /* 1000 frames a second: a frame is a millisecond of the side */
+    lib_side_new sn = { t1, 'A', 2.4, 1000, 100000, "audio/s-original.flac", 1766577600, { 0 } };
+    clean_settings_default(&sn.clean);
+    sn.clean.speed_on = 0;
+    lib_note_new nn[4] = {
+        { "First", 0, 10000, "audio/n1.wav", "spring 1996", "one" }, { "Second", 12000, 20000, "audio/n2.wav", "", "two" },
+        { "Third", 30000, 50000, "audio/n3.wav", "autumn", "three" }, { "Fourth", 60000, 70000, "audio/n4.wav", "", "" } };
+    CHECK(lib_side_add(l, &sn, nn, 4, &side, id) == TC_OK);
+    CHECK(lib_note_set_tags(l, id[0], "mama") == TC_OK && lib_note_set_tags(l, id[1], "papa, mama") == TC_OK &&
+          lib_note_set_tags(l, id[2], "sea") == TC_OK && lib_note_set_tags(l, id[3], "last") == TC_OK);
+    lib_segment s1[] = { { 0, 2000, "hello", NULL }, { 8000, 9500, "there", "0:5" } }, s2[] = { { 1000, 3000, "my dear", NULL } },
+                s3[] = { { 0, 4000, "the sea", NULL }, { 9000, 12000, "was", NULL }, { 15000, 19000, "warm", NULL } };
+    CHECK(lib_transcript_save(l, id[0], s1, 2, "ggml-base.bin", "en") == TC_OK &&
+          lib_transcript_save(l, id[1], s2, 1, "ggml-base.bin", "en") == TC_OK &&
+          lib_transcript_save(l, id[2], s3, 3, "ggml-small.bin", "ru") == TC_OK);
+
+    /* opened: the pending side, told from a recording by its file; closed: nothing of it changed */
+    lib_pending p;
+    CHECK(lib_reopened(l) == 0 && lib_side_reopen(l, 999) == TC_E_NOTFOUND && lib_pending_get(l, &p) == TC_E_NOTFOUND);
+    CHECK(lib_side_reopen(l, side) == TC_OK && lib_reopened(l) == side && lib_pending_get(l, &p) == TC_OK);
+    CHECK(p.tape_id == t1 && p.side == 'A' && !strcmp(p.path, "audio/s-original.flac") && p.sample_rate == 1000);
+    lib_pending_free(&p);
+    CHECK(lib_side_reopen(l, side) == TC_E_ARG);                /* one at a time */
+    {   /* an older program, which knows table pending only, sees none: its Discard would remove the original */
+        sqlite3 *db;
+        sqlite3_stmt *st;
+        CHECK(sqlite3_open(ROOT "/tapes.db", &db) == SQLITE_OK &&
+              sqlite3_prepare_v2(db, "SELECT count(*) FROM pending", -1, &st, NULL) == SQLITE_OK);
+        CHECK(sqlite3_step(st) == SQLITE_ROW && sqlite3_column_int(st, 0) == 0);
+        sqlite3_finalize(st);
+        sqlite3_close(db);
+    }
+    CHECK(lib_note_delete(l, id[0], NULL) == TC_E_INREVIEW && lib_note_move(l, id[0], t2) == TC_E_INREVIEW &&
+          lib_tape_delete(l, t1, NULL) == TC_E_INREVIEW);
+    CHECK(lib_named(l, "audio/s-original.flac") == 1);
+    CHECK(lib_pending_clear(l) == TC_OK && lib_reopened(l) == 0 && lib_named(l, "audio/s-original.flac") == 1);
+    CHECK(text_is(l, id[0], "0-2000:hello|8000-9500:there|") && tags_are(l, id[1], "mama, papa"));
+
+    /* saved as it was: every row, file and text stays, nothing to measure or remove */
+    clean_settings c = sn.clean;
+    lib_note_new same[4] = { { NULL, 0, 10000, "audio/n1.wav", NULL, NULL }, { NULL, 12000, 20000, "audio/n2.wav", NULL, NULL },
+                             { NULL, 30000, 50000, "audio/n3.wav", NULL, NULL }, { NULL, 60000, 70000, "audio/n4.wav", NULL, NULL } };
+    lib_resaved r[5];
+    lib_paths gone;
+    CHECK(lib_side_reopen(l, side) == TC_OK && lib_side_resave(l, side, &c, same, 4, r, &gone) == TC_OK);
+    CHECK(gone.n == 0 && lib_reopened(l) == 0 && lib_pending_get(l, &p) == TC_E_NOTFOUND);
+    lib_paths_free(&gone);
+    for (int i = 0; i < 4; i++) CHECK(r[i].id == id[i] && !r[i].changed && !r[i].fresh);
+    CHECK(text_is(l, id[2], "0-4000:the sea|9000-12000:was|15000-19000:warm|") && tags_are(l, id[2], "sea"));
+
+    /* First and Second joined; Third cut at 40 s, its first half beginning 1 s later; Fourth dropped; a new
+     * note of sound none had. A failure on the way changes nothing. */
+    lib_note_new bad[2] = { { NULL, 0, 10000, NULL, NULL, NULL }, { NULL, 9000, 20000, NULL, NULL, NULL } };
+    CHECK(lib_side_reopen(l, side) == TC_OK && lib_side_resave(l, side, &c, bad, 2, r, &gone) == TC_E_ARG && lib_reopened(l) == side);
+    lib_note_new ed[4] = { { NULL, 0, 20000, "audio/n1-2.wav", NULL, NULL }, { "The sea", 31000, 40000, "audio/n2-2.wav", NULL, NULL },
+                           { "Warm", 40000, 50000, "audio/n3-2.wav", NULL, NULL }, { "New", 80000, 90000, "audio/n4-2.wav", NULL, NULL } };
+    CHECK(lib_side_resave(l, side, &c, ed, 4, r, &gone) == TC_OK);
+    CHECK(gone.n == 4 && !strcmp(gone.v[0], "audio/n1.wav") && !strcmp(gone.v[3], "audio/n4.wav"));
+    lib_paths_free(&gone);
+    CHECK(r[0].id == id[0] && r[2].id == id[2] && r[1].id != id[2] && r[3].fresh && !r[1].fresh && r[1].changed);
+    lib_note *v;
+    size_t n;
+    CHECK(lib_side_notes(l, side, &v, &n) == TC_OK && n == 4);
+    if (n == 4) {
+        CHECK(!strcmp(v[0].title, "First") && !strcmp(v[0].notes_text, "one\ntwo") && !strcmp(v[0].recorded_text, "spring 1996") &&
+              v[0].end_frame == 20000 && !strcmp(v[0].cleaned_path, "audio/n1-2.wav") && v[0].idx == 1 && v[0].words == 4);
+        CHECK(!strcmp(v[1].title, "The sea") && !strcmp(v[1].recorded_text, "autumn") && !v[1].notes_text[0] &&
+              !strcmp(v[1].transcript_lang, "ru") && v[1].has_transcript && v[1].transcript_at > 0);
+        CHECK(!strcmp(v[2].title, "Warm") && !strcmp(v[2].notes_text, "three") && v[2].idx == 3);
+        CHECK(!v[3].has_transcript && !v[3].transcript_at && !v[3].recorded_text[0]);
+    }
+    lib_notes_free(v, n);
+    CHECK(tags_are(l, r[0].id, "mama, papa") && tags_are(l, r[1].id, "sea") && tags_are(l, r[2].id, "sea") && tags_are(l, r[3].id, ""));
+    CHECK(text_is(l, r[0].id, "0-2000:hello|8000-9500:there|13000-15000:my dear|"));
+    CHECK(text_is(l, r[1].id, "0-3000:the sea|") && text_is(l, r[2].id, "0-2000:was|5000-9000:warm|"));
+    lib_segment *sg;
+    size_t ns;
+    CHECK(lib_transcript_get(l, r[0].id, &sg, &ns) == TC_OK && ns == 3 && sg[1].unsure && !strcmp(sg[1].unsure, "0:5"));
+    lib_transcript_free(sg, ns);
+    int64_t *hits;
+    CHECK(lib_note_get(l, id[3], &(lib_note){ 0 }) == TC_E_NOTFOUND && lib_note_get(l, id[1], &(lib_note){ 0 }) == TC_E_NOTFOUND);
+    CHECK(lib_search(l, "dear", &hits, &n) == TC_OK && n == 1 && hits[0] == r[0].id);
+    free(hits);
+    lib_tag_count *tc;
+    CHECK(lib_tags_list(l, &tc, &n, NULL) == TC_OK && n == 3);  /* "last" went with its note */
+    lib_tags_free(tc, n);
+
+    /* played at double speed: the cleaned copies are half as long, the text's times with them, and back */
+    c.speed_on = 1;
+    c.speed_coarse = 2;
+    c.speed_fine_pct = 0;
+    int64_t warm = r[2].id;
+    lib_note_new fast[1] = { { NULL, 40000, 50000, "audio/n3-3.wav", NULL, NULL } };
+    CHECK(lib_side_reopen(l, side) == TC_OK && lib_side_resave(l, side, &c, fast, 1, r, NULL) == TC_OK && r[0].id == warm);
+    CHECK(text_is(l, warm, "0-1000:was|2500-4500:warm|"));
+    clean_settings back;
+    CHECK(lib_side_clean(l, side, &back) == TC_OK && back.speed_on && back.speed_coarse == 2 && back.level_db == c.level_db);
+    c.speed_on = 0;
+    fast[0].cleaned_path = NULL;
+    CHECK(lib_side_reopen(l, side) == TC_OK && lib_side_resave(l, side, &c, fast, 1, r, NULL) == TC_OK);
+    CHECK(text_is(l, warm, "0-2000:was|5000-9000:warm|"));
+
+    /* a note moved to another tape makes a side of its own of the same original: each opens by itself */
+    lib_note_new two[2] = { { "A", 0, 5000, NULL, NULL, NULL }, { NULL, 40000, 50000, NULL, NULL, NULL } };
+    CHECK(lib_side_reopen(l, side) == TC_OK && lib_side_resave(l, side, &c, two, 2, r, NULL) == TC_OK);
+    CHECK(lib_note_move(l, r[0].id, t2) == TC_OK);
+    lib_note m;
+    CHECK(lib_note_get(l, r[0].id, &m) == TC_OK && m.side_id != side);
+    CHECK(lib_side_reopen(l, m.side_id) == TC_OK && lib_reopened(l) == m.side_id);
+    CHECK(lib_note_move(l, r[1].id, t2) == TC_E_INREVIEW);      /* Review would not know of it */
+    CHECK(lib_pending_clear(l) == TC_OK && lib_side_reopen(l, side) == TC_OK && lib_reopened(l) == side && lib_pending_clear(l) == TC_OK);
+    lib_note_clear(&m);
+
+    /* a recording is none */
+    lib_pending rec = { t1, 'B', 2.4, "audio/b-original.wav", 48000, 0 };
+    CHECK(lib_pending_set(l, &rec) == TC_OK && lib_reopened(l) == 0 && lib_side_reopen(l, side) == TC_E_ARG);
+    lib_close(l);
+    cleanup();
+}
+
 int main(void)
 {
     cleanup();
@@ -1270,5 +1422,6 @@ int main(void)
     test_backup();
     test_journal();
     test_recovery();
+    test_reopen();
     TEST_DONE();
 }

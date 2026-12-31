@@ -268,9 +268,9 @@ int main(void)
     key(SDLK_P, 0);
     CHECK(strstr(s->status, "no text") && stored_title(ids[2], "Untitled note 3"));
     /* the note's menu has Use proposed title only where there is one */
-    CHECK(click_button(LH_ROW, 2, SDL_BUTTON_RIGHT) && m->open && m->id == MENU_LIB_NOTE && m->n == 9);
+    CHECK(click_button(LH_ROW, 2, SDL_BUTTON_RIGHT) && m->open && m->id == MENU_LIB_NOTE && m->n == 10);
     key(SDLK_ESCAPE, 0);
-    CHECK(click_button(LH_ROW, 0, SDL_BUTTON_RIGHT) && m->open && m->n == 10 &&
+    CHECK(click_button(LH_ROW, 0, SDL_BUTTON_RIGHT) && m->open && m->n == 11 &&
           !strcmp(m->item[2].name, "Use proposed title") && !strcmp(m->item[3].name, "Redo speech to text"));
     key(SDLK_ESCAPE, 0);
 

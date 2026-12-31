@@ -480,8 +480,8 @@ Screenshots of the views are on the [front page](../README.md#screenshots) and i
 table or on its side's lane, for a menu with the same things the keys do (play,
 rename, **Use proposed title** when it has one, speech to text, copy the text,
 **Export this note**, original or cleaned), **Move
-to tape…**, which lists the other tapes, and **Copy to tape…** (onto a cassette,
-with the dock). Right-click a **tape** in the browser to
+to tape…**, which lists the other tapes, **Copy to tape…** (onto a cassette,
+with the dock), and **Open side A in Review** (below). Right-click a **tape** in the browser to
 rename it (type the new name, Enter), **Export as one document…**, give its notes
 their proposed titles (**Use proposed titles**), **Copy to tape…**, or delete it.
 With several notes picked, their menu acts on all of them (speech to text,
@@ -495,6 +495,17 @@ deletes that side's recording, so nothing is left on the disk that you cannot
 reach. A note that was moved keeps playing from the same file, which is never
 deleted while another tape's note still needs it. A tape with a recording
 waiting in Review cannot be deleted until you save or discard that.
+
+**Change a saved side.** **Open side A in Review** in a note's menu opens the
+whole side again, with its notes and cleaning as saved, not a new split. **Save**
+changes the side in place: a note keeps its title, tags, notes and text where most
+of its sound stays, and each line of the text moves with its sound (joined notes
+add up, a part cut off gets the tags and its lines). Sound that was in no note
+before has no text until **Redo speech to text**. Only what changed is cleaned
+again; the original stays in the format it was stored in, so there are no Save
+options. When Save would delete a note, it asks first (unless **Ask before
+deleting** is off). **Close** leaves everything as it was. Until then nothing can
+be recorded or imported, and that side's notes cannot be deleted or moved.
 
 **Export as one document.** A tape's menu, **One document** above the list,
 Shift X, and with several notes picked the Inspector's key and their menu all
@@ -808,9 +819,10 @@ warn about them once:
   It was tried on one AMD laptop (Linux, Vulkan); Windows, NVIDIA, Intel and
   Apple's Metal are built and tested headless by GitHub Actions only, which has
   no graphics card.
-- Packages need a processor with AVX2 on x86-64 (most PCs from 2015 on; some
-  low-cost Celeron/Pentium Silver laptops lack it). Building from source on
-  such a computer works.
+- Speech to text in the packages needs a processor with AVX2 on x86-64 (most PCs
+  from 2015 on; some low-cost Celeron/Pentium Silver laptops lack it). Without it
+  Tapes says so and everything else works. A copy built from source on such a
+  computer has speech to text too.
 - The packages are unsigned (see above).
 - Whisper sometimes writes things that were not said, especially in noise; the
   speech detector removes most of that, but read transcripts with care.

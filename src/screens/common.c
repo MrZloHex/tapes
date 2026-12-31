@@ -309,6 +309,10 @@ int menu_choose(app *a, int id, int arg, int index)
     case MENU_QUALITY: {
         if (index < 0 || index >= Q_COUNT) return 1;
         char path[1200];
+        if (speech_cannot()) {
+            app_notice(a, K_ORANGE, 8000, "%s", speech_cannot());
+            return 1;
+        }
         if (!app_quality_model(a, index, path, sizeof path)) {
             app_notice(a, K_ORANGE, 8000, "%s is not installed: download a %s model in Preferences, Speech to text",
                        quality_names[index], index == Q_QUICK ? "base" : index == Q_BALANCED ? "small" : "large");

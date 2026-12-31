@@ -240,6 +240,13 @@ static int check_side(app *a, struct rcv *r, int next, int64_t *frames_out)
     int64_t frames = 0;
     int cut = 0, gone = 0;
     int kind = tc_path_kind(abs);
+    if (!next && lib_reopened(a->lib)) {        /* a saved side open in Review again: its file was whole, and stays */
+        gone = kind != TC_PATH_FILE;
+        if (gone) lib_pending_clear(a->lib);
+        lib_pending_free(&p);
+        if (frames_out) *frames_out = 0;
+        return gone;
+    }
     int rc = kind == TC_PATH_FILE ? wav_repair(abs, &frames, &cut) : TC_E_IO;
     if (rc == TC_E_FORMAT) {            /* shorter than a header: made, nothing in it yet */
         FILE *f = tc_fopen(abs, "rb");

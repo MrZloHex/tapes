@@ -276,6 +276,16 @@ project_warnings(test_gpu_notice)
 add_test(NAME gpu_notice COMMAND test_gpu_notice)
 set_tests_properties(gpu_notice PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 300)
 
+# A computer whose processor speech to text cannot run on (TAPES_NO_AVX2): nothing calls whisper,
+# every place that would says why, and no model is fetched.
+add_executable(test_no_avx2 test_no_avx2.c)
+target_link_libraries(test_no_avx2 PRIVATE tapesapp)
+target_compile_definitions(test_no_avx2 PRIVATE _POSIX_C_SOURCE=200809L)  # testdir.h: getpid, chdir
+project_warnings(test_no_avx2)
+add_test(NAME no_avx2 COMMAND test_no_avx2)
+set_tests_properties(no_avx2 PROPERTIES TIMEOUT 300
+  ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy;TAPES_NO_AVX2=1")
+
 # Copy to tape without hardware: the state machine on a clock of the test's own, the program it
 # plays, and the output on SDL's dummy audio driver (never a real device).
 add_executable(test_to_tape test_to_tape.c)
@@ -286,6 +296,16 @@ endif()
 project_warnings(test_to_tape)
 add_test(NAME to_tape COMMAND test_to_tape)
 set_tests_properties(to_tape PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 120)
+
+# A saved side opened in Review again: its notes come back, Close changes nothing, Save changes it in place.
+add_executable(test_reopen_ui test_reopen_ui.c)
+target_link_libraries(test_reopen_ui PRIVATE tapesapp)
+if(NOT WIN32)
+  target_compile_definitions(test_reopen_ui PRIVATE _POSIX_C_SOURCE=200809L)  # testdir.h: getpid, chdir
+endif()
+project_warnings(test_reopen_ui)
+add_test(NAME reopen_ui COMMAND test_reopen_ui)
+set_tests_properties(reopen_ui PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 300)
 
 # Save by itself and the system's notifications, with the fake dock.
 if(NOT WIN32)

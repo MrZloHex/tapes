@@ -2,6 +2,7 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -206,12 +207,18 @@ static const char *PENDING_SQL =
     "CREATE TABLE IF NOT EXISTS review_draft("
     " id INTEGER PRIMARY KEY CHECK(id=1),"
     " path TEXT NOT NULL, frames INTEGER NOT NULL, data TEXT NOT NULL, saved_at INTEGER NOT NULL);"
+    /* a saved side open in Review again (lib_side_reopen): the pending side when there is no other. In a
+     * table of its own, as an older program would take it in pending for a recording, and Discard its file */
+    "CREATE TABLE IF NOT EXISTS reopened("
+    " id INTEGER PRIMARY KEY CHECK(id=1),"
+    " side_id INTEGER NOT NULL REFERENCES side(id) ON DELETE CASCADE);"
     "CREATE TABLE IF NOT EXISTS tr_wanted(seq INTEGER PRIMARY KEY,"
     " note_id INTEGER NOT NULL UNIQUE REFERENCES note(id) ON DELETE CASCADE, added_at INTEGER NOT NULL);";
 
 /* The pending side is done with: the next one (if any) takes its place; the Review work on it goes. */
 static const char *PENDING_DONE_SQL =
     "DELETE FROM review_draft;"
+    "DELETE FROM reopened;"
     "DELETE FROM pending;"
     "INSERT INTO pending(id, tape_id, side, speed_cms, path, sample_rate, created_at)"
     " SELECT 1, tape_id, side, speed_cms, path, sample_rate, created_at FROM pending_next;"
@@ -916,7 +923,9 @@ static int pending_get(lib *l, lib_pending *out, int next)
     int rc = prepare(l, &st, next ? "SELECT tape_id, side, speed_cms, path, sample_rate, created_at"
                                     " FROM pending_next WHERE id=1"
                                   : "SELECT tape_id, side, speed_cms, path, sample_rate, created_at"
-                                    " FROM pending WHERE id=1", "");
+                                    " FROM pending WHERE id=1 UNION ALL"
+                                    " SELECT s.tape_id, s.side, s.speed_cms, s.original_path, s.sample_rate, s.digitized_at"
+                                    " FROM reopened r JOIN side s ON s.id=r.side_id WHERE NOT EXISTS (SELECT 1 FROM pending)", "");
     if (rc != TC_OK) return rc;
     int step = sqlite3_step(st);
     if (step == SQLITE_ROW) {
@@ -1093,6 +1102,11 @@ static int notes_query(lib *l, const char *tail, lib_note **out, size_t *n, cons
 int lib_notes_of_tape(lib *l, int64_t tape_id, lib_note **out, size_t *n)
 {
     return notes_query(l, "WHERE s.tape_id=?1 ORDER BY s.side, s.id, n.idx", out, n, "i", tape_id);
+}
+
+int lib_side_notes(lib *l, int64_t side_id, lib_note **out, size_t *n)
+{
+    return notes_query(l, "WHERE n.side_id=?1 ORDER BY n.start_frame, n.id", out, n, "i", side_id);
 }
 
 int lib_notes_all(lib *l, lib_note **out, size_t *n)
@@ -1710,6 +1724,7 @@ int lib_note_delete(lib *l, int64_t id, lib_paths *paths)
     int64_t side = 0;
     rc = note_exists(l, id);
     if (rc == TC_OK) rc = query_i64(l, "SELECT side_id FROM note WHERE id=?1", id, &side);
+    if (rc == TC_OK && side == lib_reopened(l)) rc = TC_E_INREVIEW;
     if (rc == TC_OK)
         rc = collect_paths(l, "SELECT cleaned_path FROM note WHERE id=?1 AND cleaned_path IS NOT NULL", id, &got);
     if (rc == TC_OK) rc = execf(l, "DELETE FROM note_fts WHERE rowid=?1", "i", id);
@@ -1730,8 +1745,11 @@ int lib_tape_delete(lib *l, int64_t id, lib_paths *paths)
     sync_full(l, 1);                    /* the caller removes the files next */
     int rc = tx_begin(l);
     if (rc != TC_OK) { sync_full(l, 0); return rc; }
+    int64_t in_review = 0;
+    rc = query_i64(l, "SELECT tape_id FROM side WHERE id=?1", lib_reopened(l), &in_review);
+    if (rc == TC_OK && in_review && in_review == id) rc = TC_E_INREVIEW;
     /* a file that a note moved to another tape plays from stays */
-    rc = collect_paths(l, "SELECT original_path FROM side WHERE tape_id=?1 AND original_path NOT IN"
+    if (rc == TC_OK) rc = collect_paths(l, "SELECT original_path FROM side WHERE tape_id=?1 AND original_path NOT IN"
                           " (SELECT original_path FROM side WHERE tape_id<>?1)", id, &got);
     if (rc == TC_OK) rc = add_beside(l, &got);
     if (rc == TC_OK)
@@ -1777,6 +1795,9 @@ int lib_note_move(lib *l, int64_t note_id, int64_t tape_id)
             sqlite3_finalize(st);
         }
     }
+    /* Review has the notes of the side open in it: none may leave it or join it */
+    int64_t in_review = lib_reopened(l);
+    if (rc == TC_OK && in_review && (side == in_review || to == in_review)) rc = TC_E_INREVIEW;
     if (rc == TC_OK && !to) {
         rc = execf(l,
             "INSERT INTO side(tape_id, side, speed_cms, sample_rate, frames, original_path, digitized_at,"
@@ -1796,6 +1817,286 @@ int lib_note_move(lib *l, int64_t note_id, int64_t tape_id)
         lib_paths_free(&none);
     }
     return tx_end(l, rc);
+}
+
+/* ---- a saved side in Review again ---- */
+
+int64_t lib_reopened(lib *l)
+{
+    int64_t id = 0;
+    if (!l || query_i64(l, "SELECT r.side_id FROM reopened r JOIN side s ON s.id=r.side_id"
+                           " WHERE ?1=0 AND NOT EXISTS (SELECT 1 FROM pending)", 0, &id) != TC_OK)
+        return 0;
+    return id;
+}
+
+int lib_side_reopen(lib *l, int64_t side_id)
+{
+    if (!l) return TC_E_ARG;
+    lib_note *v = NULL;
+    size_t n = 0;
+    int rc = lib_side_notes(l, side_id, &v, &n);
+    if (rc != TC_OK) return rc;
+    if (!n) rc = TC_E_NOTFOUND;
+    for (size_t i = 0; rc == TC_OK && i < n; i++)
+        if (v[i].end_frame <= v[i].start_frame || (i && v[i].start_frame < v[i - 1].end_frame)) rc = TC_E_FORMAT;
+    lib_notes_free(v, n);
+    if (rc != TC_OK) return rc;
+    rc = tx_begin(l);
+    if (rc != TC_OK) return rc;
+    int64_t have = 0;
+    rc = query_i64(l, "SELECT (SELECT count(*) FROM pending) + (SELECT count(*) FROM reopened) WHERE ?1=0", 0, &have);
+    if (rc == TC_OK && have) rc = TC_E_ARG;
+    if (rc == TC_OK) rc = run(l, "DELETE FROM review_draft");
+    if (rc == TC_OK) rc = execf(l, "INSERT INTO reopened(id, side_id) VALUES(1,?1)", "i", side_id);
+    return tx_end(l, rc);
+}
+
+/* A note the side has, and what becomes of it: the note that keeps its row, or (-1) the one most of
+ * its sound is in now (-1: in none). */
+typedef struct {
+    double speed;                       /* its text's times run this many times as fast as the side's */
+    int owner, heir;
+} rs_old;
+typedef struct { double t0, t1; char *text, *unsure; int from, to; } rs_line;      /* ms of the side */
+
+static int64_t rs_overlap(const lib_note *o, const lib_note_new *w)
+{
+    int64_t a = o->start_frame > w->start_frame ? o->start_frame : w->start_frame;
+    int64_t b = o->end_frame < w->end_frame ? o->end_frame : w->end_frame;
+    return b > a ? b - a : 0;
+}
+
+/* The old note most of w's sound was in (text: of those with a text), or -1. */
+static int rs_source(const lib_note *old, size_t no, const lib_note_new *w, int text)
+{
+    int best = -1;
+    int64_t most = 0;
+    for (size_t i = 0; i < no; i++) {
+        int64_t v = rs_overlap(&old[i], w);
+        if (v > most && (!text || old[i].has_transcript || old[i].transcript_at)) { most = v; best = (int)i; }
+    }
+    return best;
+}
+
+static double rs_speed(const char *cleaned, const clean_settings *c)
+{
+    double f = cleaned && c->speed_on ? c->speed_coarse * (1 + c->speed_fine_pct / 100) : 1;
+    return f > 0 ? f : 1;
+}
+
+/* a and b on lines of their own, malloc'd; just one of them when the other is empty. */
+static char *rs_join(const char *a, const char *b)
+{
+    size_t la = strlen(nz(a)), lb = strlen(nz(b));
+    char *s = malloc(la + lb + 2);
+    if (s) snprintf(s, la + lb + 2, "%s%s%s", nz(a), la && lb ? "\n" : "", nz(b));
+    return s;
+}
+
+static int rs_lines(lib *l, const lib_note *old, const rs_old *o, size_t no, const lib_note_new *notes, size_t n,
+                    double fr_ms, rs_line **out, size_t *nout)
+{
+    rs_line *v = NULL;
+    size_t k = 0;
+    int rc = TC_OK;
+    for (size_t i = 0; rc == TC_OK && i < no; i++) {
+        lib_segment *sg = NULL;
+        size_t ns = 0;
+        rc = lib_transcript_get(l, old[i].id, &sg, &ns);
+        rs_line *nv = rc == TC_OK && ns ? realloc(v, (k + ns) * sizeof *nv) : v;
+        if (rc == TC_OK && ns && !nv) rc = TC_E_NOMEM;
+        if (rc == TC_OK && ns) {
+            v = nv;
+            memset(v + k, 0, ns * sizeof *v);
+        }
+        for (size_t s = 0; rc == TC_OK && s < ns; s++, k++) {
+            double base = (double)old[i].start_frame * fr_ms;
+            v[k].t0 = base + (double)sg[s].t0_ms * o[i].speed;
+            v[k].t1 = base + (double)sg[s].t1_ms * o[i].speed;
+            v[k].from = (int)i;
+            v[k].to = -1;
+            /* where its middle is; whisper's times may run a little past the note's end */
+            int64_t mid = (int64_t)((v[k].t0 + v[k].t1) / 2 / fr_ms);
+            if (mid >= old[i].end_frame) mid = old[i].end_frame - 1;
+            for (size_t j = 0; j < n; j++)
+                if (mid >= notes[j].start_frame && mid < notes[j].end_frame) v[k].to = (int)j;
+            v[k].text = dup_str(nz(sg[s].text));
+            v[k].unsure = dup_str(nz(sg[s].unsure));
+            if (!v[k].text || !v[k].unsure) rc = TC_E_NOMEM;
+        }
+        lib_transcript_free(sg, ns);
+    }
+    *out = v;
+    *nout = k;
+    return rc;
+}
+
+int lib_side_resave(lib *l, int64_t side_id, const clean_settings *c, const lib_note_new *notes, size_t n,
+                    lib_resaved *out, lib_paths *gone)
+{
+    if (!l || !c || !notes || !n) return TC_E_ARG;
+    for (size_t j = 0; j < n; j++)
+        if (notes[j].end_frame <= notes[j].start_frame || (j && notes[j].start_frame < notes[j - 1].end_frame))
+            return TC_E_ARG;
+    lib_note *old = NULL;
+    size_t no = 0, nl = 0;
+    lib_paths went = { NULL, 0 };
+    clean_settings was;
+    rs_old *o = NULL;
+    rs_line *ln = NULL;
+    int *own = NULL;                    /* per new note: the old one whose row it takes, or -1 */
+    lib_resaved *res = NULL;
+    sync_full(l, 1);                    /* the caller removes files next */
+    int rc = tx_begin(l);
+    if (rc != TC_OK) { sync_full(l, 0); return rc; }
+    rc = lib_side_clean(l, side_id, &was);
+    if (rc == TC_OK) rc = lib_side_notes(l, side_id, &old, &no);
+    if (rc == TC_OK && !no) rc = TC_E_NOTFOUND;
+    if (rc == TC_OK) {
+        o = calloc(no, sizeof *o);
+        own = malloc(n * sizeof *own);
+        res = calloc(n, sizeof *res);
+        if (!o || !own || !res) rc = TC_E_NOMEM;
+    }
+    int64_t now = (int64_t)time(NULL);
+    double fr_ms = rc == TC_OK && old[0].sample_rate > 0 ? 1000.0 / old[0].sample_rate : 1;
+    if (rc == TC_OK) {
+        for (size_t i = 0; i < no; i++) {
+            o[i].speed = rs_speed(old[i].cleaned_path, &was);
+            o[i].owner = o[i].heir = -1;
+        }
+        for (size_t j = 0; j < n; j++) own[j] = -1;
+        for (;;) {                      /* the rows go to where most of their sound is, the longest first */
+            int64_t most = 0;
+            size_t bi = 0, bj = 0;
+            for (size_t i = 0; i < no; i++)
+                for (size_t j = 0; o[i].owner < 0 && j < n; j++) {
+                    int64_t v = own[j] < 0 ? rs_overlap(&old[i], &notes[j]) : 0;
+                    if (v > most) { most = v; bi = i; bj = j; }
+                }
+            if (!most) break;
+            o[bi].owner = (int)bj;
+            own[bj] = (int)bi;
+        }
+        for (size_t i = 0; i < no; i++) {
+            int64_t most = 0;
+            for (size_t j = 0; o[i].owner < 0 && j < n; j++)
+                if (rs_overlap(&old[i], &notes[j]) > most) { most = rs_overlap(&old[i], &notes[j]); o[i].heir = (int)j; }
+        }
+        rc = rs_lines(l, old, o, no, notes, n, fr_ms, &ln, &nl);
+    }
+    for (size_t j = 0; rc == TC_OK && j < n; j++) {
+        const lib_note_new *w = &notes[j];
+        const lib_note *was_n = own[j] >= 0 ? &old[own[j]] : NULL;
+        int src = own[j] >= 0 ? own[j] : rs_source(old, no, w, 0);
+        double speed = rs_speed(w->cleaned_path, c);
+        int still = was_n && was_n->start_frame == w->start_frame && was_n->end_frame == w->end_frame;
+        int timed = still && fabs(o[own[j]].speed - speed) < 1e-12;     /* its text's times hold */
+        int filed = !strcmp(nz(w->cleaned_path), was_n ? nz(was_n->cleaned_path) : "");
+        if (!was_n) {
+            rc = execf(l, "INSERT INTO note(side_id, idx, title, start_frame, end_frame, recorded_text, created_at)"
+                          " VALUES(?1,?2,'',?3,?4,?5,?6)", "iiiiti", side_id, (int64_t)(j + 1), w->start_frame,
+                       w->end_frame, src >= 0 ? nz(old[src].recorded_text) : "", src >= 0 ? old[src].created_at : now);
+            res[j].id = rc == TC_OK ? sqlite3_last_insert_rowid(l->db) : 0;
+            if (rc == TC_OK && src >= 0)
+                rc = execf(l, "INSERT OR IGNORE INTO note_tag(note_id, tag_id) SELECT ?1, tag_id FROM note_tag"
+                              " WHERE note_id=?2", "ii", res[j].id, old[src].id);
+        } else {
+            res[j].id = was_n->id;
+        }
+        res[j].fresh = src < 0;
+        res[j].changed = !still || !filed;
+        if (rc == TC_OK)
+            rc = execf(l, "UPDATE note SET idx=?2, start_frame=?3, end_frame=?4, cleaned_path=?5 WHERE id=?1", "iiiit",
+                       res[j].id, (int64_t)(j + 1), w->start_frame, w->end_frame, w->cleaned_path);
+        if (rc == TC_OK && w->title) rc = execf(l, "UPDATE note SET title=?2 WHERE id=?1", "it", res[j].id, w->title);
+        if (rc == TC_OK && res[j].changed)
+            rc = execf(l, "UPDATE note SET meas_at=0 WHERE id=?1", "i", res[j].id);
+        /* what was joined into it, in the order of the side */
+        char *text = dup_str(was_n ? nz(was_n->notes_text) : ""), *when = dup_str(was_n ? nz(was_n->recorded_text) : "");
+        if (!text || !when) rc = TC_E_NOMEM;
+        int joined = 0;
+        for (size_t i = 0; rc == TC_OK && i < no; i++) {
+            if (o[i].heir != (int)j) continue;
+            joined = 1;
+            int before = was_n && old[i].start_frame < was_n->start_frame;
+            char *t = before ? rs_join(old[i].notes_text, text) : rs_join(text, old[i].notes_text);
+            char *d = when[0] ? NULL : dup_str(nz(old[i].recorded_text));
+            if (!t) rc = TC_E_NOMEM;
+            else { free(text); text = t; }
+            if (d) { free(when); when = d; }
+            if (rc == TC_OK)
+                rc = execf(l, "INSERT OR IGNORE INTO note_tag(note_id, tag_id) SELECT ?1, tag_id FROM note_tag"
+                              " WHERE note_id=?2", "ii", res[j].id, old[i].id);
+        }
+        if (rc == TC_OK && joined)
+            rc = execf(l, "UPDATE note SET notes_text=?2, recorded_text=?3 WHERE id=?1", "itt", res[j].id, text, when);
+        free(text);
+        free(when);
+        if (rc == TC_OK && !timed) {    /* the text, at its new times */
+            int ts = was_n && (was_n->has_transcript || was_n->transcript_at) ? own[j] : rs_source(old, no, w, 1);
+            int64_t lines = 0;
+            rc = execf(l, "DELETE FROM transcript_segment WHERE note_id=?1", "i", res[j].id);
+            for (size_t k = 0; rc == TC_OK && k < nl; k++) {
+                if (ln[k].to != (int)j) continue;
+                double base = (double)w->start_frame * fr_ms, end = (double)(w->end_frame - w->start_frame) * fr_ms;
+                double t0 = fmin(fmax(ln[k].t0 - base, 0), end), t1 = fmin(fmax(ln[k].t1 - base, t0), end);
+                rc = execf(l, "INSERT INTO transcript_segment(note_id, t0_ms, t1_ms, text, unsure) VALUES(?1,?2,?3,?4,?5)",
+                           "iiitt", res[j].id, (int64_t)llround(t0 / speed), (int64_t)llround(t1 / speed), ln[k].text,
+                           ln[k].unsure);
+                lines++;
+            }
+            if (rc == TC_OK)
+                rc = execf(l, "UPDATE note SET has_transcript=?2, transcript_model=?3, transcript_lang=?4, transcript_at=?5"
+                              " WHERE id=?1", "iitti", res[j].id, (int64_t)(lines > 0), ts >= 0 ? old[ts].transcript_model : "",
+                           ts >= 0 ? old[ts].transcript_lang : "", ts >= 0 ? old[ts].transcript_at : (int64_t)0);
+            if (rc == TC_OK && ts >= 0) rc = count_words(l, res[j].id);
+        }
+    }
+    for (size_t i = 0; rc == TC_OK && i < no; i++) {
+        const char *p = old[i].cleaned_path;
+        int used = !p;
+        for (size_t j = 0; !used && j < n; j++) used = notes[j].cleaned_path && !strcmp(notes[j].cleaned_path, p);
+        if (!used) {
+            char **nv = realloc(went.v, (went.n + 1) * sizeof *nv), *d = dup_str(p);
+            if (nv) went.v = nv;
+            if (!nv || !d) { free(d); rc = TC_E_NOMEM; break; }
+            went.v[went.n++] = d;
+        }
+        if (o[i].owner >= 0) continue;
+        rc = execf(l, "DELETE FROM note_fts WHERE rowid=?1", "i", old[i].id);
+        if (rc == TC_OK) rc = execf(l, "DELETE FROM note WHERE id=?1", "i", old[i].id);
+    }
+    for (size_t j = 0; rc == TC_OK && j < n; j++) rc = reindex_note(l, res[j].id);
+    if (rc == TC_OK)
+        rc = execf(l, "UPDATE side SET clean_hiss_on=?2, clean_hiss_strength=?3, clean_hum_on=?4, clean_hum_f0=?5,"
+                      " clean_level_on=?6, clean_speed_on=?7, clean_speed_coarse=?8, clean_speed_fine_pct=?9, clean_trim_on=?10,"
+                      " clean_level_db=?11, clean_hum_strength=?12, clean_lowcut_on=?13, clean_lowcut_hz=?14, clean_highcut_on=?15,"
+                      " clean_highcut_hz=?16, clean_clarity_on=?17, clean_clarity_db=?18, clean_click_on=?19, clean_click_strength=?20,"
+                      " clean_gate_on=?21, clean_gate_db=?22 WHERE id=?1", "iiiiiiiddidiiiiiidiiid", side_id,
+                   (int64_t)c->hiss_on, (int64_t)c->hiss_strength, (int64_t)c->hum_on, (int64_t)c->hum_f0,
+                   (int64_t)c->level_on, (int64_t)c->speed_on, c->speed_coarse, c->speed_fine_pct, (int64_t)c->trim_on,
+                   c->level_db, (int64_t)c->hum_strength, (int64_t)c->lowcut_on, (int64_t)c->lowcut_hz,
+                   (int64_t)c->highcut_on, (int64_t)c->highcut_hz, (int64_t)c->clarity_on, c->clarity_db,
+                   (int64_t)c->click_on, (int64_t)c->click_strength, (int64_t)c->gate_on, c->gate_db);
+    if (rc == TC_OK) rc = drop_orphan_tags(l);
+    if (rc == TC_OK && lib_reopened(l) == side_id) rc = run(l, PENDING_DONE_SQL);
+    if (rc == TC_OK) rc = loose_paths(l, &went);
+    rc = tx_end(l, rc);
+    sync_full(l, 0);
+    if (rc == TC_OK && out) memcpy(out, res, n * sizeof *out);
+    if (rc == TC_OK && gone) *gone = went; else lib_paths_free(&went);
+    for (size_t k = 0; k < nl; k++) {
+        free(ln[k].text);
+        free(ln[k].unsure);
+    }
+    free(ln);
+    free(res);
+    free(own);
+    free(o);
+    lib_notes_free(old, no);
+    return rc;
 }
 
 /* ---- after an unexpected stop ---- */

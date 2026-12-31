@@ -431,7 +431,14 @@ void app_pending_reload(app *a)
 {
     if (a->has_pending) lib_pending_free(&a->pending);
     a->has_pending = lib_pending_get(a->lib, &a->pending) == TC_OK;
+    a->pending_saved = a->has_pending ? lib_reopened(a->lib) : 0;
     a->pending_gen++;
+}
+
+const char *app_pending_says(const app *a)
+{
+    return a->pending_saved ? "a saved side is open in Review: save or close it first"
+                            : "a side is waiting in Review: save or discard it first";
 }
 
 /* ---- playback devices ---- */
@@ -1276,7 +1283,8 @@ void app_model_refresh(app *a)
     size_t n = strlen(a->model_dirs[1]);
     if (n > 1 && (a->model_dirs[1][n - 1] == '/' || a->model_dirs[1][n - 1] == '\\')) a->model_dirs[1][n - 1] = 0;
     const char *dirs[] = { a->model_dirs[0], a->model_dirs[1], NULL };
-    if (!tr_find_model(a->model_cli, a->set.model_path, dirs, a->model_path, sizeof a->model_path))
+    if (speech_cannot() ||              /* no model is of use then */
+        !tr_find_model(a->model_cli, a->set.model_path, dirs, a->model_path, sizeof a->model_path))
         a->model_path[0] = 0;
     if (a->tr) tr_set_model(a->tr, a->model_path);
     live_model_refresh(a);
@@ -1371,7 +1379,7 @@ static void live_model_refresh(app *a)
 {
     char path[1200];
     if (!a->live) return;
-    live_set_model(a->live, app_quality_model(a, Q_QUICK, path, sizeof path) ? path : "");
+    live_set_model(a->live, !speech_cannot() && app_quality_model(a, Q_QUICK, path, sizeof path) ? path : "");
 }
 
 /* Looking for the graphics card opens its driver, which can take a moment: a job does it, once. */
@@ -1482,9 +1490,18 @@ void app_set_language(app *a, const char *code)
 
 /* ---- model files ---- */
 
+/* No model is fetched or copied for a computer that cannot use it. */
+static int model_of_no_use(app *a)
+{
+    const char *why = speech_cannot();
+    if (why) app_notice(a, K_ORANGE, 10000, "%s", why);
+    return why != NULL;
+}
+
 int app_model_download(app *a, const char *file)
 {
     char why[400];
+    if (model_of_no_use(a)) return -1;
     if (models_download(a->models, a->model_dirs[0], file, app_disk_free(a), why, sizeof why) != 0) {
         app_notice(a, K_ORANGE, 10000, "%s", why);
         return -1;
@@ -1500,6 +1517,7 @@ int app_model_download(app *a, const char *file)
 int app_model_add(app *a, const char *path)
 {
     char why[400];
+    if (model_of_no_use(a)) return -1;
     if (models_add_file(a->models, path, a->model_dirs[0], app_disk_free(a), why, sizeof why) != 0) {
         app_notice(a, K_ORANGE, 10000, "%s", why);
         return -1;
@@ -1795,7 +1813,7 @@ static int model_job(app *a)
 const char *app_library_locked(app *a)
 {
     return app_recording(a) ? "a recording is running"
-         : a->has_pending ? "a side is waiting in Review: save or discard it first"
+         : a->has_pending ? app_pending_says(a)
          : tr_busy(a->tr, NULL, NULL, NULL) ? "speech to text is running"
          : model_job(a) ? "a model file is being downloaded or added into it"
          : app_busy(a) ? "the library is busy, try again in a moment" : NULL;
@@ -2998,7 +3016,8 @@ static void draw_toolbar(app *a, const view_info *vi)
     /* a side waiting (while recording, the pending side is the recording) */
     int busy = rs.state == REC_RECORDING || rs.state == REC_PAUSED || rs.state == REC_ARMED;
     if (a->n_waiting && !busy && a->cur != TAB_REVIEW)
-        CHIP(0, UK(u, K_ACCENT), a->n_waiting > 1 ? "2 sides waiting in review" : "1 side waiting in review", t->tb_text,
+        CHIP(0, UK(u, K_ACCENT), a->pending_saved ? "a saved side open in review" : a->n_waiting > 1 ? "2 sides waiting in review"
+             : "1 side waiting in review", t->tb_text,
              HIT_GO_REVIEW);
     /* speech to text */
     int ti = 0, tn = 0, tp = 0;

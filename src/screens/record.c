@@ -726,7 +726,7 @@ int record_start(app *a)
     }
     if (a->has_pending && !s->next_side) {              /* side B of a copy waits behind side A */
         if (review_autosaving(a)) app_notice(a, K_ORANGE, 6000, "the side before is being saved: a moment");
-        else app_notice(a, K_ORANGE, 6000, "a side is waiting in Review: save or discard it first");
+        else app_notice(a, K_ORANGE, 6000, "%s", app_pending_says(a));
         return -1;
     }
     if (s->importing) {                 /* it becomes the side in Review when it is in */
@@ -862,7 +862,7 @@ void record_discard(app *a)
         app_pending_reload(a);
         auto_stop(a, s);
         gone = 1;
-    } else if (s->ended && a->has_pending && a->pending.path && !strcmp(a->pending.path, s->rel)) {
+    } else if (s->ended && a->has_pending && !a->pending_saved && a->pending.path && !strcmp(a->pending.path, s->rel)) {
         remove_file(s->abs);
         lib_pending_clear(a->lib);
         app_pending_reload(a);
@@ -1134,7 +1134,7 @@ void record_import(app *a, const char *path)
         return;
     }
     if (a->has_pending) {
-        app_notice(a, K_ORANGE, 6000, "a side is waiting in Review: save or discard it first");
+        app_notice(a, K_ORANGE, 6000, "%s", app_pending_says(a));
         return;
     }
     if (s->importing) return;
@@ -1774,9 +1774,9 @@ static void headline(app *a, recscreen *s, const rec_status *st, const char **he
         snprintf(sub, cap, "auto-stopped");
         *open_review = a->has_pending;
     } else if (a->has_pending) {
-        *head = "SIDE WAITING";
+        *head = a->pending_saved ? "SIDE IN REVIEW" : "SIDE WAITING";
         *k = K_ORANGE;
-        snprintf(sub, cap, "save or discard it in Review first");
+        snprintf(sub, cap, "%s it in Review first", a->pending_saved ? "save or close" : "save or discard");
         *open_review = 1;
     } else if (!a->n_inputs) {
         *head = "NO INPUT";
@@ -2232,7 +2232,7 @@ static void draw_live(app *a, recscreen *s, float x, float y, float w, float h, 
      * recording starts, not only once it runs */
     if (on && a->live && (!s->quick_at || SDL_GetTicks() - s->quick_at >= 3000)) {
         char path[1200];
-        s->quick_ok = app_quality_model(a, Q_QUICK, path, sizeof path);
+        s->quick_ok = !speech_cannot() && app_quality_model(a, Q_QUICK, path, sizeof path);
         s->quick_at = SDL_GetTicks();
     }
     int no_model = on && a->live && (ls.state == LIVE_NO_MODEL ||
@@ -2240,6 +2240,7 @@ static void draw_live(app *a, recscreen *s, float x, float y, float w, float h, 
     const char *state;
     char buf[96];
     if (!on) state = "off";
+    else if (no_model && speech_cannot()) state = speech_cannot();
     else if (no_model)
         state = "Live text needs the Quick model installed (it is used for live text whatever Quality says): "
                 "download it in Preferences, Speech to text";
@@ -2400,7 +2401,7 @@ static const char *copy_blocked(app *a, recscreen *s)
     if (totape_running(a)) return "Copy to tape is running";
     if (busy(rstate(a))) return "a recording is running";
     if (review_autosaving(a)) return "the side before is being saved: a moment";
-    if (a->has_pending) return "a side is waiting in Review: save or discard it first";
+    if (a->has_pending) return app_pending_says(a);
     if (s->importing) return "a file is being imported";
     if (!a->n_inputs) return "no sound input: plug in the cable";
     if (!a->set.rec_autostop) return "turn on \"Stop at the end\" in Options: the copy ends by itself";

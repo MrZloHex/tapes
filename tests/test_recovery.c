@@ -742,6 +742,7 @@ static void library_prepare(void)
     side.sample_rate = SR;
     side.frames = 52 * SR;
     side.original_path = g_side_rel;
+    clean_settings_default(&side.clean);
     CHECK(lib_side_add_pending(l, &side, nn, 3, NULL, g_note) == TC_OK);
     lib_close(l);
 }
@@ -1005,6 +1006,62 @@ static void idle_check(void)
     app_shutdown(&A);
 }
 
+/* ---- (d) a saved side open in Review again, its Save cut off ---- */
+
+static void resave_killed(void)
+{
+    start_app();
+    CHECK(review_open_saved(&A, g_note[0]) == 0);
+    CHECK(wait_for(ready, WAIT_MS) && review_note_count(&A) == 3);
+    click(VH_PRESET, CLEAN_PRESET_LIGHT);       /* every cleaned copy is made anew */
+    review_zoom_at(&A, 1, 44);
+    key(SDLK_BACKSLASH);
+    CHECK(review_note_count(&A) == 4 && wait_for(settled, WAIT_MS));
+    tell_failures();                    /* killed inside the app from here on */
+    click(VH_SAVE, 0);
+    pump(WAIT_MS);
+}
+
+static void resave_check(void)
+{
+    char dir[300];
+    snprintf(dir, sizeof dir, ROOT "/audio/tape-%lld", (long long)g_tape);
+    start_app();
+    printf("notice: %s\n", notice());
+    lib_note *v = NULL;
+    size_t n = 0;
+    CHECK(lib_notes_all(A.lib, &v, &n) == TC_OK);
+    if (strcmp(g_point, "save-commit") != 0) {
+        /* the side is as it was saved, its files too, nothing of the Save is left; the work on it came back */
+        CHECK(n == 3 && A.has_pending && A.pending_saved == v[0].side_id);
+        for (size_t i = 0; i < n; i++) {
+            char abs[1300];
+            app_path(&A, v[i].cleaned_path, abs, sizeof abs);
+            CHECK(v[i].id == g_note[i] && exists(abs));
+        }
+        CHECK(count_files(dir, "-note-") == 3 && count_files(dir, NULL) == 4);
+        app_set_tab(&A, TAB_REVIEW);
+        CHECK(wait_for(ready, WAIT_MS) && review_note_count(&A) == 4 && review_clean_preset(&A) == CLEAN_PRESET_LIGHT);
+        click(VH_SAVE, 0);
+        CHECK(wait_for(settled, WAIT_MS));
+        pump(200);
+        lib_notes_free(v, n);
+        CHECK(lib_notes_all(A.lib, &v, &n) == TC_OK);
+    }
+    CHECK(n == 4 && !A.has_pending && !A.pending_saved);
+    for (size_t i = 0; i < n; i++) {
+        char abs[1300];
+        CHECK(v[i].cleaned_path != NULL);
+        if (v[i].cleaned_path) {
+            app_path(&A, v[i].cleaned_path, abs, sizeof abs);
+            CHECK(exists(abs));
+        }
+    }
+    CHECK(count_files(dir, "-original.wav") == 1 && count_files(dir, "-note-") == 4 && count_files(dir, NULL) == 5);
+    lib_notes_free(v, n);
+    app_shutdown(&A);
+}
+
 int main(void)
 {
     if (testdir_enter("test_recovery") != 0) return 1;
@@ -1060,6 +1117,13 @@ int main(void)
             run_check(save_check);
         }
     g_flac = 0;
+    for (int i = 0; i < 3; i++) {
+        printf("(d) a saved side saved again, cut off at %s\n", points[i]);
+        library_prepare();
+        snprintf(g_point, sizeof g_point, "%s", points[i]);
+        CHECK(run_killed(resave_killed, points[i]));
+        run_check(resave_check);
+    }
 
     puts("(e) a title edited, a note deleted");
     library_prepare();

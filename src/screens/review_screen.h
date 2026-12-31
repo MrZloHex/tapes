@@ -94,6 +94,11 @@ int review_confirm(app *a);
  * before the save began leaves the side to the user. */
 void review_autosave(app *a);
 int review_autosaving(app *a);
+/* Opens the saved side a note is of in Review again, with its notes as they are in the library and the
+ * cleaning it was saved with, that note chosen; Review shows. Save puts the notes back in place of the
+ * ones the side had (lib_side_resave); Close leaves the library as it is, and nothing here ever removes
+ * the side's file. 0, or -1 and why is said (another side waits, a recording runs, ...). */
+int review_open_saved(app *a, int64_t note_id);
 void review_autosave_tick(app *a);      /* from the app, every frame */
 int review_working(app *a);     /* loading, splitting, saving, or measuring/cleaning the selected note */
 /* The deck: the line (frame of the side), zoom factor (1 = the whole side), the
