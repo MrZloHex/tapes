@@ -73,6 +73,8 @@ void settings_default(settings *s)
     split_start_default(&s->split);
     clean_start_default(&s->clean);
     s->rec_autostop = 1;
+    s->rec_autosave = 0;                /* Review first, unless it is asked for */
+    s->notify = 1;
     s->rec_speakers = 1;
     s->rec_bits = REC_BITS;
     snprintf(s->language, sizeof s->language, "auto");
@@ -342,6 +344,10 @@ int settings_load(settings *s, const char *path)
             s->input_dock_skip = !strcmp(v, "skip");    /* "auto" (and files from before it: no line) */
         } else if (!strcmp(k, "rec_autostop")) {
             s->rec_autostop = atoi(v) != 0;
+        } else if (!strcmp(k, "rec_autosave")) {
+            s->rec_autosave = !strcmp(v, "1");                     /* anything but 1: off */
+        } else if (!strcmp(k, "notify")) {
+            s->notify = strcmp(v, "0") != 0;
         } else if (!strcmp(k, "rec_speakers")) {
             s->rec_speakers = atoi(v);          /* 1 was "on" before there were three */
             if (s->rec_speakers < 0 || s->rec_speakers > 2) s->rec_speakers = 1;
@@ -523,6 +529,7 @@ int settings_save(const settings *s, const char *path)
             s->input, s->input_dock_skip ? "skip" : "auto", s->output, s->rec_autostop, s->rec_speakers, s->rec_wait,
             CHANNELS[s->rec_channel >= 0 && s->rec_channel < N_CHANNELS ? s->rec_channel : 0],
             s->rec_bits == 16 ? 16 : REC_BITS, s->live_text, s->rec_slow ? 1 : 0, s->dock_port);
+    fprintf(f, "rec_autosave=%d\nnotify=%d\n", s->rec_autosave ? 1 : 0, s->notify ? 1 : 0);
     fprintf(f, "view_review=%s\nview_library=%s\n", VIEWS[s->view_review >= 0 && s->view_review < 3 ? s->view_review : 2],
             VIEWS[s->view_library >= 0 && s->view_library < 3 ? s->view_library : 2]);
     fprintf(f, "split=%.2f:%.1f:%d:%d\nclean=%d:%d:%d:%d:%d\n", s->split.pause_s, s->split.quiet_db, s->split.trim,

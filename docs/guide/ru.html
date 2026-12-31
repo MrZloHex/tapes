@@ -163,6 +163,26 @@
 <!-- ============================================================ 2 -->
 <h2 class="ch" id="before">Перед началом</h2>
 
+<h3 id="install">Установка и первый запуск</h3>
+<p>Если Tapes на вашем компьютере уже открывается, пропустите этот раздел. Если нет, скачайте программу с её <a href="https://github.com/MrZloHex/tapes/releases/latest">страницы загрузки</a> (<code>github.com/MrZloHex/tapes/releases/latest</code>). При первом запуске Windows и macOS предупредят о ней: у Tapes нет платного сертификата разработчика. Для файла с этой страницы так и должно быть; копии из других мест не берите.</p>
+<p><strong>Windows</strong> (10 или 11)</p>
+<ol class="steps">
+<li>Скачайте файл, имя которого кончается на <code>Windows-x86_64.zip</code>.</li>
+<li>Нажмите на него правой кнопкой мыши, выберите <strong>«Извлечь все…»</strong> и оставьте папку там, где она сможет лежать постоянно. Не запускайте Tapes прямо из ZIP-архива.</li>
+<li>В этой папке дважды щёлкните <code>tapes.exe</code> (может быть показан просто как «tapes»).</li>
+<li>Если появится синее окно «Система Windows защитила ваш компьютер», нажмите <strong>«Подробнее»</strong>, затем <strong>«Выполнить в любом случае»</strong>.</li>
+</ol>
+<p><strong>Mac</strong></p>
+<ol class="steps">
+<li>Меню Apple, <strong>«Об этом Mac»</strong>: если чип Apple (M1 или новее), скачайте файл, имя которого кончается на <code>macOS-arm64.dmg</code>, если процессор Intel&nbsp;— на <code>macOS-x86_64.dmg</code>.</li>
+<li>Откройте его и перетащите Tapes в <strong>«Программы»</strong> (Applications). Потом откройте Tapes оттуда.</li>
+<li>Mac скажет, что не может проверить Tapes. Закройте это сообщение, но не перемещайте Tapes в корзину.</li>
+<li>Откройте «Системные настройки» → <strong>«Конфиденциальность и безопасность»</strong>, прокрутите вниз до строки о Tapes и нажмите <strong>«Подтвердить вход»</strong> (в некоторых версиях macOS&nbsp;— «Все равно открыть»).</li>
+<li>Если Mac пишет, что программа Tapes повреждена, откройте «Терминал», выполните <code>xattr -dr com.apple.quarantine /Applications/Tapes.app</code> и снова откройте Tapes.</li>
+</ol>
+<p><strong>Linux.</strong> Распакуйте файл, имя которого кончается на <code>Linux-x86_64.tar.gz</code>, и запустите в нём <code>bin/tapes</code>.</p>
+<aside class="callout tip"><span class="co-h">Совет</span><p><b>Новая версия.</b> Закройте Tapes, скачайте новую версию так же и положите её на место старой. Ваши кассеты, заметки и настройки лежат отдельно (<a href="#files">глава {{n files}}</a>) и останутся. Предупреждение может появиться ещё раз.</p></aside>
+
 <h3 id="connect">Подключение диктофона</h3>
 <ol class="steps">
 <li><strong>Кабель.</strong> Вставьте аудиокабель 3,5&nbsp;мм в гнездо <span class="ui">EAR</span> диктофона. Другой конец&nbsp;— в <strong>линейный вход</strong> компьютера (обычно синий) или во <strong>вход для микрофона</strong> (обычно розовый).</li>
@@ -257,6 +277,7 @@
 <li><strong>Пауза:</strong> <kbd>Space</kbd> (пробел) или кнопка паузы на панели инструментов приостанавливает запись; повторное нажатие продолжает её. Кассета при этом играет дальше, если только её не остановит <a href="#dock-auto">Auto control</a>. Во время <a href="#copy-whole">Copy whole tape</a> диктофон продолжает играть, поэтому пауза не ставится: <kbd>S</kbd> завершает копирование и сохраняет то, что уже скопировано.</li>
 <li><strong>Стоп:</strong> <span class="ui">Stop (S)</span> или <kbd>S</kbd> останавливает запись и открывает сторону в <span class="ui">REVIEW</span>.</li>
 <li><strong>Остановка сама собой:</strong> если включено <span class="ui">Stop at the end</span> (обычная настройка, в блоке <span class="ui">Options</span>), Tapes заканчивает сторону после <strong>30&nbsp;секунд тишины</strong>; счётчик под этой настройкой показывает, сколько тишины уже набралось («12.0 / 30 s»). Если на ваших кассетах длинные паузы посередине, увеличьте это время в Preferences, раздел <a href="#pref-audio">Audio</a>, <span class="ui">Silence that ends a side</span> (от 10&nbsp;с до 2&nbsp;минут). Две секунды тишины остаются в записи. Затем панель Deck показывает <span class="ui">SIDE FINISHED</span> и <span class="ui">Open in Review</span>.</li>
+<li><strong>Сохранение само собой:</strong> если включить <span class="ui">Save by itself</span> (в блоке <span class="ui">Options</span>; сначала выключено), сторона, которая закончилась сама, сразу попадает в <span class="ui">LIBRARY</span>: Tapes делит и очищает её по вашим <a href="#starting-values">начальным настройкам</a>, сохраняет заметки, а RECORD переходит к следующей стороне. Вам остаётся только перевернуть кассету. Сторона всё равно ждёт в <span class="ui">REVIEW</span>, если вы остановили её кнопкой Stop, если в ней не нашлось ни одной заметки или если её заголовок называет другую кассету. После сохранения границы заметок уже не изменить, поэтому сначала проверьте начальные настройки на одной-двух сторонах.</li>
 <li><span class="ui">Start with the sound</span> (в блоке <span class="ui">Options</span>): запись начнётся, только когда придёт звук. Можно нажать <span class="ui">Record (R)</span> и спокойно, не торопясь, нажать <span class="rk">PLAY</span>.</li>
 <li><span class="ui">Listen</span>: слушать вход через колонки компьютера&nbsp;— <span class="ui">Off</span> (нет), <span class="ui">Recording</span> (только во время записи стороны; обычная настройка) или <span class="ui">Always</span> (всегда). Клавиша <kbd>M</kbd> перебирает эти три варианта по кругу.</li>
 </ul>
@@ -318,7 +339,7 @@
 <li>пауза (<kbd>Space</kbd>, пробел) заодно нажимает <span class="rk">STOP</span>, а продолжение&nbsp;— снова <span class="rk">PLAY</span>, так что лента ждёт вместе с записью;</li>
 <li><span class="ui">Stop (S)</span> или тишина в конце стороны завершает запись и нажимает <span class="rk">STOP</span>.</li>
 </ul>
-<p>Запись начинается с того места, где сейчас стоит лента: Auto control не перематывает и <strong>никогда не нажимает REC</strong>. Чтобы переписать сторону с самого начала и не перематывать кассету вручную, есть <a href="#copy-whole">Copy whole tape</a>. Сначала Auto control выключен; Tapes запоминает, как вы его оставили. Переключатель <span class="ui">MAN · REMOTE</span> на диктофоне должен стоять на <strong>REMOTE</strong>.</p>
+<p>Запись начинается с того места, где сейчас стоит лента: Auto control не перематывает и <strong>никогда не нажимает REC</strong>. Чтобы переписать сторону с самого начала и не перематывать кассету вручную, есть <a href="#copy-whole">Copy whole tape</a>. Сначала Auto control выключен; Tapes запоминает, как вы его оставили. Если через 30&nbsp;секунд после PLAY звука всё ещё нет, Tapes скажет об этом. Переключатель <span class="ui">MAN · REMOTE</span> на диктофоне должен стоять на <strong>REMOTE</strong>.</p>
 
 <h3 id="copy-whole">Copy whole tape: переписать всю кассету</h3>
 <p>Укажите в поле <span class="ui">Counter</span>, что показывает счётчик диктофона, и нажмите <span class="ui">Copy whole tape</span> (или <kbd>C</kbd>). Переписывается <strong>кассета и сторона, выбранные в <span class="ui">RECORD</span></strong>:</p>
@@ -700,6 +721,7 @@
 <tr><td><span class="ui">Size</span></td><td class="wrap"><span class="ui">Normal</span>, <span class="ui">Bigger</span> или <span class="ui">Biggest</span>: обычный, крупнее, ещё крупнее. То же, что <kbd>Ctrl</kbd>+<kbd>+</kbd>, <kbd>Ctrl</kbd>+<kbd>−</kbd> и <kbd>Ctrl</kbd>+<kbd>0</kbd>.</td><td class="wrap">Normal</td></tr>
 <tr><td><span class="ui">Lengths past an hour</span></td><td class="wrap">Как писать время дольше часа: <span class="ui">62:03</span> (минуты и секунды) или <span class="ui">1:02:03</span> (с часами).</td><td class="wrap">62:03</td></tr>
 <tr><td><span class="ui">Reduce motion</span></td><td class="wrap">Меньше движения: колесо прокрутки не вращается во время воспроизведения, катушки кассеты стоят на месте.</td><td class="wrap">Off</td></tr>
+<tr><td><span class="ui">Notifications</span></td><td class="wrap">Компьютер показывает сообщение, когда сторона готова, копирование закончилось или нужна ваша помощь,&nbsp;— даже если окно Tapes позади других.</td><td class="wrap">On</td></tr>
 </table></div>
 
 <h3 id="pref-audio">Audio: звук</h3>
@@ -712,6 +734,7 @@
 <tr><td><span class="ui">Stop at the end</span></td><td class="wrap">Сторона заканчивается сама после тишины, заданной ниже.</td><td class="wrap">On</td></tr>
 <tr><td><span class="ui">Silence that ends a side</span></td><td class="wrap">Сколько должна длиться тишина (тише −50&nbsp;дБ, после первого звука), чтобы сторона закончилась: 10&nbsp;с, 20&nbsp;с, 30&nbsp;с, 1 или 2&nbsp;минуты. Увеличьте, если на ваших кассетах длинные паузы посередине. Copy whole tape тоже пользуется этой настройкой.</td><td class="wrap">30 s</td></tr>
 <tr><td><span class="ui">Start with the sound</span></td><td class="wrap">Запись начинается, когда пошёл звук.</td><td class="wrap">Off</td></tr>
+<tr><td><span class="ui">Save by itself</span></td><td class="wrap">Сторона, которая закончилась сама, делится на заметки, очищается и сохраняется без REVIEW.</td><td class="wrap">Off</td></tr>
 <tr><td><span class="ui">Low disk warning</span></td><td class="wrap">Предупреждать, когда места на диске осталось меньше, чем на столько минут записи (от 5 до 60). Когда остаётся минута, сторона всегда завершается сама.</td><td class="wrap">10 min</td></tr>
 <tr><td><span class="ui">Play through</span></td><td class="wrap">Колонки или наушники для библиотеки, Review и прослушивания.</td><td class="wrap">выход системы</td></tr>
 </table></div>

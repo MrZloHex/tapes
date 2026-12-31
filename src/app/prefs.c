@@ -217,6 +217,14 @@ static void pick(app *a, int ctl, int cell)
         if (cell >= SET_VIEW_WAVE && cell <= SET_VIEW_BOTH) s->view_library = cell;
         saved(a);
         break;
+    case PC_AUTOSAVE:
+        s->rec_autosave = cell == 1;
+        saved(a);
+        break;
+    case PC_NOTIFY:
+        s->notify = cell == 1;
+        saved(a);
+        break;
     case PC_ASK_DELETE:
         s->ask_delete = cell == 1;
         saved(a);
@@ -750,6 +758,10 @@ static void draw_general(pf *p)
                a->set.time_fmt == SET_TIME_HMS, 0, PC_TIME, ex);
     pf_seg_row(p, "Reduce motion", "The jog wheel does not turn as a note plays, the reels stand still, nothing runs",
                OFF_ON, 2, a->set.reduce_motion != 0, 0, PC_MOTION, NULL);
+
+    pf_group(p, "Notifications", NULL);
+    pf_seg_row(p, "Notifications", "From the system, whatever window is in front: a side is done, a copy ended, something needs you",
+               OFF_ON, 2, a->set.notify != 0, 0, PC_NOTIFY, NULL);
 }
 
 static void draw_audio(pf *p)
@@ -790,6 +802,8 @@ static void draw_audio(pf *p)
     for (int i = 0; i < n; i++) cp[i] = cells[i];
     pf_seg_row(p, "Silence that ends a side", "Quieter than " MINUS "50 dB this long, after the first sound", cp, n, sel,
                rec || !a->set.rec_autostop ? -1 : 0, PC_AUTOSTOP_S, NULL);
+    pf_seg_row(p, "Save by itself", "A side that ended by itself is split, cleaned and saved without Review; what looks odd waits there",
+               OFF_ON, 2, a->set.rec_autosave != 0, a->set.rec_autostop ? 0 : -1, PC_AUTOSAVE, NULL);
     pf_seg_row(p, "Start with the sound", "Recording begins when the sound does", OFF_ON, 2, a->set.rec_wait != 0,
                rec ? -1 : 0, PC_WAIT, NULL);
     n = value_cells(DISK_MIN, COUNT(DISK_MIN), a->set.disk_warn_min, "%d min", cells, &sel);

@@ -495,7 +495,7 @@ static void test_record_steps(void)
     CHECK(drawn("Tape 03 (new)") && !shows("already has") && tape_count() == 2);
     click(RH_TAPE, 1, 1);                                           /* a click on Beta picks Beta */
     CHECK(drawn("nothing copied from side") && !shows("(new)"));
-    click(RH_NEWTAPE, 0, 1);
+    click(RH_NEWTAPE, 1, 1);
     CHECK(drawn("Tape 03 (new)"));
 
     /* the level panel says GOOD once the sound is there */
@@ -535,7 +535,7 @@ static void test_record_steps(void)
 
     /* a copy that ends with nothing in it takes its new tape away again */
     step();
-    click(RH_NEWTAPE, 0, 1);
+    click(RH_NEWTAPE, 1, 1);
     CHECK(drawn("Tape 04 (new)"));
     key(SDLK_R, 0);
     CHECK(app_recording(&A) && tape_count() == 4);
@@ -550,7 +550,7 @@ static void test_record_steps(void)
         CHECK(wav_write(ROOT_REC "/in.wav", x, 2 * RATE, RATE) == TC_OK);
         free(x);
     }
-    click(RH_NEWTAPE, 0, 1);
+    click(RH_NEWTAPE, 1, 1);
     record_import(&A, ROOT_REC "/nothing-here.wav");
     {
         Uint64 end = SDL_GetTicks() + WAIT_MS;
@@ -576,7 +576,7 @@ static void test_record_steps(void)
     /* a side stopped by hand waits in Review; back on Record, held keys act once, and the next tape's
      * counter starts at nothing (not at the last recording's length) */
     key(SDLK_2, 0);
-    click(RH_NEWTAPE, 0, 1);
+    click(RH_NEWTAPE, 1, 1);
     key(SDLK_R, 0);
     CHECK(app_recording(&A));
     feed_tone(3, 0.25);
@@ -617,6 +617,14 @@ static void test_record_steps(void)
     app_library_changed(&A);
     step();
     int last = tape_count() - 1;
+    {                                                               /* it shows the chosen tape: up to the top first */
+        const ui_hitbox *h = NULL;
+        for (int i = 0; i <= last && !h; i++) h = hit(RH_TAPE, i);
+        CHECK(h != NULL);
+        float wx = h ? h->x + 20 : 0, wy = h ? h->y + 5 : 0;
+        for (int i = 0; i < 20; i++) wheel(wx, wy, 1);
+    }
+    step();
     CHECK(hit(RH_TAPE, 0) && !hit(RH_TAPE, last));
     {
         const ui_hitbox *h0 = hit(RH_TAPE, 0);

@@ -87,6 +87,14 @@ const char *review_message(app *a);                 /* the view's short message,
  * would go), 2 delete the side (Discard was clicked once), 3 split again
  * (its button was clicked once). */
 int review_confirm(app *a);
+/* Save by itself (settings.rec_autosave): the side waiting (and one behind it, after an auto reverse copy)
+ * is read, split and cleaned with the starting values and saved, whichever view shows; then the system
+ * says so, and Record goes on to the next side. What looks odd is left waiting, and why is said: no note
+ * found, a tape header of another tape or side, a file that cannot be read or saved. Opening Review
+ * before the save began leaves the side to the user. */
+void review_autosave(app *a);
+int review_autosaving(app *a);
+void review_autosave_tick(app *a);      /* from the app, every frame */
 int review_working(app *a);     /* loading, splitting, saving, or measuring/cleaning the selected note */
 /* The deck: the line (frame of the side), zoom factor (1 = the whole side), the
  * first frame shown, loop on, playback speed. */

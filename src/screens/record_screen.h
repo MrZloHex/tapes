@@ -51,7 +51,7 @@ enum {  /* hit ids */
     RH_GO_DOCK,                       /* the Deck's "Dock connected" line: to the Dock view */
     RH_AUTOCTL                        /* Auto control, beside Record (R) with a dock: on / off */
 };
-enum { RO_AUTOSTOP, RO_SPEAKERS, RO_WAIT, RO_COUNT };
+enum { RO_AUTOSTOP, RO_SPEAKERS, RO_WAIT, RO_AUTOSAVE, RO_COUNT };
 enum { MENU_CHANNEL = 100 };          /* rows in REC_CH_* order */
 
 /* Chooses the tape (and side/speed) to record onto; tape_id 0 keeps the choice
@@ -189,6 +189,11 @@ void record_dock_copy_limits(app *a, int hear_ms, int max_ms);
 void record_dock_copy_turn(app *a, int turn_ms);
 /* The longest the running (or last) copy records, in ms (0 no limit). */
 long long record_dock_copy_max_ms(app *a);
+/* Auto control says so when nothing is heard this long after its PLAY; tests: instead of 30 s (0). */
+void record_dock_auto_hear(app *a, int ms);
+/* A side of this tape saved itself (review_autosave): Record goes on to what is likely next, the tape's
+ * other side, or a new tape when both sides have sound. Its name into out: "Tape 01 \xC2\xB7 side B". */
+void record_next_side(app *a, int64_t tape, char *out, size_t cap);
 /* Screenshot mode: waits for the (fake) dock and puts the Dock view in a state:
  * "idle" (some checks ticked), "copy" (Copy whole tape running, recording),
  * "rec" (REC asked once). Returns 1 if a recording was started (record_discard

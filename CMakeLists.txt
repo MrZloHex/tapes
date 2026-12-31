@@ -547,6 +547,7 @@ add_library(tapesapp STATIC
   src/app/docdlg.c
   src/app/help.c
   src/app/jobs.c
+  src/app/notify.c
   src/app/prefs.c
   src/app/recovery.c
   src/app/settings.c
@@ -577,6 +578,9 @@ add_library(tapesapp STATIC
 target_include_directories(tapesapp PUBLIC src/app src/ui src/audio src/screens)
 target_compile_definitions(tapesapp PRIVATE TAPES_VERSION="${PROJECT_VERSION}" TAPES_APP_ID="${TAPES_BUNDLE_ID}")
 target_link_libraries(tapesapp PUBLIC tapecore tapespeech tapedock SDL3::SDL3 stb_truetype)
+if(WIN32)
+  target_link_libraries(tapesapp PRIVATE shell32 user32)   # notify.c: Shell_NotifyIcon
+endif()
 project_warnings(tapesapp)
 
 add_executable(tapes src/app/main.c)

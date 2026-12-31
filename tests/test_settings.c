@@ -1101,7 +1101,7 @@ static void test_pref_settings_file(void)
     CHECK(d.doc_times == 1 && d.doc_details == 1 && d.doc_tags == 1 && d.doc_recorded == 1 && d.doc_notes == 0 &&
           d.doc_empty == 1 && d.doc_layout == TEXTOUT_LINES && d.doc_proposed == -1 && d.doc_order == TEXTOUT_AS_LISTED);
     CHECK(d.time_fmt == SET_TIME_MMSS && !d.reduce_motion && d.rec_autostop_s == REC_AUTOSTOP_S &&
-          d.rec_autostop_s == 30 && d.disk_warn_min == 10 && d.split.shortest_s == 5 && d.tr_threads == 0 &&
+          d.rec_autostop_s == 30 && !d.rec_autosave && d.notify == 1 && d.disk_warn_min == 10 && d.split.shortest_s == 5 && d.tr_threads == 0 &&
           d.unsure_pct == 50 && d.spec_cmap == SPEC_CMAP_TAPES && d.spec_range_db == 84 && d.ask_delete == 1 &&
           !d.gpu_off);
     {
@@ -1115,6 +1115,8 @@ static void test_pref_settings_file(void)
     a.reduce_motion = 1;
     a.rec_autostop_s = 60;
     a.disk_warn_min = 30;
+    a.rec_autosave = 1;
+    a.notify = 0;
     a.split.shortest_s = 12;
     a.tr_threads = 3;
     a.unsure_pct = 70;
@@ -1167,7 +1169,7 @@ static void test_pref_settings_file(void)
     b.doc_proposed = 0;
     b.export_proposed = 1;
     CHECK(settings_doc_proposed(&b) == 0);
-    CHECK(b.time_fmt == SET_TIME_HMS && b.reduce_motion == 1 && b.rec_autostop_s == 60 && b.disk_warn_min == 30 &&
+    CHECK(b.time_fmt == SET_TIME_HMS && b.reduce_motion == 1 && b.rec_autostop_s == 60 && b.rec_autosave == 1 && !b.notify && b.disk_warn_min == 30 &&
           b.split.shortest_s == 12 && b.tr_threads == 3 && b.unsure_pct == 70 && b.spec_cmap == SPEC_CMAP_ICE &&
           b.spec_range_db == 120 && b.ask_delete == 0 && b.gpu_off == 1);
     /* speeds kept apart for the CPU and a graphics card; a record without a device (older files)
@@ -1278,6 +1280,10 @@ static void test_pref_controls(void)
     step();
     CHECK(A.set.reduce_motion && A.ui.calm && file_has("reduce_motion=1\n"));
     click(HIT_PREF_PICK + PC_MOTION, 0);
+    click(HIT_PREF_PICK + PC_NOTIFY, 0);
+    CHECK(!A.set.notify && file_has("notify=0\n"));
+    click(HIT_PREF_PICK + PC_NOTIFY, 1);
+    CHECK(A.set.notify && file_has("notify=1\n"));
     step();
     CHECK(!A.ui.calm);
 
@@ -1297,6 +1303,10 @@ static void test_pref_controls(void)
     click(HIT_PREF_PICK + PC_WAIT, 0);
     click(HIT_PREF_PICK + PC_DISKWARN, 3);
     CHECK(A.set.disk_warn_min == 30 && file_has("disk_warn_min=30\n"));
+    click(HIT_PREF_PICK + PC_AUTOSAVE, 1);
+    CHECK(A.set.rec_autosave && file_has("rec_autosave=1\n"));
+    click(HIT_PREF_PICK + PC_AUTOSAVE, 0);
+    CHECK(!A.set.rec_autosave && file_has("rec_autosave=0\n"));
     key(SDLK_ESCAPE, 0);
     key(SDLK_2, 0);
     step();

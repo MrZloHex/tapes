@@ -278,6 +278,16 @@ project_warnings(test_to_tape)
 add_test(NAME to_tape COMMAND test_to_tape)
 set_tests_properties(to_tape PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 120)
 
+# Save by itself and the system's notifications, with the fake dock.
+if(NOT WIN32)
+  add_executable(test_autosave_ui test_autosave_ui.c)
+  target_link_libraries(test_autosave_ui PRIVATE tapesapp)
+  target_compile_definitions(test_autosave_ui PRIVATE _POSIX_C_SOURCE=200809L)  # testdir.h: getpid, chdir
+  project_warnings(test_autosave_ui)
+  add_test(NAME autosave_ui COMMAND test_autosave_ui)
+  set_tests_properties(autosave_ui PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 300)
+endif()
+
 # Copy to tape through the app with the fake dock (a pseudo-terminal: POSIX) and a list of playback
 # devices of its own, played on SDL's dummy driver only: asked twice, what is sent, the endings; a side
 # with a header read back in Review (found, the speed, the first note after it); the Library's action.

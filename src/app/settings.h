@@ -62,6 +62,8 @@ typedef struct {
     int rec_autostop;           /* stop after rec_autostop_s of silence */
     int rec_autostop_s;         /* that silence, SET_AUTOSTOP_MIN..SET_AUTOSTOP_MAX seconds (30) */
     int disk_warn_min;          /* recording: warn when the disk holds less than this many minutes (10) */
+    int rec_autosave;           /* a side that ended by itself is saved by itself, with Review's starting values (0) */
+    int notify;                 /* the system's notifications: a side is done, something needs a hand (1) */
     int rec_speakers;           /* listen to the input: 0 off, 1 while recording, 2 always */
     int rec_wait;               /* start when the sound begins */
     int rec_channel;            /* side of a stereo input: REC_CH_* (0 auto, 1 left, 2 right, 3 both) */

@@ -163,6 +163,26 @@
 <!-- ============================================================ 2 -->
 <h2 class="ch" id="before">Before you start</h2>
 
+<h3 id="install">Installing Tapes and opening it the first time</h3>
+<p>If Tapes already opens on your computer, skip this. Otherwise get it from its <a href="https://github.com/MrZloHex/tapes/releases/latest">download page</a> (<code>github.com/MrZloHex/tapes/releases/latest</code>). Windows and macOS warn about it the first time, because Tapes is not signed with a paid certificate. That is expected for the file from that page; do not use copies from anywhere else.</p>
+<p><strong>Windows</strong> (10 or 11)</p>
+<ol class="steps">
+<li>Download the file that ends in <code>Windows-x86_64.zip</code>.</li>
+<li>Right-click it, choose <strong>Extract All…</strong> and keep the folder somewhere it can stay. Do not start Tapes from inside the ZIP.</li>
+<li>In that folder, double-click <code>tapes.exe</code> (it may be shown as just "tapes").</li>
+<li>If a blue window says "Windows protected your PC", click <strong>More info</strong>, then <strong>Run anyway</strong>.</li>
+</ol>
+<p><strong>Mac</strong></p>
+<ol class="steps">
+<li>Apple menu, <strong>About This Mac</strong>: with an Apple chip (M1 or newer) download the file that ends in <code>macOS-arm64.dmg</code>, with an Intel processor the one that ends in <code>macOS-x86_64.dmg</code>.</li>
+<li>Open it and drag Tapes onto <strong>Applications</strong>. Then open Tapes from Applications.</li>
+<li>The Mac says it cannot check Tapes. Close that message; do not move Tapes to the bin.</li>
+<li>Open System Settings, <strong>Privacy &amp; Security</strong>, scroll down to the line about Tapes and click <strong>Open Anyway</strong>.</li>
+<li>If the Mac says Tapes "is damaged", open Terminal, run <code>xattr -dr com.apple.quarantine /Applications/Tapes.app</code> and open Tapes again.</li>
+</ol>
+<p><strong>Linux.</strong> Unpack the file that ends in <code>Linux-x86_64.tar.gz</code> and start <code>bin/tapes</code> in it.</p>
+<aside class="callout tip"><span class="co-h">Tip</span><p><b>A newer version.</b> Close Tapes, download the new one the same way and put it in place of the old one. Your tapes, notes and settings are kept elsewhere (<a href="#files">chapter {{n files}}</a>) and stay. The warning may come once more.</p></aside>
+
 <h3 id="connect">Connecting the recorder</h3>
 <ol class="steps">
 <li><strong>Cable.</strong> Plug a 3.5&nbsp;mm audio cable into the recorder's <span class="ui">EAR</span> socket. Plug the other end into the computer's <strong>line-in</strong> (often blue) or <strong>microphone</strong> (often pink) socket.</li>
@@ -257,6 +277,7 @@
 <li><strong>Pause:</strong> <kbd>Space</kbd> or the pause key in the toolbar pauses the recording; press again to go on. The tape plays on meanwhile, unless <a href="#dock-auto">Auto control</a> stops it too. During <a href="#copy-whole">Copy whole tape</a> the recorder keeps playing, so Pause is refused: <kbd>S</kbd> ends the copy and keeps what was copied.</li>
 <li><strong>Stop:</strong> <span class="ui">Stop (S)</span> or <kbd>S</kbd> stops and opens the side in <span class="ui">REVIEW</span>.</li>
 <li><strong>Stop by itself:</strong> with <span class="ui">Stop at the end</span> on (the usual setting, under <span class="ui">Options</span>), Tapes ends the side after <strong>30 seconds of silence</strong>; the counter under the option shows the silence so far ("12.0 / 30 s"). If your tapes have long pauses in the middle, make it longer in Preferences, <a href="#pref-audio">Audio</a>, <span class="ui">Silence that ends a side</span> (10&nbsp;s to 2&nbsp;minutes). Two seconds of the silence are kept. The Deck then shows <span class="ui">SIDE FINISHED</span> and <span class="ui">Open in Review</span>.</li>
+<li><strong>Save by itself:</strong> with <span class="ui">Save by itself</span> on (under <span class="ui">Options</span>; off at first), a side that has ended by itself goes straight into the <span class="ui">LIBRARY</span>: Tapes splits and cleans it with your <a href="#starting-values">starting values</a>, saves the notes, and RECORD goes on to the next side, so all you do is turn the cassette over. A side still waits in <span class="ui">REVIEW</span> if you ended it with Stop, if no note was found in it, or if its tape header names another tape. The cuts cannot be changed after saving, so try your starting values on a side or two first.</li>
 <li><span class="ui">Start with the sound</span> (under <span class="ui">Options</span>): the recording begins only when sound arrives, so you can press <span class="ui">Record (R)</span> and then take your time with <span class="rk">PLAY</span>.</li>
 <li><span class="ui">Listen</span>: hear the input through the computer's speakers: <span class="ui">Off</span>, <span class="ui">Recording</span> (only while a side records; the usual setting) or <span class="ui">Always</span>. The key <kbd>M</kbd> goes round the three.</li>
 </ul>
@@ -318,7 +339,7 @@
 <li>a pause (<kbd>Space</kbd>) also presses <span class="rk">STOP</span>, and going on presses <span class="rk">PLAY</span> again, so the tape waits with the recording;</li>
 <li><span class="ui">Stop (S)</span>, or the silence at the end of the side, ends the recording and presses <span class="rk">STOP</span>.</li>
 </ul>
-<p>It begins wherever the tape is: it does not rewind, and it <strong>never presses REC</strong>. To copy a side from its very beginning without winding the tape yourself, use <a href="#copy-whole">Copy whole tape</a>. Auto control is off until you click it, and Tapes remembers how you left it. The recorder's <span class="ui">MAN · REMOTE</span> switch must be on <strong>REMOTE</strong>.</p>
+<p>It begins wherever the tape is: it does not rewind, and it <strong>never presses REC</strong>. To copy a side from its very beginning without winding the tape yourself, use <a href="#copy-whole">Copy whole tape</a>. Auto control is off until you click it, and Tapes remembers how you left it. If no sound comes for 30 seconds after PLAY, Tapes tells you. The recorder's <span class="ui">MAN · REMOTE</span> switch must be on <strong>REMOTE</strong>.</p>
 
 <h3 id="copy-whole">Copy whole tape</h3>
 <p>Say what the recorder's counter shows under <span class="ui">Counter</span>, then press <span class="ui">Copy whole tape</span> (or <kbd>C</kbd>). It copies the <strong>tape and side chosen in <span class="ui">RECORD</span></strong>:</p>
@@ -700,6 +721,7 @@ For a 30-minute side: WAV about 259&nbsp;MB (24 bit), FLAC about 190&nbsp;MB, MP
 <tr><td><span class="ui">Size</span></td><td class="wrap"><span class="ui">Normal</span>, <span class="ui">Bigger</span> or <span class="ui">Biggest</span>. The same as <kbd>Ctrl</kbd>+<kbd>+</kbd>, <kbd>Ctrl</kbd>+<kbd>−</kbd> and <kbd>Ctrl</kbd>+<kbd>0</kbd>.</td><td class="wrap">Normal</td></tr>
 <tr><td><span class="ui">Lengths past an hour</span></td><td class="wrap">How a long time reads: <span class="ui">62:03</span> (minutes and seconds) or <span class="ui">1:02:03</span> (with hours).</td><td class="wrap">62:03</td></tr>
 <tr><td><span class="ui">Reduce motion</span></td><td class="wrap">On: the jog wheel does not turn as a note plays, and the cassette's reels stand still.</td><td class="wrap">Off</td></tr>
+<tr><td><span class="ui">Notifications</span></td><td class="wrap">Your computer shows a message when a side is done, a copy has ended or something needs you, even when Tapes is behind other windows.</td><td class="wrap">On</td></tr>
 </table></div>
 
 <h3 id="pref-audio">Audio</h3>
@@ -712,6 +734,7 @@ For a 30-minute side: WAV about 259&nbsp;MB (24 bit), FLAC about 190&nbsp;MB, MP
 <tr><td><span class="ui">Stop at the end</span></td><td class="wrap">The side ends by itself after the silence below.</td><td class="wrap">On</td></tr>
 <tr><td><span class="ui">Silence that ends a side</span></td><td class="wrap">How long it must be quiet (under −50&nbsp;dB, after the first sound) before the side ends: 10&nbsp;s, 20&nbsp;s, 30&nbsp;s, 1 or 2&nbsp;minutes. Longer if your tapes have long pauses in the middle. Copy whole tape uses it too.</td><td class="wrap">30 s</td></tr>
 <tr><td><span class="ui">Start with the sound</span></td><td class="wrap">The recording begins when the sound does.</td><td class="wrap">Off</td></tr>
+<tr><td><span class="ui">Save by itself</span></td><td class="wrap">A side that ended by itself is split, cleaned and saved without REVIEW.</td><td class="wrap">Off</td></tr>
 <tr><td><span class="ui">Low disk warning</span></td><td class="wrap">Warns when the disk has room for less recording than this (5 to 60&nbsp;minutes). With one minute left the side always ends by itself.</td><td class="wrap">10 min</td></tr>
 <tr><td><span class="ui">Play through</span></td><td class="wrap">The speakers or headphones that the Library, Review and listening use.</td><td class="wrap">the system's output</td></tr>
 </table></div>

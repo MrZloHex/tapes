@@ -20,6 +20,7 @@
 #include "flashdlg.h"
 #include "docdlg.h"
 #include "help.h"
+#include "notify.h"
 #include "prefs.h"
 #include "recovery.h"
 #include "care.h"
@@ -139,6 +140,19 @@ void app_notice(app *a, int k, Uint32 ms, const char *fmt, ...)
     a->notice_gen++;
     a->notice_until = ms ? SDL_GetTicks() + ms : UINT64_MAX;
     if (ms) app_wake_in(a, ms + 1);
+}
+
+void app_notify(app *a, int bad, const char *fmt, ...)
+{
+    if (!a->set.notify) return;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(a->notified, sizeof a->notified, fmt, ap);
+    va_end(ap);
+    a->n_notified++;
+    if (!a->win) return;
+    if (!(SDL_GetWindowFlags(a->win) & SDL_WINDOW_INPUT_FOCUS)) SDL_FlashWindow(a->win, SDL_FLASH_UNTIL_FOCUSED);
+    notify_show(a->win, bad, "Tapes", a->notified);
 }
 
 const char *app_notice_text(app *a)
@@ -2262,6 +2276,7 @@ void app_shutdown(app *a)
     flashdlg_free(a);                /* a flash under way stops (Ctrl+Q asked first) */
     docdlg_free(a);
     totape_quit(a);                  /* Copy to tape stops its sound and presses STOP */
+    notify_quit();
     dock_destroy(a->dock);           /* presses STOP: the recorder is not left running */
     a->dock = NULL;
     fakedock_destroy(a->fake_dock);
@@ -3043,6 +3058,7 @@ void app_draw(app *a)
     doomed_tick(a, 0);
     if (a->n_screens && a->screens[a->cur]->tick) a->screens[a->cur]->tick(a, a->state[a->cur]);
     if (a->n_screens > TAB_RECORD && a->cur != TAB_RECORD) record_background_tick(a);   /* the dock and a copy go on */
+    if (a->n_screens > TAB_REVIEW) review_autosave_tick(a);     /* a side that saves itself, whichever view shows */
     rcv_frame(a);                    /* what was written goes to the disk, off this thread */
 
     ui *u = &a->ui;

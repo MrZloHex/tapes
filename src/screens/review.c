@@ -201,6 +201,10 @@ struct review {
     int clicks_seq, clicks_epoch;       /* the newest job; the side they are of */
     SDL_AtomicInt want_clicks;
     int side_state;                     /* 1: the clicks, the hiss profile and Auto's measures are on their way */
+    int autosave;                       /* saving by itself (review_autosave) */
+    int as_notes, as_sides;             /* what it saved so far */
+    int64_t as_tape;
+    char as_what[300];                  /* "Tape 01 \xC2\xB7 side A", of the last side */
     int auto_wait;                      /* Auto chosen (or kept) before the side was measured: set once it is */
     /* what Auto judges the side by (measured with the rest when it was read), and whether Auto was
      * chosen (the switch shows it while the knobs are as Auto set them) */
@@ -2359,6 +2363,15 @@ static void remove_written(save_job *j)
     if (j->conv && j->conv_rc == TC_OK) SDL_RemovePath(j->conv_abs);     /* the WAV stays, alone */
 }
 
+/* Saving by itself ends with this side still waiting in Review, and says why. */
+static void autosave_hold(app *a, review *s, const char *why)
+{
+    if (!s->autosave) return;
+    s->autosave = 0;
+    app_notice(a, K_ORANGE, 30000, "%s" DOT "side %c was not saved by itself: %s", s->tape_name, s->p.side, why);
+    app_notify(a, 1, "%s" DOT "side %c waits in Review: %s.", s->tape_name, s->p.side, why);
+}
+
 static void save_done(void *ctx, void *d)
 {
     app *a = ctx;
@@ -2375,6 +2388,7 @@ static void save_done(void *ctx, void *d)
         remove_written(j);
         unmark_moving(s);
         say(a, s, K_RED, 15000, "could not save: %s (nothing was saved)", tc_strerror(j->rc));
+        autosave_hold(a, s, "it could not be saved");
         free(j->items);
         free(j);
         return;
@@ -2409,6 +2423,7 @@ static void save_done(void *ctx, void *d)
         remove_written(j);
         unmark_moving(s);
         say(a, s, K_RED, 15000, "could not save: %s (nothing was saved)", lib_errmsg(a->lib));
+        autosave_hold(a, s, "it could not be saved");
     } else {
         rcv_crash_point("save-commit"); /* tests: killed between the commit and removing the WAV */
         if (conv && !j->keep) SDL_RemovePath(s->orig);     /* the library has the new file now */
@@ -2417,12 +2432,20 @@ static void save_done(void *ctx, void *d)
         if (a->set.tr_after_save && app_has_model(a))
             for (int i = 0; i < count; i++) queued += app_transcribe(a, ids[i]) == 0;
         for (int i = 0; i < count; i++) app_measure(a, ids[i]);     /* their levels, kept with them */
+        if (s->autosave) {
+            s->as_notes += count;
+            s->as_sides++;
+            s->as_tape = tape;
+            snprintf(s->as_what, sizeof s->as_what, "%s" DOT "side %c", s->tape_name, s->p.side);
+        }
         reset(a, s);                        /* the remaining previews go too */
         app_pending_reload(a);
         s->pending_gen = a->pending_gen;
         app_library_changed(a);
-        app_set_tab(a, TAB_LIBRARY);
-        library_show(a, tape, first);
+        if (!s->autosave || a->cur == TAB_REVIEW) {     /* saved by itself: the view stays, but for Review, now empty */
+            app_set_tab(a, TAB_LIBRARY);
+            library_show(a, tape, first);
+        }
         const store_codec *c = store_codec_of(j->store.format);
         char why[120];
         snprintf(why, sizeof why, j->conv_rc == STORE_MISMATCH ? "the %s copy did not match the recording"
@@ -2510,6 +2533,59 @@ static void save(app *a, review *s)
     s->saving = 1;
     if (ui_menu_is_open(&a->ui, MENU_SAVE)) ui_menu_close(&a->ui);   /* Save options wait for the save */
     jobs_submit_lane(a->jobs, JOB_LANE_LIBRARY, save_run, save_done, j);
+}
+
+void review_autosave(app *a)
+{
+    review *s = self(a);
+    if (!s || !a->has_pending || s->saving) return;
+    s->autosave = 1;
+    s->as_notes = s->as_sides = 0;
+    app_wake_in(a, 50);
+}
+
+int review_autosaving(app *a)
+{
+    review *s = self(a);
+    return s && s->autosave;
+}
+
+static int header_file_offered(const review *s);
+
+void review_autosave_tick(app *a)
+{
+    review *s = self(a);
+    if (!s || !s->autosave) return;
+    app_wake_in(a, 100);
+    if (s->saving) return;
+    if (!a->has_pending) {                              /* all of it is in the library */
+        s->autosave = 0;
+        if (!s->as_sides) return;                       /* discarded meanwhile */
+        char next[96], what[320];
+        record_next_side(a, s->as_tape, next, sizeof next);
+        if (s->as_sides > 1) snprintf(what, sizeof what, "Sides A and B are saved");
+        else snprintf(what, sizeof what, "%s is saved", s->as_what);
+        app_notice(a, K_GREEN, 15000, "%s" DOT "%d note%s" DOT "next: %s", what, s->as_notes, s->as_notes == 1 ? "" : "s", next);
+        app_notify(a, 0, "%s: %d note%s. Next: %s.", what, s->as_notes, s->as_notes == 1 ? "" : "s", next);
+        return;
+    }
+    if (a->cur == TAB_REVIEW) {                         /* someone looks at it: theirs to save */
+        s->autosave = 0;
+        app_notice(a, K_TEXT, 10000, "Review is open: the side is not saved by itself, press Save");
+        return;
+    }
+    if (s->pending_gen != a->pending_gen || s->state == RV_NONE) load_pending(a, s);
+    if (s->state == RV_FAILED || s->state == RV_NONE) {
+        autosave_hold(a, s, "it could not be read");
+        return;
+    }
+    if (s->state != RV_READY || s->auto_wait || s->split_done_gen != s->split_gen) return;     /* being read, or measured for Auto */
+    if (header_file_offered(s)) autosave_hold(a, s, "its header names another tape or side");
+    else if (!kept(s, NULL)) autosave_hold(a, s, "no note was found in it");
+    else {
+        save(a, s);
+        if (!s->saving) autosave_hold(a, s, "it could not be saved");
+    }
 }
 
 static void discard(app *a, review *s)

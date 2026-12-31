@@ -76,7 +76,7 @@ CROPS = {
     "dock-totape": ("dock-totape", 0, 522, 1280, 166),
     "record": ("rec-run", 0, 0, 1280, 800), "rec-deck-end": ("rec-end", 274, 50, 694, 212),
     "rec-auto": ("rec-dock", 274, 50, 694, 212),
-    "rec-file": ("rec-run16", 5, 705, 264, 185),
+    "rec-file": ("rec-run16", 5, 729, 264, 185),
     "review": ("rv-auto", 0, 0, 1600, 1000), "rv-clean": ("rv-auto", 1204, 50, 394, 697),
     "rv-toolrow": ("rv-auto", 5, 77, 1195, 32),
     "rv-save": ("rv-fmt", 980, 555, 620, 420), "rv-split": ("rv-fmt", 484, 562, 330, 360),

@@ -310,6 +310,8 @@ struct app {
     char notice[300];
     int notice_k;               /* K_* colour */
     Uint64 notice_until;
+    char notified[300];         /* the last system notification (app_notify), and how many there were */
+    int n_notified;
 
     const screen *screens[TAB_COUNT];
     void *state[TAB_COUNT];
@@ -340,6 +342,10 @@ int app_dock_output(app *a, SDL_AudioDeviceID *dev, char *why, size_t cap);
 void app_pending_reload(app *a);              /* after the pending side changed */
 void app_notice(app *a, int k, Uint32 ms, const char *fmt, ...);
 const char *app_notice_text(app *a);          /* NULL when none or expired */
+/* The system's notification (notify.h), for what happens while nobody looks at the window: a side is
+ * done, a copy ended, something needs a hand (bad). Off with settings.notify; headless it is only kept
+ * (a->notified). It goes with app_notice, not instead of it. */
+void app_notify(app *a, int bad, const char *fmt, ...);
 void app_save_settings(app *a);
 void app_shutdown(app *a);
 /* Waits up to timeout_ms for events (-1: as long as nothing needs updating),

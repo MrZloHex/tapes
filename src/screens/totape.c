@@ -701,9 +701,11 @@ void totape_tick(app *a)
         const char *what = MODE_NAME[t->mode];
         if (t->m.state == TT_DONE) {
             app_notice(a, K_GREEN, 10000, "%s: done, STOP pressed", what);
+            app_notify(a, 0, "%s is done, the recorder is stopped.", what);
             log_event(a, "copy to tape done", t->target);
         } else {
             app_notice(a, t->m.state == TT_FAILED ? K_RED : K_ORANGE, 20000, "%s stopped: %s", what, t->m.why);
+            if (t->m.state == TT_FAILED) app_notify(a, 1, "%s stopped: %s", what, t->m.why);
             log_event(a, t->m.state == TT_FAILED ? "copy to tape failed" : "copy to tape cancelled", t->m.why);
         }
     }

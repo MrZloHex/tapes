@@ -187,7 +187,21 @@ the dock presses STOP. Pausing the recording stops the tape too, and going on
 presses PLAY again. It does not rewind and never presses REC. If the dock does not
 confirm PLAY the recording goes on and Tapes says to press PLAY on the recorder.
 It is off until switched on, and stays as it was left. The recorder's MAN / REMOTE
-switch must be on REMOTE.
+switch must be on REMOTE. When nothing is heard for 30 seconds after its PLAY,
+Tapes says so once and goes on recording.
+
+**Save by itself** (Record's **Options**, and Preferences, Audio; off at first)
+saves a side that ended by itself without Review: it is split and cleaned with
+the starting values and goes into the Library while Record stays in view. Record
+then goes on to the tape's other side, or to a new tape when both have sound. It
+needs **Stop at the end**. A side waits in Review as before when it was ended with
+Stop, when Review was opened before the saving began, when no note was found in it,
+when its tape header names another tape or side, or when it cannot be read or saved.
+
+**Notifications** (Preferences, General; on at first) are the system's own: a side
+is done or saved, a copy ended, no sound after PLAY, STOP not confirmed, the disk
+nearly full. Linux needs `notify-send` (libnotify); macOS shows them through
+`osascript`, Windows from an icon in the notification area.
 
 The dock's sound is found by its name: "Tapes Dock" in the system's list
 ("Line (Tapes Dock)" on Windows; on Linux with PipeWire also "pid.codes Test
