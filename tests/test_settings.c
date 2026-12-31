@@ -1982,6 +1982,12 @@ int main(void)
     CHECK(has_hit(RH_LIVE, 0) && A.set.live_text == 0);
 
     /* the library folder: another one is opened (created) and remembered */
+    {   /* not while the side just discarded is still being measured in the background */
+        const char *why;
+        Uint64 end = SDL_GetTicks() + 60000;
+        while ((why = app_library_locked(&A)) != NULL && SDL_GetTicks() < end) app_step(&A, 10);
+        if (why) printf("the library folder is locked: %s\n", why);
+    }
     CHECK(app_set_library(&A, ROOT2) == 0 && !strcmp(A.root, ROOT2) && !strcmp(A.set.root, ROOT2));
     CHECK(!strcmp(A.model_dirs[0], ROOT2 "/models"));
     app_shutdown(&A);

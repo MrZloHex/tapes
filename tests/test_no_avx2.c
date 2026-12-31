@@ -80,8 +80,9 @@ int main(void)
     char err[300] = "", name[200] = "x";
     CHECK(speech_cannot() && strstr(speech_cannot(), WHY));
     CHECK(!speech_load(MODEL, err, sizeof err) && strstr(err, WHY));
-    CHECK(speech_gpu_find(name, sizeof name) == SPEECH_GPU_NONE && !name[0]);
-    CHECK(speech_gpu_peek(NULL, 0) == SPEECH_GPU_NONE);
+    int gpu = speech_gpu_find(name, sizeof name);
+    CHECK((gpu == SPEECH_GPU_NONE || gpu == SPEECH_GPU_NOT_BUILT) && !name[0]);     /* the Intel Macs' build has none */
+    CHECK(speech_gpu_peek(NULL, 0) == gpu);
 
     app_options o;
     memset(&o, 0, sizeof o);
