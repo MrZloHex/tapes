@@ -857,6 +857,7 @@ static void test_level_late_err(void)
     dock_watch_level(d, 1);
     WAIT_FOR(d, st, 4000, st.level_unsupported);
     CHECK(st.level_unsupported && st.connected && !st.error[0] && st.level_answered == 0 && !st.has_level);
+    sleep_ms(500);                                                  /* the last one may still be on its way to the dock: counted too */
     int asked = fakedock_count(f, "LEVEL?");
     sleep_ms(600);
     CHECK(fakedock_count(f, "LEVEL?") == asked);                    /* not asked again */
