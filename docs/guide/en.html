@@ -437,7 +437,7 @@
 {{img dock-none|The Dock panel with no dock found|With no dock found, the panel says <strong>No dock</strong>, where it looked, and how to connect it. The keys and Copy whole tape are greyed; the switches under On the recorder still work.|wide}}
 <dl>
 <dt>"No dock"</dt>
-<dd>Check the USB cable (some cables only charge) and click <span class="ui">Search</span>. Tapes finds a dock that names itself "Tapes" on USB. On a Mac, and for a dock that names itself otherwise, choose its port in Preferences, <a href="#pref-dock">Dock</a>, <span class="ui">Serial port</span> (or start Tapes with <code>--dock-port</code> and the port name). Ask whoever built your dock for the port name. Also check that <span class="ui">Connect automatically</span> is on there.</dd>
+<dd>Check the USB cable (some cables only charge) and click <span class="ui">Search</span>. Tapes finds a dock that names itself "Tapes" on USB. For a dock that names itself otherwise, choose its port in Preferences, <a href="#pref-dock">Dock</a>, <span class="ui">Serial port</span> (or start Tapes with <code>--dock-port</code> and the port name). Ask whoever built your dock for the port name. Also check that <span class="ui">Connect automatically</span> is on there.</dd>
 <dt>The keys do nothing</dt>
 <dd>The recorder's <span class="ui">MAN · REMOTE</span> switch is probably on MAN. Set it to REMOTE.</dd>
 <dt><span class="ui">Copy whole tape</span> will not start</dt>
@@ -810,7 +810,7 @@ For a 30-minute side: WAV about 259&nbsp;MB (24 bit), FLAC about 190&nbsp;MB, MP
 <div class="tbl"><table class="prefs">
 <tr><th>Setting</th><th>What it does</th><th>At first</th></tr>
 <tr><td><span class="ui">Status</span>, <span class="ui">Dock</span></td><td class="wrap">Connected or still looking, and where. Below that: the firmware, the port, how long it has been connected, how fast it answers, the commands sent and the last problem. <span class="ui">Search</span> (or <span class="ui">Connect now</span>) looks for the dock at once.</td><td class="wrap"></td></tr>
-<tr><td><span class="ui">Serial port</span></td><td class="wrap"><span class="ui">Auto</span> finds a dock that calls itself "Tapes" on USB. For a dock that names itself otherwise (and on a Mac) choose its port from the list. <span class="ui">List again</span> looks for ports anew. Nothing is opened just by listing.</td><td class="wrap">Auto</td></tr>
+<tr><td><span class="ui">Serial port</span></td><td class="wrap"><span class="ui">Auto</span> finds a dock that calls itself "Tapes" on USB. For a dock that names itself otherwise choose its port from the list. <span class="ui">List again</span> looks for ports anew. Nothing is opened just by listing.</td><td class="wrap">Auto</td></tr>
 <tr><td><span class="ui">Connect automatically</span></td><td class="wrap">On: Tapes looks for the dock every few seconds. Off: only after <span class="ui">Search</span> in DOCK or <span class="ui">Connect now</span>.</td><td class="wrap">On</td></tr>
 <tr><td><span class="ui">No sound after PLAY</span></td><td class="wrap">A copy that hears nothing for this long stops (no cassette, a flat battery, a loose cable): 30&nbsp;s to 10&nbsp;minutes.</td><td class="wrap">2 min</td></tr>
 <tr><td><span class="ui">Longer than the side</span></td><td class="wrap">A copy stops if the side's length plus this margin goes by without the silence at its end: +0 to +30&nbsp;%. A tape a little longer than its label still fits.</td><td class="wrap">+10 %</td></tr>

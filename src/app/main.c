@@ -36,7 +36,7 @@ static int usage(void)
           "(0 normal, 1 bigger, 2 biggest) apply to this run only; without them the\n"
           "ones chosen in Preferences are used.\n"
           "--dock-port PATH tries that serial port for the dock as well as the ports that call\n"
-          "themselves Tapes (the setting dock_port= does the same; on macOS it is the only way).\n"
+          "themselves Tapes (the setting dock_port= does the same).\n"
           "--fake-dock plays the recorder dock on a pseudo-terminal (POSIX), so the Dock view works\n"
           "without hardware; with --screenshot, --dock-demo puts the dock in a state: idle (some\n"
           "switches ticked), copy (Copy whole tape recording), rec (REC asked once); --dock-counter says\n"

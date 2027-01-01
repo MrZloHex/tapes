@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.28)
 # macOS: the oldest system the app is built for (before project(): it sets the compiler flags)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Oldest macOS the app runs on")
-project(l400 VERSION 1.2.5 LANGUAGES C)
+project(l400 VERSION 1.2.6 LANGUAGES C)
 # macOS: SDL (Cocoa) and whisper.cpp (Metal) have Objective-C sources and enable the language
 # in their own scopes; enabled here, at the top, so the generator has its rules for every target
 if(APPLE)
@@ -139,6 +139,10 @@ target_link_libraries(tapedock PUBLIC Threads::Threads tapecore)   # tapecore: m
 if(WIN32)
   # the COM ports are listed from the registry; cfgmgr32: what a USB device says it is (its own name)
   target_link_libraries(tapedock PUBLIC advapi32 cfgmgr32)
+elseif(APPLE)
+  # the USB serial ports and what their devices are called
+  target_sources(tapedock PRIVATE src/dock/serial_mac.c)
+  target_link_libraries(tapedock PUBLIC "-framework IOKit" "-framework CoreFoundation")
 endif()
 project_warnings(tapedock)
 

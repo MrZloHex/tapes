@@ -392,6 +392,9 @@ size_t serial_list_ports(const char *dev_dir, char (*out)[SERIAL_PATH], size_t m
 
 #else
 /* ---------------------------------------------------------- Linux, macOS */
+#if defined(__APPLE__)
+#include "serial_mac.h"
+#endif
 #include <errno.h>
 #include <fcntl.h>
 #include <glob.h>
@@ -703,6 +706,7 @@ static int same_device(const char *a, const char *b)
 
 int serial_same_port(const char *a, const char *b) { return a[0] && b[0] && same_device(a, b); }
 
+#if !defined(__APPLE__)
 static size_t add_glob(const char *pattern, char (*out)[SERIAL_PATH], size_t n, size_t max)
 {
     glob_t g;
@@ -717,7 +721,6 @@ static size_t add_glob(const char *pattern, char (*out)[SERIAL_PATH], size_t n, 
     return n;
 }
 
-#if !defined(__APPLE__)
 /* A one-line sysfs file without its line end. */
 static int read_attr(const char *dir, const char *name, char *out, size_t cap)
 {
@@ -756,8 +759,10 @@ static int usb_named_tapes(const char *tty)
 
 size_t serial_candidates(char (*out)[SERIAL_PATH], size_t max)
 {
+#if defined(__APPLE__)
+    return serial_mac_tapes(out, max);
+#else
     size_t n = 0;
-#if !defined(__APPLE__)
     n = add_glob("/dev/serial/by-id/*Tapes*", out, n, max);
     glob_t g;
     if (glob("/dev/ttyACM*", 0, NULL, &g) == 0) {
@@ -771,18 +776,14 @@ size_t serial_candidates(char (*out)[SERIAL_PATH], size_t max)
         }
         globfree(&g);
     }
-#else
-    (void)out;
-    (void)max;
-    (void)add_glob;
-#endif
     return n;
+#endif
 }
 
 const char *serial_search_text(void)
 {
 #if defined(__APPLE__)
-    return "only a port you name (--dock-port)";
+    return "USB serial ports named Tapes";
 #else
     return "/dev/serial/by-id/*Tapes*, USB serial ports named Tapes";
 #endif

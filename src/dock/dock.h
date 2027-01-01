@@ -105,7 +105,7 @@ typedef struct {
     const char *const *ports;       /* these ports only (tests, --fake-dock); NULL: the ports that name themselves */
     size_t n_ports;
     const char *extra_port;         /* a port the user named, tried as well as those (the only way to a dock that
-                                       does not name itself, and on macOS); NULL none */
+                                       does not name itself); NULL none */
     int rescan_ms;                  /* between searches while not connected; 0 = 2000 */
     int keepalive_ms;               /* PING while not stopped; 0 = 1500 */
     int reply_ms;                   /* 0 = DOCK_REPLY_MS */

@@ -437,7 +437,7 @@
 {{img dock-none|Панель Dock, док не найден|Если док не найден, панель пишет <strong>No dock</strong>, где искала и как его подключить. Кнопки и Copy whole tape недоступны, а переключатели в On the recorder работают.|wide}}
 <dl>
 <dt>«No dock»&nbsp;— док не найден</dt>
-<dd>Проверьте USB-кабель (некоторые кабели только заряжают) и нажмите <span class="ui">Search</span>. Tapes находит док, который называет себя по USB «Tapes». На Mac, а также для дока, который называет себя иначе, выберите его порт в Preferences, раздел <a href="#pref-dock">Dock</a>, <span class="ui">Serial port</span> (или запустите Tapes с параметром <code>--dock-port</code> и именем порта). Имя порта подскажет тот, кто собирал ваш док. Там же проверьте, что включено <span class="ui">Connect automatically</span>.</dd>
+<dd>Проверьте USB-кабель (некоторые кабели только заряжают) и нажмите <span class="ui">Search</span>. Tapes находит док, который называет себя по USB «Tapes». Для дока, который называет себя иначе, выберите его порт в Preferences, раздел <a href="#pref-dock">Dock</a>, <span class="ui">Serial port</span> (или запустите Tapes с параметром <code>--dock-port</code> и именем порта). Имя порта подскажет тот, кто собирал ваш док. Там же проверьте, что включено <span class="ui">Connect automatically</span>.</dd>
 <dt>Кнопки ничего не делают</dt>
 <dd>Скорее всего, переключатель <span class="ui">MAN · REMOTE</span> на диктофоне стоит на MAN. Переведите его на REMOTE.</dd>
 <dt><span class="ui">Copy whole tape</span> не запускается</dt>
@@ -810,7 +810,7 @@
 <div class="tbl"><table class="prefs">
 <tr><th>Настройка</th><th>Что делает</th><th>Сначала</th></tr>
 <tr><td><span class="ui">Status</span>, <span class="ui">Dock</span></td><td class="wrap">Подключён ли док или Tapes ещё ищет, и где. Ниже: прошивка, порт, сколько времени подключён, как быстро отвечает, сколько команд отправлено и последняя проблема. <span class="ui">Search</span> (или <span class="ui">Connect now</span>) ищет док сразу.</td><td class="wrap"></td></tr>
-<tr><td><span class="ui">Serial port</span></td><td class="wrap"><span class="ui">Auto</span> находит док, который называет себя по USB «Tapes». Для дока с другим именем (и на Mac) выберите его порт из списка. <span class="ui">List again</span> ищет порты заново; от простого перечисления ни один порт не открывается.</td><td class="wrap">Auto</td></tr>
+<tr><td><span class="ui">Serial port</span></td><td class="wrap"><span class="ui">Auto</span> находит док, который называет себя по USB «Tapes». Для дока с другим именем выберите его порт из списка. <span class="ui">List again</span> ищет порты заново; от простого перечисления ни один порт не открывается.</td><td class="wrap">Auto</td></tr>
 <tr><td><span class="ui">Connect automatically</span></td><td class="wrap">On: Tapes ищет док каждые несколько секунд. Off: только после <span class="ui">Search</span> в DOCK или <span class="ui">Connect now</span>.</td><td class="wrap">On</td></tr>
 <tr><td><span class="ui">No sound after PLAY</span></td><td class="wrap">Если копирование столько времени ничего не слышит, оно останавливается (нет кассеты, села батарейка, плохой контакт): от 30&nbsp;с до 10&nbsp;минут.</td><td class="wrap">2 min</td></tr>
 <tr><td><span class="ui">Longer than the side</span></td><td class="wrap">Копирование останавливается, если прошла длина стороны плюс этот запас, а тишины в конце так и не было: от +0 до +30&nbsp;%. Кассета чуть длиннее, чем написано на ней, всё равно поместится.</td><td class="wrap">+10 %</td></tr>
